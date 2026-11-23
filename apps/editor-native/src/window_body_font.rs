@@ -39,10 +39,10 @@ pub(super) mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
+            Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP},
             WindowsAndMessaging::{
                 EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, KillTimer, PostMessageW,
-                SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND,
+                SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND, WM_KEYDOWN,
             },
         },
     };
@@ -51,9 +51,15 @@ pub(super) mod tests {
     use crate::window::{Window, on_test_desktop, window_tabs_test::shortcut};
 
     const TIMER: usize = 871;
+    #[derive(Clone, Copy)]
+    enum PopupInput {
+        Mnemonic(u8),
+        Last,
+    }
+
     thread_local! {
         static ACTION: Cell<u8> = const { Cell::new(0) };
-        static KEY: Cell<u8> = const { Cell::new(b'1') };
+        static INPUT: Cell<Option<PopupInput>> = const { Cell::new(None) };
         static BEFORE_KEY: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
     }
 
@@ -63,7 +69,17 @@ pub(super) mod tests {
                 if let Some(callback) = BEFORE_KEY.with(Cell::take) {
                     callback(hwnd);
                 }
-                unsafe { let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(usize::from(KEY.with(Cell::get))), LPARAM(1)); }
+                match INPUT.with(Cell::get) {
+                    Some(PopupInput::Mnemonic(key)) => unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(usize::from(key)), LPARAM(1));
+                    },
+                    Some(PopupInput::Last) => unsafe {
+                        for key in [VK_UP, VK_RETURN] {
+                            let _ = PostMessageW(Some(hwnd), WM_KEYDOWN, WPARAM(usize::from(key.0)), LPARAM(1));
+                        }
+                    },
+                    None => {}
+                }
             }
             _ => unsafe {
                 let _ = KillTimer(Some(hwnd), timer);
@@ -83,16 +99,27 @@ pub(super) mod tests {
     pub(in crate::window) fn operate_popup_with(
         hwnd: HWND, command: MenuCommand, key: Option<u8>, before_key: Option<fn(HWND)>,
     ) {
-        if let Some(key) = key {
-            KEY.with(|value| value.set(key));
-        }
+        drive_popup_with(hwnd, command, key.map(PopupInput::Mnemonic), before_key);
+    }
+
+    pub(in crate::window) fn choose_last_popup_entry(
+        hwnd: HWND, command: MenuCommand, before_key: Option<fn(HWND)>,
+    ) {
+        drive_popup_with(hwnd, command, Some(PopupInput::Last), before_key);
+    }
+
+    fn drive_popup_with(
+        hwnd: HWND, command: MenuCommand, input: Option<PopupInput>, before_key: Option<fn(HWND)>,
+    ) {
+        INPUT.with(|value| value.set(input));
         BEFORE_KEY.with(|callback| callback.set(before_key));
-        ACTION.with(|action| action.set(if key.is_some() { 1 } else { 3 }));
+        let start = if input.is_some() { 1 } else { 3 };
+        ACTION.with(|action| action.set(start));
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
         send_command(hwnd, command);
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
         BEFORE_KEY.with(Cell::take);
-        assert!(ACTION.with(Cell::get) > if key.is_some() { 1 } else { 3 }, "popup timer ran");
+        assert!(ACTION.with(Cell::get) > start, "popup timer ran");
     }
 
     #[test]

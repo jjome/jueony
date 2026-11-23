@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)]
     [string]$ToolsRoot,
-    [switch]$Window
+    [switch]$Window,
+    [string]$PdfTextTool
 )
 
 $ErrorActionPreference = 'Stop'
@@ -29,6 +30,14 @@ $common = @(
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 & $cargo @common --lib temporary_references::tests
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+$pdfArgs = @()
+if ($PdfTextTool) {
+    $env:JUEONY_PDFTOTEXT = (Resolve-Path -LiteralPath $PdfTextTool).Path
+    $pdfArgs = @('--', '--include-ignored')
+}
+& $cargo @common --lib pdf_reference::tests @pdfArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Window) {

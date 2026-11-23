@@ -27,3 +27,17 @@ pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot 'C:/Users/jjo
 - 목록, 검색, 인용 재열기, 모델 전달 승인 및 승인 소비 단계에서 활성 쌍과 첨부 소유 쌍을 각각 대조한다. 같은 업무의 다른 채팅에서도 첨부와 인용은 조회할 수 없다.
 - 첨부 해제 또는 원본 개정으로 첨부 세대가 바뀌면 기존 인용과 그 인용을 포함한 승인을 거절한다. 채팅 종료로 색인을 폐기하면 해당 색인의 인용을 모두 무효화한다.
 - 검증은 같은 업무의 두 채팅, 다른 업무의 한 채팅, 채팅 전환 후 승인 소비, 첨부 해제 후 기존 인용 및 정확한 원문 위치를 포함한다. 연결 폴더의 자료는 별도의 업무 권한 경계를 따른다.
+
+## G126 PDF 텍스트 추출과 색인
+
+`pdf_reference::PopplerPdfExtractor`는 앱이 구성한 로컬 `pdftotext.exe`에 원본 바이트의 임시 복사본을 전달한다. 페이지별 UTF-8 텍스트를 색인하고, 인용에 1부터 시작하는 페이지 번호와 해당 페이지의 바이트 범위를 제공한다. 인용 읽기 전에 현재 원문 SHA-256을 확인한다. 같은 SHA-256이면 색인을 재사용하고, 바뀐 원문의 추출이 성공하면 해당 PDF의 색인만 교체한다. 이미지 PDF에는 OCR을 적용하지 않는다.
+
+```powershell
+$root = 'C:/Users/jjome/Documents/work/projects/jueony/jueony'
+$probe = "$root/build/rhwp-wrap/native-cli-pdf-poppler-probe"
+pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot "$root/.tools" -PdfTextTool "$probe/poppler/Library/bin/pdftotext.exe"
+```
+
+실행에는 기존 시험용 Poppler 26.07.0을 사용했다. `pdftotext.exe` SHA-256은 `1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f`다. Windows GNU `rustc --test` 표적 하니스에서 3개 테스트를 통과했다. 생성한 PDF에서 빈 중간 페이지 보존, 정확한 인용 범위, 원문 교체와 실패한 갱신, 빈 검색 결과를 검사했다. 기존 합성 한영 PDF의 두 번째 페이지에서 한글 인용과 원본 바이트 보존을 추가로 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/pdf-reference-tests.log`에 있다.
+
+이 포트는 HWP·HWPX의 인용 위치 계약과 별도로 사용할 수 있다. 제품 진입점에서 PDF 환경 구성, 업무·채팅별 소유권과 인용 표시를 연결해야 한다.

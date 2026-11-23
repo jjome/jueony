@@ -1,10 +1,12 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
-    ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
+    ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure,
+    ModelReferenceData, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
@@ -13,13 +15,125 @@ pub struct GeminiGenerateContent {
     endpoint: Endpoint,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolResponse {
+    prompt_feedback: Option<PromptFeedback>,
+    #[serde(default)]
+    candidates: Vec<ToolCandidate>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PromptFeedback {
+    block_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ToolCandidate {
+    finish_reason: Option<String>,
+    content: Option<ToolContent>,
+}
+
+#[derive(Deserialize)]
+struct ToolContent {
+    role: String,
+    parts: Vec<ToolPart>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ToolPart {
+    text: Option<String>,
+    thought: Option<bool>,
+    #[serde(rename = "thoughtSignature")]
+    _thought_signature: Option<String>,
+    function_call: Option<FunctionCall>,
+}
+
+#[derive(Deserialize)]
+struct FunctionCall {
+    id: Option<String>,
+    name: String,
+    args: BodyToolArguments,
+}
+
 impl GeminiGenerateContent {
     pub fn new() -> Self {
         Self { endpoint: Endpoint::Official(ProviderId::GeminiGenerateContent) }
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
-    pub(super) fn loopback(port: u16) -> Self {
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::GeminiGenerateContent)?;
+        let mut payload = request_payload(vec![json!({"text": request.prompt})]);
+        payload["tools"] = json!([{"functionDeclarations":[{
+            "name": REPLACE_BODY_TOOL,
+            "description": "Propose replacement text for the user-selected body range. Local approval is required.",
+            "parametersJsonSchema": {
+                "type":"object",
+                "properties":{"slot":{"type":"integer","minimum":0,"maximum":0},"replacement":{"type":"string"}},
+                "required":["slot","replacement"],
+                "additionalProperties":false
+            }
+        }]}]);
+        payload["toolConfig"] = json!({"functionCallingConfig":{
+            "mode":"ANY","allowedFunctionNames":[REPLACE_BODY_TOOL],
+        }});
+        let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
+        budget.remaining()?;
+        Ok(response)
+    }
+
+    /// Decodes one finished GenerateContent function call without I/O.
+    /// The caller supplies a local per-round ID for responses without a provider ID.
+    pub fn decode_body_tool_response(
+        bytes: &[u8], cancellation: &Cancellation, local_call_id: &str,
+    ) -> Result<BodyToolCall, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        let response: ToolResponse = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        check_prompt_block(response.prompt_feedback.as_ref().and_then(|feedback| feedback.block_reason.as_deref()))?;
+        let [candidate] = <[ToolCandidate; 1]>::try_from(response.candidates)
+            .map_err(|_| ModelFailure::InvalidResponse)?;
+        check_finish_reason(candidate.finish_reason.as_deref())?;
+        let content = candidate.content.ok_or(ModelFailure::InvalidResponse)?;
+        if content.role != "model" {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        let mut call = None;
+        for part in content.parts {
+            match (part.function_call, part.text) {
+                (Some(tool), None) if part.thought != Some(true) && call.is_none() => call = Some(tool),
+                (None, Some(_)) => {}
+                _ => return Err(ModelFailure::InvalidResponse),
+            }
+        }
+        let call = call.ok_or(ModelFailure::InvalidResponse)?;
+        if call.name != REPLACE_BODY_TOOL || call.args.slot != 0 {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(BodyToolCall {
+            call_id: call.id.unwrap_or_else(|| local_call_id.to_owned()),
+            slot: call.args.slot,
+            replacement: call.args.replacement,
+        })
+    }
+
+    #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
+    pub fn loopback(port: u16) -> Self {
         Self { endpoint: Endpoint::Loopback(ProviderId::GeminiGenerateContent, port) }
     }
 }
@@ -69,10 +183,7 @@ impl GeminiGenerateContent {
         if let Some(data) = request.encode_references(references)? {
             parts.push(json!({ "text": data }));
         }
-        let payload = serde_json::to_vec(&json!({
-            "contents": [{ "role": "user", "parts": parts }],
-            "generationConfig": { "candidateCount": 1, "maxOutputTokens": MAX_OUTPUT_TOKENS },
-        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&request_payload(parts)).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
@@ -80,16 +191,19 @@ impl GeminiGenerateContent {
     }
 }
 
+fn request_payload(parts: Vec<Value>) -> Value {
+    json!({
+        "contents": [{ "role": "user", "parts": parts }],
+        "generationConfig": { "candidateCount": 1, "maxOutputTokens": MAX_OUTPUT_TOKENS },
+    })
+}
+
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
     let response: Value = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
     if let Some(feedback) = response.get("promptFeedback") {
         let feedback = feedback.as_object().ok_or(ModelFailure::InvalidResponse)?;
         if let Some(reason) = feedback.get("blockReason") {
-            match reason.as_str() {
-                Some("BLOCK_REASON_UNSPECIFIED") => {}
-                Some(reason) if !reason.is_empty() => return Err(ModelFailure::Refused),
-                _ => return Err(ModelFailure::InvalidResponse),
-            }
+            check_prompt_block(Some(reason.as_str().ok_or(ModelFailure::InvalidResponse)?))?;
         }
     }
     let candidates = response["candidates"].as_array().ok_or(ModelFailure::InvalidResponse)?;
@@ -98,14 +212,7 @@ fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
         [] => return Err(ModelFailure::EmptyResponse),
         _ => return Err(ModelFailure::InvalidResponse),
     };
-    match candidate["finishReason"].as_str() {
-        Some("STOP") => {}
-        Some("MAX_TOKENS" | "CONTINUATION") => return Err(ModelFailure::Incomplete),
-        Some("SAFETY" | "RECITATION" | "LANGUAGE" | "BLOCKLIST" | "PROHIBITED_CONTENT"
-            | "SPII" | "IMAGE_SAFETY" | "IMAGE_PROHIBITED_CONTENT" | "IMAGE_RECITATION"
-            | "ESCALATION" | "PUP_LIMITED_DISABLED") => return Err(ModelFailure::Refused),
-        _ => return Err(ModelFailure::InvalidResponse),
-    }
+    check_finish_reason(candidate["finishReason"].as_str())?;
     let content = &candidate["content"];
     if content["role"] != "model" {
         return Err(ModelFailure::InvalidResponse);
@@ -130,6 +237,25 @@ fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
         return Err(ModelFailure::EmptyResponse);
     }
     Ok(text)
+}
+
+fn check_prompt_block(reason: Option<&str>) -> Result<(), ModelFailure> {
+    match reason {
+        None | Some("BLOCK_REASON_UNSPECIFIED") => Ok(()),
+        Some("") => Err(ModelFailure::InvalidResponse),
+        _ => Err(ModelFailure::Refused),
+    }
+}
+
+fn check_finish_reason(reason: Option<&str>) -> Result<(), ModelFailure> {
+    match reason {
+        Some("STOP") => Ok(()),
+        Some("MAX_TOKENS" | "CONTINUATION") => Err(ModelFailure::Incomplete),
+        Some("SAFETY" | "RECITATION" | "LANGUAGE" | "BLOCKLIST" | "PROHIBITED_CONTENT"
+            | "SPII" | "IMAGE_SAFETY" | "IMAGE_PROHIBITED_CONTENT" | "IMAGE_RECITATION"
+            | "ESCALATION" | "PUP_LIMITED_DISABLED") => Err(ModelFailure::Refused),
+        _ => Err(ModelFailure::InvalidResponse),
+    }
 }
 
 #[cfg(test)]

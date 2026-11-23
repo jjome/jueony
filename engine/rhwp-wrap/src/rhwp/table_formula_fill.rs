@@ -1,0 +1,158 @@
+use ::rhwp::model::{control::Control, document::Section, raw_provenance::section_model_digest};
+
+use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::table_fill::resolve_fill_cell;
+use super::{body_table, EngineDocument};
+use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationError, TableNumberFormat, TablePrecision};
+
+impl EngineDocument {
+    pub(crate) fn fill_table_formulas(
+        &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<usize, TableCalculationError> {
+        use TableCalculationError::{Edit, InvalidFormula, InvalidTarget};
+
+        let table = body_table(&self.core, first.table).ok_or(InvalidTarget)?;
+        let rows = i32::from(table.row_count);
+        let columns = i32::from(table.col_count);
+        let dr = i32::from(through.0) - i32::from(first.row);
+        let dc = i32::from(through.1) - i32::from(first.column);
+        if first.paragraph != 0 || (dr != 0 && dc != 0) || !(1..=200).contains(&(i64::from(rows) * i64::from(columns)))
+            || first.row >= table.row_count || through.0 >= table.row_count
+            || first.column >= table.col_count || through.1 >= table.col_count
+        {
+            return Err(InvalidTarget);
+        }
+        let plan: Vec<_> = (0..=dr.abs().max(dc.abs())).map(|index| {
+            let row_offset = dr.signum() * index;
+            let column_offset = dc.signum() * index;
+            let target = CellParagraph {
+                row: (i32::from(first.row) + row_offset) as u16,
+                column: (i32::from(first.column) + column_offset) as u16,
+                ..first
+            };
+            let formula = shift_references(template, row_offset, column_offset, rows, columns)
+                .ok_or(InvalidFormula)?;
+            Ok((target, formula))
+        }).collect::<Result<_, TableCalculationError>>()?;
+
+        let address = first.table;
+        let anchor = address.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut outside = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &outside) {
+            return Err(Edit(EditDocumentError::UnsupportedContent));
+        }
+        mask_targets(&mut outside, address, &plan).ok_or(InvalidTarget)?;
+        let outside = section_model_digest(&outside);
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        let native_format = match (format.precision, format.group_thousands) {
+            (TablePrecision::Integer, false) => "%.0f",
+            (TablePrecision::Integer, true) => "%.0f,",
+            (TablePrecision::OneDecimal, false) => "%.1f",
+            (TablePrecision::OneDecimal, true) => "%.1f,",
+            (TablePrecision::TwoDecimals, false) => "%.2f",
+            (TablePrecision::TwoDecimals, true) => "%.2f,",
+        };
+
+        self.atomic_edit(|core| {
+            for (target, formula) in &plan {
+                let cell = resolve_fill_cell(core, *target)?;
+                let expected = cell.paragraph.text.clone();
+                core.insert_table_formula_field(
+                    anchor.section, anchor.paragraph, address.control, cell.index, &expected, formula, native_format,
+                ).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let document = core.document();
+            let mut section = copy_section_model(&document.sections[anchor.section]);
+            mask_targets(&mut section, address, &plan).ok_or(EditDocumentError::EditFailed)?;
+            if section_model_digest(&section) != outside
+                || other_section_state(document, anchor.section) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(plan.len())
+        }).map_err(Edit)
+    }
+}
+
+fn mask_targets(section: &mut Section, address: TableAddress, plan: &[(CellParagraph, String)]) -> Option<()> {
+    let paragraph = section.paragraphs.get_mut(address.anchor.paragraph)?;
+    let Control::Table(table) = paragraph.controls.get_mut(address.control)? else { return None; };
+    for (target, _) in plan {
+        let index = table.cell_index_at(target.row, target.column)?;
+        let cell = table.cells.get_mut(index)?;
+        if (cell.row, cell.col) == (target.row, target.column) {
+            *cell.paragraphs.first_mut()? = Default::default();
+        }
+    }
+    Some(())
+}
+
+// The stored formula parser accepts resolved A1 references. Dollar markers
+// belong to the fill template and are consumed when each formula is resolved.
+fn shift_references(template: &str, dr: i32, dc: i32, rows: i32, columns: i32) -> Option<String> {
+    let template = template.trim();
+    if !template.starts_with('=') || !template.is_ascii() || template.len() > 512 {
+        return None;
+    }
+    let mut output = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = i;
+        let absolute_column = bytes[i] == b'$';
+        if absolute_column || bytes[i].is_ascii_alphabetic() {
+            i += usize::from(absolute_column);
+            let letters = i;
+            while bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
+                i += 1;
+            }
+            if i == letters {
+                return None;
+            }
+            let column_end = i;
+            let absolute_row = bytes.get(i) == Some(&b'$');
+            i += usize::from(absolute_row);
+            let digits = i;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            // Function names may end in digits, for example LOG10.
+            let is_function = bytes.get(i) == Some(&b'(') && !absolute_row && !absolute_column;
+            if i == digits || is_function {
+                if absolute_column || absolute_row {
+                    return None;
+                }
+                output.push_str(&template[start..i]);
+                continue;
+            }
+            let column = bytes[letters..column_end].iter().try_fold(0_i32, |value, letter| {
+                value.checked_mul(26)?.checked_add(i32::from(letter.to_ascii_uppercase() - b'A' + 1))
+            })?;
+            let row = template[digits..i].parse::<i32>().ok()?;
+            if !(1..=rows).contains(&row) || !(1..=columns).contains(&column) {
+                return None;
+            }
+            let row = row + if absolute_row { 0 } else { dr };
+            let column = column + if absolute_column { 0 } else { dc };
+            if !(1..=rows).contains(&row) || !(1..=columns).contains(&column) {
+                return None;
+            }
+            if column > 26 {
+                output.push(char::from(b'A' + ((column - 1) / 26 - 1) as u8));
+            }
+            output.push(char::from(b'A' + ((column - 1) % 26) as u8));
+            output.push_str(&row.to_string());
+        } else {
+            if !matches!(bytes[i], b'=' | b'0'..=b'9' | b'.' | b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b',' | b':' | b' ' | b'\t') {
+                return None;
+            }
+            output.push(char::from(bytes[i]));
+            i += 1;
+        }
+    }
+    Some(output)
+}

@@ -170,6 +170,13 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Resolve a template for each selected cell and store the formulas in one versioned edit.
+    pub fn fill_table_formulas(
+        &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.fill_table_formulas(version, request)
+    }
+
     /// Read proposed integer values after the first two cells, in selection order.
     pub fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),

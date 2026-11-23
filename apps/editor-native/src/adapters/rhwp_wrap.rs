@@ -140,6 +140,23 @@ fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+fn engine_table_precision(precision: crate::model::TablePrecision) -> rhwp_wrap::TablePrecision {
+    use crate::model::TablePrecision;
+    match precision {
+        TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
+        TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
+        TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
+    }
+}
+
+fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
+        rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
+        rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
+    }
+}
+
 fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
@@ -307,6 +324,15 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn fill_table_formulas(
+        &self, document: &mut Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError> {
+        let precision = engine_table_precision(request.precision);
+        let format = rhwp_wrap::TableNumberFormat { precision, group_thousands: request.group_thousands };
+        document.fill_table_formulas(engine_cell(request.first), request.through, request.template, format)
+            .map(|_| ()).map_err(table_calculation_error)
+    }
+
     fn preview_table_integers(
         &self, document: &Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
@@ -322,22 +348,14 @@ impl DocumentEngine for RhwpWrap {
     fn edit_table_values(
         &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
-        use crate::model::{TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome};
+        use crate::model::{TableDateStep, TableValueEdit, TableValueOutcome};
         match edit {
             TableValueEdit::Calculate { target, formula, precision, group_thousands } => {
                 let target = engine_cell(target);
                 let before = document.cell_paragraph_text(target).ok().map(str::to_owned);
-                let precision = match precision {
-                    TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
-                    TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
-                    TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
-                };
+                let precision = engine_table_precision(precision);
                 let format = rhwp_wrap::TableNumberFormat { precision, group_thousands };
-                let result = document.calculate_table_cell(target, formula, format).map_err(|error| match error {
-                    rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
-                    rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
-                    rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
-                })?;
+                let result = document.calculate_table_cell(target, formula, format).map_err(table_calculation_error)?;
                 let changed = before.as_deref() != Some(result.as_str());
                 Ok((TableValueOutcome::Calculated(result), changed))
             }

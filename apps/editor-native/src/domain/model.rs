@@ -126,6 +126,15 @@ pub enum TableColumnSide {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableFormulaFill<'a> {
+    pub first: CellParagraph,
+    pub through: (u16, u16),
+    pub template: &'a str,
+    pub precision: TablePrecision,
+    pub group_thousands: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TableIntegerFillReceipt {
     pub version: DocumentVersion,
     pub changed_cells: usize,

@@ -214,6 +214,13 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn fill_table_formulas(
+        &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.fill_table_formulas(doc, version, request)
+    }
+
     pub(crate) fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {

@@ -8,6 +8,7 @@ mod sources;
 mod table_calculation;
 mod table_dates;
 mod table_fill;
+mod table_formula_fill;
 mod table_integers;
 mod table_nested;
 mod table_pagination;

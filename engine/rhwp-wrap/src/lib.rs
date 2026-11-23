@@ -818,6 +818,14 @@ impl Document {
         self.inner.edit_nested_table_span(table, row, column, None)
     }
 
+    /// Fill a row or column with native stored formulas. Dollar markers in the
+    /// template fix the corresponding axes while resolving each A1 expression.
+    pub fn fill_table_formulas(
+        &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<usize, TableCalculationError> {
+        self.inner.fill_table_formulas(first, through, template, format)
+    }
+
     /// Preview the destination values inferred from the first two signed integers.
     pub fn preview_table_integers(
         &self, first: CellParagraph, through: (u16, u16),

@@ -5,6 +5,9 @@ mod window_claude_agent_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_gemini_agent_test.rs"]
 mod window_gemini_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_hyperclova_agent_test.rs"]
+mod window_hyperclova_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -27,10 +30,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "reference_pdf_win32_driver.rs"]
 mod pdf_driver;
-#[path = "../tests/support/word_fixture.rs"]
-mod word_fixture;
 #[path = "window_excel_reference_test.rs"]
 mod excel_reference_test;
+#[path = "window_office_reference_test.rs"]
+mod office_reference_test;
+#[path = "../tests/support/word_fixture.rs"]
+mod word_fixture;
 
 struct Fixture {
     directory: PathBuf,
@@ -47,6 +52,13 @@ thread_local! {
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static HYPERCLOVA_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_hyperclova_loopback_port() -> Option<u16> {
+    HYPERCLOVA_PORT.take()
 }
 
 #[cfg(feature = "model-loopback-tests")]
@@ -75,12 +87,16 @@ pub(super) fn spawn_gemini_fixture(
 pub(super) fn spawn_openai_fixture(
     selection: ModelSelection, prompt: String, consent: NetworkConsent,
 ) -> std::io::Result<ModelJob> {
-    let port = OPENAI_WIRE.take()
+    let port = take_openai_loopback_port()
         .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
     let key = ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?;
     ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
         OpenAiResponses::loopback(port).generate_body_tools(request, &key, cancellation, Duration::from_secs(5))
     })
+}
+
+pub(super) fn take_openai_loopback_port() -> Option<u16> {
+    OPENAI_WIRE.take()
 }
 
 fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
@@ -248,6 +264,12 @@ fn native_openai_rewrite_wire_integration() {
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
             select_wire_test_body(state, &original);
+            {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.text, "ABCD", "{scenario}");
+                assert_eq!((snapshot.anchor, snapshot.caret), (Some(0), 4), "{scenario}: selection before send");
+            }
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));
@@ -256,7 +278,8 @@ fn native_openai_rewrite_wire_integration() {
             });
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
             assert_eq!(request["model"], "synthetic-openai");
-            assert!(request["input"].as_str().unwrap().ends_with("ABCD"));
+            let sent_prompt = request["input"].as_str().unwrap();
+            assert!(sent_prompt.ends_with("ABCD"), "{scenario}: transmitted prompt {sent_prompt:?}");
             assert_eq!(request["tools"].as_array().unwrap().len(), 1);
             let tool = &request["tools"][0];
             assert_eq!(tool["type"], "function");
@@ -358,7 +381,8 @@ fn exercise_word_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 2, needle: "예산 & 😀", label: "sample.docx",
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false,
+        needle: "예산 & 😀", label: "sample.docx",
         location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
     };
 
@@ -594,7 +618,7 @@ fn exercise_menu() {
         });
         let (model, prompt) = observed.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!((model.provider(), model.name()), (gemini, "gemini-later"));
-        assert!(prompt.ends_with("ABCD"));
+        assert!(prompt.ends_with("ABCD"), "transmitted Gemini prompt {prompt:?}");
         wait_for_worker(state);
         REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
         let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };

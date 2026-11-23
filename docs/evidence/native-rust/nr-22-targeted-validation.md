@@ -151,3 +151,71 @@ Windows GNU Rust 1.93.1에서 최종 라이브러리와 편집기 테스트 바�
 | `native_excel_reference_dispatch.log` | `4c7af284b335d64928a4d9f78eb77114202aecd677db4f7a9195ec4736301ea6` |
 | `native_pdf_chat_model_dispatch.log` | `14a15de35ea5b72d55ab4ae41012ccfd7da5e57689a4f541f1ce2439a7512358` |
 | `approved_workspace_source_is_rechecked_for_external_changes.log` | `2dc16ef2aa63f3e313643592cf405890f533f610c4196c028450ba00299218e4` |
+
+## OCR 배포 확인과 PDF·DOCX·XLSX 동시 검색
+
+기존 네이티브 앱 코드·패키징 스크립트, 프로젝트 도구 캐시, Windows 실행 경로와 Program Files를 확인했다. 현재 앱에 연결된 OCR 실행 파일·언어 데이터 또는 배포 구성을 찾지 못했다. 확인된 로컬 Poppler는 `pdftotext.exe`의 텍스트 추출 경로다. 이 후보에서 OCR 다운로드나 이미지 텍스트 판독은 수행하지 않았다.
+
+기존 ‘참고 자료와 AI 요청’ 창에서 같은 연결 폴더의 PDF·DOCX·XLSX를 함께 선택할 수 있다. 결과에 파일명과 PDF 페이지, Word 문단, Excel 시트·셀 주소를 표시한다. 승인 창과 송신 DTO에는 클릭한 인용 한 건이 전달된다. 각 원본은 연결 폴더 권한, 업무·채팅과 SHA-256을 확인하며, 같은 선택 경로를 중복 등록하거나 같은 인용을 승인 목록에 중복 넣으면 거절한다.
+
+기존 Win32 PDF 환경의 `JUEONY_PDFTOTEXT`와 `JUEONY_PDF_UI_FIXTURE`를 설정한 뒤 아래 필터를 실행한다.
+
+```powershell
+$referenceTestArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests'
+foreach ($filter in 'native_mixed_office_reference_dispatch','office_batch_rejects_duplicate_sources_and_duplicate_approved_citations') {
+  cargo test @referenceTestArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+현재 라이브러리와 편집기 테스트 바이너리를 Windows GNU Rust 1.93.1과 기존 캐시로 컴파일했다. 격리 Win32 데스크톱에서 같은 검색 문자열의 3개 형식별 주소가 함께 표시되는지 검사했다. PDF·Word·Excel 각각을 선택해 승인한 경우 합성 공급자가 요청을 받았고, 취소·타 채팅·선택한 Word 원본 교체에서는 작업자와 송신이 없었다. 별도 테스트에서 타 업무의 검색과 미리보기, 중복 선택 경로와 중복 승인 인용을 거절했다. 기존 Excel·PDF 송신과 HWP·HWPX 원본 지문 회귀도 통과했다. 외부 요청은 없었다.
+
+| 로그 경로 `build/rhwp-wrap/nr22-mixed-office` | SHA-256 |
+| --- | --- |
+| `native_mixed_office_reference_dispatch.log` | `b00cca654f237af047b47ff326b2f4c805025a8ddeb183e5f4731a3e99f4aea1` |
+| `office_batch_rejects_duplicate_sources_and_duplicate_approved_citations.log` | `aa8c4d359ab991e0746bf97d4ea544805f062af497c3f652fcc510dbfc2a57ea` |
+| `native_excel_reference_dispatch.log` | `2b5cc2bcee33f95e9666ab15d2b3b24618524dc9270196d538817ed919726f9b` |
+| `native_pdf_chat_model_dispatch.log` | `115bc1cd2b380dc39207d20cbd30b7d1637a260be1ccde28a5cfe5dd034a2c86` |
+| `approved_workspace_source_is_rechecked_for_external_changes.log` | `b692f8c3224504d66793e1f9fd099024c9996a3beb3c884311761172e3b8a519` |
+
+## 최신 main의 혼합 참고 자료 순위 코퍼스
+
+후보는 로컬 main `34f1b7da`와 다중 선택 후보 `c406bc05`를 포함한다. 기준 입력·정답은 `apps/editor-native/tests/support/office_ranking_corpus.rs`에 있다. 동일한 `CITE-48000`을 XLSX 3개 셀, PDF 2개 페이지, DOCX 2개 문단에 넣었다. 타 업무 DOCX와 Excel 숨김 시트에도 같은 문자열을 넣었다.
+
+검색 결과는 연결 폴더의 상대 파일명 순으로 묶고, 각 파일 안의 문서 위치와 일치 범위 순으로 표시한다. Excel은 시트 이름, 숫자 행·열, 시작 바이트 순이다. 이 규칙은 형식이나 근거 신뢰도에 점수를 부여하지 않는다. 테스트는 선택 경로 순서를 바꿔도 아래의 순위와 0 기반 UTF-8 바이트 범위가 유지되는지 대조한다.
+
+| 순위 | 위치 | 범위 |
+| --- | --- | --- |
+| 1 | a.xlsx · 현행!C1 | 0..10 |
+| 2 | a.xlsx · 현행!C2 | 7..17 |
+| 3 | a.xlsx · 현행!C10 | 7..17 |
+| 4 | b.pdf · 1쪽 | 0..10 |
+| 5 | b.pdf · 3쪽 | 0..10 |
+| 6 | c.docx · 1번째 문단 | 0..10 |
+| 7 | c.docx · 3번째 문단 | 22..32 |
+
+격리 Win32 테스트는 검색어를 바꿔 이전 행과 미리보기가 사라지고 선택이 비활성화되는지 확인한다. PDF 3쪽, DOCX 3번째 문단, XLSX C10을 각각 승인한 경우 로컬 루프백에서 사용자 메시지와 별도 인용 JSON을 받는다. 인용 JSON은 선택한 파일·위치·범위·발췌 한 건과 정확히 일치해야 한다. 취소, 타 채팅·타 업무 전환, 일치 문자열을 유지한 원본 교체는 송신 작업을 차단해야 한다. 새 색인에서 이전 인용을 읽는 동작도 거절해야 한다.
+
+```powershell
+$rankingTestArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests'
+foreach ($filter in 'native_ranked_office_reference_dispatch','office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits','office_batch_rejects_duplicate_sources_and_duplicate_approved_citations') {
+  cargo test @rankingTestArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+Windows GNU Rust 1.93.1과 로컬 엔진·의존성 캐시로 현재 래퍼, 라이브러리, 편집기 테스트 바이너리를 컴파일했다. **7개 테스트 통과, 0개 실패**. 격리 Win32 혼합 테스트의 7개 시나리오 중 승인한 세 경우에만 127.0.0.1로 요청을 보냈다. 요청 본문에서 사용자 메시지와 정확한 인용 한 건을 비교했다. 외부 서비스 요청은 없었다. 포트 테스트는 7개 결과의 위치와 범위, 입력 순서 독립성, 신규 색인에서 이전 인용 거절을 확인했다. Word·Excel·PDF 송신과 HWP·HWPX 원본 지문 회귀도 통과했다.
+
+| 로그 경로 `build/rhwp-wrap/nr22-ranking-main/final` | SHA-256 |
+| --- | --- |
+| `native_ranked_office_reference_dispatch.log` | `369bbee395624b3b89a873dfcd62bec99340e986c4e2e652076b7ae46cf537c7` |
+| `office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits.log` | `6cf5c0ca114d549ad91b011bc29ee1414d92ddc15e17fdaacb562656b0f8c98c` |
+| `office_batch_rejects_duplicate_sources_and_duplicate_approved_citations.log` | `435d39f98ddc7fe6ba9a809930d82b40e4f20bbe808b09a39018defd47210df5` |
+| `native_excel_reference_dispatch.log` | `5d33f3a122666201291050e824202c96952b7cbe208cd3a21cb8c35b591611c4` |
+| `native_word_reference_dispatch.log` | `9902a7fc49cc1692301cc715e70e76a3234ffd08bcec8d78b75b6c8600c8cacf` |
+| `native_pdf_chat_model_dispatch.log` | `a7bc1f0a989112c425484238f64aaf8a2b4b040b54560f36876b76204c213b08` |
+| `approved_workspace_source_is_rechecked_for_external_changes.log` | `ea0b66cf304262a586f283c564ba5e4395814ea8006ca104187a79a8b77ca713` |

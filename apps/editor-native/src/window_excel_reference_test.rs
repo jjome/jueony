@@ -45,7 +45,8 @@ fn exercise_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 1, needle: "48000", label: "sample.xlsx", location: "현행!B1",
+        files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+        needle: "48000", label: "sample.xlsx", location: "현행!B1",
         excluded: &["숨김", "이전", "48000.00", "미선택"],
     };
 

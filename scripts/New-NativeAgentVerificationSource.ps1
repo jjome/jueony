@@ -23,27 +23,12 @@ Update-Source 'window_tabs_test.rs' {
     $anchor = '        (desktop.0.addr(), std::panic::catch_unwind(|| exercise(desktop.0.addr())))'
     $isolated = @'
         windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
-        windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
-        windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
-        let original = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-        assert!(!original.is_invalid());
-        let result = std::panic::catch_unwind(|| {
-            assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
-            exercise(desktop.0.addr());
-        });
-        assert!(unsafe { SetThreadDesktop(original) }.as_bool(), "{}", Error::from_thread());
-        let mut closed = unsafe { CloseDesktop(desktop) }.as_bool();
-        for _ in 0..25 {
-            if closed {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(40));
-            closed = unsafe { CloseDesktop(desktop) }.as_bool();
-        }
-        assert!(closed, "CloseDesktop: {}", Error::from_thread());
-        result
+        // One scenario runs in this process. Windows owns desktop handle cleanup at process exit.
+        assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+        std::panic::catch_unwind(|| exercise(desktop.0.addr()))
 '@
     $text.Replace($anchor, $isolated).
+        Replace('    windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);', '').
         Replace('    let (address, result) = std::thread::spawn(move || {', '    let result = std::thread::spawn(move || {').
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
@@ -52,19 +37,35 @@ Update-Source 'window_agent_review_test.rs' {
     param($text)
     $text = $text.Replace("`r`n", "`n")
     $original = @'
+    on_test_desktop("AgentReviewQueue", |_| {
+        for scenario in [Scenario::Escape, Scenario::Close, Scenario::Stale, Scenario::Apply, Scenario::OwnerClose] {
             exercise(scenario);
             let mut message = MSG::default();
             unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+        }
+    });
 '@
     $both = @'
-            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-                exercise(scenario, extension, format);
-                println!("{extension}: {scenario:?}, original preserved");
-                let mut message = MSG::default();
-                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
-            }
+    on_test_desktop("AgentReviewQueue", |_| {
+        let (extension, format) = match std::env::var("JUEONY_VERIFY_FORMAT").as_deref() {
+            Ok("hwp") => ("hwp", DocumentFormat::Hwp),
+            Ok("hwpx") => ("hwpx", DocumentFormat::Hwpx),
+            _ => panic!("Expected one explicit fixture format"),
+        };
+        let scenario = match std::env::var("JUEONY_VERIFY_SCENARIO").as_deref() {
+            Ok("Escape") => Scenario::Escape,
+            Ok("Close") => Scenario::Close,
+            Ok("Stale") => Scenario::Stale,
+            Ok("Apply") => Scenario::Apply,
+            Ok("OwnerClose") => Scenario::OwnerClose,
+            _ => panic!("Expected one explicit review scenario"),
+        };
+        exercise(scenario, extension, format);
+        println!("{extension}: {scenario:?}, original preserved");
+    });
 '@
     $updated = $text.Replace($original, $both).
+        Replace('WM_QUIT, WS_CHILD', 'WS_CHILD').
         Replace('fn exercise(scenario: Scenario)', 'fn exercise(scenario: Scenario, extension: &str, format: DocumentFormat)').
         Replace('join("agent.hwpx")', 'join(format!("agent.{extension}"))').
         Replace('encode_document(authored, DocumentFormat::Hwpx)', 'encode_document(authored, format)').

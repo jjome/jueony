@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use jueony_editor_native::{
     DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
@@ -13,6 +14,8 @@ pub(crate) enum AgentEditError {
     InvalidRange,
     InvalidReplacement,
     ProtectedRange,
+    OutsideScope,
+    InvalidBatch,
     Engine(DocumentError),
 }
 
@@ -25,6 +28,8 @@ impl fmt::Display for AgentEditError {
             Self::InvalidRange => "본문 문단 안에서 올바른 글자 범위를 선택하세요.",
             Self::InvalidReplacement => "바꿀 문장에 지원하지 않는 제어 문자가 있습니다.",
             Self::ProtectedRange => "이 본문 위치는 제안한 편집을 지원하지 않습니다.",
+            Self::OutsideScope => "요청한 도구 대상이 검토 범위를 벗어났습니다.",
+            Self::InvalidBatch => "도구 요청이 비어 있거나 허용된 개수를 초과했습니다.",
             Self::Engine(_) => "선택한 본문 변경을 적용할 수 없습니다.",
         })
     }
@@ -33,6 +38,7 @@ impl fmt::Display for AgentEditError {
 impl std::error::Error for AgentEditError {}
 
 /// Owns a selection captured from one active editor before asking for a proposal.
+#[derive(Clone)]
 pub(crate) struct AgentEditCapture {
     version: DocumentVersion,
     range: TextRange,
@@ -59,6 +65,17 @@ impl AgentEditCapture {
 
     pub(crate) fn selected_text(&self) -> &str {
         &self.before
+    }
+
+    fn validate_context(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
+        let paragraph = editor.paragraph(version, self.range.paragraph).map_err(document_error)?;
+        let actual: [u8; 32] = Sha256::digest(paragraph.as_bytes()).into();
+        if actual != self.paragraph_digest
+            || paragraph.get(self.range.bytes.clone()) != Some(self.before.as_str())
+        {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
     }
 
     /// Turns model output into literal replacement text for the already captured range.
@@ -145,13 +162,7 @@ impl ApprovedAgentEdit {
         if capture.version != current {
             return Err(AgentEditError::StaleRevision);
         }
-        let paragraph = editor.paragraph(current, capture.range.paragraph).map_err(document_error)?;
-        let actual: [u8; 32] = Sha256::digest(paragraph.as_bytes()).into();
-        if actual != capture.paragraph_digest
-            || paragraph.get(capture.range.bytes.clone()) != Some(capture.before.as_str())
-        {
-            return Err(AgentEditError::ChangedContext);
-        }
+        capture.validate_context(editor, current)?;
 
         let caret = TextPosition {
             paragraph: capture.range.paragraph,
@@ -180,6 +191,103 @@ fn document_error(error: DocumentError) -> AgentEditError {
     }
 }
 
+const MAX_BATCH_EDITS: usize = 32;
+
+/// A provider response may reference a slot in the caller's scope and supply literal text.
+/// The provider adapter must reject unknown tool names before constructing this value.
+pub(crate) struct AgentReplaceRequest {
+    pub(crate) slot: usize,
+    pub(crate) replacement: String,
+}
+
+/// The trusted caller captures scope from the active editor before requesting tools.
+pub(crate) struct AgentToolScope {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    captures: Vec<AgentEditCapture>,
+}
+
+impl AgentToolScope {
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+    ) -> Result<Self, AgentEditError> {
+        if ranges.is_empty() || ranges.len() > MAX_BATCH_EDITS {
+            return Err(AgentEditError::InvalidBatch);
+        }
+        let captures = ranges.iter().cloned()
+            .map(|range| AgentEditCapture::capture(editor, version, range))
+            .collect::<Result<_, _>>()?;
+        Ok(Self { editor: editor.review_identity(), version, captures })
+    }
+
+    pub(crate) fn propose(self, requests: Vec<AgentReplaceRequest>) -> Result<AgentToolReview, AgentEditError> {
+        if requests.is_empty() || requests.len() > self.captures.len() {
+            return Err(AgentEditError::InvalidBatch);
+        }
+        let mut used = vec![false; self.captures.len()];
+        let mut edits = Vec::with_capacity(requests.len());
+        for request in requests {
+            let capture = self.captures.get(request.slot).ok_or(AgentEditError::OutsideScope)?;
+            if std::mem::replace(&mut used[request.slot], true) || edits.iter().any(|edit: &AgentEditProposal| {
+                let a = &capture.range;
+                let b = &edit.capture.range;
+                a.paragraph == b.paragraph && (a.bytes.start == b.bytes.start
+                    || (a.bytes.start < b.bytes.end && b.bytes.start < a.bytes.end))
+            }) {
+                return Err(AgentEditError::InvalidRange);
+            }
+            edits.push(capture.clone().propose(request.replacement)?);
+        }
+        Ok(AgentToolReview { scope: self, edits })
+    }
+}
+
+#[must_use]
+pub(crate) struct AgentToolReview {
+    scope: AgentToolScope,
+    edits: Vec<AgentEditProposal>,
+}
+
+impl AgentToolReview {
+    pub(crate) fn previews(&self) -> impl ExactSizeIterator<Item = AgentEditPreview<'_>> {
+        self.edits.iter().map(AgentEditProposal::preview)
+    }
+
+    /// Call only after explicit confirmation of every preview. Dropping either value cancels.
+    pub(crate) fn approve(self) -> ApprovedAgentTools {
+        ApprovedAgentTools(self)
+    }
+}
+
+#[must_use]
+pub(crate) struct ApprovedAgentTools(AgentToolReview);
+
+impl ApprovedAgentTools {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let AgentToolReview { scope, edits } = self.0;
+        if !Arc::ptr_eq(&scope.editor, &editor.review_identity()) || current.document != scope.version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if current != scope.version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if !scope.captures.iter().map(|capture| &capture.range).eq(current_scope) {
+            return Err(AgentEditError::OutsideScope);
+        }
+        for edit in &edits {
+            edit.capture.validate_context(editor, current)?;
+        }
+        let requests = edits.iter().map(|edit| ReplaceText {
+            version: current,
+            range: edit.capture.range.clone(),
+            replacement: &edit.replacement,
+        }).collect();
+        editor.replace_text_batch(current, requests).map_err(document_error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,6 +300,98 @@ mod tests {
     const BODY_TEXT: &str = "왼쪽 📝 e\u{301} 오른쪽";
     const SELECTED: &str = "📝 e\u{301}";
     const NEIGHBOR_TEXT: &str = "이웃 문단과 원래 값";
+
+    fn batch(
+        editor: &Jueony, version: DocumentVersion, ranges: &[TextRange],
+    ) -> Result<AgentToolReview, AgentEditError> {
+        AgentToolScope::capture(editor, version, ranges)?.propose(vec![
+            AgentReplaceRequest { slot: 1, replacement: "검토한 도구 출력".into() },
+            AgentReplaceRequest { slot: 0, replacement: "첫 편집".into() },
+        ])
+    }
+
+    #[test]
+    fn batch_cancel_scope_revision_and_editor_guards_then_one_undo() {
+        for format in FORMATS {
+            let (mut editor, version) = reopened_fixture(format, BODY_TEXT);
+            let ranges = [selection(BODY_TEXT), range(BODY, BODY_TEXT.len()..BODY_TEXT.len())];
+            let review = batch(&editor, version, &ranges).unwrap();
+            assert_eq!(
+                review.previews().map(|preview| (preview.before, preview.after)).collect::<Vec<_>>(),
+                [("", "검토한 도구 출력"), (SELECTED, "첫 편집")],
+            );
+            drop(review);
+            drop(batch(&editor, version, &ranges).unwrap().approve());
+            let unchanged = AgentToolScope::capture(&editor, version, &ranges).unwrap()
+                .propose(vec![
+                    AgentReplaceRequest { slot: 0, replacement: SELECTED.into() },
+                    AgentReplaceRequest { slot: 1, replacement: String::new() },
+                ]).unwrap().approve();
+            assert_eq!(unchanged.apply(&mut editor, version, &ranges), Ok(version));
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            let approval = || batch(&editor, version, &ranges).unwrap().approve();
+            let other_editor = approval();
+            let changed_scope = approval();
+            let stale = approval();
+            let (mut other, equal_version) = reopened_fixture(format, BODY_TEXT);
+            assert_eq!(equal_version, version);
+            assert_eq!(other_editor.apply(&mut other, equal_version, &ranges), Err(AgentEditError::StaleDocument));
+            assert_eq!(changed_scope.apply(&mut editor, version, &ranges[..1]), Err(AgentEditError::OutsideScope));
+            let active = edit(&mut editor, version, range(NEIGHBOR, 0..0), "수동 변경 ");
+            assert_eq!(stale.apply(&mut editor, active, &ranges), Err(AgentEditError::StaleRevision));
+
+            let review = batch(&editor, active, &ranges).unwrap();
+            let updated = review.approve().apply(&mut editor, active, &ranges).unwrap();
+            let expected = BODY_TEXT.replace(SELECTED, "첫 편집") + "검토한 도구 출력";
+            assert_eq!(updated.revision, active.revision + 1);
+            assert_eq!(editor.paragraph(updated, BODY).unwrap(), expected);
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), editor.encode_document(updated, format).unwrap()).unwrap();
+            let mut reopened = open();
+            let saved = reopened.open_document(&std::fs::read(file.path()).unwrap()).unwrap();
+            assert_eq!(reopened.paragraph(saved, BODY).unwrap(), expected);
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.paragraph(undone, BODY).unwrap(), BODY_TEXT);
+            assert_eq!(editor.paragraph(undone, NEIGHBOR).unwrap(), format!("수동 변경 {NEIGHBOR_TEXT}"));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.paragraph(redone, BODY).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn batch_rejects_ungranted_repeated_and_overlapping_targets() {
+        let (editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT), range(BODY, 0..BODY_TEXT.len())];
+        let scope = || AgentToolScope::capture(&editor, version, &ranges).unwrap();
+        let request = |slot| AgentReplaceRequest { slot, replacement: "합성 응답".into() };
+        assert!(matches!(scope().propose(vec![request(2)]), Err(AgentEditError::OutsideScope)));
+        assert!(matches!(scope().propose(vec![request(0), request(0)]), Err(AgentEditError::InvalidRange)));
+        assert!(matches!(batch(&editor, version, &ranges), Err(AgentEditError::InvalidRange)));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+    }
+
+    #[test]
+    fn batch_rolls_back_earlier_tool_when_a_protected_target_fails() {
+        for format in FORMATS {
+            let mut source = open();
+            let blank = source.create_document().unwrap();
+            let split = source.split_paragraph(blank, TextPosition { paragraph: BODY, byte: 0 }).unwrap();
+            let with_table = source.insert_table(split.version, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+            let encoded = source.encode_document(with_table, format).unwrap();
+            let mut editor = open();
+            let version = editor.open_document(&encoded).unwrap();
+            let original_tables = editor.tables(version, BODY).unwrap();
+            let original_neighbor = editor.paragraph(version, NEIGHBOR).unwrap().to_owned();
+            let ranges = [range(BODY, 0..0), range(NEIGHBOR, 0..0)];
+            let approval = batch(&editor, version, &ranges).unwrap().approve();
+            assert_eq!(approval.apply(&mut editor, version, &ranges), Err(AgentEditError::ProtectedRange));
+            assert_eq!(editor.paragraph(version, NEIGHBOR).unwrap(), original_neighbor);
+            assert_eq!(editor.tables(version, BODY).unwrap(), original_tables);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.redo(version), Err(DocumentError::HistoryUnavailable));
+        }
+    }
 
     #[test]
     fn opens_both_native_formats_and_applies_a_single_undoable_unicode_edit() {

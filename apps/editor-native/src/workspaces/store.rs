@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use crate::model_runtime::{ChatModelApproval, ModelSelection, NetworkConsent};
+
 use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
 use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
@@ -23,6 +25,7 @@ pub enum WorkspaceStoreError {
     TooLarge,
     Busy,
     StaleState,
+    ModelApprovalRequired,
     Command(WorkspaceError),
     Folder(LinkedFolderError),
     Io(io::Error),
@@ -44,6 +47,7 @@ impl fmt::Display for WorkspaceStoreError {
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
             StaleState => "업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요.",
+            ModelApprovalRequired => "현재 채팅의 모델 전송을 다시 승인하세요.",
             Command(WorkspaceError::InactiveChat) => "저장할 업무와 채팅이 현재 선택과 다릅니다.",
             Command(_) => "업무 변경 요청을 적용할 수 없습니다.",
             Folder(error) => return write!(output, "{error}"),
@@ -103,6 +107,44 @@ impl WorkspaceStore {
             let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
             Ok((change, change != WorkspaceChange::Unchanged))
         })
+    }
+
+    /// Stores or clears a chat model through the same revision and atomic publish path as chat edits.
+    pub fn set_chat_model(
+        &mut self,
+        workspace: WorkspaceId,
+        thread: ThreadId,
+        expected_revision: u64,
+        selection: Option<ModelSelection>,
+    ) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != expected_revision {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let change = next.set_chat_model(workspace, thread, selection)
+                .map_err(WorkspaceStoreError::Command)?;
+            Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+
+    /// Revalidates the latest active chat immediately before dispatching an approved request.
+    pub fn confirm_chat_model(
+        &mut self,
+        expected_revision: u64,
+        approval: ChatModelApproval,
+    ) -> Result<(ModelSelection, NetworkConsent), WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.revision() != expected_revision {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        let settings = self.state.active_workspace()
+            .and_then(|id| self.state.workspace(id))
+            .and_then(|workspace| self.state.thread(workspace.id(), workspace.active_thread()))
+            .and_then(|thread| thread.model_settings())
+            .ok_or(WorkspaceStoreError::ModelApprovalRequired)?;
+        let consent = approval.into_network_consent(settings)
+            .map_err(|_| WorkspaceStoreError::ModelApprovalRequired)?;
+        Ok((settings.selection().clone(), consent))
     }
 
     /// Publishes the exact approved question and answer in one revision of the active chat.

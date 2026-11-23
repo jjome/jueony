@@ -79,7 +79,7 @@ impl ModelJob {
         }
     }
 
-    fn spawn_with(
+    pub(crate) fn spawn_with(
         provider: impl ProviderPort + Send + 'static,
         selection: ModelSelection,
         prompt: String,

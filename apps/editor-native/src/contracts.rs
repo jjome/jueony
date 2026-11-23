@@ -293,6 +293,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn font_declarations(&self, _: &Self::Document, _: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_body_font_ids(
         &self,
         _: &mut Self::Document,

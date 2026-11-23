@@ -286,6 +286,11 @@ impl Jueony {
         self.host.body_font_ids_at(version, at)
     }
 
+    /// Lists declaration IDs and names for one of the seven language slots.
+    pub fn font_declarations(&self, version: DocumentVersion, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.host.font_declarations(version, language)
+    }
+
     /// Applies seven existing document-local font IDs to a UTF-8 body range.
     pub fn set_body_font_ids(
         &mut self,

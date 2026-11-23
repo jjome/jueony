@@ -594,6 +594,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_font_ids_at(&document.document, at)
     }
 
+    pub(crate) fn font_declarations(
+        &self, document: &EngineDocument<E>, language: usize,
+    ) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.engine.font_declarations(&document.document, language)
+    }
+
     pub(crate) fn set_body_font_ids(
         &self,
         document: &mut EngineDocument<E>,

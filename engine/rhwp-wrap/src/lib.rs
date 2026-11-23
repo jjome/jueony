@@ -948,6 +948,10 @@ impl Document {
         self.inner.body_font_ids_at(position)
     }
 
+    pub fn font_declarations(&self, language: usize) -> Result<Vec<(u16, String)>, EditDocumentError> {
+        self.inner.font_declarations(language)
+    }
+
     /// Apply existing font references without changing other character properties.
     pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_font_ids(range, font_ids)

@@ -76,6 +76,12 @@ pub(crate) struct SelectedCaptionEdit {
     pub(crate) original: String,
 }
 
+pub(crate) struct PictureResize {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+    pub(crate) size: (PageLength, PageLength),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
     Bold,
@@ -350,6 +356,32 @@ impl Preview {
             self.picture_focus = Some((updated, page, owner));
         }
         Ok(updated != version)
+    }
+
+    pub(crate) fn picture_resize_for_edit(&self) -> Result<PictureResize, DocumentError> {
+        // An actual PNG hit sets object_focus. A table cell can own a caption but never a PNG.
+        let owner = self.object_focus.and_then(|_| self.selected_story_owner(BodyObjectStory::Caption))
+            .ok_or(DocumentError::Unsupported)?;
+        let size = self.editor.inline_png_size(self.version, owner)?;
+        Ok(PictureResize { version: self.version, owner, size })
+    }
+
+    pub(crate) fn apply_picture_resize(
+        &mut self, capture: PictureResize, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        let current = self.picture_resize_for_edit().map_err(|_| DocumentError::StaleVersion)?;
+        if current.version != capture.version || current.owner != capture.owner || current.size != capture.size {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.resize_inline_png(capture.version, capture.owner, size)?;
+        if updated == capture.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        if let Some((_, page, owner, story)) = self.object_focus {
+            self.object_focus = Some((updated, page, owner, story));
+        }
+        Ok(true)
     }
 
     fn refresh_story_page(&mut self, updated: DocumentVersion) {

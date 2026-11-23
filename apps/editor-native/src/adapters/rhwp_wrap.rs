@@ -206,6 +206,22 @@ fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress 
     }
 }
 
+fn picture_address(owner: BodyObjectAddress) -> rhwp_wrap::PictureAddress {
+    rhwp_wrap::PictureAddress { anchor: body_paragraph(owner.anchor), control: owner.control }
+}
+
+fn picture_error(error: rhwp_wrap::PictureError) -> DocumentError {
+    use rhwp_wrap::PictureError::*;
+    match error {
+        ParagraphNotFound | PictureNotFound | InvalidPosition => DocumentError::InvalidRange,
+        InvalidPng | ImageLoadFailed => DocumentError::InvalidImage,
+        ImageLimit => DocumentError::ImageLimit,
+        InvalidSize => DocumentError::InvalidPageGeometry,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
 fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
@@ -780,20 +796,34 @@ impl DocumentEngine for RhwpWrap {
         Ok(addresses.into_iter().map(app_table).collect())
     }
 
+    fn inline_png_size(
+        &self, document: &Document, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        let picture = document.body_png_picture(picture_address(owner)).map_err(picture_error)?;
+        if !picture.inline {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((PageLength(picture.width.0), PageLength(picture.height.0)))
+    }
+
+    fn resize_inline_png(
+        &self, document: &mut Document, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        let previous = self.inline_png_size(document, owner)?;
+        if previous == size {
+            return Ok(false);
+        }
+        document.resize_inline_png(picture_address(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
+            .map_err(picture_error)?;
+        Ok(true)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError> {
-        use rhwp_wrap::PictureError;
         document.insert_inline_png(engine_position(at), rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0), png)
             .map(|_| ())
-            .map_err(|error| match error {
-                PictureError::ParagraphNotFound | PictureError::PictureNotFound | PictureError::InvalidPosition => DocumentError::InvalidRange,
-                PictureError::InvalidPng | PictureError::ImageLoadFailed => DocumentError::InvalidImage,
-                PictureError::ImageLimit => DocumentError::ImageLimit,
-                PictureError::InvalidSize => DocumentError::InvalidPageGeometry,
-                PictureError::UnsupportedContent => DocumentError::Unsupported,
-                PictureError::UpdateFailed | PictureError::RecoveryFailed => DocumentError::EngineFailure,
-            })
+            .map_err(picture_error)
     }
 
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

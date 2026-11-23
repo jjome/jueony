@@ -225,6 +225,20 @@ impl Jueony {
     }
 
     /// Inserts one static PNG in editable body text and records one undo step.
+    /// Read the stored physical size of an inline PNG at the given revision.
+    pub fn inline_png_size(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<(PageLength, PageLength), DocumentError>
+    {
+        self.host.inline_png_size(version, owner)
+    }
+
+    /// Resize one inline PNG. A size change creates one history entry.
+    pub fn resize_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_inline_png(version, owner, size)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {

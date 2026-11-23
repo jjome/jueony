@@ -221,6 +221,18 @@ pub(crate) trait DocumentEngine {
         width: PageLength,
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError>;
 
+    fn inline_png_size(
+        &self, _document: &Self::Document, _owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn resize_inline_png(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress, _size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError>;

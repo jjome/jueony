@@ -400,6 +400,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.tables(&document.document, anchor)
     }
 
+    pub(crate) fn inline_png_size(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.inline_png_size(&document.document, owner)
+    }
+
+    pub(crate) fn resize_inline_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.resize_inline_png(document, owner, size).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],

@@ -171,6 +171,7 @@ enum FileCommand {
     MacroLibrary,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
+    ResizePicture,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -593,6 +594,7 @@ impl WindowState {
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
@@ -1762,6 +1764,7 @@ impl WindowState {
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
+            FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1822,6 +1825,44 @@ impl WindowState {
         let (before, after) = comparison_text(&compared);
         if let Err(error) = show_document_comparison(hwnd, &before, &after) {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn edit_selected_picture_size(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let capture = self.preview.borrow().picture_resize_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
+        };
+        let (width, height) = capture.size;
+        let original = format!("{}, {}", width.0, height.0);
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "그림 크기 속성", "너비, 높이 (HWPUNIT, 1/7200인치)", &original,
+        ) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let size = edited.split_once(',').and_then(|(width, height)| {
+            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
+        });
+        let Some((width, height)) = size.filter(|(width, height)| *width > 0 && *height > 0) else {
+            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분해 양의 정수로 입력하세요.");
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 크기를 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_picture_resize(
+            capture, (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)),
+        );
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
         }
     }
 

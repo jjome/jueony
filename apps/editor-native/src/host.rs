@@ -266,6 +266,19 @@ impl Host {
         self.editing.tables(self.current_document(version)?, anchor)
     }
 
+    pub(crate) fn inline_png_size(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.editing.inline_png_size(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn resize_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.resize_inline_png(doc, version, owner, size)
+    }
+
     pub(crate) fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
         height: crate::model::PageLength, png: &[u8],

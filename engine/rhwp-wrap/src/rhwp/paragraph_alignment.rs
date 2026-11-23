@@ -1,5 +1,7 @@
 use ::rhwp::model::{
+    control::Control,
     document::{DocInfo, Section},
+    paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
     style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
@@ -276,6 +278,35 @@ impl EngineDocument {
         if !raw_section_can_rebuild(original, &expected) {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let mut without_after = desired.clone();
+        without_after.spacing_after = current_shape.spacing_after;
+        let next = target.paragraph + 1;
+        let shift_following = desired.spacing_after != current_shape.spacing_after
+            && &without_after == current_shape
+            && next < original.paragraphs.len();
+        let delta = if shift_following {
+            // Stored lines keep their page-relative anchors. Shift the following
+            // anchors with the spacing change only in a single, plain flow.
+            if self.core.page_count() != 1
+                || original.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                    !super::supports_plain_body_edit(paragraph)
+                        || (index > 0 && paragraph.column_type != ColumnBreakType::None)
+                        || paragraph.controls.iter().any(|control| {
+                            matches!(control, Control::ColumnDef(column) if column.column_count != 1)
+                        })
+                })
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let difference = desired.spacing_after.checked_sub(current_shape.spacing_after)
+                .ok_or(EditDocumentError::InvalidRange)?;
+            // Paragraph distances use twice the resolution of stored line positions.
+            let delta = difference / 2;
+            shift_line_positions(&mut expected, next, delta)?;
+            Some(delta)
+        } else {
+            None
+        };
         let resources = &document.doc_info;
         let existing = resources.para_shapes.iter().position(|shape| shape == &desired);
         let expected_id = u16::try_from(existing.unwrap_or(resources.para_shapes.len()))
@@ -300,10 +331,14 @@ impl EngineDocument {
         let original_doc_info_seal = resources.raw_provenance.clone();
 
         self.atomic_edit(|core| {
+            if let Some(delta) = delta {
+                shift_line_positions(&mut core.document_mut().sections[target.section], next, delta)?;
+            }
             apply(core)?;
             let document = core.document();
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
-            if !same_target_shape(shape, &desired)
+            if (shift_following && core.page_count() != 1)
+                || !same_target_shape(shape, &desired)
                 || !matches_section(&mut expected, &document.sections[target.section], target.paragraph, mods.indent.is_some())
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
@@ -316,6 +351,23 @@ impl EngineDocument {
         })?;
         Ok(applied(target, true))
     }
+}
+
+fn shift_line_positions(section: &mut Section, first: usize, delta: i32) -> Result<(), EditDocumentError> {
+    let shifted = |position: i32| {
+        position.checked_add(delta).filter(|&value| value >= 0).ok_or(EditDocumentError::UnsupportedContent)
+    };
+    for paragraph in &mut section.paragraphs[first..] {
+        for row in &mut paragraph.line_segs {
+            row.vertical_pos = shifted(row.vertical_pos)?;
+        }
+        if let Some(positions) = &mut paragraph.source_line_seg_vertical_pos {
+            for position in positions {
+                *position = shifted(*position)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {

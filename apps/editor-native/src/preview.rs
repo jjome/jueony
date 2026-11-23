@@ -913,19 +913,38 @@ impl Preview {
     }
 
     pub(crate) fn indent_body_first_line(&mut self) {
+        self.apply_body_paragraph_measure(
+            |geometry| geometry.indent = 2000,
+            "현재 문단의 첫 줄은 이미 10pt 들여쓰기 상태입니다.",
+            "현재 문단의 첫 줄 들여쓰기를 바꿀 수 없습니다.",
+        );
+    }
+
+    pub(crate) fn space_after_body_paragraph(&mut self) {
+        self.apply_body_paragraph_measure(
+            |geometry| geometry.spacing_after = 1200,
+            "현재 문단 뒤에 이미 6pt 간격이 적용되어 있습니다.",
+            "현재 문단 뒤 간격을 바꿀 수 없습니다.",
+        );
+    }
+
+    fn apply_body_paragraph_measure(
+        &mut self, update: impl FnOnce(&mut jueony_editor_native::ParagraphGeometry),
+        unchanged_notice: &str, failure_notice: &str,
+    ) {
         if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
-            return self.show_notice("들여쓸 일반 본문 문단에 캐럿을 놓거나 본문을 선택하세요.");
+            return self.show_notice("서식을 바꿀 일반 본문 문단에 캐럿을 놓거나 본문을 선택하세요.");
         }
         let paragraph = self.caret.paragraph;
         let result = self.editor.paragraph_geometry(self.version, paragraph).and_then(|mut geometry| {
             // Paragraph distances are stored in 1/14400 inch, or 200 units per point.
-            geometry.indent = 2000;
+            update(&mut geometry);
             self.editor.set_paragraph_geometry(self.version, paragraph, geometry)
         });
         match result {
             Ok(version) if version != self.version => self.refresh_formatted_body(version),
-            Ok(_) => self.show_notice("현재 문단의 첫 줄은 이미 10pt 들여쓰기 상태입니다."),
-            Err(_) => self.show_notice("현재 문단의 첫 줄 들여쓰기를 바꿀 수 없습니다."),
+            Ok(_) => self.show_notice(unchanged_notice),
+            Err(_) => self.show_notice(failure_notice),
         }
     }
 

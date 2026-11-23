@@ -58,9 +58,9 @@ pub(crate) fn edit_story_text(
     }
     let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
     let label = match pages {
-        HeaderFooterPages::All => "현재 구역의 모든 쪽에 적용",
-        HeaderFooterPages::Even => "현재 구역의 짝수 쪽에 적용",
-        HeaderFooterPages::Odd => "현재 구역의 홀수 쪽에 적용",
+        HeaderFooterPages::All => "모든 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),

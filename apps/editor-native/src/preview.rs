@@ -169,12 +169,8 @@ impl Preview {
     pub(crate) fn header_footer_for_edit(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<(DocumentVersion, HeaderFooterAddress, String)>, DocumentError> {
-        let addresses = self.editor.header_footers(self.version, self.active_section())?;
-        let mut matching = addresses.into_iter().filter(|address| address.kind == kind);
-        let Some(address) = matching.next() else { return Ok(None) };
-        if matching.next().is_some() {
-            return Err(DocumentError::Unsupported);
-        }
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
     }
@@ -182,7 +178,8 @@ impl Preview {
     pub(crate) fn apply_header_footer_text(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {
-        if self.version != version || self.active_section() != address.anchor.section
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        if self.version != version || self.editor.page_header_footer(version, page.index, address.kind)? != Some(address)
             || self.editor.header_footer_text(version, address)? != original
         {
             return Err(DocumentError::StaleVersion);

@@ -21,6 +21,8 @@ pub enum DocumentError {
     InvalidPageRange,
     InvalidPageGeometry,
     InvalidTableWidth,
+    InvalidTableFormula,
+    InvalidTableDate,
     InvalidPoint,
     Unsupported,
     InvalidDocument,
@@ -156,6 +158,11 @@ pub(crate) trait DocumentEngine {
         table: TableAddress,
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
+
+    /// Return the value result and whether the document changed. Errors preserve the document.
+    fn edit_table_values(
+        &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
 
     /// Apply one table-span transaction. Errors preserve the document.
     fn edit_table_span(

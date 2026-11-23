@@ -214,6 +214,13 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn edit_table_values(
+        &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_table_values(doc, version, edit)
+    }
+
     pub(crate) fn edit_table_span(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<DocumentVersion, DocumentError> {

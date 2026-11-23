@@ -39,6 +39,7 @@ impl EngineDocument {
         let section = seed.table.anchor.section;
         let paragraph = seed.table.anchor.paragraph;
         let control = seed.table.control;
+        let mut changed = 0;
         self.atomic_edit(|core| {
             core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
             let update = (|| {
@@ -53,6 +54,7 @@ impl EngineDocument {
                     if cell.paragraph.text == *text {
                         continue;
                     }
+                    changed += 1;
                     let index = cell.index;
                     let old_length = cell.paragraph.text.chars().count();
                     if old_length != 0 {
@@ -71,7 +73,7 @@ impl EngineDocument {
             let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
             update.and(end.map(|_| ()))
         }).map_err(Edit)?;
-        Ok(plan.len())
+        Ok(changed)
     }
 }
 

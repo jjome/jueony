@@ -170,6 +170,13 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Apply a manual calculation or date fill at the supplied document revision.
+    pub fn edit_table_values(
+        &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        self.host.edit_table_values(version, edit)
+    }
+
     /// Apply a merge or split as one versioned Undo entry.
     pub fn edit_table_span(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,

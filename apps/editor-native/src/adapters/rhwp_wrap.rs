@@ -307,6 +307,44 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn edit_table_values(
+        &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
+        use crate::model::{TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome};
+        match edit {
+            TableValueEdit::Calculate { target, formula, precision, group_thousands } => {
+                let target = engine_cell(target);
+                let before = document.cell_paragraph_text(target).ok().map(str::to_owned);
+                let precision = match precision {
+                    TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
+                    TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
+                    TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
+                };
+                let format = rhwp_wrap::TableNumberFormat { precision, group_thousands };
+                let result = document.calculate_table_cell(target, formula, format).map_err(|error| match error {
+                    rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
+                    rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
+                    rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
+                })?;
+                let changed = before.as_deref() != Some(result.as_str());
+                Ok((TableValueOutcome::Calculated(result), changed))
+            }
+            TableValueEdit::FillDates { seed, through, step } => {
+                let step = match step {
+                    TableDateStep::Days(n) => rhwp_wrap::TableDateStep::Days(n),
+                    TableDateStep::Months(n) => rhwp_wrap::TableDateStep::Months(n),
+                    TableDateStep::Years(n) => rhwp_wrap::TableDateStep::Years(n),
+                };
+                let changed = document.fill_table_dates(engine_cell(seed), through, step).map_err(|error| match error {
+                    rhwp_wrap::TableDateFillError::InvalidRange => DocumentError::InvalidRange,
+                    rhwp_wrap::TableDateFillError::InvalidDate => DocumentError::InvalidTableDate,
+                    rhwp_wrap::TableDateFillError::Edit(error) => edit_error(error),
+                })?;
+                Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+        }
+    }
+
     fn edit_table_span(
         &self, document: &mut Document, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<(), DocumentError> {

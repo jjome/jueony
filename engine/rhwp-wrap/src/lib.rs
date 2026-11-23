@@ -820,6 +820,7 @@ impl Document {
 
     /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD seed.
     /// Month and year steps clamp to the last day of each destination month.
+    /// Returns the number of cells whose text changed.
     pub fn fill_table_dates(
         &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {

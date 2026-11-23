@@ -303,6 +303,18 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn edit_table_values(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, outcome) = self.record_optional_change(document, |engine, document| {
+            engine.edit_table_values(document, edit)
+        })?;
+        Ok(crate::model::TableValueReceipt { version, outcome })
+    }
+
     pub(crate) fn edit_table_span(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         table: TableAddress, edit: crate::model::TableSpanEdit,
@@ -653,6 +665,12 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn edit_table_values(
+            &self, _: &mut String, _: crate::model::TableValueEdit<'_>,
+        ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

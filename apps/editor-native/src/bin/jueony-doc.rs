@@ -275,6 +275,7 @@ mod cli {
         let subject = match issue.subject {
             LayoutSubject::Page => json!({ "kind": "page" }),
             LayoutSubject::TextRun { index } => json!({ "kind": "text_run", "index": index }),
+            LayoutSubject::Table { index } => json!({ "kind": "table", "index": index }),
             LayoutSubject::Picture { index } => json!({ "kind": "picture", "index": index }),
             LayoutSubject::TableCell { index, table, row, column } => json!({
                 "kind": "table_cell", "index": index, "row": row, "column": column,
@@ -286,6 +287,7 @@ mod cli {
             LayoutIssueKind::OutsidePage => "outside_page",
             LayoutIssueKind::InvalidBaseline => "invalid_baseline",
             LayoutIssueKind::EmptyFontFamily => "empty_font_family",
+            LayoutIssueKind::InvalidFontSize => "invalid_font_size",
             LayoutIssueKind::OverlappingCell { .. } => "overlapping_cell",
         };
         let mut observation = json!({

@@ -31,6 +31,7 @@ impl std::error::Error for LayoutAuditError {}
 pub enum LayoutSubject {
     Page,
     TextRun { index: usize },
+    Table { index: usize },
     TableCell { index: usize, table: TableAddress, row: u16, column: u16 },
     Picture { index: usize },
 }
@@ -41,6 +42,7 @@ pub enum LayoutIssueKind {
     OutsidePage,
     InvalidBaseline,
     EmptyFontFamily,
+    InvalidFontSize,
     OverlappingCell { index: usize, row: u16, column: u16, bounds: PageRect },
 }
 
@@ -132,9 +134,16 @@ fn audit_page(report: &mut LayoutAuditReport, page: &DocumentPage, remaining_pai
         if !run.baseline_y.is_finite() {
             report.add(index, subject, run.bounds, LayoutIssueKind::InvalidBaseline);
         }
+        if !run.font_size.is_finite() || run.font_size <= 0.0 {
+            report.add(index, subject, run.bounds, LayoutIssueKind::InvalidFontSize);
+        }
         if run.font_family.trim().is_empty() {
             report.add(index, subject, run.bounds, LayoutIssueKind::EmptyFontFamily);
         }
+    }
+
+    for (table_index, bounds) in page.tables.iter().copied().enumerate() {
+        report.inspect_bounds(index, paper, LayoutSubject::Table { index: table_index }, bounds);
     }
 
     let mut cells = Vec::new();
@@ -270,6 +279,27 @@ mod tests {
         let current = write_body(&mut editor, blank);
         assert_eq!(audit_layout(&editor, blank, 0..1), Err(LayoutAuditError::Document(DocumentError::StaleVersion)));
         assert_eq!(editor.paragraph(current, BODY).unwrap(), TEXT);
+    }
+
+    #[test]
+    fn reports_invalid_projected_font_size_and_table_outside_the_paper() {
+        let mut page = empty_page();
+        let bounds = rect(10.0, 10.0, 20.0, 8.0);
+        page.text = vec![run(bounds, 16.0, "Known family"); 4];
+        page.text[0].font_size = f64::NAN;
+        page.text[1].font_size = 0.0;
+        page.text[2].font_size = -1.0;
+        page.tables = vec![rect(90.0, 20.0, 15.0, 20.0), rect(10.0, 10.0, 20.0, 20.0)];
+
+        let report = inspect(&page);
+        assert_eq!(report.issues.len(), 4);
+        for (index, issue) in report.issues[..3].iter().enumerate() {
+            assert_eq!(issue.subject, LayoutSubject::TextRun { index });
+            assert_eq!(issue.kind, LayoutIssueKind::InvalidFontSize);
+        }
+        assert_eq!(report.issues[3].subject, LayoutSubject::Table { index: 0 });
+        assert_eq!(report.issues[3].kind, LayoutIssueKind::OutsidePage);
+        assert_eq!(report.issues[3].bounds, page.tables[0]);
     }
 
     #[test]

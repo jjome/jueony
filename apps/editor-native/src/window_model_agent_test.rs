@@ -8,6 +8,9 @@ mod window_gemini_agent_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_hyperclova_agent_test.rs"]
 mod window_hyperclova_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_error_test.rs"]
+mod window_agent_error_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -22,7 +25,6 @@ use std::{
     thread::JoinHandle,
     time::{Duration, Instant},
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDOK, IDCANCEL, LB_SETCURSEL,
     PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, SendMessageW, WM_CLOSE,
@@ -54,6 +56,16 @@ thread_local! {
     static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static HYPERCLOVA_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+fn select_fixture_body(state: &WindowState) {
+    let mut preview = state.preview.borrow_mut();
+    for _ in 0..4 {
+        preview.move_horizontal(crate::selection::Direction::Left, false);
+    }
+    for _ in 0..4 {
+        preview.move_horizontal(crate::selection::Direction::Right, true);
+    }
 }
 
 #[cfg(feature = "model-loopback-tests")]
@@ -208,20 +220,6 @@ fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
 }
 
-fn select_wire_test_body(state: &WindowState, original: &[u8]) {
-    use jueony_editor_native::view_preferences::{DocumentContentFingerprint, StoredBodySelection};
-
-    let fingerprint = DocumentContentFingerprint::of(original);
-    let paragraph = Paragraph { section: 0, index: 0 };
-    let selection = StoredBodySelection::capture(
-        fingerprint,
-        TextPosition { paragraph, byte: 0 },
-        TextPosition { paragraph, byte: 4 },
-        |_| Some("ABCD"),
-    ).unwrap();
-    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
-}
-
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_openai_rewrite_wire_integration() {
@@ -263,7 +261,7 @@ fn native_openai_rewrite_wire_integration() {
             let input = scratch.path().join(format!("{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            select_wire_test_body(state, &original);
+            select_fixture_body(state);
             {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();
@@ -608,9 +606,7 @@ fn exercise_menu() {
     }).unwrap();
     std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
     state.open_document_path(owner, input);
-    for _ in 0..4 {
-        window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-    }
+    select_fixture_body(state);
 
     for accept in [false, true] {
         with_review_driver(owner, gemini, Some("gemini-later"), None, None, || {

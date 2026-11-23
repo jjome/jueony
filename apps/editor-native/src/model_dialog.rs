@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 
 #[cfg(test)]
 #[path = "chat_model_win32_test.rs"]
-mod chat_model_win32_test;
+pub(crate) mod chat_model_win32_test;
 
 const MODEL: u16 = 100;
 const KEY: u16 = 101;

@@ -49,6 +49,11 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
             let mut text = [0u16; MAX_MODEL_UNITS + 1];
             let len = unsafe { GetWindowTextW(model, &mut text) } as usize;
             driver.observed = Some(String::from_utf16_lossy(&text[..len]));
+            if let Ok(prompt) = unsafe { GetDlgItem(Some(popup), i32::from(PROMPT)) } {
+                if unsafe { GetWindowTextLengthW(prompt) } == 0 {
+                    let _ = unsafe { SetDlgItemTextW(popup, i32::from(PROMPT), w!("합성 질문")) };
+                }
+            }
             if let Some(selected) = &driver.selected {
                 let selected: Vec<_> = selected.encode_utf16().chain([0]).collect();
                 if unsafe { SetDlgItemTextW(popup, i32::from(MODEL), PCWSTR(selected.as_ptr())) }.is_err() {
@@ -71,6 +76,15 @@ fn review(
     owner: HWND, provider: ProviderId, preferred: Option<&str>, chosen: Option<&str>,
     review_edit: Option<ReviewEdit>,
 ) -> ApprovedModelRequest {
+    with_review_driver(owner, provider, preferred, chosen, review_edit, || {
+        confirm_model_request(owner, provider, preferred, true, Some("합성 질문"))
+    }).unwrap().unwrap()
+}
+
+pub(crate) fn with_review_driver<T>(
+    owner: HWND, provider: ProviderId, preferred: Option<&str>, chosen: Option<&str>,
+    review_edit: Option<ReviewEdit>, invoke: impl FnOnce() -> T,
+) -> T {
     let label = provider_label(provider);
     let titles = [format!("{label} 요청"), format!("{label} 외부 전송 확인")]
         .map(|title| title.encode_utf16().chain([0]).collect());
@@ -80,12 +94,12 @@ fn review(
     }));
     let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive_modal)) };
     assert_ne!(timer, 0);
-    let result = confirm_model_request(owner, provider, preferred, true, Some("합성 질문"));
+    let result = invoke();
     unsafe { let _ = KillTimer(Some(owner), timer); }
     let driver = DRIVER.take().unwrap();
     assert_eq!(driver.observed, Some(driver.expected.unwrap_or_default()));
     assert!(driver.reviewed);
-    result.unwrap().unwrap()
+    result
 }
 
 struct DummyProvider;

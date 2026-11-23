@@ -54,6 +54,9 @@ use window_document_view::DocumentViewBinding;
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_model_agent_test.rs"]
+mod window_model_agent_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -603,7 +606,7 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
-                let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?;
+                let directory = workspace_menu_directory()?;
                 let mut store = WorkspaceStore::open(&directory)?;
                 show_workspace_dialog(hwnd, &mut store)?;
                 let state = store.state();
@@ -694,7 +697,7 @@ impl WindowState {
         } else {
             session_model.as_deref()
         };
-        let key = key.or_else(|| match load_saved_key(provider) {
+        let key = key.or_else(|| match load_window_model_key(provider) {
             Ok(key) => key.map(Arc::new),
             Err(error) => {
                 self.set_notice(hwnd, error.to_string());
@@ -759,10 +762,7 @@ impl WindowState {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        let worker = match references {
-            Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, Arc::clone(&key), data),
-            None => ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)),
-        };
+        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references);
         match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
@@ -2219,7 +2219,41 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Ok(selected.map(|source| (store, source)))
 }
 
+fn workspace_menu_directory() -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(directory);
+    }
+    Ok(ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?)
+}
+fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if window_model_agent_test::fixture_active() {
+        return Ok(None);
+    }
+    load_saved_key(provider)
+}
+
+fn spawn_window_model(
+    selection: ModelSelection, prompt: String,
+    consent: jueony_editor_native::model_runtime::NetworkConsent,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(port) = window_model_agent_test::fixture_port() {
+        return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
+    }
+    match references {
+        Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
+        None => ModelJob::spawn(selection, prompt, consent, key),
+    }
+}
+
 fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(ChatModelContext::open(&directory)?);
+    }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let Some(path) = profile.existing()? else { return Ok(None) };
     Ok(ChatModelContext::open(&path)?)

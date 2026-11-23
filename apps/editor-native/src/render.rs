@@ -56,6 +56,7 @@ pub struct Frame<'a> {
     pub anchor: Option<TextCaret>,
     pub preedit: Option<&'a LocatedPreedit>,
     pub search: &'a [jueony_editor_native::CellSearchFragment],
+    pub cell_block: &'a [jueony_editor_native::PageRect],
 }
 
 pub struct Renderer {
@@ -315,6 +316,9 @@ impl Surface {
                 }
                 if let Some((selected, _)) = selected {
                     self.target.FillRectangle(&selected, &self.selection);
+                }
+                for &bounds in frame.cell_block {
+                    self.target.FillRectangle(&document_rect(bounds, &page), &self.selection);
                 }
                 if let Some(document) = document_page {
                     for fragment in frame.search.iter().filter(|fragment| fragment.page_index == document.index) {

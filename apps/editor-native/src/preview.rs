@@ -12,6 +12,9 @@ use jueony_editor_native::{
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
+use jueony_editor_native::view_preferences::{
+    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
+};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -33,6 +36,7 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
+    cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
     file: Option<PathBuf>,
@@ -64,6 +68,16 @@ enum PointerPosition {
     Body(TextPosition),
     Cell(CellTextPosition),
     MergedCell,
+    CellView,
+}
+
+struct CellViewFocus {
+    version: DocumentVersion,
+    path: CellTablePath,
+    location: CellViewLocation,
+    page: u32,
+    caret: Option<BodyCaretRect>,
+    block: Vec<jueony_editor_native::PageRect>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,6 +98,7 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             cell_focus: None,
+            cell_view: None,
             merge_start: None,
             merged_cell: None,
             file: None,
@@ -194,7 +209,7 @@ impl Preview {
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
-        if self.cell_focus.is_some() || self.selected_bytes()?.is_some() {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);
         }
         let snapshot = self.text_snapshot()?;
@@ -338,6 +353,11 @@ impl Preview {
         let anchor = if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
+        } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
+            self.publish_cell_view(CellViewFocus {
+                version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+            })?;
+            PointerPosition::CellView
         } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
             let caret = TextPosition { paragraph: region.table.anchor, byte: 0 };
             self.set_pointer_selection(caret, caret)?;
@@ -364,7 +384,7 @@ impl Preview {
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
-            PointerPosition::MergedCell => None,
+            PointerPosition::MergedCell | PointerPosition::CellView => None,
         }.unwrap_or(false)
     }
 
@@ -379,6 +399,17 @@ impl Preview {
         self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
     }
 
+    fn nested_cell_hit(&self, x: f64, y: f64) -> Option<(CellTablePath, CellViewLocation, BodyCaretRect)> {
+        let page = self.page()?;
+        if !page.tables.iter().any(|rect| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        }) {
+            return None;
+        }
+        self.editor.cell_view_resolver(self.version).ok()?.hit(page.index, x, y)
+            .filter(|(path, _, _)| !path.owners().is_empty())
+    }
+
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let selection = BodySelection::between(caret, anchor, text).ok()?;
@@ -386,6 +417,7 @@ impl Preview {
         self.caret = caret;
         self.selection = selection;
         self.merged_cell = None;
+        self.cell_view = None;
         self.notice = None;
         self.cancel_pending_input();
         Some(changed)
@@ -394,6 +426,7 @@ impl Preview {
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
+        self.cell_view = None;
         let range = text_span(caret.byte, Some(anchor), text).ok()?;
         let next = CellFocus { caret, anchor: range.map(|_| anchor) };
         let changed = self.cell_focus != Some(next);
@@ -406,6 +439,118 @@ impl Preview {
 
     pub(crate) fn cell_has_focus(&self) -> bool {
         self.cell_focus.is_some()
+    }
+
+    fn active_cell_view(&self) -> Option<&CellViewFocus> {
+        self.cell_view.as_ref().filter(|focus| focus.version == self.version && self.page().is_some_and(|page| page.index == focus.page))
+    }
+
+    pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
+
+    pub(crate) fn cell_view_overlay(&self) -> (Option<BodyCaretRect>, &[jueony_editor_native::PageRect]) {
+        self.active_cell_view().map_or((None, &[]), |focus| (focus.caret, focus.block.as_slice()))
+    }
+
+    fn publish_cell_view(&mut self, focus: CellViewFocus) -> Option<()> {
+        let page = document_page(&self.editor, self.version, focus.page).ok()?;
+        let anchor = TextPosition { paragraph: focus.path.root().anchor, byte: 0 };
+        self.set_pointer_selection(anchor, anchor)?;
+        self.page = Some(page);
+        self.cell_view = Some(focus);
+        Some(())
+    }
+
+    fn set_cell_view(&mut self, path: CellTablePath, location: CellViewLocation) -> Option<()> {
+        let version = self.version;
+        let resolver = self.editor.cell_view_resolver(version).ok()?;
+        if let CellViewLocation::Caret { cell, paragraph, byte } = location {
+            if path.owners().is_empty() {
+                let caret = CellTextPosition {
+                    paragraph: CellParagraph { table: path.root(), row: cell.row, column: cell.column, paragraph: paragraph as usize },
+                    byte: byte as usize,
+                };
+                let rect = self.editor.cell_caret_rect(version, caret).ok()?;
+                let page = document_page(&self.editor, version, rect.page_index).ok()?;
+                self.set_cell_selection(caret, caret.byte)?;
+                self.page = Some(page);
+                return Some(());
+            }
+        }
+        let (page, caret, block) = match location {
+            CellViewLocation::Caret { .. } => {
+                let caret = resolver.caret(&path, location)?;
+                (caret.page_index, Some(caret), Vec::new())
+            }
+            CellViewLocation::Block { anchor, focus } => {
+                let (page, bounds) = resolver.block(&path, anchor, focus)?;
+                (page, None, bounds)
+            }
+        };
+        self.publish_cell_view(CellViewFocus { version, path, location, page, caret, block })
+    }
+
+    pub(crate) fn toggle_cell_block(&mut self) -> bool {
+        let Some((path, location)) = self.cell_view_location() else { return false };
+        let location = match location {
+            CellViewLocation::Caret { cell, .. } => CellViewLocation::Block { anchor: cell, focus: cell },
+            CellViewLocation::Block { focus, .. } => CellViewLocation::Caret { cell: focus, paragraph: 0, byte: 0 },
+        };
+        self.set_cell_view(path, location).is_some()
+    }
+
+    pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
+        let Some(focus) = self.active_cell_view() else { return };
+        let path = focus.path.clone();
+        let next = match focus.location {
+            CellViewLocation::Block { anchor, focus } => {
+                let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
+                let Ok(column) = (i32::from(focus.column) + dx).try_into() else { return };
+                CellViewLocation::Block { anchor, focus: CellCoordinate { row, column } }
+            }
+            CellViewLocation::Caret { cell, paragraph, byte } => {
+                if dx == 0 { return; }
+                let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
+                let Some(text) = resolver.cell_paragraph(&path, cell, paragraph) else { return };
+                let byte = byte as usize;
+                let next = if dx < 0 {
+                    text.get(..byte).and_then(|prefix| prefix.char_indices().next_back().map(|(at, _)| at))
+                } else {
+                    text.get(byte..).and_then(|suffix| suffix.chars().next().map(|ch| byte + ch.len_utf8()))
+                };
+                let Some(byte) = next.and_then(|byte| byte.try_into().ok()) else { return };
+                CellViewLocation::Caret { cell, paragraph, byte }
+            }
+        };
+        self.set_cell_view(path, next);
+    }
+
+    fn cell_view_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
+        if let Some(focus) = self.active_cell_view() {
+            return Some((focus.path.clone(), focus.location));
+        }
+        let caret = self.cell_focus?.caret;
+        let address = caret.paragraph;
+        let path = CellTablePath::new(address.table, &[]).ok()?;
+        Some((path, CellViewLocation::Caret {
+            cell: CellCoordinate { row: address.row, column: address.column },
+            paragraph: address.paragraph.try_into().ok()?, byte: caret.byte.try_into().ok()?,
+        }))
+    }
+
+    pub(crate) fn capture_cell_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredCellSelection> {
+        if self.has_unsaved_changes() { return None; }
+        let (path, location) = self.cell_view_location()?;
+        let resolver = self.editor.cell_view_resolver(self.version).ok()?;
+        StoredCellSelection::capture(fingerprint, path, location, &resolver).ok()
+    }
+
+    pub(crate) fn restore_cell_view(&mut self, fingerprint: CellDocumentFingerprint, saved: &StoredCellSelection) {
+        let validated = self.editor.cell_view_resolver(self.version).ok().and_then(|resolver| {
+            saved.restore(fingerprint, &resolver).ok().map(|(path, location)| (path.clone(), location))
+        });
+        if let Some((path, location)) = validated {
+            self.set_cell_view(path, location);
+        }
     }
 
     pub(crate) fn mark_table_merge_start(&mut self) {
@@ -546,6 +691,9 @@ impl Preview {
     }
 
     fn active_selection(&self) -> Result<Option<Range<usize>>, DocumentError> {
+        if self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
         let snapshot = self.text_snapshot()?;
         text_span(snapshot.caret, snapshot.anchor, snapshot.text).map_err(|_| DocumentError::InvalidRange)
     }
@@ -685,6 +833,7 @@ impl Preview {
         self.selection = selection;
         self.caret = caret;
         self.cell_focus = None;
+        self.cell_view = None;
         self.cancel_pending_input();
         Ok([start_rect, end_rect])
     }
@@ -807,6 +956,9 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
+        if self.cell_view_active() {
+            return;
+        }
         if !self.text_snapshot().is_ok_and(|snapshot| {
             snapshot.version == edit.expected && snapshot.paragraph == edit.paragraph
         }) {
@@ -886,7 +1038,7 @@ impl Preview {
     pub(crate) fn capture_view_selection(
         &self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
     ) -> Option<jueony_editor_native::view_preferences::StoredBodySelection> {
-        if self.has_unsaved_changes() || self.cell_focus.is_some() {
+        if self.has_unsaved_changes() || self.cell_focus.is_some() || self.cell_view_active() {
             return None;
         }
         jueony_editor_native::view_preferences::StoredBodySelection::capture(

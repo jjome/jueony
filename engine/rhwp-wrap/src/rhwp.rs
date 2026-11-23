@@ -1,4 +1,5 @@
 mod cell_geometry;
+mod cell_view;
 mod body_paste;
 mod cell_find;
 mod cell_search_geometry;
@@ -114,6 +115,22 @@ impl EngineDocument {
         let cell = resolve_cell_paragraph(&self.core, paragraph)
             .map_err(|_| ReadDocumentError::ParagraphNotFound)?;
         Ok(cell.paragraph.text.as_str())
+    }
+
+    pub(super) fn view_cell(
+        &self, root: TableAddress, owners: &[crate::NestedTableOwner], row: u16, column: u16,
+    ) -> Option<&Cell> {
+        cell_origin(self.view_table(root, owners)?, row, column)
+    }
+
+    fn view_table(&self, root: TableAddress, owners: &[crate::NestedTableOwner]) -> Option<&Table> {
+        let mut table = body_table(&self.core, root)?;
+        for owner in owners {
+            let paragraph = cell_origin(table, owner.row, owner.column)?.paragraphs.get(owner.paragraph)?;
+            let Control::Table(nested) = paragraph.controls.get(owner.control)? else { return None };
+            table = nested;
+        }
+        Some(table)
     }
 
     pub(super) fn replace_cell_text(
@@ -810,6 +827,14 @@ fn body_table(core: &DocumentCore, address: TableAddress) -> Option<&Table> {
         Control::Table(table) => Some(table),
         _ => None,
     }
+}
+
+fn cell_origin(table: &Table, row: u16, column: u16) -> Option<&Cell> {
+    if row >= table.row_count || column >= table.col_count {
+        return None;
+    }
+    let cell = table.cells.get(table.cell_index_at(row, column)?)?;
+    (cell.row == row && cell.col == column).then_some(cell)
 }
 
 fn unmerged_cell(

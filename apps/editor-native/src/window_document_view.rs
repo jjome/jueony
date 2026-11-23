@@ -29,6 +29,10 @@ impl WindowState {
             view = View::from_preference(state.view);
             if let Some(selection) = state.selection {
                 preview.restore_view_selection(fingerprint, selection);
+            } else if let (Some(selection), Ok(fingerprint)) =
+                (snapshot.cell_selection(), store.cell_fingerprint_for_content(fingerprint))
+            {
+                preview.restore_cell_view(fingerprint, selection);
             }
             if let (Some(scroll), Some((width, height))) = (state.scroll, self.document_viewport(hwnd)) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
@@ -67,15 +71,33 @@ impl WindowState {
         if preview.file_path() != Some(binding.source.as_path()) {
             return;
         }
-        let selection = if preview.has_unsaved_changes() {
+        let fingerprint = if preview.has_unsaved_changes() {
             None
         } else {
             preview.view_source().ok().filter(|(path, _)| *path == binding.canonical)
-                .and_then(|(_, fingerprint)| preview.capture_view_selection(fingerprint))
+                .map(|(_, fingerprint)| fingerprint)
         };
         let view = self.view.get();
+        let cell = fingerprint.and_then(|fingerprint| binding.store.cell_fingerprint_for_content(fingerprint).ok())
+            .and_then(|fingerprint| preview.capture_cell_view(fingerprint));
+        if let Some(cell) = cell {
+            if binding.snapshot.cell_selection() == Some(&cell)
+                && binding.snapshot.document_state().is_some_and(|saved| {
+                    saved.view == view.preference() && saved.scroll == view.saved_scroll()
+                })
+            {
+                return;
+            }
+            if let Ok(committed) = binding.store.save_document_cell_state(
+                &binding.snapshot, view.preference(), view.saved_scroll(), cell,
+            ) {
+                binding.snapshot = committed;
+            }
+            return;
+        }
+        let selection = fingerprint.and_then(|fingerprint| preview.capture_view_selection(fingerprint));
         let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
-        if binding.snapshot.document_state() == Some(next) {
+        if binding.snapshot.document_state() == Some(next) && binding.snapshot.cell_selection().is_none() {
             return;
         }
         if let Ok(committed) = binding.store.save_document_state(&binding.snapshot, next) {

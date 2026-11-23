@@ -12,12 +12,21 @@ use tempfile::NamedTempFile;
 use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 use crate::{Paragraph, TextPosition};
 
+#[path = "cell_view_state.rs"]
+mod cell_view_state;
+pub use cell_view_state::{
+    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
+    EngineCellViewResolver, NestedTableOwner, StoredCellSelection,
+};
+
 const SCHEMA: u32 = 1;
 const DOCUMENT_STATE_SCHEMA: u32 = 2;
+const CELL_STATE_SCHEMA: u32 = 3;
 const SNAPSHOT_FILE: &str = "view-preferences.json";
 const LOCK_FILE: &str = "view-preferences.lock";
 const MAX_BYTES: u64 = 512;
 const MAX_DOCUMENT_BYTES: u64 = 768;
+const MAX_CELL_DOCUMENT_BYTES: u64 = 2048;
 const REPARSE_POINT: u32 = 0x0400;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -223,7 +232,11 @@ impl VersionedViewPreferences {
     }
 
     pub fn document_state(&self) -> Option<DocumentViewState> {
-        self.current.map(|snapshot| snapshot.state)
+        self.current.as_ref().map(|snapshot| snapshot.state)
+    }
+
+    pub fn cell_selection(&self) -> Option<&StoredCellSelection> {
+        self.current.as_ref()?.cell_selection.as_ref()
     }
 }
 
@@ -239,6 +252,7 @@ pub enum ViewPreferencesError {
     InvalidEntry,
     InvalidScroll,
     InvalidBodyPosition,
+    InvalidCellPath,
     DocumentChanged,
     UnsupportedSchema(u32),
     CorruptSnapshot,
@@ -256,6 +270,7 @@ impl fmt::Display for ViewPreferencesError {
             InvalidDirectory | InvalidEntry => "보기 설정을 저장할 로컬 폴더나 파일을 확인하세요.",
             InvalidScroll => "문서 스크롤 위치가 올바르지 않습니다.",
             InvalidBodyPosition => "본문 커서 또는 선택 위치를 확인할 수 없습니다.",
+            InvalidCellPath => "표 셀의 소유 경로나 선택 위치를 확인할 수 없습니다.",
             DocumentChanged => "문서가 변경되어 저장한 본문 선택을 복원할 수 없습니다.",
             UnsupportedSchema(_) => "이 버전의 보기 설정 파일을 열 수 없습니다.",
             CorruptSnapshot | TooLarge => "보기 설정 파일을 읽을 수 없습니다.",
@@ -299,12 +314,14 @@ struct ZoomSnapshot {
     view: ViewPreferences,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     schema: u32,
     generation: NonZeroU64,
     state: DocumentViewState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cell_selection: Option<StoredCellSelection>,
 }
 
 pub struct ViewPreferencesStore {
@@ -361,7 +378,7 @@ impl ViewPreferencesStore {
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
         state.view = value;
-        self.save_state(expected, state)
+        self.save_state(expected, state, expected.cell_selection().cloned())
     }
 
     /// Saves zoom, scroll and selection together using the revision from this document store.
@@ -373,13 +390,47 @@ impl ViewPreferencesStore {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
-        self.save_state(expected, state)
+        self.save_state(expected, state, None)
+    }
+
+    /// Replaces any body selection with a cell selection in the same revision.
+    pub fn save_document_cell_state(
+        &self,
+        expected: &VersionedViewPreferences,
+        view: ViewPreferences,
+        scroll: Option<DocumentScroll>,
+        selection: StoredCellSelection,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if !selection.is_valid() {
+            return Err(ViewPreferencesError::InvalidCellPath);
+        }
+        if selection.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, Some(selection))
+    }
+
+    pub fn cell_document_fingerprint(&self, bytes: &[u8]) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
+        self.cell_fingerprint_for_content(DocumentContentFingerprint::of(bytes))
+    }
+
+    pub fn cell_fingerprint_for_content(
+        &self, content: DocumentContentFingerprint,
+    ) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        Ok(CellDocumentFingerprint { scope: self.cell_scope(), content })
     }
 
     fn save_state(
         &self,
         expected: &VersionedViewPreferences,
         state: DocumentViewState,
+        cell_selection: Option<StoredCellSelection>,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
@@ -390,22 +441,24 @@ impl ViewPreferencesStore {
         if expected.bytes != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if observed.document_state() == Some(state) {
+        if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref() {
             return Ok(observed);
         }
 
-        let generation = match observed.current {
+        let generation = match observed.current.as_ref() {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let schema = if state.scroll.is_some() || state.selection.is_some()
-            || observed.current.is_some_and(|snapshot| snapshot.schema == DOCUMENT_STATE_SCHEMA)
+        let schema = if cell_selection.is_some() {
+            CELL_STATE_SCHEMA
+        } else if state.scroll.is_some() || state.selection.is_some()
+            || observed.current.as_ref().is_some_and(|snapshot| snapshot.schema >= DOCUMENT_STATE_SCHEMA)
         {
             DOCUMENT_STATE_SCHEMA
         } else {
             SCHEMA
         };
-        let updated = Snapshot { schema, generation, state };
+        let updated = Snapshot { schema, generation, state, cell_selection };
         let bytes = if schema == SCHEMA {
             serde_json::to_vec(&ZoomSnapshot { schema, generation, view: state.view })
         } else {
@@ -445,11 +498,25 @@ impl ViewPreferencesStore {
     fn observe(&self) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let bytes = snapshot_bytes(&self.target, self.max_bytes())?;
         let current = bytes.as_deref().map(|bytes| decode(bytes, self.document)).transpose()?;
+        if current.as_ref().and_then(|snapshot| snapshot.cell_selection.as_ref())
+            .is_some_and(|selection| selection.scope() != self.cell_scope())
+        {
+            return Err(ViewPreferencesError::Conflict);
+        }
         Ok(VersionedViewPreferences { target: self.target.clone(), current, bytes })
     }
 
+    fn cell_scope(&self) -> [u8; 32] {
+        use std::os::windows::ffi::OsStrExt;
+        let mut digest = Sha256::new();
+        for unit in self.target.as_os_str().encode_wide() {
+            digest.update(unit.to_le_bytes());
+        }
+        digest.finalize().into()
+    }
+
     fn max_bytes(&self) -> u64 {
-        if self.document { MAX_DOCUMENT_BYTES } else { MAX_BYTES }
+        if self.document { MAX_CELL_DOCUMENT_BYTES } else { MAX_BYTES }
     }
 }
 
@@ -524,15 +591,27 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(invalid)?;
     match header.schema {
         SCHEMA => {
+            if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+                return Err(ViewPreferencesError::TooLarge);
+            }
             let zoom: ZoomSnapshot = serde_json::from_slice(bytes).map_err(invalid)?;
             Ok(Snapshot {
                 schema: zoom.schema,
                 generation: zoom.generation,
                 state: DocumentViewState { view: zoom.view, scroll: None, selection: None },
+                cell_selection: None,
             })
         }
-        DOCUMENT_STATE_SCHEMA if document => {
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA if document => {
+            if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+                return Err(ViewPreferencesError::TooLarge);
+            }
             let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
+            match (&snapshot.cell_selection, header.schema) {
+                (Some(selection), CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
+                (None, DOCUMENT_STATE_SCHEMA) => {},
+                _ => return Err(ViewPreferencesError::CorruptSnapshot),
+            }
             if snapshot.state.selection.is_some_and(|selection| {
                 [selection.anchor, selection.focus].iter().any(|endpoint| endpoint.byte > endpoint.paragraph_bytes)
             }) {

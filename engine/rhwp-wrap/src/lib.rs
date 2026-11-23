@@ -49,6 +49,36 @@ pub struct Document {
     inner: rhwp::EngineDocument,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellViewPosition {
+    pub root: TableAddress,
+    pub owners: Vec<NestedTableOwner>,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+    pub byte: usize,
+}
+
+impl Document {
+    pub fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
+        self.inner.view_cell_hit(page, x, y)
+    }
+
+    pub fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
+        self.inner.view_cell_caret(position)
+    }
+
+    pub fn view_table_regions(
+        &self, page: u32, root: TableAddress, owners: &[NestedTableOwner],
+    ) -> Vec<TableCellRegion> {
+        self.inner.view_table_regions(page, root, owners)
+    }
+
+    pub fn view_page_count(&self) -> u32 {
+        self.inner.view_page_count()
+    }
+}
+
 /// A reusable snapshot of the owning document's content and formatting.
 pub struct DocumentCheckpoint {
     inner: rhwp::EngineCheckpoint,
@@ -162,6 +192,15 @@ pub struct BodyCharacterFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableAddress {
     pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+/// One step from a table through a cell paragraph to a nested table control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedTableOwner {
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
     pub control: usize,
 }
 
@@ -852,6 +891,23 @@ impl Document {
 
     pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {
         self.inner.cell_paragraph_text(paragraph)
+    }
+
+    /// Tests for a cell origin in the exact table ownership path.
+    pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column).is_some()
+    }
+
+    /// Reads a plain cell paragraph for caret validation without editing the document.
+    pub fn cell_paragraph_text_at(
+        &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
+    ) -> Result<&str, ReadDocumentError> {
+        self.inner.view_cell(root, owners, row, column)
+            .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
+            .and_then(|cell| cell.paragraphs.get(paragraph))
+            .filter(|paragraph| paragraph.controls.is_empty())
+            .map(|paragraph| paragraph.text.as_str())
+            .ok_or(ReadDocumentError::ParagraphNotFound)
     }
 
     pub fn read_cell_text(&self, range: CellTextRange) -> Result<String, ReadDocumentError> {

@@ -142,6 +142,7 @@ impl Preview {
                 self.clear_cell_search();
                 self.cancel_pending_input();
                 self.cell_focus = None;
+                self.cell_view = None;
                 self.selection.clear();
                 self.refresh_story_page(receipt.version);
                 self.show_notice(format!("표 셀 문구 {}개를 바꿨습니다.", receipt.replaced));

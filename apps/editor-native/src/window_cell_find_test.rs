@@ -1,5 +1,5 @@
 use super::*;
-use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, DocumentSourceLocation, ReplaceCellText, open};
+use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, DocumentFormat, DocumentSourceLocation, ReplaceCellText, open};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
@@ -37,9 +37,11 @@ fn exercise_scoped_find() {
     let version = editor.replace_cell_text(ReplaceCellText {
         version, range: CellTextRange { paragraph: direct, bytes: 0..0 }, replacement: "직접한📝",
     }).unwrap().version;
+    let direct_caret = editor.cell_caret_rect(version, CellTextPosition { paragraph: direct, byte: 0 }).unwrap();
     std::fs::write(&file, editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
 
     let window = Window::create().unwrap();
+    window.state.enable_document_tabs(window.hwnd).unwrap();
     let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
     window.draw_initial_frame().unwrap();
     let key = |key: u16| {
@@ -88,18 +90,34 @@ fn exercise_scoped_find() {
     assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().anchor, Some(0));
     assert!(window.state.close_find_dialog());
     window.state.open_document_path(window.hwnd, file);
+    let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
+    let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
+    let scale = f64::from(dpi(window.hwnd)) / 96.0;
+    let x = ((f64::from(page.left) + (direct_caret.x + 1.0) * f64::from(page.zoom)) * scale).round() as u16;
+    let y = ((f64::from(page.top) + (direct_caret.y + direct_caret.height / 2.0) * f64::from(page.zoom)) * scale)
+        .round() as u16 + window.state.tab_height.get() as u16;
+    let point = LPARAM(((y as isize) << 16) | x as isize);
+    unsafe {
+        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+        SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F5.0.into())), Some(LPARAM(1)));
+    }
+    let block = window.state.preview.borrow().cell_view_overlay().1.to_vec();
+    assert_eq!(block.len(), 1);
 
     key(VK_F.0);
     scope(FindScope::DirectCells);
     unsafe { SetDlgItemTextW(dialog(), edt1 as i32, w!("직접한📝")).unwrap() };
     command(IDOK.0 as u32);
     assert_eq!(highlight().1, 0..5);
+    assert_eq!(window.state.preview.borrow().cell_view_overlay().1, block);
     scope(FindScope::NestedCells);
     unsafe { SetDlgItemTextW(dialog(), edt1 as i32, w!("한")).unwrap() };
     command(IDOK.0 as u32);
     let first = highlight();
     command(IDOK.0 as u32);
     assert_ne!(highlight(), first);
+    assert_eq!(window.state.preview.borrow().cell_view_overlay().1, block);
 
     key(VK_H.0);
     scope(FindScope::NestedCells);
@@ -111,6 +129,7 @@ fn exercise_scoped_find() {
     highlight();
     command(psh1);
     assert!(text().contains("가📝한"), "single replace at the first nested match: {}", text());
+    assert!(window.state.preview.borrow().cell_view_overlay().1.is_empty());
     command(psh2);
     assert!(text().contains("가📝가"));
     assert!(text().contains("직접한📝"));
@@ -134,5 +153,5 @@ fn exercise_scoped_find() {
     command(psh2);
     assert!(text().contains("직접가"));
     assert!(text().contains("가📝가"));
-    println!("Ctrl+F/H, native scope selection, exact match draw calls, nested navigation, replacements, protected cell, Undo/Redo");
+    println!("Ctrl+F/H, native scope selection, exact match draw calls, nested navigation, F5 block coexistence, replacements, protected cell, Undo/Redo");
 }

@@ -6,9 +6,15 @@
 pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot 'C:/Users/jjome/Documents/work/projects/jueony/jueony/.tools'
 ```
 
-실행 결과와 임시 테스트 프로필은 worktree의 `build/rhwp-wrap/nr22-validation`에 둔다. `-Window`를 붙이면 기존 Windows 앱의 외부 원문 변경 재검사도 실행한다. 두 경로 모두 오프라인이며 모델 호출이 없다.
+빌드 산출물과 임시 테스트 프로필은 worktree의 `build/rhwp-wrap/nr22-validation`에 둔다. `-Window`를 붙이면 기존 Windows 앱의 외부 원문 변경 재검사도 실행한다. 두 경로 모두 오프라인이며 모델 호출이 없다.
 
 이전 WebView 코퍼스 평가기는 Git 이력 `3c35a1e8:scripts/verify-rag-corpus.mjs`에 있다. 그 평가는 당시 TypeScript 어댑터와 WASM 엔진을 사용한다. Rust 코퍼스 테스트는 현행 `fixtures/rag-evaluation`의 정답 질문 중 HWP·HWPX 근거가 있는 9개 질문에서 정답 문자열이 원문 좌표에서 정확히 인용되는지 검사한다. 검색어로 정답 문자열을 사용하므로 자연어 검색 순위, 판본 결정, 무응답 판정은 별도 평가가 필요하다.
+
+## 표적 실행 결과
+
+- Windows GNU Rust 1.93.1에서 현재 `reference_index.rs`와 `reference_transfer.rs`를 직접 컴파일하고, 원래 작업 폴더의 기존 네이티브 라이브러리 캐시에 연결했다. 업무 격리, 다중 문서의 정확한 문단·셀 인용, 새 색인·갱신·첨부 해제 시 인용 무효화, 승인 전송과 HWP·HWPX 코퍼스를 포함한 7개 테스트가 통과했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-reference-tests.log`에 있다.
+- 변경한 `reference_selection_dialog.rs`의 Windows 메타데이터 컴파일이 통과했다. Windows 대화상자 조작은 별도 확인이 필요하다.
+- 현재 `window.rs`의 원본 검사 함수와 기존 회귀 테스트를 표적 하니스에 가져와 변경한 선택 창 모듈과 함께 컴파일했다. 파일 교체와 다른 프로세스의 업무 전환을 거절하고 복원한 원문 바이트를 보존하는 테스트 1개가 통과했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-fingerprint-test.log`에 있다.
 
 ## 임시 첨부의 채팅 격리 계약
 

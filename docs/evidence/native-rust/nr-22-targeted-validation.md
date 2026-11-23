@@ -1,0 +1,121 @@
+# NR-22 Windows 표적 검증
+
+준비 엔진은 원래 작업 폴더의 `build/rhwp-wrap/pinned-rhwp`에서 현재 worktree의 같은 상대 경로로 복원한다. 기준 커밋의 엔진 패치 253개를 준비 매니페스트의 이름·SHA-256과 대조했다. 복원한 `.jueony-prepared.json`의 SHA-256은 `817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe`다.
+
+```powershell
+pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot 'C:/Users/jjome/Documents/work/projects/jueony/jueony/.tools'
+```
+
+빌드 산출물과 임시 테스트 프로필은 worktree의 `build/rhwp-wrap/nr22-validation`에 둔다. `-Window`를 붙이면 기존 Windows 앱의 외부 원문 변경 재검사도 실행한다. 두 경로 모두 오프라인이며 모델 호출이 없다.
+
+이전 WebView 코퍼스 평가기는 Git 이력 `3c35a1e8:scripts/verify-rag-corpus.mjs`에 있다. 그 평가는 당시 TypeScript 어댑터와 WASM 엔진을 사용한다. Rust 코퍼스 테스트는 현행 `fixtures/rag-evaluation`의 정답 질문 중 HWP·HWPX 근거가 있는 9개 질문에서 정답 문자열이 원문 좌표에서 정확히 인용되는지 검사한다. 검색어로 정답 문자열을 사용하므로 자연어 검색 순위, 판본 결정, 무응답 판정은 별도 평가가 필요하다.
+
+## 표적 실행 결과
+
+- Windows GNU Rust 1.93.1에서 현재 `reference_index.rs`와 `reference_transfer.rs`를 직접 컴파일하고, 원래 작업 폴더의 기존 네이티브 라이브러리 캐시에 연결했다. 업무 격리, 다중 문서의 정확한 문단·셀 인용, 새 색인·갱신·첨부 해제 시 인용 무효화, 승인 전송과 HWP·HWPX 코퍼스를 포함한 7개 테스트가 통과했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-reference-tests.log`에 있다.
+- 변경한 `reference_selection_dialog.rs`의 Windows 메타데이터 컴파일이 통과했다. Windows 대화상자 조작은 별도 확인이 필요하다.
+- 현재 `window.rs`의 원본 검사 함수와 기존 회귀 테스트를 표적 하니스에 가져와 변경한 선택 창 모듈과 함께 컴파일했다. 파일 교체와 다른 프로세스의 업무 전환을 거절하고 복원한 원문 바이트를 보존하는 테스트 1개가 통과했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-fingerprint-test.log`에 있다.
+
+## 임시 첨부의 채팅 격리 계약
+
+- `temporary_references::TemporaryReferences` 포트는 첨부와 색인을 메모리에 보관한다. 현재 스냅샷을 다시 읽어 프로필 경로, 활성 업무, 활성 채팅을 검증하며, 첨부 ID도 발급한 세션에서만 사용할 수 있다.
+- 사용자가 고른 HWP·HWPX를 등록하고, 검색·원본 읽기·검토 캡처·승인 소비에서 파일의 SHA-256을 확인한다. 개정된 파일은 다시 첨부해야 한다. 인용 열기는 지문 확인에 사용한 바이트를 반환한다.
+- 앱 연결부는 채팅별로 세션을 소유하고 채팅이 끝날 때 포트를 닫거나 폐기한다. 인용문과 전송 목적지를 표시하고 사용자가 승인하면 토큰을 발급한다. 이 단계에서 Window나 모델 wire 변경은 없다.
+- Windows GNU `rustc --test` 캐시 연결 하니스에서 신규 3개를 포함한 25개 테스트를 통과했다. 합성 HWPX로 같은 업무의 다른 채팅, 같은 ID의 다른 프로필, 다른 세션의 첨부 ID, 파일 교체, 첨부 제거와 세션 종료를 검증했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-temporary-final.log`에 있다.
+
+- 등록 시 활성 `WorkspaceId`와 `ThreadId`를 한 쌍으로 기록하고, 대화에 종속된 메모리에서 첨부와 색인을 소유한다.
+- 목록, 검색, 인용 재열기, 모델 전달 승인 및 승인 소비 단계에서 활성 쌍과 첨부 소유 쌍을 각각 대조한다. 같은 업무의 다른 채팅에서도 첨부와 인용은 조회할 수 없다.
+- 첨부 해제 또는 원본 개정으로 첨부 세대가 바뀌면 기존 인용과 그 인용을 포함한 승인을 거절한다. 채팅 종료로 색인을 폐기하면 해당 색인의 인용을 모두 무효화한다.
+- 검증은 같은 업무의 두 채팅, 다른 업무의 한 채팅, 채팅 전환 후 승인 소비, 첨부 해제 후 기존 인용 및 정확한 원문 위치를 포함한다. 연결 폴더의 자료는 별도의 업무 권한 경계를 따른다.
+
+## G126 PDF 텍스트 추출과 색인
+
+`pdf_reference::PopplerPdfExtractor`는 앱이 구성한 로컬 `pdftotext.exe`에 원본 바이트의 임시 복사본을 전달한다. 페이지별 UTF-8 텍스트를 색인하고, 인용에 1부터 시작하는 페이지 번호와 해당 페이지의 바이트 범위를 제공한다. 인용 읽기 전에 현재 원문 SHA-256을 확인한다. 같은 SHA-256이면 색인을 재사용하고, 바뀐 원문의 추출이 성공하면 해당 PDF의 색인만 교체한다. 이미지 PDF에는 OCR을 적용하지 않는다.
+
+```powershell
+$root = 'C:/Users/jjome/Documents/work/projects/jueony/jueony'
+$probe = "$root/build/rhwp-wrap/native-cli-pdf-poppler-probe"
+pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot "$root/.tools" -PdfTextTool "$probe/poppler/Library/bin/pdftotext.exe"
+```
+
+실행에는 기존 시험용 Poppler 26.07.0을 사용했다. `pdftotext.exe` SHA-256은 `1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f`다. Windows GNU `rustc --test` 표적 하니스에서 3개 테스트를 통과했다. 생성한 PDF에서 빈 중간 페이지 보존, 정확한 인용 범위, 원문 교체와 실패한 갱신, 빈 검색 결과를 검사했다. 기존 합성 한영 PDF의 두 번째 페이지에서 한글 인용과 원본 바이트 보존을 추가로 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/pdf-reference-tests.log`에 있다.
+
+## PDF와 HWP·HWPX 혼합 조회 연결 계약
+
+- 채팅 연결부는 기존 `TemporaryReferences` 세션에 해당 채팅에서 고른 파일을 등록한다. PDF는 앱에서 구성한 신뢰된 로컬 도구로 `attach_pdf`를 호출하고, HWP·HWPX는 기존 `attach`의 반환 ID를 `MixedReferenceId`로 변환한다.
+- `mixed_attachments`로 목록을 구성하고, 선택한 ID로 `find_mixed`를 호출한다. PDF는 `pdf()`의 1 기반 페이지와 바이트 범위를, HWP·HWPX는 `native()`의 문단 또는 셀 주소를 표시한다. 결과의 정확한 인용문은 `read_mixed`, 다시 열 원본 바이트는 `load_mixed_source`에서 가져온다.
+- 활성 프로필·업무·채팅과 발급 세션을 대조한다. 파일 교체가 감지되면 인용과 로드를 거절한다. 제거한 첨부를 다시 등록하면 새 ID로 검색해야 한다. 채팅 종료 시 기존 세션과 함께 PDF 색인을 폐기한다.
+- PDF 송신 시 `capture_pdf_review`에 사용자가 선택한 PDF 인용만 전달한다. UI에 모델, 목적지, 파일명, 페이지 및 정확한 발췌를 표시하고, 명시 승인을 받으면 `approve`와 `consume_pdf_approval`을 호출한다. 소비 단계에서 활성 업무·채팅, 모델·목적지, 문서 지문과 발췌를 다시 검사한다. 기존 HWP·HWPX 승인 경로는 유지한다.
+- 소비 결과는 기존 `ModelReferenceData`다. PDF 위치는 `{"kind":"pdf_page","page":3}` 형태의 1 기반 페이지 번호다. 인용에는 파일명, 페이지 내 UTF-8 바이트 범위와 승인한 발췌만 들어간다. 기존 공급자 어댑터는 이 JSON을 사용자 메시지의 참고 자료 데이터로 전달한다. 공용 Window의 승인 UI 연결은 통합 범위다.
+- Windows GNU `rustc --test --target x86_64-pc-windows-gnu`로 작업공간과 참고 자료의 현재 소스를 기존 엔진 캐시에 연결하고, `--include-ignored`와 위 로컬 Poppler로 실행했다. 28개가 통과했다. 신규 합성 PDF·HWPX 혼합 테스트에서 정확한 3쪽 인용과 원본 바이트, 타 업무·타 채팅 및 타 세션의 접근 거절, 원본 교체와 첨부 제거 뒤 인용 무효화를 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-scoped-pdf-tests.log`에 있다.
+- 동일한 방법으로 현재 송신 DTO 모듈까지 연결한 Windows 하니스에서 30개가 통과했다. 같은 근거가 있는 PDF 두 개와 페이지 세 곳 중 사용자가 고른 단일 인용 1건만 직렬화되는지 실제 JSON을 대조했다. 빈 승인, 중복 인용, 모델 변경, 타 업무, 같은 인용문을 남긴 원문 교체를 거절했다. 네트워크 요청은 없었다. 로그는 `build/rhwp-wrap/nr22-validation/cached-pdf-approval-tests.log`에 있다.
+
+## Win32 PDF 선택과 명시 승인
+
+`81d2abc5`를 반영한 작업 브랜치에서 기존 참고 파일 선택 창과 인용 확인 창을 연결했다. 실행 환경의 `JUEONY_PDFTOTEXT`에 신뢰된 Poppler 절대 경로를 설정하면 연결 폴더에 PDF를 표시한다. PDF와 한글 문서는 각각 선택한다. PDF를 검색하면 파일명과 페이지를 표시하고, 선택한 발췌와 페이지를 모델·목적지와 함께 기존 명시 승인 창에 표시한다. 검색과 승인에서는 업무에 연결된 폴더 읽기 경로를 사용하고 현재 파일 지문을 확인한다.
+
+아래 명령은 Win32 대화상자를 열고 테스트 자체가 컨트롤에 메시지를 보낸다. 기존 한영 합성 PDF를 읽고 테스트용 임시 폴더에 복사한다. 공급자 요청은 실행하지 않는다.
+
+```powershell
+$root = 'C:/Users/jjome/Documents/work/projects/jueony/jueony'
+$probe = "$root/build/rhwp-wrap/native-cli-pdf-poppler-probe"
+$env:JUEONY_PDFTOTEXT = "$probe/poppler/Library/bin/pdftotext.exe"
+$env:JUEONY_PDF_UI_FIXTURE = (Get-ChildItem "$probe/check-*" -Filter 'hwpx-1-2.pdf' -Recurse | Select-Object -First 1).FullName
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'build/rhwp-wrap/nr22-validation/target'
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test win32_pdf_reference_dialog -- --include-ignored --test-threads=1
+```
+
+실제 확인에는 변경된 대화상자·참고 자료·업무 소스를 기존 네이티브 엔진 캐시에 연결한 Windows GNU `rustc --test` 하니스를 사용했다. **32개 통과, 0개 실패**. Win32 시험은 연결 폴더에서 PDF 선택, 둘째 쪽 검색 결과, 한글 발췌 미리보기, 확인 창의 미선택 텍스트 제외, 취소와 명시 승인, 원본 바이트 보존을 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/win32-pdf-dialog-tests.log`에 있다. 전체 앱 Cargo 빌드는 이 검증에 포함하지 않았다.
+
+## 64033d63 채팅 모델과 PDF 송신 통합 후보
+
+별도 후보 브랜치에 main `64033d63`과 Win32 PDF 후보 `7b74c88a`를 병합했다. 실제 편집기의 ‘참고 자료와 AI 요청’ 메뉴를 호출하며, 테스트용 프로필·로컬 Poppler·합성 공급자만 사용한다. 한글·영문 합성 PDF를 두 첨부로 등록해 둘 다 선택하고, 두 검색 결과 중 한 발췌만 승인 화면에 전달한다.
+
+위 Win32 PDF 환경 변수와 캐시를 준비한 뒤 다음 테스트를 실행한다.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests native_pdf_chat_model_dispatch -- --include-ignored --test-threads=1
+```
+
+승인, 취소, 같은 업무의 다른 채팅으로 전환, 같은 목적지에서 모델명 변경, 같은 모델명에서 공급자와 공식 목적지 변경, 승인 중 선택한 PDF 원본 교체를 대조한다. 승인 사례는 공급자의 참고 자료 요청 메서드에 도달해야 한다. 나머지 사례에서는 모델 작업자와 합성 요청이 모두 없어야 한다.
+
+현재 후보의 래퍼, 라이브러리와 전체 편집기 테스트 바이너리를 Windows GNU Rust 1.93.1의 `rustc` 및 캐시된 의존성으로 다시 컴파일했다. 기본 실행은 격리 데스크톱 생성에서 `0x80070005`를 반환했다. 격리 Win32 데스크톱 생성이 허용된 실행에서 아래 검사가 통과했다. 배포용 Cargo 빌드는 별도 검증이다.
+
+| 테스트 | 결과 | 로그 SHA-256 |
+| --- | --- | --- |
+| `native_pdf_chat_model_dispatch` | 1 테스트 및 여섯 시나리오 통과 | `31c2356bd7f217d546ca6b6238a1a39d3aaa06dcf1a5aa71ccb76a450fec4959` |
+| `native_model_agent_menu_integration` | 1 통과 | `59eea751ae48f3b424b9230be5b14c0140bd78cd19bd06cf493eeae98cb5477f` |
+| `approved_workspace_source_is_rechecked_for_external_changes` | 1 통과 | `a89303608f64065556444199639aa00ff0335ddce36cb6c115aa2af5091ffe32` |
+
+로그는 이 worktree의 `build/rhwp-wrap/nr22-candidate/<테스트 이름>.log`에 있다. 테스트 바이너리 `nr22-pdf-chat.exe`의 SHA-256은 `64c382544ccade20b0fc8cc2d572c39fab3c71f750e2d615cc756c9ea178b51c`이다.
+
+## G126 Word 읽기 전용 추출과 문단 인용
+
+`temporary_references::WordReference`는 사용자가 고른 DOCX 하나를 현재 프로필·업무·채팅에 등록한다. 기존 로컬 Rust 의존성 `zip 8.6.0`과 `roxmltree 0.21.1`을 사용해 `word/document.xml`만 읽는다. 문단 주소는 표 안의 문단과 빈 문단을 포함한 1 기반 XML 순번이다. 인용 바이트 범위는 해당 문단에서 추출한 UTF-8 문자열을 기준으로 한다. 테스트는 합성 DOCX를 ZIP으로 생성하며 외부 파일이나 모델을 사용하지 않는다.
+
+원문 열기와 승인 소비 전에 파일 SHA-256 및 활성 채팅을 다시 확인한다. 송신 DTO의 `word_paragraph` 위치에는 문단 번호와 UTF-8 범위가 들어가며, 명시 승인한 발췌만 직렬화한다. 적용 범위는 UTF-8 본문 파트의 텍스트 런, 탭, 줄바꿈과 표 안 문단이다. 머리말·각주·텍스트 상자, 임의 위치의 본문 파트, 시각적 페이지 위치와 Word UI 연결은 별도 범위다.
+
+```powershell
+cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --lib word_reference
+```
+
+오프라인 잠금 메타데이터 검사가 통과했다. Windows GNU Rust 1.93.1에서 현재 라이브러리를 캐시된 의존성과 연결해 `nr22-word-tests.exe reference --include-ignored --test-threads=1`을 실행했고 26개가 통과했다. 신규 Word 2개는 표 안 3번째 문단의 한글·이모지 발췌, XML 엔티티, 탭·줄바꿈, 미선택 문단 제외, 타 업무·채팅·첨부 세션, 원문 교체·종료와 비 Word XML·DTD 거절을 확인했다. 기존 PDF·HWP·HWPX 참고 자료 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-word/reference-regression.log`에 있다.
+
+## Word Win32 선택과 명시 승인
+
+오프라인 Word 포트 `b1c4a106` 위에 별도 Win32 후보를 구성했다. 기존 ‘참고 자료와 AI 요청’ 메뉴에서 업무에 연결된 폴더의 DOCX 파일을 하나씩 선택한다. 검색 결과에는 파일명과 본문 문단 번호가 표시된다. 선택한 발췌만 승인 창에 표시되고, 승인 뒤 연결 폴더 권한, 현재 채팅, 원본 지문을 확인해 송신 DTO를 생성한다. Word 경로에는 Poppler가 필요하지 않다.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests native_word_reference_dispatch -- --include-ignored --test-threads=1
+```
+
+테스트는 합성 DOCX를 격리 테스트 폴더에 생성한다. 같은 텍스트가 있는 두 문단 중 표 안 3번째 문단을 골라 정확한 한글·이모지 발췌를 확인한다. 승인만 합성 공급자에 도달해야 하며 취소, 다른 채팅 전환, 같은 발췌를 남긴 원본 교체 및 Word 네임스페이스가 없는 DOCX는 송신을 시작하지 않아야 한다.
+
+Windows GNU Rust 1.93.1에서 현재 라이브러리와 편집기 테스트 바이너리를 기존 로컬 엔진·의존성 캐시로 컴파일했다. 격리 Win32 데스크톱에서 Word 통합 테스트의 5개 시나리오와 기존 PDF 송신·원본 지문 회귀가 모두 통과했다. 외부 공급자와 사용자 자료는 사용하지 않았다. 로그는 `build/rhwp-wrap/nr22-word-win32/<테스트 이름>.log`에 있다.
+
+| 테스트 | 로그 SHA-256 |
+| --- | --- |
+| `native_word_reference_dispatch` | `9f4ecef4806bf6037359b49557206d441006201db1a5550f2cd7d9c57369de7f` |
+| `native_pdf_chat_model_dispatch` | `8af4a6d6a012b7fd5b9966c5978f24a50fedf9b7990ccf4283218b5a4423cc73` |
+| `approved_workspace_source_is_rechecked_for_external_changes` | `35c880c8308af5638ec4261c2068a7b5fc8af1ed122ede237417c73157516bab` |

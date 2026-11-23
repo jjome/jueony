@@ -94,7 +94,7 @@ impl LinkedFolder {
     pub(super) fn read_document(&self, relative: &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError> {
         let path = relative.as_path();
         let supported = path.extension().and_then(OsStr::to_str)
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("hwp") || ext.eq_ignore_ascii_case("hwpx"));
+            .is_some_and(|ext| ["hwp", "hwpx", "pdf", "docx"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
         if !supported {
             return Err(LinkedFolderError::UnsupportedDocument);
         }
@@ -212,7 +212,7 @@ impl fmt::Display for LinkedFolderError {
             NotDirectory => "선택 위치가 폴더가 아닙니다.",
             NotAttached => "이 업무에 연결된 폴더를 찾을 수 없습니다.",
             TooManyEntries => "한 폴더에 표시할 수 있는 항목 수를 초과했습니다.",
-            UnsupportedDocument => "내용이 있는 HWP 또는 HWPX 파일을 선택하세요.",
+            UnsupportedDocument => "내용이 있는 HWP·HWPX, PDF 또는 DOCX 파일을 선택하세요.",
             DocumentTooLarge => "32MB 이하의 참고 문서를 선택하세요.",
             Io(_) => "연결된 폴더를 읽을 수 없습니다.",
         })

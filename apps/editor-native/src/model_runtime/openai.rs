@@ -1,14 +1,32 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
-    ProviderPort, RequestBudget,
-    winhttp::{Endpoint, post_json},
+    ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, MAX_BODY_TOOL_CALLS,
+    ModelFailure, ModelReferenceData, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
+
+#[derive(Deserialize)]
+struct ToolResponse<'a> {
+    status: &'a str,
+    #[serde(default, borrow)]
+    output: Vec<ToolOutput<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ToolOutput<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    status: Option<&'a str>,
+    name: Option<&'a str>,
+    call_id: Option<&'a str>,
+    arguments: Option<String>,
+}
 
 pub struct OpenAiResponses {
     endpoint: Endpoint,
@@ -19,8 +37,98 @@ impl OpenAiResponses {
         Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses) }
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
-    pub(super) fn loopback(port: u16) -> Self {
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        let selection = request.selection;
+        self.generate_body_tools_with(request, cancellation, |payload| {
+            let response = post_json(self.endpoint, selection, key, payload, &budget)?;
+            budget.remaining()?;
+            Ok(response)
+        })
+    }
+
+    /// The transport receives the exact wire payload. Response decoding and local approval are separate.
+    pub fn generate_body_tools_with(
+        &self, request: GenerationRequest<'_>, cancellation: &Cancellation,
+        transport: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, ModelFailure>,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        request.validate(ProviderId::OpenAiResponses)?;
+        let mut payload = request_payload(&request, json!(request.prompt));
+        payload["tools"] = json!([{
+            "type": "function", "name": REPLACE_BODY_TOOL, "strict": true,
+            "description": "Propose replacement text for the user's selected body range. Applying it requires local approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slot": { "type": "integer", "enum": [0] },
+                    "replacement": { "type": "string" }
+                },
+                "required": ["slot", "replacement"],
+                "additionalProperties": false
+            }
+        }]);
+        payload["tool_choice"] = json!({ "type": "function", "name": REPLACE_BODY_TOOL });
+        payload["parallel_tool_calls"] = json!(false);
+        let bytes = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = transport(bytes)?;
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(response)
+    }
+
+    /// Decodes a complete tool-only Responses payload. This entry point performs no I/O.
+    pub fn decode_body_tool_response(
+        bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<Vec<BodyToolCall>, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        let response: ToolResponse<'_> = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        match response.status {
+            "completed" => {}
+            "incomplete" | "queued" | "in_progress" => return Err(ModelFailure::Incomplete),
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+        if response.output.is_empty() || response.output.len() > MAX_BODY_TOOL_CALLS {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        let mut calls = Vec::with_capacity(response.output.len());
+        for item in response.output {
+            if item.kind != "function_call" || item.name != Some(REPLACE_BODY_TOOL) {
+                return Err(ModelFailure::InvalidResponse);
+            }
+            match item.status {
+                Some("completed") => {}
+                Some("incomplete" | "in_progress") => return Err(ModelFailure::Incomplete),
+                _ => return Err(ModelFailure::InvalidResponse),
+            }
+            let arguments = item.arguments.ok_or(ModelFailure::InvalidResponse)?;
+            let args: BodyToolArguments = serde_json::from_str(&arguments).map_err(|_| ModelFailure::InvalidResponse)?;
+            calls.push(BodyToolCall {
+                call_id: item.call_id.ok_or(ModelFailure::InvalidResponse)?.to_owned(),
+                slot: args.slot,
+                replacement: args.replacement,
+            });
+        }
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(calls)
+    }
+
+    #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
+    #[doc(hidden)]
+    pub fn loopback(port: u16) -> Self {
         Self { endpoint: Endpoint::Loopback(ProviderId::OpenAiResponses, port) }
     }
 }
@@ -77,18 +185,22 @@ impl OpenAiResponses {
                 ],
             }]),
         };
-        let payload = serde_json::to_vec(&json!({
-            "model": request.selection.name(),
-            "input": input,
-            "store": false,
-            "stream": false,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&request_payload(&request, input)).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+fn request_payload(request: &GenerationRequest<'_>, input: Value) -> Value {
+    json!({
+        "model": request.selection.name(),
+        "input": input,
+        "store": false,
+        "stream": false,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+    })
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {

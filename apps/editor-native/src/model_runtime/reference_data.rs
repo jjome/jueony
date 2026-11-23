@@ -4,6 +4,7 @@ use serde::Serialize;
 
 use super::{ModelFailure, ModelSelection};
 use crate::{DocumentSourceLocation, reference_transfer::ReferenceTransferData};
+use crate::temporary_references::{ValidatedPdfReferences, ValidatedWordReference};
 
 const MAX_ENCODED_BYTES: usize = 128 * 1024;
 
@@ -29,6 +30,36 @@ impl ModelReferenceData {
         }
     }
 
+    pub(crate) fn from_approved_pdf(data: ValidatedPdfReferences) -> Self {
+        let (model, destination, entries) = data.into_parts();
+        let citations = entries.into_iter().map(|entry| ReferenceRecord {
+            label: entry.label,
+            location: ReferenceLocation::PdfPage { page: entry.page },
+            bytes: entry.bytes,
+            excerpt: entry.excerpt,
+        }).collect();
+        Self {
+            model,
+            destination,
+            payload: ReferencePayload { record_type: "jueony_reference_data", citations },
+        }
+    }
+
+    pub(crate) fn from_approved_word(data: ValidatedWordReference) -> Self {
+        let (model, destination, entries) = data.into_parts();
+        let citations = entries.into_iter().map(|entry| ReferenceRecord {
+            label: entry.label,
+            location: ReferenceLocation::WordParagraph { paragraph: entry.paragraph },
+            bytes: entry.bytes,
+            excerpt: entry.excerpt,
+        }).collect();
+        Self {
+            model,
+            destination,
+            payload: ReferencePayload { record_type: "jueony_reference_data", citations },
+        }
+    }
+
     pub(super) fn encode(self, selection: &ModelSelection) -> Result<String, ModelFailure> {
         if self.model != *selection || self.destination != selection.destination() {
             return Err(ModelFailure::ReferenceApprovalMismatch);
@@ -40,6 +71,13 @@ impl ModelReferenceData {
         Ok(text)
     }
 }
+
+#[cfg(test)]
+#[path = "pdf_reference_data_tests.rs"]
+mod pdf_tests;
+#[cfg(test)]
+#[path = "word_reference_data_tests.rs"]
+mod word_tests;
 
 impl fmt::Debug for ModelReferenceData {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -67,6 +105,8 @@ struct ReferenceRecord {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ReferenceLocation {
+    PdfPage { page: usize },
+    WordParagraph { paragraph: usize },
     Body { section: usize, paragraph: usize },
     Cell {
         section: usize,

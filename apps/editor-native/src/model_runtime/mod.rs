@@ -41,6 +41,24 @@ mod tests;
 const MAX_PROMPT_BYTES: usize = 128 * 1024;
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 
+pub const REPLACE_BODY_TOOL: &str = "replace_body_text";
+const MAX_BODY_TOOL_CALLS: usize = 32;
+
+pub struct BodyToolCall {
+    pub call_id: String,
+    pub slot: usize,
+    pub replacement: String,
+}
+
+pub use BodyToolCall as OpenAiBodyToolCall;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyToolArguments {
+    slot: usize,
+    replacement: String,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProviderId {
     OpenAiResponses,
@@ -197,6 +215,10 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 pub trait ProviderPort {
@@ -291,7 +313,7 @@ impl<'a> RequestBudget<'a> {
     }
 
     fn remaining(&self) -> Result<Duration, ModelFailure> {
-        if self.cancellation.0.load(Ordering::Acquire) {
+        if self.cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
         self.deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())

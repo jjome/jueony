@@ -150,6 +150,12 @@ impl Jueony {
         self.host.join_paragraphs(version, first)
     }
 
+    /// Splits a supported body section at the current UTF-8 position in one
+    /// history entry. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break(version, at)
+    }
+
     pub fn insert_table(
         &mut self,
         version: DocumentVersion,
@@ -218,6 +224,14 @@ impl Jueony {
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.fill_table_formulas(version, request)
+    }
+
+    /// Preview the formatted value without changing the destination cell.
+    pub fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.host.preview_table_calculation(version, target, formula, precision, group_thousands)
     }
 
     /// Read the destination dates for the specified selection and interval.
@@ -390,6 +404,25 @@ impl Jueony {
         enabled: bool,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_body_underline(version, range, enabled)
+    }
+
+    pub fn body_font_ids_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u16; 7], DocumentError> {
+        self.host.body_font_ids_at(version, at)
+    }
+
+    /// Lists declaration IDs and names for one of the seven language slots.
+    pub fn font_declarations(&self, version: DocumentVersion, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.host.font_declarations(version, language)
+    }
+
+    /// Applies seven existing document-local font IDs to a UTF-8 body range.
+    pub fn set_body_font_ids(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_font_ids(version, range, font_ids)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

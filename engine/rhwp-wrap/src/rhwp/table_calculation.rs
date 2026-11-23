@@ -7,11 +7,20 @@ impl EngineDocument {
     pub(crate) fn calculate_table_cell(
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
     ) -> Result<String, TableCalculationError> {
-        let cell = resolve_cell_paragraph(&self.core, target).map_err(TableCalculationError::Edit)?;
-        if target.paragraph != 0 || cell.cell.paragraphs.len() != 1 {
+        let text = self.preview_table_calculation(target, formula, format)?;
+        let original_len = resolve_cell_paragraph(&self.core, target).map_err(TableCalculationError::Edit)?.paragraph.text.len();
+        self.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..original_len }, &text)
+            .map_err(TableCalculationError::Edit)?;
+        Ok(text)
+    }
+
+    pub(crate) fn preview_table_calculation(
+        &self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+    ) -> Result<String, TableCalculationError> {
+        if target.paragraph != 0 {
             return Err(TableCalculationError::InvalidTarget);
         }
-        let original_len = cell.paragraph.text.len();
+        super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
         let table = body_table(&self.core, target.table).ok_or(TableCalculationError::InvalidTarget)?;
         let context = TableContext {
             row_count: usize::from(table.row_count),
@@ -31,10 +40,7 @@ impl EngineDocument {
         };
         let value = evaluate_formula(formula, &context, &read_number)
             .ok().filter(|number| number.is_finite()).ok_or(TableCalculationError::InvalidFormula)?;
-        let text = format_table_number(value, format);
-        self.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..original_len }, &text)
-            .map_err(TableCalculationError::Edit)?;
-        Ok(text)
+        Ok(format_table_number(value, format))
     }
 }
 

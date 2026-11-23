@@ -290,6 +290,21 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_section_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.insert_section_break(document, at)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_table(
         &self,
         document: &mut EngineDocument<E>,
@@ -405,6 +420,13 @@ impl<E: DocumentEngine> Editing<E> {
             engine.fill_table_formulas(document, request)
         })?;
         Ok(version)
+    }
+
+    pub(crate) fn preview_table_calculation(
+        &self, document: &EngineDocument<E>, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.engine.preview_table_calculation(&document.document, target, formula, precision, group_thousands)
     }
 
     pub(crate) fn preview_table_dates(
@@ -698,6 +720,39 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_font_ids_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<[u16; 7], DocumentError> {
+        self.engine.body_font_ids_at(&document.document, at)
+    }
+
+    pub(crate) fn font_declarations(
+        &self, document: &EngineDocument<E>, language: usize,
+    ) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.engine.font_declarations(&document.document, language)
+    }
+
+    pub(crate) fn set_body_font_ids(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_font_ids(document, range, font_ids)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,
@@ -793,6 +848,10 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn join_paragraphs(&self, _: &mut String, _: Paragraph) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -844,6 +903,12 @@ mod tests {
         fn fill_table_formulas(
             &self, _: &mut String, _: crate::model::TableFormulaFill<'_>,
         ) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_calculation(
+            &self, _: &String, _: CellParagraph, _: &str, _: crate::model::TablePrecision, _: bool,
+        ) -> Result<String, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

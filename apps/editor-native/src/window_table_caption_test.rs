@@ -154,6 +154,85 @@ fn native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds() {
     });
 }
 
+#[test]
+fn native_single_digit_radical_ink_matches_in_hwp_and_hwpx_hwnds() {
+    on_caption_desktop("native_single_digit_radical_ink_matches_in_hwp_and_hwpx_hwnds", || {
+        let hwp = radical_pixels(DocumentFormat::Hwp, "hwp");
+        clear_quit();
+        let hwpx = radical_pixels(DocumentFormat::Hwpx, "hwpx");
+        assert_eq!(hwp, hwpx);
+        clear_quit();
+    });
+}
+
+fn radical_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::PageRect, Vec<bool>) {
+    use jueony_editor_native::PageRect;
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("radical.{ext}"));
+    std::fs::write(&path, &source).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    let (version, radical) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        (version, page.equations.iter().find(|equation| equation.script == "sqrt {3}").unwrap().clone())
+    };
+    let bounds = radical.bounds;
+    let svg = format!("<equation>{}</equation>", radical.svg_content.as_deref().unwrap());
+    let document = roxmltree::Document::parse(&svg).unwrap();
+    let path_data = document.descendants().find(|node| node.has_tag_name("path")).unwrap().attribute("d").unwrap();
+    let points: Vec<_> = path_data.split_ascii_whitespace().map(|command| {
+        let (x, y) = command[1..].split_once(',').unwrap();
+        (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+    }).collect();
+    let [_, _, bend, top, end] = points.as_slice() else { panic!("expected the engine radical path") };
+    let pixel = |x, y| {
+        let point = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+        (i32::from(point as u16), i32::from((point >> 16) as u16))
+    };
+    let (left, top_px) = pixel(bounds.x, bounds.y);
+    let (right, bottom) = pixel(bounds.x + bounds.width, bounds.y + bounds.height);
+    let sample_points: Vec<_> = (top_px..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).collect();
+    state.renderer.borrow_mut().sample_window_pixels(sample_points.clone());
+    window.draw_initial_frame().unwrap();
+    let clean = state.renderer.borrow().sampled_window_pixels().to_vec();
+    let mask: Vec<_> = clean.iter().map(|color| {
+        [0, 8, 16].into_iter().all(|shift| ((color >> shift) & 255) < 150)
+    }).collect();
+    assert_eq!(mask.len(), sample_points.len());
+    let diagonal = pixel(bounds.x + (bend.0 + top.0) / 2.0, bounds.y + (bend.1 + top.1) / 2.0);
+    let bar = pixel(bounds.x + (top.0 + end.0) / 2.0, bounds.y + top.1);
+    let has_ink_near = |(px, py): (i32, i32)| sample_points.iter().zip(&mask).any(|(&(x, y), &ink)| {
+        ink && (x - px).abs() <= 2 && (y - py).abs() <= 2
+    });
+    assert!(has_ink_near(diagonal), "radical diagonal pixels");
+    assert!(has_ink_near(bar), "radical overbar pixels");
+    let digit_left = pixel(bounds.x + top.0, bounds.y).0;
+    assert!(sample_points.iter().zip(&mask).any(|(&(x, y), &ink)| {
+        ink && x > digit_left + 2 && y > top_px + 3 && y < bottom - 2
+    }), "radicand pixels");
+
+    click(hwnd, point_for_bounds(&window, bounds).0);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&radical));
+    window.draw_initial_frame().unwrap();
+    assert_ne!(state.renderer.borrow().sampled_window_pixels(), clean);
+    assert!(state.preview.borrow().is_current_version(version));
+    let copy = scratch.path().join(format!("copy.{ext}"));
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let baseline = editor.open_document(&source).unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(path).unwrap(), source);
+    println!("{format:?}: radical diagonal, overbar and radicand pixels inside {bounds:?}");
+    (bounds, mask)
+}
+
 fn fraction_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::PageRect, Vec<bool>) {
     use jueony_editor_native::PageRect;
     let mut editor = jueony_editor_native::open();

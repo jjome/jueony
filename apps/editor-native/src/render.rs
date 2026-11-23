@@ -311,7 +311,7 @@ impl Surface {
             };
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             { self.search_highlights = 0; }
-            let fractions: Vec<_> = document_page.into_iter()
+            let equations: Vec<_> = document_page.into_iter()
                 .flat_map(|document| &document.equations)
                 .filter_map(|equation| equation::prepare(formats, &page, equation))
                 .collect();
@@ -378,8 +378,8 @@ impl Surface {
                             1.0, None::<&ID2D1StrokeStyle>,
                         );
                     }
-                    for fraction in &fractions {
-                        fraction.draw(&self.target, &self.equation_ink);
+                    for equation in &equations {
+                        equation.draw(&self.target, &self.equation_ink);
                     }
                 }
                 if let Some(composition) = &composition {

@@ -43,6 +43,92 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[test]
 #[cfg(feature = "native-isolated-desktop-tests")]
+fn readonly_complex_sources_open_and_save_as_without_changing_the_original() {
+    super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwp", |_| exercise_readonly_complex(DocumentFormat::Hwp));
+    super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwpx", |_| exercise_readonly_complex(DocumentFormat::Hwpx));
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_readonly_complex(format: DocumentFormat) {
+    let scratch = tempfile::tempdir().unwrap();
+    let fixture = include_bytes!("../tests/fixtures/nr17-multipage-nested.hwpx");
+    let source = source_path(scratch.path(), format);
+    let copy = restored_path(scratch.path(), format);
+    let mut seed = open();
+    let document = seed.open_document(fixture).unwrap();
+    let original = match format {
+        DocumentFormat::Hwp => seed.encode_document(document, format).unwrap(),
+        DocumentFormat::Hwpx => fixture.to_vec(),
+    };
+    fs::write(&source, &original).unwrap();
+    let window = show_test_window();
+    let state = &window.state;
+    with_readonly(&source, || {
+        state.open_document_path(window.hwnd, source.clone());
+        let before = complex_page_signature(&mut state.preview.borrow_mut());
+        assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+        assert_eq!(state.preview.borrow_mut().save_file(), Err(FileError::PermissionDenied));
+        assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+        state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+        assert!(fs::metadata(&source).unwrap().permissions().readonly());
+        assert!(!fs::metadata(&copy).unwrap().permissions().readonly());
+        assert_eq!(fs::read(&source).unwrap(), original);
+        state.preview.borrow_mut().save_file().unwrap();
+        let written = fs::read(&copy).unwrap();
+        with_readonly(&copy, || {
+            state.open_document_path(window.hwnd, source.clone());
+            state.open_document_path(window.hwnd, copy.clone());
+            let mut preview = state.preview.borrow_mut();
+            assert_eq!(preview.file_path(), Some(copy.as_path()));
+            assert_eq!(preview.preferred_format(), format);
+            assert_eq!(complex_page_signature(&mut preview), before);
+            assert_eq!(preview.save_file(), Err(FileError::PermissionDenied));
+            assert!(fs::metadata(&copy).unwrap().permissions().readonly());
+            assert_eq!(fs::read(&copy).unwrap(), written);
+        });
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert!(fs::metadata(&source).unwrap().permissions().readonly());
+    });
+    eprintln!("{format:?}: app reopened both pages with matching font and object layouts, and preserved read-only source bytes");
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn with_readonly(path: &Path, exercise: impl FnOnce()) {
+    let previous = fs::metadata(path).unwrap().permissions();
+    let mut readonly = previous.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(path, readonly).unwrap();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(exercise));
+    fs::set_permissions(path, previous).unwrap();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn complex_page_signature(preview: &mut crate::preview::Preview) -> [String; 2] {
+    use sha2::{Digest, Sha256};
+    assert_eq!(preview.page_count().unwrap(), 2);
+    std::array::from_fn(|index| {
+        if index == 1 {
+            assert!(preview.browse_page(crate::page::PageDirection::Next).unwrap());
+        }
+        let page = preview.page().unwrap();
+        assert_eq!(page.index as usize, index);
+        assert_eq!(page.tables.len(), if index == 0 { 2 } else { 1 });
+        assert_eq!(page.pictures.len(), 1);
+        assert!(page.text.iter().any(|run| !run.font_family.trim().is_empty()));
+        let fonts: Vec<_> = page.text.iter().map(|run| {
+            (&run.text, &run.font_family, run.font_size, run.font_weight)
+        }).collect();
+        let picture = &page.pictures[0];
+        let png = Sha256::digest(&picture.png);
+        format!("{fonts:?} {:?} {:?} {png:x}", page.tables, picture.bounds)
+    })
+}
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn failed_discard_keeps_both_open_tabs_and_undo_history() {
     super::window_tabs_test::on_test_desktop("FailedDiscardHwp", |_| exercise_failed_discard(DocumentFormat::Hwp));
     super::window_tabs_test::on_test_desktop("FailedDiscardHwpx", |_| exercise_failed_discard(DocumentFormat::Hwpx));

@@ -84,6 +84,14 @@ HWP와 HWPX마다 별도의 비표시 Windows 데스크톱에서 두 개의 합�
 cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::recovery_process_test::failed_discard_keeps_both_open_tabs_and_undo_history --exact --nocapture
 ```
 
+## 복합 문서 읽기 전용 원본과 앱 재열기
+
+격리된 비표시 Windows 데스크톱에서 `nr17-multipage-nested.hwpx` 원본과 같은 시료를 HWP로 직렬화한 원본을 각각 열었다. 시료에는 두 쪽, 중첩 표, 쪽당 PNG 그림 하나, 본문 글꼴 정보가 있다. 읽기 전용 원본에서 일반 저장은 `PermissionDenied`이며, 같은 형식으로 이름을 지정해 저장하면 쓰기 가능한 사본이 생겼다. 원본의 바이트와 읽기 전용 속성은 유지됐다. 사본에 일반 저장을 한 뒤 사본을 읽기 전용으로 설정하고 다시 열었다. 같은 형식 원본과 사본의 두 쪽 글꼴 이름·크기·굵기, 표와 그림의 사각형, PNG SHA-256이 일치했다. 읽기 전용 사본의 재저장 거절 후 사본 바이트와 읽기 전용 속성도 유지됐다.
+
+동일 시료를 격리 AI/MCP 승인 사본 검사의 입력으로 재사용할 수 있다. HWP는 테스트가 시작할 때 같은 시료로 생성한다. 이 실행은 외부 서비스나 계정 없이 앱 파일 경로를 검증했으며 AI/MCP 승인 경로는 후속 검증 대상이다.
+
+Windows GNU 오프라인 Cargo에서 `--features native-isolated-desktop-tests --bin jueony-editor-native --no-run`으로 빌드했다. Windows 호스트에서 테스트 바이너리에 `window::recovery_process_test:: --nocapture --test-threads=1 --include-ignored`를 전달했다. 복합 시료 재열기, G104 폐기 실패, 공유 잠금·외부 변경·강제 종료 복구, 변환 거절 안내 테스트 4건이 통과했다. 로그는 `build/nr-17/complex-readonly/cargo-build.log`와 `build/nr-17/complex-readonly/modal-regressions.log`에 있다.
+
 ## NR-17 기본 자동 검증 마감 기준
 
 - 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다. Windows 권한 회귀는 DACL이 적용되는 호스트에서 재실행한다.

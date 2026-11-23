@@ -1,0 +1,5 @@
+{
+  "Result": "PASS",
+  "ScratchDirectory": "C:\\Users\\jjome\\.codex\\worktrees\\c923\\jueony\\build\\nr25\\main-ea16d34\\synthetic-package-qa",
+  "ManifestSha256": "775327c5e008d5af9998961b49efc31627a2c7ee11b5ae9b1475b3ee5b477ec8"
+}

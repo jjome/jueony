@@ -15,9 +15,32 @@ use windows::{
 };
 
 pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'static, invoke: impl FnOnce() -> T) -> (T, u8) {
+    drive_reference(owner, Scenario {
+        files: if multiple { 2 } else { 1 },
+        hits: if multiple { 2 } else { 1 },
+        needle: "둘째 쪽 한글",
+        label: "sample.pdf",
+        location: "2쪽",
+        excluded: &["other.pdf", "Gamma Three", "Alpha One"],
+    }, decide, invoke)
+}
+
+#[derive(Clone, Copy)]
+pub struct Scenario {
+    pub files: isize,
+    pub hits: isize,
+    pub needle: &'static str,
+    pub label: &'static str,
+    pub location: &'static str,
+    pub excluded: &'static [&'static str],
+}
+
+pub fn drive_reference<T>(
+    owner: HWND, scenario: Scenario, decide: impl FnMut() -> bool + 'static, invoke: impl FnOnce() -> T,
+) -> (T, u8) {
     OWNER.set(owner);
     PASSED.set(0);
-    DRIVE.set(Some((multiple, Box::new(decide))));
+    DRIVE.set(Some((scenario, Box::new(decide))));
     let thread = unsafe { GetCurrentThreadId() };
     let activate_hook = unsafe { SetWindowsHookExW(WH_CBT, Some(activate), None, thread) }.unwrap();
     let message_hook = unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(message), None, thread) }.unwrap();
@@ -31,11 +54,10 @@ pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'sta
 }
 
 const CHECK: u32 = WM_APP + 91;
-pub const NEEDLE: &str = "둘째 쪽 한글";
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
-    static DRIVE: RefCell<Option<(bool, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
+    static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
 }
 
 windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
@@ -57,40 +79,41 @@ fn command(dialog: HWND, id: i32, notification: u32) {
 
 fn exercise(dialog: HWND) -> bool {
     let title = text(dialog);
+    let scenario = DRIVE.with_borrow(|driver| driver.as_ref().unwrap().0);
     if title == "연결된 참고 문서 선택" {
         let files = control(dialog, 103);
-        let expected = DRIVE.with_borrow(|driver| if driver.as_ref().unwrap().0 { 2 } else { 1 });
-        if unsafe { SendMessageW(files, LB_GETCOUNT, None, None) }.0 != expected {
+        if unsafe { SendMessageW(files, LB_GETCOUNT, None, None) }.0 != scenario.files {
             return false;
         }
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };
         command(dialog, 103, LBN_SELCHANGE);
     } else if title == "참고 자료 인용문 선택" {
-        let query: Vec<_> = NEEDLE.encode_utf16().chain([0]).collect();
+        let query: Vec<_> = scenario.needle.encode_utf16().chain([0]).collect();
         if unsafe { SetDlgItemTextW(dialog, 107, PCWSTR(query.as_ptr())) }.is_err() {
             return false;
         }
         command(dialog, 108, 0);
         let matches = control(dialog, 109);
-        let expected = DRIVE.with_borrow(|driver| if driver.as_ref().unwrap().0 { 2 } else { 1 });
+        let expected = scenario.hits;
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
             return false;
         }
         let mut row = [0u16; 256];
         let count = unsafe { SendMessageW(matches, LB_GETTEXT, Some(WPARAM((expected - 1) as usize)),
             Some(LPARAM(row.as_mut_ptr() as isize))) }.0;
-        if count <= 0 || String::from_utf16_lossy(&row[..count as usize]) != "sample.pdf · 2쪽" {
+        if count <= 0 || String::from_utf16_lossy(&row[..count as usize]) != format!("{} · {}", scenario.label, scenario.location) {
             return false;
         }
         unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM((expected - 1) as usize)), None) };
         command(dialog, 109, LBN_SELCHANGE);
-        if text(control(dialog, 110)) != NEEDLE {
+        if text(control(dialog, 110)) != scenario.needle {
             return false;
         }
     } else if title == "참고 자료 인용문 전송 확인" {
         let excerpts = text(control(dialog, 102));
-        if !excerpts.contains("sample.pdf") || !excerpts.contains("2쪽") || excerpts.matches(NEEDLE).count() != 1
-            || excerpts.contains("other.pdf") || excerpts.contains("Gamma Three") || excerpts.contains("Alpha One") {
+        if !excerpts.contains(scenario.label) || !excerpts.contains(scenario.location)
+            || excerpts.matches(scenario.needle).count() != 1
+            || scenario.excluded.iter().any(|text| excerpts.contains(text)) {
             return false;
         }
         PASSED.set(PASSED.get() + 1);

@@ -1,0 +1,4 @@
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+    Finished `release` profile [optimized] target(s) in 6.10s
+     Running `build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\examples\nr25_synthetic_openai_tool_request.exe`
+PASS consent, forced tool schema, synthetic response decoding, and cancellation

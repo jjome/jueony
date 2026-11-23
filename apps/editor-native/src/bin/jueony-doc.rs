@@ -10,7 +10,12 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(windows)]
+#[path = "jueony_doc_mcp/mod.rs"]
+mod mcp;
+
+#[cfg(windows)]
 mod cli {
+    use super::mcp;
     use std::{
         ffi::OsString,
         fmt,
@@ -35,6 +40,7 @@ mod cli {
         "  jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]\n",
         "  jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>\n",
         "  jueony-doc replace-copy --approve <source> <new-target> <sha256> <section> <paragraph> <expected> <replacement>\n",
+        "  jueony-doc mcp <absolute-document-root>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
@@ -76,7 +82,7 @@ mod cli {
         text.parse::<u32>().ok().filter(|number| *number != 0).ok_or(CliError::InvalidRange)
     }
 
-    struct ApprovedReplacement<'a> {
+    pub(super) struct ApprovedReplacement<'a> {
         source: &'a Path,
         target: &'a Path,
         fingerprint: DocumentContentFingerprint,
@@ -86,7 +92,7 @@ mod cli {
     }
 
     impl<'a> ApprovedReplacement<'a> {
-        fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
+        pub(super) fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
             let [approval, source, target, sha256, section, paragraph, expected, replacement] = args else {
                 return Err(CliError::Usage);
             };
@@ -123,7 +129,7 @@ mod cli {
     }
 
     impl<'a> Command<'a> {
-        fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
+        pub(super) fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
             let Some((verb, arguments)) = args.split_first() else { return Err(CliError::Usage) };
             let help_flag = |value: &OsString| value == "--help" || value == "-h";
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
@@ -160,7 +166,8 @@ mod cli {
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum CliError {
+    pub(super) enum CliError {
+        ApprovalCancelled,
         Usage,
         InvalidRange,
         OutsidePages(u32),
@@ -193,6 +200,7 @@ mod cli {
     impl fmt::Display for CliError {
         fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
+                Self::ApprovalCancelled => output.write_str("Local approval was cancelled."),
                 Self::Usage => output.write_str("Expected a valid subcommand and argument count."),
                 Self::InvalidRange => output.write_str("Use a positive page number or range such as 2-4."),
                 Self::OutsidePages(count) => write!(output, "Requested range exceeds {count} pages."),
@@ -216,6 +224,15 @@ mod cli {
 
     pub(super) fn run() -> ExitCode {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if let [verb, root] = args.as_slice() && verb == "mcp" {
+            return match mcp::run(Path::new(root)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("MCP server: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         let mut output = io::stdout().lock();
         match run_with(&args, &mut output) {
             Ok(()) => ExitCode::SUCCESS,
@@ -418,6 +435,15 @@ mod cli {
     }
 
     fn replace_copy(approved: ApprovedReplacement<'_>) -> Result<Value, CliError> {
+        replace_copy_with(approved, || true, |editor, version, target| {
+            editor.save_new_file(version, target).map(|_| ()).map_err(CliError::SaveCopy)
+        })
+    }
+
+    pub(super) fn replace_copy_with(
+        approved: ApprovedReplacement<'_>, confirm: impl FnOnce() -> bool,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), CliError>,
+    ) -> Result<Value, CliError> {
         let source = file_path(approved.source, CliError::InvalidSource)?;
         let input_format = source_format(&source)?;
         let target = file_path(approved.target, CliError::InvalidDocumentTarget)?;
@@ -431,12 +457,15 @@ mod cli {
             return Err(CliError::SourceChanged);
         }
 
+        if !confirm() {
+            return Err(CliError::ApprovalCancelled);
+        }
         let changed = editor.replace_text(ReplaceText {
             version,
             range: TextRange { paragraph: approved.paragraph, bytes: 0..approved.expected.len() },
             replacement: approved.replacement,
         }).map_err(CliError::Edit)?;
-        editor.save_new_file(changed, target).map_err(CliError::SaveCopy)?;
+        save(&mut editor, changed, target)?;
         Ok(json!({
             "format": output_format, "source_format": input_format,
             "section": approved.paragraph.section, "paragraph": approved.paragraph.index,

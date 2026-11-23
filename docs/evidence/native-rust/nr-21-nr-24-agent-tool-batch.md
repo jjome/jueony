@@ -72,3 +72,35 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 
 - 격리 데스크톱 테스트 1개가 통과했다. 실제 Win32 큐와 대화상자로 Escape, 모달 닫기, 수동 입력 뒤 적용 거절, 정상 적용 후 한 단계 Undo, 적용 대기 중 소유 창 닫기의 5가지 시나리오를 실행했다. 모달 종료마다 기존 자식 컨트롤의 포커스가 복원됐다. `window-agent-test.log`의 SHA-256은 `b6f624dd59c82a7d83341161b98d613f9479e73aa3e7f7a814ac2527ffd4be96`이다.
 - 같은 테스트 바이너리에서 `agent_review::tests::` 필터로 모듈 회귀 검사 12개가 통과했다. `window-agent-regression.log`의 SHA-256은 `b55cfeead80e8a37c7d1523fac7f6c6bc96756aabaa510d229a584472220b23f`이다. 두 로그 모두 `build/rhwp-wrap/agent-review-batch-probe` 아래에 있다.
+
+## 04:49 OpenAI Responses 구조화 응답 변환
+
+후속 후보는 `c8aa9fb8` 위에 별도 커밋으로 작성했다. `OpenAiResponses::decode_body_tool_response`는 I/O 없이 완료된 단일 Responses JSON 본문을 읽는다. 이 계약은 완료된 `function_call`만 포함하는 도구 전용 응답을 받는다. 각 항목은 `replace_body_text` 이름, `call_id`, 문자열로 인코딩된 `{slot, replacement}` 인자를 요구한다. 스트림 조각, 완료되지 않은 항목, 일반 메시지, 다른 도구, 알 수 없는 인자 필드는 전체 응답을 거절한다. 완료 항목 하나가 먼저 나와도 나머지 항목을 모두 검증하기 전에는 호출 목록을 반환하지 않는다.
+
+독립 승인 통합 포트는 `AgentToolPort::receive_openai_response(round, bytes, cancellation)`이다. 호출자는 로컬 요청을 시작할 때 얻은 회차와 그 요청의 취소 핸들을 응답 콜백에 보관한다. 응답 안의 ID는 도구 호출 식별에만 쓰인다. 현재 회차의 응답만 디코드하며, 포트는 슬롯 권한과 중복 ID를 기존 규칙으로 검사한다. 성공한 결과도 검토 상태에 머문다. 사용자의 확인 이후 `apply_confirmed`에 그 시점의 활성 편집기와 문서 버전·범위를 전달한다. 취소 핸들은 적용 전까지 유지되며, 창이 닫히거나 사용자가 취소하면 기존대로 포트도 취소한다.
+
+이 검증은 합성 wire 본문만 사용했다. 기존 편집기 재작성의 텍스트 경로, 제공자 요청의 도구 등록, 실제 계정·네트워크 실행은 통합 후보에서 별도 범위다.
+
+Windows GNU 고정 의존성 캐시로 컴파일한 독립 테스트에서 15개 검사가 통과했다. 새 wire 검사 3개는 명시 승인 전 원문·Undo 이력 보존, 정상 묶음의 한 단계 Undo, 다른 실행의 회차, 권한 밖 슬롯, 중복 ID, 미완료 응답과 잘린 JSON, 일반 메시지, 응답 전 및 확인 후 취소를 검사했다. 실행 명령은 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-wire.ps1`이다. 같은 폴더의 `wire-test.log` SHA-256은 `aa91c8910df609b0e366032c6856de8b4a99534d2a839455b13621b1d24c46ce`이다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-wire-target --bin jueony-editor-native agent_review::tests::
+```
+
+## 05:09 OpenAI 재작성 요청·승인 화면 연결
+
+main `64033d63`과 앞선 변환 후보 `a8fd5c80`을 보유한 작업 브랜치에서 검증했다. OpenAI 본문 재작성 요청에는 Responses 형식의 `type: "function"`과 `name: "replace_body_text"`를 직접 등록한다. 엄격한 스키마는 현재 사용자가 선택한 본문 슬롯 `0`과 교체 문자열을 필수로 지정한다. 추가 필드와 병렬 호출을 허용하지 않는다. 요청은 비스트리밍이며 저장 옵션을 끈다.
+
+기존 메뉴의 전송 확인 뒤 `ModelJob`이 요청을 생성한다. 워커가 돌려준 본문을 `WindowAgentReview::receive_openai_response`를 통해 기존 회차로 넘긴다. 로컬 확인 모달에서 수락한 경우에만 적용 메시지를 게시한다. 포트는 워커의 취소 핸들을 적용 시점까지 보유하며 창은 실제 문서 버전·선택을 다시 확인한다. OpenAI 일반 질문과 다른 제공자의 기존 본문 재작성 경로는 기존 텍스트 처리를 사용한다.
+
+합성 전송은 `OpenAiResponses::generate_body_tools_with`에 주입한다. 승인 검증과 정확한 전송 JSON 생성은 실제 경로와 같은 코드를 사용한다. 비활성 데스크톱의 기존 재작성 메뉴 테스트는 임시 파일과 메모리상의 합성 키만 사용하며 키 저장소와 외부 전송에는 접근하지 않는다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/openai-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact window::window_model_agent_test::native_openai_rewrite_wire_integration --nocapture
+```
+
+실제 로컬 실행은 이전과 같은 고정 Windows GNU 캐시를 사용했다. `build/rhwp-wrap/agent-review-batch-probe/build-openai-rewrite.ps1`로 라이브러리와 편집기 테스트를 컴파일하고 `run-openai-rewrite.ps1`로 격리된 메뉴 검사를 실행했다. 요청 태그·전체 스키마, 승인 거절·지연 문서·취소·부분 응답·미지원 도구·범위 밖 슬롯·정상 승인 및 Undo의 7가지 시나리오가 통과했다.
+
+- `rewrite-test.log` SHA-256 `ebb0c5b605cf4c534fd687b478d9bb14e2932a769fd470698ce30482ecf9e30a`
+- `rewrite-regression.log`은 `rewrite-test.exe agent_review::tests:: model_job::tests::`의 17개 통과이며 SHA-256은 `0ac6e0e679c88f110c49f908e120ddee35e589f2aedcfd9a3fc8acbf3782b846`이다.
+- `rewrite-existing-menu.log`은 같은 실행 스크립트의 `-Test window::window_model_agent_test::native_model_agent_menu_integration -Log rewrite-existing-menu`로 실행한 기존 Gemini·Claude 메뉴 검사 1개 통과이며 SHA-256은 `27756db3f405d9c277be5d92c0d891c56a5c1d10ce78e2d963d653baabd954b9`이다.

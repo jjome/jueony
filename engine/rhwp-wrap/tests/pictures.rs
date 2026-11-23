@@ -21,7 +21,7 @@ fn png(animated: bool) -> Vec<u8> {
 }
 
 #[test]
-fn inline_png_round_trip_preserves_physical_size_source_and_neighbor_text_styles() {
+fn inline_png_selection_and_resize_preserve_source_and_neighbor_text_styles() {
     let png = png(false);
     let mut original = new_document(NewDocument::default()).unwrap();
     original.apply(DocumentEdit::ReplaceText {
@@ -48,11 +48,30 @@ fn inline_png_round_trip_preserves_physical_size_source_and_neighbor_text_styles
         assert!(picture.inline);
         assert_eq!(picture.png, png);
 
+        let mut document = open_document(&document.encode(format).unwrap()).unwrap();
+        let address = document.pictures_in_paragraph(FIRST).unwrap()[0];
+        assert_eq!(document.body_png_picture(address).unwrap(), picture);
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        let page = &layout.pages[0];
+        let bounds = page.pictures[0].bounds;
+        assert_eq!(page.picture_at(bounds.x + 1.0, bounds.y + 1.0), Some(address));
+        assert_eq!(page.picture_at(bounds.x + bounds.width, bounds.y), None);
+        let before = document.encode(format).unwrap();
+        assert_eq!(document.resize_inline_png(address, PageLength(0), picture.height), Err(PictureError::InvalidSize));
+        assert_eq!(document.encode(format).unwrap(), before);
+        let width = PageLength(2_250);
+        let height = PageLength(1_500);
+        document.resize_inline_png(address, width, height).unwrap();
+        let picture = rhwp_wrap::BodyPngPicture { width, height, ..picture };
+
         let reopened = open_document(&document.encode(format).unwrap()).unwrap();
         let address = reopened.pictures_in_paragraph(FIRST).unwrap()[0];
         assert_eq!(reopened.body_png_picture(address).unwrap(), picture);
         assert_eq!(reopened.paragraph_text(FIRST).unwrap(), "앞🙂뒤");
         let layout = reopened.layout(PageRange(0..1)).unwrap();
+        let bounds = layout.pages[0].pictures[0].bounds;
+        assert!((bounds.width - 30.0).abs() < 0.02);
+        assert!((bounds.height - 20.0).abs() < 0.02);
         let text = &layout.pages[0].text;
         assert!(text.iter().any(|run| run.text.contains('앞') && run.font_weight == FontWeight::Bold));
         assert!(text.iter().any(|run| run.text.contains('뒤') && run.font_slant == FontSlant::Italic));

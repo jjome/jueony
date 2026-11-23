@@ -1,0 +1,252 @@
+use super::*;
+use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, DocumentFormat, PageLength, Paragraph, TableAddress};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GW_ENABLEDPOPUP, GetDlgItem, GetWindow, IDOK, PostQuitMessage, SetDlgItemTextW, WM_QUIT,
+};
+
+const TIMER: usize = 0x15ca;
+const CAPTION_EDIT: i32 = 610;
+const REPLACEMENT: &str = "가한글𐐷다";
+const DESKTOP_TEST_CHILD: &str = "JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD";
+
+enum Action {
+    Cancel,
+    Apply,
+    SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
+    SwitchTab(PathBuf),
+}
+
+struct Driver {
+    state: *const WindowState,
+    action: Action,
+    attempts: u32,
+}
+
+thread_local! {
+    static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    static DELIVERED: Cell<bool> = const { Cell::new(false) };
+}
+
+#[test]
+fn native_selected_table_caption_modal_recovers_both_formats() {
+    if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["native_selected_table_caption_modal_recovers_both_formats", "--test-threads=1", "--nocapture"])
+            .env(DESKTOP_TEST_CHILD, "1")
+            .status().unwrap();
+        assert!(status.success(), "isolated caption test process: {status}");
+        return;
+    }
+    let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
+    configure_dpi().unwrap();
+    std::thread::spawn(|| {
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(
+            name: PCWSTR, device: PCWSTR, mode: *const c_void, flags: u32,
+            access: u32, attributes: *const c_void,
+        ) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+        let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+        assert!(!previous.is_invalid());
+        let name: Vec<_> = format!("Jueony-TableCaption-{}", std::process::id()).encode_utf16().chain([0]).collect();
+        let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
+        assert!(!desktop.is_invalid(), "{}", Error::from_thread());
+        let result = std::panic::catch_unwind(|| {
+            assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+            for (format, ext, fixture) in [
+                (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+                (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+            ] {
+                exercise(format, ext, fixture);
+                println!("{format:?}: cancel, stale selection, stale tab, apply, reopen and undo passed");
+                let mut message = MSG::default();
+                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+            }
+        });
+        let detached = unsafe { SetThreadDesktop(previous) }.ok();
+        let closed = unsafe { CloseDesktop(desktop) }.ok();
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        detached.expect("restore original test thread desktop");
+        if let Err(error) = closed {
+            // Win32 may retain the desktop in an auxiliary thread through process exit.
+            // The dedicated child contains the handle lifetime in that case.
+            assert_eq!(error.code(), windows::Win32::Foundation::ERROR_BUSY.to_hresult());
+            println!("isolated desktop handle retained until the dedicated child exits");
+        }
+    }).join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("input.{ext}"));
+    let another = scratch.path().join(format!("another.{ext}"));
+    let mut editor = jueony_editor_native::open();
+    let source = editor.open_document(fixture).unwrap();
+    let first = editor.tables(source, Paragraph { section: 0, index: 1 }).unwrap()[0];
+    let second = editor.insert_table_with_width(source, TextPosition {
+        paragraph: Paragraph { section: 0, index: 2 }, byte: 0,
+    }, 1, 1, PageLength(6_000)).unwrap();
+    let original = editor.encode_document(second.version, format).unwrap();
+    std::fs::write(&input, &original).unwrap();
+    std::fs::write(&another, &original).unwrap();
+    state.open_document_path(hwnd, input.clone());
+
+    let first_tab = state.active_document_tab().unwrap();
+    let version = state.preview.borrow().page_with_version().unwrap().0;
+    let (first_point, _, _) = point_for(&window, first);
+    click(hwnd, first_point);
+    let caption = || state.preview.borrow().table_caption_for_edit().unwrap().original;
+    assert_eq!(caption(), "가😀다");
+
+    modal(&window, Action::Cancel);
+    assert_eq!(caption(), "가😀다");
+    assert!(state.preview.borrow().is_current_version(version));
+
+    let (point, page_x, page_y) = point_for(&window, second.table);
+    modal(&window, Action::SwitchSelection { point, page_x, page_y });
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(state.preview.borrow().notice(), Some("선택한 표가 바뀌어 캡션 편집을 적용하지 않았습니다."));
+    click(hwnd, first_point);
+    assert_eq!(caption(), "가😀다");
+
+    assert!(state.create_document_tab(hwnd, Some(another.clone())));
+    let second_tab = state.active_document_tab().unwrap();
+    click(hwnd, first_point);
+    assert_eq!(caption(), "가😀다");
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(first_tab));
+    assert_eq!(caption(), "가😀다");
+    modal(&window, Action::SwitchTab(another.clone()));
+    assert_ne!(state.active_document_tab(), Some(first_tab));
+    assert_ne!(state.active_document_tab(), Some(second_tab));
+    assert_eq!(state.preview.borrow().notice(), Some("선택한 문서 탭이 바뀌어 캡션 편집을 적용하지 않았습니다."));
+    click(hwnd, first_point);
+    assert_eq!(caption(), "가😀다");
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    state.cycle_document_tab(hwnd, false);
+    assert_eq!(state.active_document_tab(), Some(first_tab));
+    assert!(state.preview.borrow().is_current_version(version));
+
+    click(hwnd, first_point);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    let selection = {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (snapshot.paragraph, snapshot.caret, snapshot.anchor)
+    };
+    modal(&window, Action::Apply);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!((snapshot.paragraph, snapshot.caret, snapshot.anchor), selection);
+    }
+    assert_eq!(caption(), REPLACEMENT);
+    assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
+    let edited = scratch.path().join(format!("edited.{ext}"));
+    state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
+    let output = editor.open_document(&std::fs::read(edited).unwrap()).unwrap();
+    let owner = BodyObjectAddress { anchor: first.anchor, control: first.control };
+    assert!(editor.body_object_owners(output, first.anchor, BodyObjectStory::Caption).unwrap().contains(&owner));
+    assert_eq!(editor.body_object_text(output, owner, BodyObjectStory::Caption, 1), Ok(REPLACEMENT));
+    assert_eq!(editor.tables(output, second.table.anchor).unwrap(), [second.table]);
+    command(hwnd, MenuCommand::Undo);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    click(hwnd, first_point);
+    assert_eq!(caption(), "가😀다");
+    let undone = scratch.path().join(format!("undone.{ext}"));
+    state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+    let baseline = editor.open_document(&original).unwrap();
+    assert_eq!(std::fs::read(undone).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), original);
+    assert_eq!(std::fs::read(another).unwrap(), original);
+}
+
+fn point_for(window: &Window, table: TableAddress) -> (LPARAM, f64, f64) {
+    let state = &window.state;
+    let (width, height) = state.document_viewport(window.hwnd).unwrap();
+    let preview = state.preview.borrow();
+    let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.table == table).unwrap().bounds;
+    let page_x = bounds.x + bounds.width / 2.0;
+    let page_y = bounds.y + bounds.height / 2.0;
+    let view = state.view.get().page(width, height, preview.sheet());
+    let pixels = f64::from(dpi(window.hwnd)) / 96.0;
+    let x = ((f64::from(view.left) + page_x * f64::from(view.zoom)) * pixels).round() as u16;
+    let y = ((f64::from(view.top) + page_y * f64::from(view.zoom)) * pixels).round() as u16
+        + state.tab_height.get() as u16;
+    (LPARAM(((y as isize) << 16) | x as isize), page_x, page_y)
+}
+
+fn click(hwnd: HWND, point: LPARAM) {
+    unsafe {
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
+
+fn modal(window: &Window, action: Action) {
+    DRIVER.set(Some(Driver { state: &*window.state, action, attempts: 0 }));
+    DELIVERED.set(false);
+    let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
+    assert_ne!(timer, 0);
+    command(window.hwnd, MenuCommand::EditTableCaption);
+    let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
+    DRIVER.set(None);
+    assert!(DELIVERED.get(), "caption modal did not process the driver action");
+}
+
+unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(mut driver) = DRIVER.take() else { return };
+    let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
+    let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), CAPTION_EDIT) }.is_ok()) else {
+        driver.attempts += 1;
+        if driver.attempts < 120 {
+            DRIVER.set(Some(driver));
+        } else {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                PostQuitMessage(1);
+            }
+        }
+        return;
+    };
+    let _ = unsafe { KillTimer(Some(owner), timer) };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(!unsafe { IsWindowEnabled(owner) }.as_bool());
+        let state = unsafe { &*driver.state };
+        let value: Vec<_> = REPLACEMENT.encode_utf16().chain([0]).collect();
+        unsafe { SetDlgItemTextW(dialog, CAPTION_EDIT, PCWSTR(value.as_ptr())).unwrap() };
+        match driver.action {
+            Action::Cancel => return IDCANCEL,
+            Action::Apply => {}
+            Action::SwitchSelection { point, page_x, page_y } => {
+                click(owner, point);
+                assert!(state.preview.borrow().table_caption_for_edit().is_ok());
+                // The modal blocks ordinary input. Inject a selection state change before approval.
+                let mut preview = state.preview.borrow_mut();
+                assert!(preview.begin_text_drag(page_x, page_y).is_some());
+                assert!(preview.table_caption_for_edit().is_err());
+            }
+            Action::SwitchTab(path) => {
+                let tab = state.active_document_tab();
+                state.cycle_document_tab(owner, false);
+                assert_eq!(state.active_document_tab(), tab);
+                // Exercise the commit guard even if another window operation changes the active tab.
+                assert!(state.create_document_tab(owner, Some(path)));
+                assert_ne!(state.active_document_tab(), tab);
+            }
+        }
+        IDOK
+    }));
+    DELIVERED.set(result.is_ok());
+    let button = result.unwrap_or(IDCANCEL);
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}

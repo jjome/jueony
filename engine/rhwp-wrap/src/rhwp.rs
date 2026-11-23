@@ -10,6 +10,7 @@ mod page_setup;
 mod section_tabs;
 mod paragraph_alignment;
 mod pictures;
+mod objects;
 mod preservation;
 mod sources;
 mod table_calculation;

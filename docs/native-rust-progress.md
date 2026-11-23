@@ -82,7 +82,7 @@
 
 **한글 IME·선택·클립보드**
 
-실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. 여러 문단·다른 창·다중 모니터 회귀 진행 중.
+실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. 여러 문단·다른 창·다중 모니터 회귀 진행 중. 작업 브랜치 `ad9f1973`의 여러 문단 붙여넣기가 버전·문자 경계·선택 방향을 확인하고 한 번의 Undo/Redo 및 실패 시 두 형식 원복을 검증했다. 창·클립보드 연동 진행 중.
 
 [TSF 위치](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 두벌식 본문·표 셀](evidence/native-rust/nr-04-cell-input-window.md)
 
@@ -122,7 +122,7 @@ Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 
 
 **네이티브 성능 실측**
 
-짧은 문서 30회 및 73쪽 HWP/HWPX 실제 창 5회씩. 첫 쪽·후반·입력·휠과 1.5초 유휴 작업 집합/전용 커밋 측정. 한글/레거시 비교와 대형 문서 편집 지연 개선 진행 중.
+짧은 문서 30회 및 73쪽 HWP/HWPX 실제 창 5회씩. 첫 쪽·후반·입력·휠과 1.5초 유휴 작업 집합/전용 커밋 측정. 한글/레거시 비교와 대형 문서 편집 지연 개선 진행 중. 작업 브랜치 `df12c64b`의 같은 73쪽 합성 두 형식에서 GUI 없이 편집 호출 154~192ms, 쪽 생성 후 같은 캐럿 재조회 0.03~0.12ms를 계측했다. 오류 복구·재조판과 창 렌더의 후속 실측 진행 중.
 
 [실제 Windows 창·화면 응답](../apps/editor-native/.dosa/window_performance_test.md) · [73쪽 HWP/HWPX·유휴 메모리](../apps/editor-native/.dosa/window_large_document_performance_test.md) · [DirectWrite 형식 캐시](../apps/editor-native/.dosa/render/text_formats.md)
 
@@ -161,7 +161,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **표 병합·분할·계산·쪽 나눔**
 
-단순 표 행·좌우 열·너비 지정 생성과 활성 셀·Undo/Redo·양형식 보존. 좁은 표 생성 뒤 빈 열 넣기 검증. 병합·계산·복합 표 진행 중.
+단순 표 행·좌우 열·너비 지정 생성과 활성 셀·Undo/Redo·양형식 보존. 좁은 표 생성 뒤 빈 열 넣기 검증. 병합·계산·복합 표 진행 중. 작업 브랜치 `08cf3a53`의 단순·한 단계 중첩 표 병합/분할, 자동 쪽 경계·반복 제목행, 셀 계산과 날짜 채우기를 Windows 표적 15건으로 검증했다. 편집기 명령 연결 진행 중.
 
 [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) · [Windows 왼쪽·오른쪽 열 삽입](../apps/editor-native/.dosa/native_table_columns.md) · [명시 너비 양형식·Undo](../apps/editor-native/.dosa/native_table_width.md)
 
@@ -193,7 +193,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **메뉴·문서 탭·단축키·접근성**
 
-기본 메뉴·단축키와 새 문서·Undo, 실제 Windows UI Automation의 현재 쪽 읽기 전용 Unicode 텍스트와 문서 교체 시 초기화 검증. 탭·패널·선택과 텍스트 범위 접근성 진행 중.
+기본 메뉴·단축키와 새 문서·Undo, 실제 Windows UI Automation의 현재 쪽 읽기 전용 Unicode 텍스트와 문서 교체 시 초기화 검증. 탭·패널·선택과 텍스트 범위 접근성 진행 중. 작업 브랜치 `69327c45`에서 실제 Win32 세 탭 클릭·Ctrl+Tab과 닫기 취소, 탭별 Undo·저장·복구·UIA·TSF 분리를 확인했다. Windows 회귀 130건 통과 및 조건부 16건 제외. 공유 기능 통합 진행 중.
 
 [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) · [Windows UI Automation 현재 쪽](../apps/editor-native/.dosa/accessibility.md)
 
@@ -201,7 +201,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **파일 권한·원본 보호·복구**
 
-실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중.
+실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. 작업 브랜치 `43843f8f`에서 격리 Windows 창 강제 종료 뒤 두 형식 복구와, 병합 표의 변환 손실이 생길 때 기존 원본·경로 보존을 검증했다.
 
 [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md)
 

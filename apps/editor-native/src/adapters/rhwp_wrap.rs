@@ -25,6 +25,13 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
 }
 
+fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
+    let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
+        control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+    }).collect();
+    rhwp_wrap::NestedCellAddress { anchor: body_paragraph(address.anchor), path }
+}
+
 fn app_paragraph_alignment(alignment: rhwp_wrap::ParagraphAlignment) -> ParagraphAlignment {
     use rhwp_wrap::ParagraphAlignment as Engine;
     match alignment {
@@ -387,6 +394,32 @@ impl DocumentEngine for RhwpWrap {
             .apply(DocumentEdit::ReplaceText { range, replacement })
             .map(|_| ())
             .map_err(edit_error)
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, document: &'a Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        document.nested_cell_sources().map(|(address, text)| {
+            let path = address.path.into_iter().map(|step| crate::CellPathStep {
+                control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+            }).collect();
+            (crate::NestedCellAddress { anchor: app_paragraph(address.anchor), path }, text)
+        })
+    }
+
+    fn nested_cell_text<'a>(
+        &self, document: &'a Document, address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, document: &mut Document, matches: &[crate::NestedCellTextMatch], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = matches.iter().map(|found| rhwp_wrap::NestedCellRange {
+            address: engine_nested_cell(found.address()), bytes: found.bytes(),
+        }).collect();
+        document.replace_nested_cell_ranges(&ranges, replacement).map_err(edit_error)
     }
 
     fn replace_cell_ranges(

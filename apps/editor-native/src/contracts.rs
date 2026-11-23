@@ -95,6 +95,24 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn nested_cell_sources<'a>(
+        &self, _document: &'a Self::Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        std::iter::empty()
+    }
+
+    fn nested_cell_text<'a>(
+        &self, _document: &'a Self::Document, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_cell_ranges(
         &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
     ) -> Result<usize, DocumentError> {

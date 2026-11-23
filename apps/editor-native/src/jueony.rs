@@ -211,6 +211,34 @@ impl Jueony {
         self.host.hit_test_cell(version, page_index, x, y)
     }
 
+    /// Read the plain leaf paragraph at a nested cell address for this document revision.
+    pub fn nested_cell_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.nested_cell_text(version, address)
+    }
+
+    /// Find literal matches within editable leaf paragraphs in nested tables.
+    pub fn find_nested_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::NestedCellTextMatches, DocumentError> {
+        self.host.find_nested_cell_text(version, needle)
+    }
+
+    /// Verify the revision, path, and literal before replacing this result.
+    pub fn replace_nested_cell_match(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_nested_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible nested matches in one undoable transaction.
+    pub fn replace_all_nested_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_nested_cell_text(version, needle, replacement)
+    }
+
     /// Find case-sensitive literal matches within editable direct table-cell paragraphs.
     /// Results do not cross paragraph boundaries. Nested tables have no editable address here.
     pub fn find_cell_text(

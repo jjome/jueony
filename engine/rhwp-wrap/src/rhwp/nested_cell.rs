@@ -1,0 +1,201 @@
+use super::*;
+use crate::{CellPathStep, NestedCellAddress, NestedCellRange};
+
+impl EngineDocument {
+    pub(crate) fn nested_cell_sources(&self) -> impl Iterator<Item = (NestedCellAddress, &str)> + '_ {
+        self.core.document().sections.iter().enumerate().flat_map(|(section, source)| {
+            source.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
+                nested_sources(BodyParagraph { section, paragraph }, host)
+            })
+        })
+    }
+
+    pub(crate) fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
+        resolve(&self.core, address).map(|(text, _)| text)
+    }
+
+    pub(crate) fn replace_nested_cell_ranges(
+        &mut self, ranges: &[NestedCellRange], replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        let mut ordered: Vec<_> = ranges.iter().collect();
+        ordered.sort_unstable_by_key(|&range| {
+            let anchor = range.address.anchor;
+            (anchor.section, anchor.paragraph, range.address.path.as_slice(), Reverse(range.bytes.start))
+        });
+        if ordered.iter().any(|range| range.bytes.is_empty())
+            || ordered.windows(2).any(|pair| {
+                pair[0].address == pair[1].address && pair[1].bytes.end > pair[0].bytes.start
+            })
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if ordered.is_empty() {
+            return Ok(0);
+        }
+        self.atomic_edit(|core| {
+            let mut changed = 0;
+            for range in ordered {
+                let (original, path) = resolve(core, &range.address)?;
+                let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
+                if selected == replacement {
+                    continue;
+                }
+                let offset = before.chars().count();
+                let count = selected.chars().count();
+                let mut expected = original.to_owned();
+                expected.replace_range(range.bytes.clone(), replacement);
+                let BodyParagraph { section, paragraph } = range.address.anchor;
+                core.delete_text_in_cell_by_path(section, paragraph, &path, offset, count)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                if !replacement.is_empty() {
+                    core.insert_text_in_cell_by_path(section, paragraph, &path, offset, replacement)
+                        .map_err(|_| EditDocumentError::EditFailed)?;
+                }
+                if resolve(core, &range.address)?.0 != expected {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                changed += 1;
+            }
+            Ok(changed)
+        })
+    }
+}
+
+fn nested_sources(anchor: BodyParagraph, host: &Paragraph) -> Vec<(NestedCellAddress, &str)> {
+    let mut found = Vec::new();
+    let mut pending = vec![(host, Vec::new())];
+    while let Some((host, path)) = pending.pop() {
+        if !sources::supports_table_sources(host) {
+            continue;
+        }
+        for (control, node) in host.controls.iter().enumerate() {
+            let Control::Table(table) = node else { continue };
+            if table.common.locked {
+                continue;
+            }
+            for (index, cell) in table.cells.iter().enumerate() {
+                if !sources::supports_cell_source(cell)
+                    || !unmerged_cell(table, cell.row, cell.col).is_ok_and(|(owner, _)| owner == index)
+                {
+                    continue;
+                }
+                for (paragraph, source) in cell.paragraphs.iter().enumerate() {
+                    let mut path = path.clone();
+                    path.push(CellPathStep { control, row: cell.row, column: cell.col, paragraph });
+                    if path.len() > 1 && sources::supports_cell_paragraph_source(source) {
+                        found.push((NestedCellAddress { anchor, path }, source.text.as_str()));
+                    } else if !source.controls.is_empty() {
+                        pending.push((source, path));
+                    }
+                }
+            }
+        }
+    }
+    found.sort_unstable_by(|a, b| a.0.path.cmp(&b.0.path));
+    found
+}
+
+type NativePath = Vec<(usize, usize, usize)>;
+
+fn resolve<'a>(
+    core: &'a DocumentCore, address: &NestedCellAddress,
+) -> Result<(&'a str, NativePath), EditDocumentError> {
+    if address.path.len() < 2 {
+        return Err(EditDocumentError::InvalidRange);
+    }
+    let missing = EditDocumentError::ParagraphNotFound;
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let mut host = body_paragraph(core, address.anchor).ok_or(missing)?;
+    let mut path = Vec::with_capacity(address.path.len());
+    for &CellPathStep { control, row, column, paragraph } in &address.path {
+        if !sources::supports_table_sources(host) {
+            return Err(unsupported);
+        }
+        let Some(Control::Table(table)) = host.controls.get(control) else { return Err(missing) };
+        let (index, cell) = unmerged_cell(table, row, column)?;
+        if table.common.locked || !sources::supports_cell_source(cell) {
+            return Err(unsupported);
+        }
+        host = cell.paragraphs.get(paragraph).ok_or(missing)?;
+        path.push((control, index, paragraph));
+    }
+    if !sources::supports_cell_paragraph_source(host) {
+        return Err(unsupported);
+    }
+    Ok((host.text.as_str(), path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> EngineDocument {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let core = &mut document.core;
+        core.create_table_native(0, 0, 0, 1, 3).unwrap();
+        let control = body_paragraph(core, anchor).unwrap().controls.iter()
+            .position(|node| matches!(node, Control::Table(_))).unwrap();
+        let host = &mut core.document_mut().sections[0].paragraphs[0];
+        let Control::Table(table) = &mut host.controls[control] else { panic!("missing table") };
+        let inner = table.clone();
+        for column in [0, 1] {
+            let index = table.cell_index_at(0, column).unwrap();
+            let cell = &mut table.cells[index];
+            let paragraph = &mut cell.paragraphs[0];
+            paragraph.controls.push(Control::Table(inner.clone()));
+            paragraph.align_ctrl_data_records();
+            paragraph.char_count += 8;
+        }
+        for (parent, column, text) in [(0, 0, "한📝한"), (0, 1, "한📝"), (0, 2, "그대로"), (1, 0, "보호 한")] {
+            core.insert_text_in_cell_by_path(0, 0, &[(control, parent, 0), (0, column, 0)], 0, text).unwrap();
+        }
+        core.set_cell_properties_native(0, 0, control, 1, r#"{"cellProtect":true}"#).unwrap();
+        document
+    }
+
+    #[test]
+    fn nested_cell_validates_full_paths_and_rolls_back_both_formats() {
+        let document = sample();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut opened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let before = opened.encode(format).unwrap();
+            let listed: Vec<_> = opened.nested_cell_sources().map(|(address, text)| (address, text.to_owned())).collect();
+            assert_eq!(listed.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["한📝한", "한📝", "그대로"]);
+            let left = &listed[0].0;
+            let right = &listed[1].0;
+            let sibling = &listed[2].0;
+            assert_eq!(left.path.len(), 2);
+            let range = |address: &NestedCellAddress, bytes| NestedCellRange { address: address.clone(), bytes };
+            let mut protected = left.clone();
+            protected.path[0].column = 1;
+            assert_eq!(opened.nested_cell_text(&protected), Err(EditDocumentError::UnsupportedContent));
+            let mut alias = left.clone();
+            alias.path[1].column = 99;
+            assert!(opened.nested_cell_text(&alias).is_err());
+            let mut container = left.clone();
+            container.path.pop();
+            assert!(opened.nested_cell_text(&container).is_err());
+            assert_eq!(
+                opened.replace_nested_cell_ranges(&[range(left, 0..3), range(right, 4..7)], "가"),
+                Err(EditDocumentError::InvalidRange),
+            );
+            assert_eq!(
+                opened.replace_nested_cell_ranges(&[range(left, 0..3), range(&protected, 0..3)], "가"),
+                Err(EditDocumentError::UnsupportedContent),
+            );
+            assert_eq!(opened.encode(format).unwrap(), before);
+            assert_eq!(opened.nested_cell_text(left), Ok("한📝한"));
+            assert_eq!(opened.nested_cell_text(right), Ok("한📝"));
+            assert_eq!(opened.nested_cell_text(sibling), Ok("그대로"));
+            assert_eq!(opened.replace_nested_cell_ranges(
+                &[range(left, 0..3), range(left, 7..10), range(right, 0..3)], "나라",
+            ), Ok(3));
+            let edited = EngineDocument::open(&opened.encode(format).unwrap()).unwrap();
+            assert_eq!(edited.nested_cell_text(left), Ok("나라📝나라"));
+            assert_eq!(edited.nested_cell_text(right), Ok("나라📝"));
+            assert_eq!(edited.nested_cell_text(sibling), Ok("그대로"));
+            assert_eq!(edited.nested_cell_text(&protected), Err(EditDocumentError::UnsupportedContent));
+        }
+    }
+}

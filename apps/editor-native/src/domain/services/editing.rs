@@ -15,6 +15,8 @@ use std::ops::Range;
 mod body_paste;
 #[path = "cell_find.rs"]
 pub(crate) mod cell_find;
+#[path = "nested_cell_find.rs"]
+pub(crate) mod nested_cell_find;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

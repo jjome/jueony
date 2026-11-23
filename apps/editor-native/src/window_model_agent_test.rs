@@ -5,6 +5,9 @@ mod window_claude_agent_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_gemini_agent_test.rs"]
 mod window_gemini_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_hyperclova_agent_test.rs"]
+mod window_hyperclova_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -47,6 +50,13 @@ thread_local! {
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static HYPERCLOVA_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_hyperclova_loopback_port() -> Option<u16> {
+    HYPERCLOVA_PORT.take()
 }
 
 #[cfg(feature = "model-loopback-tests")]

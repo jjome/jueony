@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
-use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -834,6 +834,10 @@ impl WindowState {
             },
             Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_gemini_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::HyperClovaRewrite(bytes))) => match edit {
+                Some(edit) => self.review_hyperclova_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -2394,6 +2398,24 @@ fn spawn_window_model(
     consent: jueony_editor_native::model_runtime::NetworkConsent,
     key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::HyperClovaChatCompletions {
+        if let Some(port) = window_model_agent_test::take_hyperclova_loopback_port() {
+            let adapter = HyperClovaChatCompletions::loopback(port);
+            return if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
+                ModelJob::spawn_hyperclova_rewrite(adapter, selection, prompt, consent, key)
+            } else {
+                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
+            };
+        }
+    }
+    if rewrite && HyperClovaChatCompletions::supports_body_tools(&selection) {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            return Err(std::io::Error::other("missing synthetic HyperCLOVA transport"));
+        }
+        return ModelJob::spawn_hyperclova_rewrite(HyperClovaChatCompletions::new(), selection, prompt, consent, key);
+    }
     #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     if selection.provider() == ProviderId::GeminiGenerateContent {
         if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {

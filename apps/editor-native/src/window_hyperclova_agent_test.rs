@@ -1,0 +1,139 @@
+use super::*;
+use super::window_claude_agent_test::serve_wire;
+use serde_json::json;
+
+#[test]
+#[ignore = "requires Windows loopback and permission to create an inactive desktop"]
+fn native_hyperclova_rewrite_winhttp_integration() {
+    on_test_desktop("HyperClovaRewriteWinHttp", |_| {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback) }));
+        let provider = ProviderId::HyperClovaChatCompletions;
+        let model = "HCX-005";
+        for other in ["HCX-007", "HCX-DASH-002"] {
+            let selection = ModelSelection::hyperclova(other.into()).unwrap();
+            assert!(!HyperClovaChatCompletions::supports_body_tools(&selection));
+        }
+        const PATH: &str = "POST /v3/chat-completions/HCX-005 HTTP/1.1";
+        state.last_provider.set(provider);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
+        });
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "ABCD",
+        }).unwrap();
+        let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let plain_input = scratch.path().join("hyperclova-plain.hwpx");
+        std::fs::write(&plain_input, &original).unwrap();
+        state.open_document_path(owner, plain_input);
+        for _ in 0..4 {
+            window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
+        }
+
+        let (port, observed, server) = serve_wire(PATH, json!({
+            "status":{"code":"20000"},"result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 일반 응답"}},
+        }));
+        HYPERCLOVA_PORT.set(Some(port));
+        with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelPrompt));
+        let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+        server.join().unwrap();
+        assert_eq!(payload, json!({
+            "messages":[{"role":"user","content":"합성 질문"}],
+            "maxTokens":2048,"includeAiFilters":true,
+        }));
+        let pending = state.model_job.borrow_mut().take().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+        let ModelOutput::Text(output) = pending.worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
+        assert_eq!(output.text, "합성 일반 응답");
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+
+        for (scenario, finish, slot, review) in [
+            ("decline", "tool_calls", 0, Some(false)),
+            ("incomplete", "length", 0, None),
+            ("wrong-slot", "tool_calls", 1, None),
+            ("filtered", "tool_calls", 0, None),
+            ("cancel", "tool_calls", 0, Some(true)),
+            ("stale", "tool_calls", 0, Some(true)),
+            ("apply", "tool_calls", 0, Some(true)),
+        ] {
+            let input = scratch.path().join(format!("hyperclova-{scenario}.hwpx"));
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(owner, input.clone());
+            for _ in 0..4 {
+                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
+            }
+            {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.text, "ABCD", "{scenario}");
+                assert_eq!((snapshot.anchor, snapshot.caret), (Some(0), 4), "{scenario}: selection before send");
+            }
+            let (port, observed, server) = serve_wire(PATH, json!({
+                "status":{"code":"20000"},"result":{"finishReason":finish,"aiFilter":[{"result":"OK","score":if scenario == "filtered" { "0" } else { "1" }}],
+                    "message":{"role":"assistant","toolCalls":[{"id":"call_local","type":"function",
+                        "function":{"name":REPLACE_BODY_TOOL,"arguments":{"slot":slot,"replacement":"HyperClova 합성 교체"}}}]}}
+            }));
+            HYPERCLOVA_PORT.set(Some(port));
+            with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelRewrite));
+            let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+            server.join().unwrap();
+            let prompt = payload["messages"][0]["content"].as_str().unwrap();
+            let normalized = prompt.replace("\r\n", "\n");
+            assert_eq!(normalized.split_once("\n\n").map(|(_, selected)| selected), Some("ABCD"), "{scenario}: {prompt:?}");
+            assert_eq!(payload["maxTokens"], 2048);
+            assert!(payload.get("includeAiFilters").is_none());
+            assert!(payload.get("thinking").is_none());
+            assert_eq!(payload["tools"][0]["type"], "function");
+            assert_eq!(payload["tools"][0]["function"]["parameters"], json!({
+                "type":"object","properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string"}},
+                "required":["slot","replacement"],"additionalProperties":false,
+            }));
+            assert_eq!(payload["toolChoice"], json!({"type":"function","function":{"name":REPLACE_BODY_TOOL}}));
+            wait_for_worker(state);
+            let cancellation = state.model_job.borrow().as_ref().unwrap().worker.cancellation();
+            let timer = review.map(|accept| {
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+                assert_ne!(timer, 0);
+                timer
+            });
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            if let Some(timer) = timer {
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(REVIEW_ACTION.take().is_none());
+            }
+            let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+            assert_eq!(text(), "ABCD");
+            let mut message = MSG::default();
+            let queued = unsafe {
+                PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+            }.as_bool();
+            assert_eq!(queued, review == Some(true), "{scenario}");
+            if queued {
+                if scenario == "cancel" {
+                    cancellation.cancel();
+                }
+                if scenario == "stale" {
+                    unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+                }
+                unsafe { DispatchMessageW(&message); }
+                assert_eq!(text(), match scenario { "apply" => "HyperClova 합성 교체", "stale" => "X", _ => "ABCD" });
+                if matches!(scenario, "apply" | "stale") {
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(text(), "ABCD");
+                }
+            }
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+        FIXTURE.take();
+    });
+}

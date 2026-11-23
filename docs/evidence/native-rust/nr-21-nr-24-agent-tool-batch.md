@@ -150,3 +150,15 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 실제 실행은 `build/rhwp-wrap/agent-review-batch-probe`의 `build-gemini-rewrite.ps1`과 `run-gemini-rewrite.ps1`을 사용했다. 비활성 Win32의 일반 프롬프트 대조와 재작성 6개 시나리오가 통과했다. 재작성은 확인 거절, 미완료, 범위 밖 슬롯, 확인 후 취소, 확인 뒤 수동 편집으로 오래된 승인, 정상 적용과 Undo를 검사했다. 원본 파일도 바뀌지 않았다. WinHTTP는 로컬 합성 서버만 사용했다. `gemini-test.log`의 SHA-256은 `41b6743e62e11a29e74ca503ae9b2d1cd9455b7d2f7e3eb8668ee4f4a3b70dc3`이다.
 
 동일 바이너리의 기존 `native_model_agent_menu_integration` 필터는 별도 비활성 창에서 4회 통과했다. 작업 06의 단언 실패는 이 후보의 재실행에서 나타나지 않았다. `gemini-existing-menu-1.log`부터 `gemini-existing-menu-4.log`가 실행 결과를 보관한다. `agent_review::tests:: model_job::tests::` 회귀 검사도 21개 통과했다. `gemini-rewrite-regression.log`의 SHA-256은 `fd653b548769a7b5828652ecae83edc8b6b2d24aa78f6100852bd4a8257e05a1`이다.
+
+## 06:49 HyperCLOVA HCX-005 함수 호출
+
+후보는 공식 예제에서 확인한 `HCX-005`에 범위를 좁혔다. Chat Completions v3의 `tools[].function.parameters`와 객체형 `toolChoice`를 사용한다. 도구 요청에는 `maxTokens: 2048`을 설정하고 `thinking`을 생략한다. 성공 응답은 서비스 상태 `20000`, `finishReason: "tool_calls"`와 assistant 메시지의 `toolCalls[].function.arguments` 객체를 확인한다. 호출 하나와 슬롯 0, 교체 문자열만 허용한다. [NAVER Cloud 함수 호출 명세](https://api.ncloud-docs.com/docs/en/clovastudio-chatcompletionsv3-fc)
+
+기존 일반 요청과 `HCX-007` 및 `HCX-DASH-002`의 재작성은 기존 텍스트 처리와 로컬 검토 규칙을 유지한다. 이번 검증은 비활성 Win32 창과 `127.0.0.1`의 합성 WinHTTP 서버만 사용했다. 실제 계정, 키 저장소, 외부 추론은 사용하지 않았다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/hyperclova-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_hyperclova_agent_test::native_hyperclova_rewrite_winhttp_integration --nocapture
+```
+
+`build/rhwp-wrap/agent-review-batch-probe`의 `build-hyperclova-rewrite.ps1`과 `run-hyperclova-rewrite.ps1`로 일반 질문 대조 및 7개 재작성 시나리오가 통과했다. 확인 거절, 미완료, 범위 밖 슬롯, 필터 거절, 확인 후 취소와 수동 편집으로 오래된 승인을 검사했다. 정상 적용은 앱 Undo 한 번으로 돌아왔고 입력 파일은 보존됐다. `hyperclova-test.log` SHA-256은 `95ca81e39dcd18ee710d36ec117e4661479365455ce277e44561c2b5d7ef92e3`이다. 같은 바이너리에서 `agent_review::tests:: model_job::tests::` 21개가 통과했다. `hyperclova-regression.log` SHA-256은 `298f1159ec3d7dfb34e9ffaa850ffd11ccd6af262208028c6513be79ba450381`이다.

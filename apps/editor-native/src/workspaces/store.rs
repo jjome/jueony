@@ -124,6 +124,13 @@ impl WorkspaceStore {
         self.state.linked_folder(workspace, folder).ok_or(LinkedFolderError::NotAttached)?.list(relative)
     }
 
+    /// Reads exactly one explicitly selected document under this workspace's linked root.
+    pub fn read_linked_document(
+        &self, workspace: WorkspaceId, folder: FolderId, relative: &FolderRelativePath,
+    ) -> Result<Vec<u8>, LinkedFolderError> {
+        self.state.linked_folder(workspace, folder).ok_or(LinkedFolderError::NotAttached)?.read_document(relative)
+    }
+
     fn update<T>(
         &mut self, edit: impl FnOnce(&mut WorkspaceState) -> Result<(T, bool), WorkspaceStoreError>,
     ) -> Result<T, WorkspaceStoreError> {

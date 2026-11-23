@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -18,6 +18,7 @@ const FILE_SHARE_READ: u32 = 0x0001;
 const MAX_PATH_COMPONENTS: usize = 128;
 const MAX_PATH_UNITS: usize = 32_766;
 const MAX_ENTRIES: usize = 4096;
+const MAX_LINKED_DOCUMENT_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
@@ -88,6 +89,41 @@ impl LinkedFolder {
         entries.sort_by(|left, right| left.kind.cmp(&right.kind).then_with(|| left.path.0.cmp(&right.path.0)));
         Ok(FolderListing { entries, skipped })
     }
+
+    pub(super) fn read_document(&self, relative: &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError> {
+        let path = relative.as_path();
+        let supported = path.extension().and_then(OsStr::to_str)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("hwp") || ext.eq_ignore_ascii_case("hwpx"));
+        if !supported {
+            return Err(LinkedFolderError::UnsupportedDocument);
+        }
+        let parent = path.parent().ok_or(LinkedFolderError::InvalidRelativePath)?;
+        let name = path.file_name().ok_or(LinkedFolderError::InvalidRelativePath)?;
+        let root = absolute_parts(&self.directory).ok_or(LinkedFolderError::InvalidRoot)?.0;
+        if !is_local_drive(&root) {
+            return Err(LinkedFolderError::InvalidRoot);
+        }
+        let directory = CheckedDirectory::open(&self.directory.join(parent))?;
+        // Keep the ancestor locks through the read and share neither writes nor deletion.
+        let file = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(directory.path.join(name))?;
+        let metadata = file.metadata()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(LinkedFolderError::ReparsePoint);
+        }
+        if !metadata.is_file() || metadata.len() == 0 {
+            return Err(LinkedFolderError::UnsupportedDocument);
+        }
+        if metadata.len() > MAX_LINKED_DOCUMENT_BYTES {
+            return Err(LinkedFolderError::DocumentTooLarge);
+        }
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.take(MAX_LINKED_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != metadata.len() {
+            return Err(LinkedFolderError::Io(io::Error::new(io::ErrorKind::InvalidData, "document length changed")));
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -154,6 +190,8 @@ pub enum LinkedFolderError {
     NotDirectory,
     NotAttached,
     TooManyEntries,
+    UnsupportedDocument,
+    DocumentTooLarge,
     Io(io::Error),
 }
 
@@ -173,9 +211,20 @@ impl fmt::Display for LinkedFolderError {
             NotDirectory => "선택 위치가 폴더가 아닙니다.",
             NotAttached => "이 업무에 연결된 폴더를 찾을 수 없습니다.",
             TooManyEntries => "한 폴더에 표시할 수 있는 항목 수를 초과했습니다.",
+            UnsupportedDocument => "내용이 있는 HWP 또는 HWPX 파일을 선택하세요.",
+            DocumentTooLarge => "32MB 이하의 참고 문서를 선택하세요.",
             Io(_) => "연결된 폴더를 읽을 수 없습니다.",
         })
     }
+}
+
+fn is_local_drive(root: &Path) -> bool {
+    windows::core::link!("kernel32.dll" "system" fn GetDriveTypeW(root: *const u16) -> u32);
+    let Some(Component::Prefix(prefix)) = root.components().next() else { return false };
+    let (Prefix::Disk(letter) | Prefix::VerbatimDisk(letter)) = prefix.kind() else { return false };
+    let path = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // Removable, fixed, optical and RAM disks.
+    matches!(unsafe { GetDriveTypeW(path.as_ptr()) }, 2 | 3 | 5 | 6)
 }
 
 impl std::error::Error for LinkedFolderError {

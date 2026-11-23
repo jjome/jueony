@@ -99,6 +99,43 @@ fn rejects_relative_escape_root_prefixes_streams_and_devices() {
 }
 
 #[test]
+fn reads_one_local_document_without_changing_sources_and_rejects_locked_or_oversized_files() {
+    use crate::{DocumentFormat, open};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let root = scratch.path().join("linked");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir_all(root.join("하위")).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let owner = workspace(&mut store, "담당 업무");
+    let other = workspace(&mut store, "다른 업무");
+    let folder = store.attach_folder(owner, &root).unwrap();
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let formats = [("하위/공문 📝.HWP", DocumentFormat::Hwp), ("서식.Hwpx", DocumentFormat::Hwpx)];
+    for (name, format) in formats {
+        let path = root.join(name);
+        let bytes = editor.encode_document(blank, format).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(store.read_linked_document(owner, folder, &relative(name)).unwrap(), bytes);
+        assert!(matches!(store.read_linked_document(other, folder, &relative(name)), Err(LinkedFolderError::NotAttached)));
+        let writer = OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(matches!(store.read_linked_document(owner, folder, &relative(name)), Err(LinkedFolderError::Io(_))));
+        drop(writer);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fs::write(root.join("empty.hwp"), []).unwrap();
+    fs::write(root.join("other.txt"), b"untouched").unwrap();
+    assert!(matches!(store.read_linked_document(owner, folder, &relative("other.txt")), Err(LinkedFolderError::UnsupportedDocument)));
+    assert!(matches!(store.read_linked_document(owner, folder, &relative("empty.hwp")), Err(LinkedFolderError::UnsupportedDocument)));
+    let large = File::create(root.join("large.HWPX")).unwrap();
+    large.set_len(MAX_LINKED_DOCUMENT_BYTES + 1).unwrap();
+    drop(large);
+    assert!(matches!(store.read_linked_document(owner, folder, &relative("large.HWPX")), Err(LinkedFolderError::DocumentTooLarge)));
+}
+
+#[test]
 #[cfg(feature = "workspace-reparse-tests")]
 #[ignore = "requires Windows permission to create directory reparse points"]
 fn junctions_and_symlinks_cannot_redirect_a_folder_listing() {

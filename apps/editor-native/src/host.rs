@@ -75,6 +75,17 @@ impl Host {
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
     }
 
+    pub(crate) fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        self.editing.paragraph_style(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_style(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_style(doc, version, paragraph, style_id)
+    }
+
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
         self.register(|editing, id| editing.open(id, bytes))
     }

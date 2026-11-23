@@ -66,6 +66,18 @@ impl Jueony {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
+    pub fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        self.host.paragraph_style(version, paragraph)
+    }
+
+    /// Applies an existing paragraph style to one body paragraph.
+    /// Reapplying its current style leaves the version unchanged.
+    pub fn set_paragraph_style(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_style(version, paragraph, style_id)
+    }
+
     /// Lists readable body and direct table-cell locations at this document revision.
     pub fn source_locations(
         &self,

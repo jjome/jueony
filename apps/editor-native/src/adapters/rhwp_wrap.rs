@@ -263,6 +263,17 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_style(&self, document: &Document, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_style(
+        &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_style(body_paragraph(paragraph), style_id)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_geometry(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
         document.body_paragraph_geometry(body_paragraph(paragraph)).map(|geometry| ParagraphGeometry {
                 margin_left: geometry.margin_left,

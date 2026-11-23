@@ -743,6 +743,16 @@ impl Document {
         self.inner.body_paragraph_geometry(paragraph)
     }
 
+    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
+        self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn set_body_paragraph_style(
+        &mut self, paragraph: BodyParagraph, style: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
     pub fn set_body_paragraph_geometry(
         &mut self, paragraph: BodyParagraph, geometry: ParagraphGeometry,
     ) -> Result<AppliedEdit, EditDocumentError> {

@@ -137,11 +137,16 @@ fn run_cases(desktop: &str) {
         assert_eq!(verify_published_snapshot(&store, format), draft);
         assert_eq!(fs::read(&source).unwrap(), external_bytes, "the interrupted editor changed its source");
 
+        let saved_copy = restored_path(&root, format);
+        assert!(!saved_copy.exists());
         let mut reopened = TestChild::start(&root, format, "restore", desktop);
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
         assert_eq!(fs::read(&source).unwrap(), external_bytes, "startup recovery changed the original file");
+        let mut readback = open();
+        let saved = readback.open_file(saved_copy).unwrap();
+        assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
         eprintln!("{format:?}: verified timer publication, locked save, external conflict, forced exit and startup restore");
     }
 }
@@ -162,6 +167,10 @@ fn extension(format: DocumentFormat) -> &'static str {
 
 fn source_path(root: &Path, format: DocumentFormat) -> PathBuf {
     root.join(format!("합성 원본.{}", extension(format)))
+}
+
+fn restored_path(root: &Path, format: DocumentFormat) -> PathBuf {
+    root.join(format!("복원 사본.{}", extension(format)))
 }
 
 fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
@@ -262,13 +271,18 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     });
     window.state.restore_on_startup_with(window.hwnd, Ok(location));
     driver.join().unwrap();
-    let preview = window.state.preview.borrow();
+    let mut preview = window.state.preview.borrow_mut();
     assert!(preview.file_path().is_none(), "startup must restore a separate untitled document");
     assert!(preview.has_unsaved_changes());
     assert_eq!(preview.preferred_format(), format);
     assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
     let visible_text: String = preview.page().unwrap().text.iter().map(|run| run.text.as_str()).collect();
     assert_eq!(visible_text, RECOVERED);
+    assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
+    let copy = restored_path(root, format);
+    preview.save_new_file(copy.clone()).unwrap();
+    assert_eq!(preview.file_path(), Some(copy.as_path()));
+    assert!(!preview.has_unsaved_changes());
 }
 
 fn show_test_window() -> Window {

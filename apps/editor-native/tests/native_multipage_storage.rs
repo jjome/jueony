@@ -257,6 +257,16 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
         .expect("nested selection resolves in the bound document");
     assert_eq!(view.0, 0);
     assert_eq!(view.1.len(), 1);
+    let find = |editor: &Jueony, version| {
+        let found = editor.find_nested_cell_text(version, NESTED_TEXT).unwrap();
+        assert!(!found.has_more);
+        assert_eq!(found.matches.len(), 1);
+        let hit = &found.matches[0];
+        assert_eq!(hit.address().path.len(), 2);
+        assert_eq!(editor.nested_cell_text(version, hit.address()).unwrap(), NESTED_TEXT);
+        (hit.address().clone(), hit.bytes())
+    };
+    let match_before = find(&editor, version);
 
     let absent = dir.path().join("nested-auto.hwp");
     assert_eq!(editor.save_new_file(version, absent.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
@@ -271,6 +281,7 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     assert_eq!(Sha256::digest(fs::read(occupied).unwrap()), target_hash);
     assert_eq!(fs::read(&source).unwrap(), NESTED_AUTO);
     assert_eq!(editor.view_source(version).unwrap(), binding);
+    assert_eq!(find(&editor, version), match_before);
     assert_eq!(editor.cell_view_resolver(version).unwrap().block(&path, anchor, anchor), Some(view.clone()));
 
     let store = DraftRecovery::open(dir.path()).unwrap();
@@ -279,10 +290,19 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     let mut recovery = open();
     let restored = store.read(&id).unwrap().unwrap().restore(&mut recovery).unwrap();
     assert_eq!(document_structure(&recovery, restored), expected);
+    assert_eq!(find(&recovery, restored), match_before);
     assert_eq!(recovery.cell_view_resolver(restored).unwrap().block(&path, anchor, anchor), Some(view));
     assert_eq!(recovery.encode_document(restored, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
 
     let original_binding = editor.save_document(version).unwrap();
     assert_eq!((original_binding.path, original_binding.format), (source.clone(), DocumentFormat::Hwpx));
     assert_eq!(reopen_structure(&source), expected);
+    let saved_source = fs::read(&source).unwrap();
+    let copy = dir.path().join("nested-auto-copy.hwpx");
+    assert_eq!(editor.save_new_file(version, copy.clone()).unwrap().path, copy);
+    assert_eq!(editor.view_source(version).unwrap(), (
+        copy.canonicalize().unwrap(), DocumentContentFingerprint::of(&fs::read(&copy).unwrap()),
+    ));
+    assert_eq!(reopen_structure(&copy), expected);
+    assert_eq!(fs::read(source).unwrap(), saved_source);
 }

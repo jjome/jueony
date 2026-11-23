@@ -44,3 +44,15 @@ cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.
 cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::window_tabs_test::native_nested_caret_and_f5_block_restore_in_both_formats --exact --nocapture
 cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- print_dialog::tests::page_order_dialog_accepts_radio_checkbox_and_cancel_clicks --exact --nocapture
 ```
+
+## f71f6bae 셀 찾기와 복원 사본 통합
+
+고정 main `f71f6bae3e2a8f7ab5c6d71443886e1aa2f509c1`을 병합한 커밋은 `7532c0301542b2c5383cdf6e4379a3a20f2dc8e5`이다. 어댑터와 계약이 자동 병합됐다. 이 기준에 대한 공유 Window 파일의 후보 변경은 없다.
+
+중첩 AUTO 시료에서 `ContentLoss` 전후와 HWPX 복구 뒤 검색 결과의 중첩 주소·문자 범위와 셀 보기 사각형이 일치했다. 거절 뒤 기존 경로에서 일반 저장을 확인하고, 새 HWPX 사본에 바인딩한 다음 이전 경로의 바이트와 새 사본의 디스크 지문을 비교했다.
+
+고정 엔진을 사용한 오프라인 Cargo 라이브러리 및 파일 경로 표적 실행에서 116개 통과, 0개 실패, 2개 기본 제외였다. 별도 비표시 데스크톱에서 셀 찾기, 중첩 캐럿·F5, 양형식 강제 종료 회귀가 통과했다. 강제 종료 회귀는 복원 자식에서 원본 바인딩이 없는 상태를 확인하고 새 이름으로 저장한 뒤, 부모에서 이전 경로의 외부 변경 바이트와 새 사본의 편집 내용을 확인한다. 로그는 `build/nr-17/integration-f71`의 `cargo-targeted.log`, `isolated-cell-find.log`, `isolated-f5.log`, `isolated-recovery-save.log`다.
+
+```powershell
+cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --lib --test native_file_flow --test native_recovery_flow --test native_conversion_loss --test native_multipage_storage
+```

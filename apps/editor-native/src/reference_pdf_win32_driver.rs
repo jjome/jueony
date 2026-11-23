@@ -140,6 +140,11 @@ fn exercise(dialog: HWND) -> bool {
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
             return false;
         }
+        if scenario.expected_rows.iter().enumerate().any(|(index, expected)| {
+            row_text(matches, index).as_deref() != Some(*expected)
+        }) {
+            return false;
+        }
         if let Some(status) = scenario.insufficient_status {
             use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
             if !text(control(dialog, 100)).contains(status)
@@ -152,9 +157,7 @@ fn exercise(dialog: HWND) -> bool {
             return true;
         }
         let target_row = format!("{} · {}", scenario.label, scenario.location);
-        if scenario.expected_rows.iter().enumerate().any(|(index, expected)| {
-            row_text(matches, index).as_deref() != Some(*expected)
-        }) || row_text(matches, scenario.selection).as_deref() != Some(target_row.as_str()) {
+        if row_text(matches, scenario.selection).as_deref() != Some(target_row.as_str()) {
             return false;
         }
         unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(scenario.selection)), None) };

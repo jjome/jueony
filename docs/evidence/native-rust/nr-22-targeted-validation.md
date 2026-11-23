@@ -253,3 +253,28 @@ foreach ($filter in 'native_version_conflict_and_insufficient_evidence','native_
 | `native_version_conflict_and_insufficient_evidence.log` | `e5edce144cf57e4e2be02a4878e8f46441002c469d7e77539fad4f57df685b2e` |
 | `native_ranked_office_reference_dispatch.log` | `f97f19c450d8c7dcf052438a49212d5f9292b1deb3eb5f116baa8661232a8df7` |
 | `office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits.log` | `4ed351627ec093f11fadd4466760043133fe40de6eb71dbdd69d871f5c511b7f` |
+
+## 24905af8과 fa6dfd07의 N033 통합 후보
+
+N033 후보 `d64aae30`에 혼합 인용·공급자 후보 `fa6dfd07`과 기준 `24905af8`을 각각 병합했다. 판본 검색의 세 행을 구본 PDF 1쪽, 확정 DOCX 첫 문단, 재공고 XLSX C1로 고정했다. 같은 검색 키의 충돌, 시행일 무일치, 정책 제목만 일치하는 경우에는 ‘근거 부족’을 누른 뒤 편집기에 미송신 상태가 표시돼야 한다. 개별 판본을 명시 선택한 세 경우에는 각각 해당 자료의 정확한 값과 위치 한 건만 127.0.0.1에서 수집한 송신 JSON에 들어가야 한다. 혼합 순위 회귀는 PDF·DOCX·XLSX 각각의 원본을 교체했을 때 송신 이전에 거절하는지도 확인한다.
+
+```powershell
+$integratedEvidenceArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests,model-loopback-tests'
+foreach ($filter in 'native_version_conflict_and_insufficient_evidence','native_ranked_office_reference_dispatch','office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits') {
+  cargo test @integratedEvidenceArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+검증은 기존 신뢰된 로컬 Poppler와 합성 문서를 사용한다. OCR 로컬 의존성은 미확보 상태다.
+
+`cargo metadata --locked --offline`을 통과했다. Windows GNU Rust 1.93.1과 기존 캐시로 현재 래퍼·라이브러리·편집기 테스트 바이너리를 컴파일했다. **12개 테스트 통과, 0개 실패**. 판본·근거 부족, 개별 형식과 원본 지문, OpenAI·Claude·Gemini·HyperCLOVA 루프백을 각각 4개씩 나눠 실행했다. 구본 PDF 36000, 확정 DOCX 48000, 재공고 XLSX 51000의 개별 승인에서 해당 위치와 UTF-8 범위, 발췌 한 건만 실제 요청 본문에 포함됐다. 근거 부족 세 사례와 세 형식의 원본 교체에서 송신 작업은 생성되지 않았다. 실제 외부 요청은 없었다.
+
+| 증거 경로 `build/rhwp-wrap/nr22-version-integrated` | SHA-256 |
+| --- | --- |
+| `evidence.log` | `9873fcbdef2bfa7b54c1f12e5f7f1a2c3cdefcc97fe364fec7512052cd0f391e` |
+| `sources.log` | `2bef958583ffe4de6170a079a0242a48cb05157765812fbe24797a791095ed43` |
+| `providers.log` | `49c7eb82d8912b3f5d8703175f19f962c78ddf604b5e179467e229adf158dae7` |
+| `nr22-version-integrated.exe` | `48e37474c3ebc99909b5073e98ac6d28c3d0b52caf8cdd907b596046109f26c3` |

@@ -87,15 +87,7 @@ fn exercise_dispatch() {
                 _ => true,
             });
             if matches!(case, Pdf | Word | Excel) {
-                let response = serde_json::to_vec(&json!({
-                    "status": "completed", "output": [{
-                        "type": "message", "role": "assistant", "status": "completed",
-                        "content": [{"type": "output_text", "text": "합성 참고 응답"}]
-                    }]
-                })).expect("fixed synthetic response");
-                let (port, request, server) = openai_server(response, false);
-                OPENAI_WIRE.set(Some(port));
-                delivered.replace(Some((request, server)));
+                delivered.replace(Some(queue_openai_reference_response()));
             }
             case != Cancelled
         };

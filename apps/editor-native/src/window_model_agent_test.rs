@@ -163,6 +163,18 @@ fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, J
     (port, observed, server)
 }
 
+fn queue_openai_reference_response() -> (Receiver<Vec<u8>>, JoinHandle<()>) {
+    let response = serde_json::to_vec(&serde_json::json!({
+        "status": "completed", "output": [{
+            "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "합성 참고 응답"}]
+        }]
+    })).expect("fixed synthetic response");
+    let (port, request, server) = openai_server(response, false);
+    OPENAI_WIRE.set(Some(port));
+    (request, server)
+}
+
 pub(super) fn fixture_active() -> bool {
     FIXTURE.with_borrow(|fixture| fixture.is_some())
 }

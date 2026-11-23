@@ -131,6 +131,13 @@ impl Host {
         self.editing.restore(doc, version, direction)
     }
 
+    pub(crate) fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_body(doc, version, anchor, caret, clipboard)
+    }
+
     pub(crate) fn split_paragraph(
         &mut self,
         version: DocumentVersion,

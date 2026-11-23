@@ -389,6 +389,17 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn paste_body(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        let position = |at: TextPosition| rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph), byte: at.byte,
+        };
+        let edit = document.paste_body(position(start), position(end), paragraphs).map_err(edit_error)?;
+        let changed = edit.changed;
+        Ok((returned_caret(edit)?, changed))
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Document,

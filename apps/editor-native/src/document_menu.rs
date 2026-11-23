@@ -27,6 +27,7 @@ pub(crate) enum MenuCommand {
     NextPage,
     FitPage,
     ActualSize,
+    Workspaces,
     ModelPrompt,
     ModelRewrite,
 }
@@ -57,6 +58,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextPage, w!("다음 쪽\tCtrl+PageDown")),
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
+    ]),
+    (w!("업무(&W)"), &[
+        (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("OpenAI 요청 열기\tCtrl+Shift+M")),

@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, FileError};
 use jueony_editor_native::model_runtime::ApiKey;
+use jueony_editor_native::workspaces::WorkspaceStore;
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -22,7 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
     VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
-    VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
+    VK_SUBTRACT, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -62,6 +63,7 @@ use crate::{
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
+    workspace_dialog::show_workspace_dialog,
 };
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
@@ -127,6 +129,10 @@ fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> 
         key if key == VK_R.0 => Some(ModelCommand::Rewrite),
         _ => None,
     }
+}
+
+fn workspace_shortcut(key: u16, control: bool, shift: bool) -> bool {
+    key == VK_W.0 && control && shift
 }
 
 fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
@@ -404,10 +410,40 @@ impl WindowState {
             MenuCommand::NextPage => self.navigate_document_page(hwnd, PageDirection::Next),
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
+            MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite),
         }
         true
+    }
+
+    fn open_workspaces(&self, hwnd: HWND) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        self.cancel_body_drag(hwnd);
+        if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
+            let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
+                let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?;
+                let mut store = WorkspaceStore::open(&directory)?;
+                show_workspace_dialog(hwnd, &mut store)?;
+                let state = store.state();
+                let active = state.active_workspace().and_then(|id| state.workspace(id));
+                let label = active.map_or_else(
+                    || "선택한 업무가 없습니다.".to_owned(),
+                    |workspace| format!("선택한 업무 {}.", workspace.name()),
+                );
+                Ok(label)
+            })();
+            match result {
+                Ok(notice) => self.set_notice(hwnd, notice),
+                Err(error) => show_file_error(hwnd, &error.to_string()),
+            }
+        } else {
+            self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 업무 관리를 여세요.");
+        }
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
     }
 
     fn run_model_command(&self, hwnd: HWND, command: ModelCommand) {
@@ -644,6 +680,7 @@ impl WindowState {
             if file_shortcut(key, control, shift).is_some()
                 || find_shortcut(key, control, shift).is_some()
                 || model_shortcut(key, control, shift).is_some()
+                || workspace_shortcut(key, control, shift)
                 || page_shortcut(key, control, shift).is_some()
             {
                 return false;
@@ -1016,6 +1053,12 @@ impl WindowState {
         if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_model_command(hwnd, command);
+            }
+            return true;
+        }
+        if workspace_shortcut(key, control, shift) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.open_workspaces(hwnd);
             }
             return true;
         }
@@ -1444,6 +1487,8 @@ mod tests {
         assert_eq!(model_shortcut(VK_R.0, true, true), Some(ModelCommand::Rewrite));
         assert_eq!(model_shortcut(VK_M.0, true, false), None);
         assert_eq!(model_shortcut(VK_M.0, false, true), None);
+        assert!(workspace_shortcut(VK_W.0, true, true));
+        assert!(!workspace_shortcut(VK_W.0, true, false));
     }
 
     #[test]
@@ -1560,7 +1605,7 @@ mod tests {
 
     fn verify_document_menu(window: &Window) {
         let menu = unsafe { GetMenu(window.hwnd) };
-        assert_eq!(unsafe { GetMenuItemCount(Some(menu)) }, 4);
+        assert_eq!(unsafe { GetMenuItemCount(Some(menu)) }, 5);
         let scratch = tempfile::tempdir().unwrap();
         let source = scratch.path().join("menu-source.hwpx");
         window.state.preview.borrow_mut().save_new_file(source.clone()).unwrap();

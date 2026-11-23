@@ -178,3 +178,5 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 ## 다음에 확인할 사항
 
 대표 업무 문서와 기관의 한글 제품·빌드 버전은 미정이다. 우선 본문 중심의 합성 문서로 기술 경로를 검증하고, 표·결재란·글상자가 많은 실제 양식은 별도의 호환성 관문으로 둔다. 기관 endpoint·인증·반출 허용 범위는 실제 AI 연결 단계 전에 확정한다.
+
+`Ctrl+Shift+W`는 업무와 채팅 생성·선택·이름 변경 도구를 연다.

@@ -15,6 +15,7 @@ const REPARSE_POINT: u32 = 0x400;
 pub(crate) enum ProfileArea {
     Recovery,
     ModelCredentials,
+    Workspaces,
 }
 
 impl ProfileArea {
@@ -22,6 +23,7 @@ impl ProfileArea {
         match self {
             Self::Recovery => "NativeRecovery",
             Self::ModelCredentials => "ModelCredentials",
+            Self::Workspaces => "Workspaces",
         }
     }
 }

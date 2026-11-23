@@ -44,6 +44,8 @@ mod text_store;
 mod tsf;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod workspace_dialog;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

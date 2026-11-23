@@ -70,7 +70,7 @@
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문의 정지 PNG, 물리 크기·자산과 주변 서식, 조판 실패 복원을 두 형식에서 검증. 앱·JPEG·기타 개체 진행 중. · [Windows 본문 PNG 삽입](evidence/native-rust/nr-15-inline-png.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 복구 시작 안내와 조용한 편집 뒤 파일 게시 연결. 복구본 관리와 실제 창 강제 종료·재시작 검증 진행 중. · [Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md) |
-| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅 복원과 업무별 읽기 전용 폴더 연결·해제, Windows 루트 보호 확인. 창과 이전 데이터 이관 진행 중. · [Windows 업무·채팅 상태 저장](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md) |
+| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅 생성·이름·전환과 복원을 Windows 관리 창에 연결. 폴더 화면, 모델 대화 기록 연동과 이전 데이터 이관 진행 중. · [Windows 업무·채팅 저장·관리](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md) |
 | <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) |
 
 <a id="phase-3"></a>
@@ -95,8 +95,8 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G005](<features/01-workspaces.md#g005>) 업무 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 상태 저장](evidence/native-rust/nr-18-workspace-store.md) |
-| [G006](<features/01-workspaces.md#g006>) 업무별 독립 채팅 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 상태 저장](evidence/native-rust/nr-18-workspace-store.md) |
+| [G005](<features/01-workspaces.md#g005>) 업무 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 관리](evidence/native-rust/nr-18-workspace-store.md) |
+| [G006](<features/01-workspaces.md#g006>) 업무별 독립 채팅 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 관리](evidence/native-rust/nr-18-workspace-store.md) |
 | [G007](<features/01-workspaces.md#g007>) 여러 로컬 폴더 연결과 계층 트리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md) |
 | [G008](<features/01-workspaces.md#g008>) 폴더 연결 해제 시 원본 유지 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md) |
 

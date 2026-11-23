@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | 자동 복구 | `Jueony/NativeRecovery` | 첫 복구본 게시 |
 | 모델 키 | `Jueony/ModelCredentials` | 사용자가 암호화 보관 승인 |
+| 업무·채팅 | `Jueony/Workspaces` | 처음 업무 관리 열기 |
 
 ## 로컬 IPR
 

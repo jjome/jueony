@@ -307,6 +307,18 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn preview_table_integers(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
+    fn fill_table_integers(
+        &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError> {
+        document.fill_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
     fn edit_table_values(
         &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {

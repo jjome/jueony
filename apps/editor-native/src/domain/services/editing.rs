@@ -303,6 +303,25 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn preview_table_integers(
+        &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_integers(&document.document, first, through)
+    }
+
+    pub(crate) fn fill_table_integers(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, changed_cells) = self.record_optional_change(document, |engine, document| {
+            engine.fill_table_integers(document, first, through).map(|count| (count, count != 0))
+        })?;
+        Ok(crate::model::TableIntegerFillReceipt { version, changed_cells })
+    }
+
     pub(crate) fn edit_table_values(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<crate::model::TableValueReceipt, DocumentError> {
@@ -665,6 +684,18 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_integers(
+            &self, _: &String, _: CellParagraph, _: (u16, u16),
+        ) -> Result<Vec<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn fill_table_integers(
+            &self, _: &mut String, _: CellParagraph, _: (u16, u16),
+        ) -> Result<usize, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

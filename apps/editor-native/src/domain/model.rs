@@ -126,6 +126,12 @@ pub enum TableColumnSide {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableIntegerFillReceipt {
+    pub version: DocumentVersion,
+    pub changed_cells: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableDateStep {
     Days(i32),
     Months(i32),

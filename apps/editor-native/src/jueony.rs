@@ -170,6 +170,20 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Read proposed integer values after the first two cells, in selection order.
+    pub fn preview_table_integers(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_integers(version, first, through)
+    }
+
+    /// Fill an integer series in one versioned edit, using the first two cells as seeds.
+    pub fn fill_table_integers(
+        &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        self.host.fill_table_integers(version, first, through)
+    }
+
     /// Apply a manual calculation or date fill at the supplied document revision.
     pub fn edit_table_values(
         &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,

@@ -214,6 +214,19 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn preview_table_integers(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_integers(self.current_document(version)?, first, through)
+    }
+
+    pub(crate) fn fill_table_integers(
+        &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.fill_table_integers(doc, version, first, through)
+    }
+
     pub(crate) fn edit_table_values(
         &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<crate::model::TableValueReceipt, DocumentError> {

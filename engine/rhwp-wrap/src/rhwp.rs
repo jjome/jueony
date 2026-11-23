@@ -7,6 +7,8 @@ mod preservation;
 mod sources;
 mod table_calculation;
 mod table_dates;
+mod table_fill;
+mod table_integers;
 mod table_nested;
 mod table_pagination;
 mod table_rows;

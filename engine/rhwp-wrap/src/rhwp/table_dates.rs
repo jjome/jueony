@@ -1,5 +1,5 @@
 use super::{has_unmapped_annotations, resolve_cell_paragraph, EngineDocument};
-use crate::{CellParagraph, EditDocumentError, TableDateFillError, TableDateStep};
+use crate::{CellParagraph, TableDateFillError, TableDateStep};
 
 impl EngineDocument {
     pub(crate) fn fill_table_dates(
@@ -36,44 +36,7 @@ impl EngineDocument {
             Ok((CellParagraph { row, column, ..seed }, format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)))
         }).collect::<Result<Vec<_>, _>>()?;
 
-        let section = seed.table.anchor.section;
-        let paragraph = seed.table.anchor.paragraph;
-        let control = seed.table.control;
-        let mut changed = 0;
-        self.atomic_edit(|core| {
-            core.begin_batch_native().map_err(|_| EditDocumentError::EditFailed)?;
-            let update = (|| {
-                for (target, text) in &plan {
-                    let cell = resolve_cell_paragraph(core, *target)?;
-                    if cell.cell.cell_protect() || cell.cell.paragraphs.len() != 1
-                        || cell.cell.field_name.is_some() || cell.cell.text_direction != 0
-                        || has_unmapped_annotations(cell.paragraph)
-                    {
-                        return Err(EditDocumentError::UnsupportedContent);
-                    }
-                    if cell.paragraph.text == *text {
-                        continue;
-                    }
-                    changed += 1;
-                    let index = cell.index;
-                    let old_length = cell.paragraph.text.chars().count();
-                    if old_length != 0 {
-                        core.delete_text_in_cell_native(section, paragraph, control, index, 0, 0, old_length)
-                            .map_err(|_| EditDocumentError::EditFailed)?;
-                    }
-                    core.insert_text_in_cell_native(section, paragraph, control, index, 0, 0, text)
-                        .map_err(|_| EditDocumentError::EditFailed)?;
-                    let updated = resolve_cell_paragraph(core, *target)?;
-                    if updated.index != index || updated.paragraph.text != *text {
-                        return Err(EditDocumentError::EditFailed);
-                    }
-                }
-                Ok(())
-            })();
-            let end = core.end_batch_native().map_err(|_| EditDocumentError::EditFailed);
-            update.and(end.map(|_| ()))
-        }).map_err(Edit)?;
-        Ok(changed)
+        self.apply_table_fill(seed.table, &plan).map_err(Edit)
     }
 }
 

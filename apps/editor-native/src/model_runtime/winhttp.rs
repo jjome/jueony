@@ -38,13 +38,13 @@ use zeroize::Zeroizing;
 use super::{ApiKey, ModelFailure, ModelSelection, ProviderId, RequestBudget};
 
 const READ_CHUNK: usize = 8192;
-const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CANCEL_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy)]
 pub(super) enum Endpoint {
     Official(ProviderId),
-    #[cfg(all(test, feature = "model-loopback-tests"))]
+    #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
     Loopback(ProviderId, u16),
 }
 
@@ -60,7 +60,7 @@ impl Endpoint {
                 };
                 (host, 443, WINHTTP_FLAG_SECURE)
             }
-            #[cfg(all(test, feature = "model-loopback-tests"))]
+            #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
             Self::Loopback(_, port) => ("127.0.0.1", port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
         }
     }
@@ -68,7 +68,7 @@ impl Endpoint {
     fn provider(self) -> ProviderId {
         match self {
             Self::Official(provider) => provider,
-            #[cfg(all(test, feature = "model-loopback-tests"))]
+            #[cfg(any(all(test, feature = "model-loopback-tests"), feature = "native-isolated-desktop-tests"))]
             Self::Loopback(provider, _) => provider,
         }
     }

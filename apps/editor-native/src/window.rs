@@ -645,6 +645,7 @@ impl WindowState {
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
+            MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);

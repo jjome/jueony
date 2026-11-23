@@ -31,6 +31,7 @@ impl std::error::Error for LayoutAuditError {}
 pub enum LayoutSubject {
     Page,
     TextRun { index: usize },
+    Table { index: usize },
     TableCell { index: usize, table: TableAddress, row: u16, column: u16 },
     Picture { index: usize },
 }
@@ -41,6 +42,7 @@ pub enum LayoutIssueKind {
     OutsidePage,
     InvalidBaseline,
     EmptyFontFamily,
+    InvalidFontSize,
     OverlappingCell { index: usize, row: u16, column: u16, bounds: PageRect },
 }
 
@@ -60,7 +62,8 @@ pub struct LayoutAuditReport {
     pub issues: Vec<LayoutIssue>,
     /// At least one additional finding exceeded the output limit.
     pub truncated: bool,
-    /// The cell region or pair budget limited overlap checks.
+    /// The cell region or pair budget limited overlap checks within the visible,
+    /// direct, unmerged body cells supplied by the page projection.
     pub overlap_scan_limited: bool,
 }
 
@@ -132,9 +135,16 @@ fn audit_page(report: &mut LayoutAuditReport, page: &DocumentPage, remaining_pai
         if !run.baseline_y.is_finite() {
             report.add(index, subject, run.bounds, LayoutIssueKind::InvalidBaseline);
         }
+        if !run.font_size.is_finite() || run.font_size <= 0.0 {
+            report.add(index, subject, run.bounds, LayoutIssueKind::InvalidFontSize);
+        }
         if run.font_family.trim().is_empty() {
             report.add(index, subject, run.bounds, LayoutIssueKind::EmptyFontFamily);
         }
+    }
+
+    for (table_index, bounds) in page.tables.iter().copied().enumerate() {
+        report.inspect_bounds(index, paper, LayoutSubject::Table { index: table_index }, bounds);
     }
 
     let mut cells = Vec::new();
@@ -273,6 +283,27 @@ mod tests {
     }
 
     #[test]
+    fn reports_invalid_projected_font_size_and_table_outside_the_paper() {
+        let mut page = empty_page();
+        let bounds = rect(10.0, 10.0, 20.0, 8.0);
+        page.text = vec![run(bounds, 16.0, "Known family"); 4];
+        page.text[0].font_size = f64::NAN;
+        page.text[1].font_size = 0.0;
+        page.text[2].font_size = -1.0;
+        page.tables = vec![rect(90.0, 20.0, 15.0, 20.0), rect(10.0, 10.0, 20.0, 20.0)];
+
+        let report = inspect(&page);
+        assert_eq!(report.issues.len(), 4);
+        for (index, issue) in report.issues[..3].iter().enumerate() {
+            assert_eq!(issue.subject, LayoutSubject::TextRun { index });
+            assert_eq!(issue.kind, LayoutIssueKind::InvalidFontSize);
+        }
+        assert_eq!(report.issues[3].subject, LayoutSubject::Table { index: 0 });
+        assert_eq!(report.issues[3].kind, LayoutIssueKind::OutsidePage);
+        assert_eq!(report.issues[3].bounds, page.tables[0]);
+    }
+
+    #[test]
     fn findings_preserve_page_addresses_and_do_not_compare_touching_or_unrelated_cells() {
         let mut page = empty_page();
         let first_run = run(rect(-1.0, 2.0, 20.0, 8.0), f64::NAN, " ");
@@ -367,4 +398,204 @@ mod tests {
         audit_page(&mut report, page, &mut remaining_pairs);
         report
     }
+}
+
+/// Supplemental findings for cells with a nested owner or a merged grid span.
+/// Legacy layout findings retain their existing coordinates and cell indices.
+pub mod projected_cells {
+    use super::{DocumentError, Edges, Jueony, LayoutAuditReport, MAX_PAGES,
+        MAX_CELL_PAIR_CHECKS, MAX_ISSUES, MAX_OVERLAP_CELLS_PER_PAGE, PageRect};
+    use rhwp_wrap::{ProjectedTableCell, ProjectedTableOwner, Rect, TableCellPage};
+    use std::ops::Range;
+
+    const EDGE_TOLERANCE: f64 = 0.01;
+    const MAX_RUN_CHECKS: usize = 16_384;
+
+    #[derive(Debug, PartialEq)]
+    pub struct Cell {
+        pub owner: ProjectedTableOwner,
+        pub model_cell: usize,
+        pub rows: Range<u32>,
+        pub columns: Range<u32>,
+        pub bounds: Rect,
+    }
+
+    impl From<&ProjectedTableCell> for Cell {
+        fn from(cell: &ProjectedTableCell) -> Self {
+            Self {
+                owner: cell.owner.clone(), model_cell: cell.model_cell,
+                rows: cell.rows.clone(), columns: cell.columns.clone(), bounds: cell.bounds,
+            }
+        }
+    }
+
+    #[derive(Debug, PartialEq)]
+    pub enum Kind {
+        Overlap { other: Cell },
+        TextOutside { paragraph: usize, characters: Range<usize>, bounds: Rect },
+    }
+
+    #[derive(Debug, PartialEq)]
+    pub struct Issue {
+        pub page_index: u32,
+        pub cell: Cell,
+        pub kind: Kind,
+    }
+
+    #[derive(Default, Debug, PartialEq)]
+    pub struct Report {
+        pub issues: Vec<Issue>,
+        pub limited: bool,
+    }
+
+    impl Report {
+        fn push(&mut self, page_index: u32, cell: &ProjectedTableCell, kind: Kind) {
+            if self.issues.len() == MAX_ISSUES {
+                self.limited = true;
+            } else {
+                self.issues.push(Issue { page_index, cell: cell.into(), kind });
+            }
+        }
+    }
+
+    /// Uses the same document version and the page range validated by audit_layout.
+    pub fn audit(
+        editor: &Jueony, checked: &LayoutAuditReport,
+    ) -> Result<Report, DocumentError> {
+        if checked.pages.is_empty() || checked.pages.end - checked.pages.start > MAX_PAGES {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        let mut result = Report::default();
+        let mut pairs = MAX_CELL_PAIR_CHECKS;
+        let mut runs = MAX_RUN_CHECKS;
+        // Avoid retaining all page trees and projected runs simultaneously.
+        for index in checked.pages.clone() {
+            let pages = editor.project_table_cells(checked.version, index..index + 1)?;
+            match pages.as_slice() {
+                [page] if page.index == index => inspect(page, &mut result, &mut pairs, &mut runs),
+                _ => return Err(DocumentError::EngineFailure),
+            }
+        }
+        Ok(result)
+    }
+
+    fn key(cell: &ProjectedTableCell) -> (usize, usize, &[rhwp_wrap::TableOwnerStep], usize) {
+        let owner = &cell.owner;
+        (owner.anchor.section, owner.anchor.paragraph, &owner.ancestors, owner.control)
+    }
+
+    fn extended(cell: &ProjectedTableCell) -> bool {
+        !cell.owner.ancestors.is_empty() || cell.rows.len() > 1 || cell.columns.len() > 1
+    }
+
+    fn inspect(page: &TableCellPage, report: &mut Report, pairs: &mut usize, runs: &mut usize) {
+        report.limited |= page.cells.len() > MAX_OVERLAP_CELLS_PER_PAGE;
+        let mut cells: Vec<_> = page.cells.iter().take(MAX_OVERLAP_CELLS_PER_PAGE)
+            .filter_map(|cell| edges(cell.bounds).map(|bounds| (cell, bounds))).collect();
+        cells.sort_by(|(a, _), (b, _)| key(a).cmp(&key(b)));
+        for group in cells.chunk_by(|a, b| a.0.owner == b.0.owner) {
+            if !group.iter().any(|(cell, _)| extended(cell)) {
+                continue;
+            }
+            for (offset, &(cell, bounds)) in group.iter().enumerate() {
+                // A page fragment has a page-cut boundary, which need not enclose the entire run.
+                if extended(cell) && !cell.page_fragment {
+                    for run in &cell.text {
+                        if *runs == 0 {
+                            report.limited = true;
+                            break;
+                        }
+                        *runs -= 1;
+                        if edges(run.bounds).is_some_and(|line| !contains(bounds, line)) {
+                            report.push(page.index, cell, Kind::TextOutside {
+                                paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds,
+                            });
+                        }
+                    }
+                }
+                for &(other, other_bounds) in &group[offset + 1..] {
+                    if *pairs == 0 {
+                        report.limited = true;
+                        break;
+                    }
+                    *pairs -= 1;
+                    if cell.model_cell != other.model_cell && (extended(cell) || extended(other))
+                        && overlaps(bounds, other_bounds)
+                    {
+                        report.push(page.index, cell, Kind::Overlap { other: other.into() });
+                    }
+                }
+            }
+        }
+    }
+
+    fn edges(bounds: Rect) -> Option<Edges> {
+        Edges::from_rect(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
+    }
+
+    fn contains(cell: Edges, line: Edges) -> bool {
+        cell.left - EDGE_TOLERANCE <= line.left && cell.top - EDGE_TOLERANCE <= line.top
+            && cell.right + EDGE_TOLERANCE >= line.right && cell.bottom + EDGE_TOLERANCE >= line.bottom
+    }
+
+    fn overlaps(a: Edges, b: Edges) -> bool {
+        a.right.min(b.right) - a.left.max(b.left) > EDGE_TOLERANCE
+            && a.bottom.min(b.bottom) - a.top.max(b.top) > EDGE_TOLERANCE
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use rhwp_wrap::{BodyParagraph, ProjectedCellText, TableOwnerStep};
+
+        fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+            Rect { x, y, width, height }
+        }
+
+        fn cell(ancestors: &[TableOwnerStep], model_cell: usize, bounds: Rect) -> ProjectedTableCell {
+            ProjectedTableCell {
+                owner: ProjectedTableOwner {
+                    anchor: BodyParagraph { section: 0, paragraph: 4 },
+                    ancestors: ancestors.to_vec(), control: 0,
+                },
+                model_cell, rows: model_cell as u32..model_cell as u32 + 1, columns: 0..1,
+                bounds, page_fragment: false, text: Vec::new(),
+            }
+        }
+
+        #[test]
+        fn compares_full_table_ownership_and_reports_verified_text_overflow() {
+            let left = [TableOwnerStep { control: 0, cell: 0, paragraph: 1 }];
+            let right = [TableOwnerStep { control: 0, cell: 1, paragraph: 1 }];
+            let mut merged = cell(&[], 0, rect(0.0, 0.0, 20.0, 10.0));
+            merged.columns = 0..2;
+            merged.text.push(ProjectedCellText {
+                paragraph: 2, characters: 3..8, bounds: rect(1.0, 8.0, 10.0, 3.0),
+            });
+            let mut fragment = cell(&right, 0, rect(0.0, 0.0, 10.0, 5.0));
+            fragment.page_fragment = true;
+            fragment.text = merged.text.clone();
+            let page = TableCellPage { index: 3, cells: vec![
+                merged, cell(&left, 0, rect(0.0, 0.0, 10.0, 5.0)),
+                cell(&left, 1, rect(0.0, 4.0, 10.0, 4.0)), fragment,
+                cell(&[], 1, rect(0.0, 10.0, 20.0, 8.0)),
+                cell(&[], 2, rect(0.0, 9.5, 20.0, 5.0)),
+            ] };
+            let mut report = Report::default();
+            let mut pairs = MAX_CELL_PAIR_CHECKS;
+            let mut runs = MAX_RUN_CHECKS;
+            inspect(&page, &mut report, &mut pairs, &mut runs);
+            assert!(!report.limited);
+            assert_eq!(report.issues.len(), 3);
+            assert!(report.issues.iter().all(|issue| issue.page_index == 3));
+            assert!(matches!(&report.issues[0].kind, Kind::TextOutside {
+                paragraph: 2, characters, ..
+            } if characters == &(3..8)));
+            assert!(matches!(&report.issues[1].kind, Kind::Overlap { other }
+                if other.model_cell == 2 && other.owner == report.issues[1].cell.owner));
+            assert!(matches!(&report.issues[2].kind, Kind::Overlap { other }
+                if other.model_cell == 1 && other.owner.ancestors == left));
+        }
+    }
+
 }

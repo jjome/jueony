@@ -90,6 +90,7 @@ pub(crate) enum MenuCommand {
     FontOther,
     FontSymbol,
     FontUser,
+    EditObjectCaption,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -153,6 +154,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),

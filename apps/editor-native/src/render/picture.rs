@@ -280,7 +280,7 @@ mod tests {
         let paint_page = page();
         let bounds = PageRect { x: -1.0, y: -1.0, width: 3.0, height: 2.0 };
         let png = encode(1, 1, png::ColorType::Rgba, &[255, 0, 32, 128], |_| {});
-        let pictures = [PagePicture { bounds, png: b"bad PNG".to_vec() }, PagePicture { bounds, png }];
+        let pictures = [PagePicture { owner: None, bounds, png: b"bad PNG".to_vec() }, PagePicture { owner: None, bounds, png }];
         for _ in 0..2 {
             let target = unsafe { factory.CreateDCRenderTarget(&properties)? };
             let mut cache = PictureCache::default();

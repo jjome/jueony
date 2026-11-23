@@ -1,6 +1,7 @@
 mod linked_folders;
 pub(crate) use linked_folders::CheckedDirectory;
 mod model;
+mod legacy_import;
 mod store;
 
 pub use linked_folders::{

@@ -19,6 +19,108 @@ fn create_thread(store: &mut WorkspaceStore, workspace: WorkspaceId, title: &str
     }
 }
 
+const LEGACY_IMPORT_PROFILE: &str = "JUEONY_LEGACY_IMPORT_TEST_PROFILE";
+const LEGACY_EXPORT: &str = r#"{
+  "version":1,"activeWorkspaceId":"a",
+  "workspaces":[{"id":"a","name":"회계","activeChatId":"ca2"},{"id":"b","name":"총무","activeChatId":"cb"}],
+  "chats":[
+    {"id":"ca1","workspaceId":"a","title":"이전","messages":[]},
+    {"id":"cb","workspaceId":"b","title":"총무 기록","messages":[{"id":"m","role":"assistant","text":"업무 B 📝"}]},
+    {"id":"ca2","workspaceId":"a","title":"검토","messages":[{"id":"m","role":"user","text":"업무 A\n초안"}]}
+  ],
+  "folders":[{"id":"f","workspaceId":"a","name":"예전 폴더","handle":{}}],
+  "models":[{"label":"예전 모델"}]
+}"#;
+
+#[test]
+fn imports_legacy_workspace_and_chat_ownership_across_process_restart() {
+    if let Some(path) = std::env::var_os(LEGACY_IMPORT_PROFILE) {
+        let directory = Path::new(&path);
+        assert_eq!(fs::read(directory.join("legacy.json")).unwrap(), LEGACY_EXPORT.as_bytes());
+        let reopened = WorkspaceStore::open(directory).unwrap();
+        let [first, second] = reopened.state().workspaces() else { panic!("expected two workspaces") };
+        assert_eq!(reopened.state().revision(), 1);
+        assert_eq!(reopened.state().active_workspace(), Some(first.id()));
+        assert_eq!((first.name(), second.name()), ("회계", "총무"));
+        assert_eq!(first.threads()[0].title(), "이전");
+        assert!(first.threads()[0].messages().is_empty());
+        let a = reopened.state().thread(first.id(), first.active_thread()).unwrap();
+        let b = reopened.state().thread(second.id(), second.active_thread()).unwrap();
+        assert_eq!(a.title(), "검토");
+        assert_eq!((a.messages()[0].role(), a.messages()[0].text()), (MessageRole::User, "업무 A\n초안"));
+        assert_eq!((b.messages()[0].role(), b.messages()[0].text()), (MessageRole::Assistant, "업무 B 📝"));
+        assert!(reopened.state().thread(first.id(), b.id()).is_none());
+        assert!(first.linked_folders().is_empty());
+        return;
+    }
+    let trial = tempfile::tempdir().unwrap();
+    let separate = tempfile::tempdir().unwrap();
+    let source = trial.path().join("legacy.json");
+    fs::write(&source, LEGACY_EXPORT).unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    store.import_legacy_profile(&source).unwrap();
+    let published = fs::read(trial.path().join(SNAPSHOT_FILE)).unwrap();
+    assert!(matches!(store.import_legacy_profile(&source), Err(WorkspaceStoreError::ImportDestinationExists)));
+    assert_eq!(fs::read(trial.path().join(SNAPSHOT_FILE)).unwrap(), published);
+    assert!(!separate.path().join(SNAPSHOT_FILE).exists());
+    assert!(WorkspaceStore::open(separate.path()).unwrap().state().workspaces().is_empty());
+    drop(store);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "workspaces::store::tests::imports_legacy_workspace_and_chat_ownership_across_process_restart"])
+        .env(LEGACY_IMPORT_PROFILE, trial.path()).output().unwrap();
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn rejected_legacy_import_preserves_source_cache_and_destination() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use WorkspaceStoreError::*;
+
+    let trial = tempfile::tempdir().unwrap();
+    let source = trial.path().join("legacy.json");
+    let target = trial.path().join(SNAPSHOT_FILE);
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let wrong_owner = LEGACY_EXPORT.replace("\"activeChatId\":\"ca2\"", "\"activeChatId\":\"cb\"");
+    let wrong_version = LEGACY_EXPORT.replace("\"version\":1", "\"version\":98");
+    for payload in ["{", wrong_owner.as_str(), wrong_version.as_str()] {
+        fs::write(&source, payload).unwrap();
+        let error = store.import_legacy_profile(&source).unwrap_err();
+        if payload == wrong_version {
+            assert!(matches!(error, UnsupportedLegacyVersion(98)));
+        } else {
+            assert!(matches!(error, InvalidLegacyProfile));
+        }
+        assert_eq!(fs::read(&source).unwrap(), payload.as_bytes());
+        assert!(!target.exists());
+        assert_eq!(store.state(), &WorkspaceState::default());
+    }
+    let oversized = vec![b' '; MAX_SNAPSHOT_BYTES + 1];
+    fs::write(&source, &oversized).unwrap();
+    assert!(matches!(store.import_legacy_profile(&source), Err(TooLarge)));
+    assert_eq!(fs::read(&source).unwrap(), oversized);
+    fs::write(&source, LEGACY_EXPORT).unwrap();
+    let writer = OpenOptions::new().write(true).share_mode(1 | 2).open(&source).unwrap();
+    assert!(matches!(store.import_legacy_profile(&source), Err(Io(error)) if error.raw_os_error() == Some(32)));
+    assert!(!target.exists());
+    drop(writer);
+
+    fs::write(&target, b"truncated destination").unwrap();
+    assert!(matches!(store.import_legacy_profile(&source), Err(CorruptSnapshot)));
+    assert_eq!(fs::read(&target).unwrap(), b"truncated destination");
+    assert_eq!(store.state(), &WorkspaceState::default());
+    let other = tempfile::tempdir().unwrap();
+    let target = other.path().join(SNAPSHOT_FILE);
+    let mut stale = WorkspaceStore::open(other.path()).unwrap();
+    let mut winner = WorkspaceStore::open(other.path()).unwrap();
+    create_workspace(&mut winner, "동시 저장");
+    let published = fs::read(&target).unwrap();
+    assert!(matches!(stale.import_legacy_profile(&source), Err(StaleState)));
+    assert_eq!(fs::read(&target).unwrap(), published);
+    assert_eq!(stale.state(), &WorkspaceState::default());
+    assert_eq!(fs::read(&source).unwrap(), LEGACY_EXPORT.as_bytes());
+}
+
 #[test]
 fn chat_model_settings_follow_snapshot_lifetime_and_scope() {
     let trial = tempfile::tempdir().unwrap();

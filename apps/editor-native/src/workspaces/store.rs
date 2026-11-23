@@ -22,6 +22,9 @@ pub enum WorkspaceStoreError {
     InvalidEntry,
     UnsupportedSchema(u32),
     CorruptSnapshot,
+    InvalidLegacyProfile,
+    UnsupportedLegacyVersion(u32),
+    ImportDestinationExists,
     TooLarge,
     Busy,
     StaleState,
@@ -44,6 +47,9 @@ impl fmt::Display for WorkspaceStoreError {
             InvalidDirectory | InvalidEntry => "업무 저장 폴더를 확인하세요.",
             UnsupportedSchema(_) => "이 버전의 업무 저장 데이터를 열 수 없습니다.",
             CorruptSnapshot => "업무 저장 데이터를 확인할 수 없습니다.",
+            InvalidLegacyProfile => "이전 업무 내보내기 파일의 데이터나 업무 연결을 확인할 수 없습니다.",
+            UnsupportedLegacyVersion(_) => "이 버전의 이전 업무 내보내기 파일을 가져올 수 없습니다.",
+            ImportDestinationExists => "이미 업무 데이터가 있는 프로필에는 가져올 수 없습니다.",
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
             StaleState => "업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요.",
@@ -149,6 +155,37 @@ impl WorkspaceStore {
         let consent = approval.into_network_consent(settings)
             .map_err(|_| WorkspaceStoreError::ModelApprovalRequired)?;
         Ok((settings.selection().clone(), consent))
+    }
+
+    /// Imports the workspace and chat fields of a v1 legacy IndexedDB JSON export.
+    /// The source is read-only, and the destination must have no native snapshot.
+    pub fn import_legacy_profile(&mut self, source: &Path) -> Result<(), WorkspaceStoreError> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+        if self.snapshot_bytes.is_some() {
+            return Err(WorkspaceStoreError::ImportDestinationExists);
+        }
+        if !source.is_absolute() {
+            return Err(WorkspaceStoreError::InvalidEntry);
+        }
+        const SHARE_READ: u32 = 1;
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const REPARSE_POINT: u32 = 0x0400;
+        let source = OpenOptions::new().read(true).share_mode(SHARE_READ)
+            .custom_flags(OPEN_REPARSE_POINT).open(source)?;
+        let metadata = source.metadata()?;
+        if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(WorkspaceStoreError::InvalidEntry);
+        }
+        if metadata.len() > MAX_SNAPSHOT_BYTES as u64 {
+            return Err(WorkspaceStoreError::TooLarge);
+        }
+        let bytes = read_snapshot_bytes(&source)?;
+        let imported = super::legacy_import::convert(&bytes)?;
+        self.update(|next| {
+            *next = imported;
+            Ok(((), true))
+        })
     }
 
     /// Publishes the exact approved question and answer in one revision of the active chat.

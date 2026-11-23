@@ -1,27 +1,36 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
+use crate::file_storage::FileBinding;
 use crate::macro_replay::{DocumentMacro, ReplayError};
 use crate::{DocumentError, DocumentFormat, DocumentVersion, FileError, Jueony, SaveReceipt};
 
 pub struct BusinessForm {
     template: Vec<u8>,
     recipe: DocumentMacro,
+    source: Option<Arc<FileBinding>>,
 }
 
 impl BusinessForm {
     pub fn new(template: Vec<u8>, recipe: DocumentMacro) -> Self {
-        Self { template, recipe }
+        Self { template, recipe, source: None }
+    }
+
+    /// Capture an existing template through the document file protection boundary.
+    pub fn open_template(path: PathBuf, recipe: DocumentMacro) -> Result<Self, FileError> {
+        let (binding, template) = FileBinding::open_existing(path)?;
+        Ok(Self { template, recipe, source: Some(Arc::new(binding)) })
     }
 
     pub fn preview(&self, values: &BTreeMap<String, String>) -> Result<FormReview, ReplayError> {
         let (editor, version) = self.recipe.stage(&self.template, values)?;
-        Ok(FormReview { editor, version })
+        Ok(FormReview { editor, version, source: self.source.clone() })
     }
 }
 
 pub struct FormReview {
     editor: Jueony,
     version: DocumentVersion,
+    source: Option<Arc<FileBinding>>,
 }
 
 impl FormReview {
@@ -39,7 +48,16 @@ pub struct ApprovedForm(FormReview);
 impl ApprovedForm {
     /// Publish the reviewed document to a new destination using exclusive file creation.
     pub fn save_new_file(&mut self, path: PathBuf) -> Result<SaveReceipt, FileError> {
-        self.0.editor.save_new_file(self.0.version, path)
+        let Some(source) = &self.0.source else {
+            return self.0.editor.save_new_file(self.0.version, path);
+        };
+        let mut target = FileBinding::new_target(path)?;
+        if source.format() != target.format() {
+            return Err(FileError::FormatMismatch);
+        }
+        let bytes = self.0.document_bytes(target.format()).map_err(FileError::Document)?;
+        source.verify_source()?;
+        target.save(self.0.version, &bytes)
     }
 }
 
@@ -48,6 +66,60 @@ mod tests {
     use super::*;
     use crate::macro_replay::VariableType;
     use crate::{Paragraph, ReplaceText, TextRange, open};
+
+    #[test]
+    fn nr23_file_template_requires_approval_and_protects_the_bound_source_and_destination() {
+        for (format, ext, other_ext) in [
+            (DocumentFormat::Hwp, "hwp", "hwpx"),
+            (DocumentFormat::Hwpx, "hwpx", "hwp"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join(format!("source.{ext}"));
+            let output = dir.path().join(format!("output.{ext}"));
+            let occupied = dir.path().join(format!("occupied.{ext}"));
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "부서: DEPT",
+            }).unwrap();
+            editor.save_new_file(version, source.clone()).unwrap();
+            let original = std::fs::read(&source).unwrap();
+            std::fs::write(&occupied, b"existing destination").unwrap();
+            let mut recipe = DocumentMacro::default();
+            recipe.declare_variable("department", VariableType::Text).unwrap();
+            recipe.add_replacement("DEPT", "${department}").unwrap();
+            let form = BusinessForm::open_template(source.clone(), recipe).unwrap();
+            let values = BTreeMap::from([("department".into(), "기록팀".into())]);
+
+            drop(form.preview(&values).unwrap());
+            assert!(!output.exists());
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+
+            let mut approved = form.preview(&values).unwrap().approve();
+            let wrong_format = dir.path().join(format!("output.{other_ext}"));
+            assert_eq!(approved.save_new_file(wrong_format.clone()), Err(FileError::FormatMismatch));
+            assert!(!wrong_format.exists());
+            assert_eq!(approved.save_new_file(source.clone()), Err(FileError::TargetExists));
+            assert_eq!(approved.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"existing destination");
+            assert_eq!(approved.save_new_file(output.clone()).unwrap().format, format);
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph(saved, paragraph).unwrap(), "부서: 기록팀");
+            assert_eq!(std::fs::read(&source).unwrap(), original);
+
+            let mut stale = form.preview(&values).unwrap().approve();
+            let failed = dir.path().join(format!("failed.{ext}"));
+            std::fs::write(&source, b"external change").unwrap();
+            assert_eq!(stale.save_new_file(failed.clone()), Err(FileError::ExternalChange));
+            assert_eq!(std::fs::read(&source).unwrap(), b"external change");
+            assert!(!failed.exists());
+            std::fs::remove_file(&source).unwrap();
+            assert_eq!(stale.save_new_file(source.clone()), Err(FileError::NotFound));
+            assert!(!source.exists());
+            assert!(!failed.exists());
+        }
+    }
 
     #[test]
     fn nr23_form_replays_and_publishes_only_reviewed_copies() {

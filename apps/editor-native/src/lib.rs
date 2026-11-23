@@ -1,6 +1,7 @@
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
 mod contracts;
+pub mod document_compare;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;

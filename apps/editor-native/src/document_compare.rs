@@ -1,0 +1,476 @@
+use std::{collections::HashMap, fmt, ops::Range, sync::Arc};
+
+use crate::{DocumentError, DocumentSourceLocation, DocumentVersion, Jueony, Paragraph};
+
+const MAX_BODY_PARAGRAPHS: usize = 2_048;
+const MAX_SOURCE_LOCATIONS: usize = 16_384;
+const MAX_TEXT_BYTES: usize = 512 * 1024;
+const MAX_ALIGNMENT_CELLS: usize = 1_048_576;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ComparisonSide {
+    Before,
+    After,
+}
+
+impl fmt::Display for ComparisonSide {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Before => "기준 문서",
+            Self::After => "비교 문서",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentCompareError {
+    SameDocument,
+    WrongHost(ComparisonSide),
+    Unreadable { side: ComparisonSide, error: DocumentError },
+    TooManyLocations(ComparisonSide),
+    TooManyParagraphs(ComparisonSide),
+    TextTooLarge(ComparisonSide),
+    AlignmentTooLarge,
+}
+
+impl fmt::Display for DocumentCompareError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SameDocument => output.write_str("서로 다른 두 열린 문서를 선택하세요."),
+            Self::WrongHost(side) => write!(output, "{side}를 비교한 편집기에서 다시 확인하세요."),
+            Self::Unreadable { side, error: DocumentError::StaleVersion } => {
+                write!(output, "{side}의 내용이 바뀌었습니다. 다시 비교하세요.")
+            }
+            Self::Unreadable { side, error: DocumentError::DocumentNotFound } => {
+                write!(output, "{side}가 열려 있는지 확인하세요.")
+            }
+            Self::Unreadable { side, .. } => write!(output, "{side}의 지원 본문을 읽을 수 없습니다."),
+            Self::TooManyLocations(side) => write!(output, "{side}에서 조회할 문서 위치가 너무 많습니다."),
+            Self::TooManyParagraphs(side) => write!(output, "{side}의 비교할 본문 문단이 너무 많습니다."),
+            Self::TextTooLarge(side) => write!(output, "{side}의 비교할 원문이 너무 큽니다."),
+            Self::AlignmentTooLarge => output.write_str("두 문서의 변경 구간이 비교 한도를 넘었습니다."),
+        }
+    }
+}
+
+impl std::error::Error for DocumentCompareError {}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct ComparedParagraph {
+    pub address: Paragraph,
+    pub text: String,
+}
+
+impl fmt::Debug for ComparedParagraph {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_struct("ComparedParagraph")
+            .field("address", &self.address)
+            .field("utf8_bytes", &self.text.len())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParagraphChangeKind {
+    Equal,
+    Insert,
+    Delete,
+    Replace,
+}
+
+/// Half-open Unicode scalar offsets into one original and one replacement paragraph.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParagraphScalarChange {
+    pub before: Range<usize>,
+    pub after: Range<usize>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParagraphChange {
+    pub kind: ParagraphChangeKind,
+    /// Half-open ordinal into DocumentComparison::before_paragraphs.
+    pub before: Range<usize>,
+    /// Half-open ordinal into DocumentComparison::after_paragraphs.
+    pub after: Range<usize>,
+    pub scalar_change: Option<ParagraphScalarChange>,
+}
+
+pub struct DocumentComparison {
+    before: Snapshot,
+    after: Snapshot,
+    hunks: Vec<ParagraphChange>,
+}
+
+impl DocumentComparison {
+    pub fn before_version(&self) -> DocumentVersion {
+        self.before.version
+    }
+
+    pub fn after_version(&self) -> DocumentVersion {
+        self.after.version
+    }
+
+    pub fn before_paragraphs(&self) -> &[ComparedParagraph] {
+        &self.before.paragraphs
+    }
+
+    pub fn after_paragraphs(&self) -> &[ComparedParagraph] {
+        &self.after.paragraphs
+    }
+
+    pub fn hunks(&self) -> &[ParagraphChange] {
+        &self.hunks
+    }
+
+    /// Reject a previously displayed comparison after either source closes or changes.
+    pub fn validate_current(&self, before_editor: &Jueony, after_editor: &Jueony) -> Result<(), DocumentCompareError> {
+        self.before.validate(before_editor, ComparisonSide::Before)?;
+        self.after.validate(after_editor, ComparisonSide::After)
+    }
+}
+
+impl fmt::Debug for DocumentComparison {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_struct("DocumentComparison")
+            .field("before", &self.before.version)
+            .field("after", &self.after.version)
+            .field("hunks", &self.hunks)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Compare two distinct documents at the exact requested opened revisions.
+pub fn compare_documents(
+    before_editor: &Jueony,
+    before: DocumentVersion,
+    after_editor: &Jueony,
+    after: DocumentVersion,
+) -> Result<DocumentComparison, DocumentCompareError> {
+    let before_owner = before_editor.host_identity();
+    let after_owner = after_editor.host_identity();
+    if Arc::ptr_eq(&before_owner, &after_owner) && before.document == after.document {
+        return Err(DocumentCompareError::SameDocument);
+    }
+
+    let before = Snapshot::capture(before_editor, before_owner, before, ComparisonSide::Before)?;
+    let after = Snapshot::capture(after_editor, after_owner, after, ComparisonSide::After)?;
+    let hunks = compare_paragraphs(&before.paragraphs, &after.paragraphs)?;
+    Ok(DocumentComparison { before, after, hunks })
+}
+
+struct Snapshot {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    paragraphs: Vec<ComparedParagraph>,
+}
+
+impl Snapshot {
+    fn capture(
+        editor: &Jueony, owner: Arc<()>, version: DocumentVersion, side: ComparisonSide,
+    ) -> Result<Self, DocumentCompareError> {
+        let lookup = |error| DocumentCompareError::Unreadable { side, error };
+        let locations = editor.source_locations(version).map_err(lookup)?;
+        let mut paragraphs = Vec::new();
+        let mut remaining = MAX_TEXT_BYTES;
+        for (index, location) in locations.enumerate() {
+            if index == MAX_SOURCE_LOCATIONS {
+                return Err(DocumentCompareError::TooManyLocations(side));
+            }
+            let DocumentSourceLocation::Body(address) = location else { continue };
+            if paragraphs.len() == MAX_BODY_PARAGRAPHS {
+                return Err(DocumentCompareError::TooManyParagraphs(side));
+            }
+            let text = editor.source_text(version, location).map_err(lookup)?;
+            if text.len() > remaining {
+                return Err(DocumentCompareError::TextTooLarge(side));
+            }
+            remaining -= text.len();
+            paragraphs.push(ComparedParagraph { address, text: text.to_owned() });
+        }
+        Ok(Self { owner, version, paragraphs })
+    }
+
+    fn validate(&self, editor: &Jueony, side: ComparisonSide) -> Result<(), DocumentCompareError> {
+        if !Arc::ptr_eq(&self.owner, &editor.host_identity()) {
+            return Err(DocumentCompareError::WrongHost(side));
+        }
+        // Creating the iterator checks the open document and its revision before iteration.
+        editor.source_locations(self.version).map(|_| ())
+            .map_err(|error| DocumentCompareError::Unreadable { side, error })
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Step {
+    Equal,
+    Insert,
+    Delete,
+}
+
+fn compare_paragraphs(
+    before: &[ComparedParagraph], after: &[ComparedParagraph],
+) -> Result<Vec<ParagraphChange>, DocumentCompareError> {
+    // Exact strings are interned once so the bounded LCS only compares integer IDs.
+    let mut ids = HashMap::new();
+    let mut tokens = before.iter().chain(after).map(|paragraph| {
+        let next = ids.len();
+        *ids.entry(paragraph.text.as_str()).or_insert(next)
+    });
+    let original: Vec<_> = tokens.by_ref().take(before.len()).collect();
+    let revised: Vec<_> = tokens.collect();
+    let steps = alignment_steps(&original, &revised)?;
+    let mut steps = steps.into_iter().peekable();
+    let (mut left, mut right) = (0, 0);
+    let mut changes = Vec::new();
+    while let Some(first) = steps.peek() {
+        let equal = *first == Step::Equal;
+        let (start_left, start_right) = (left, right);
+        while let Some(step) = steps.next_if(|step| (*step == Step::Equal) == equal) {
+            left += usize::from(step != Step::Insert);
+            right += usize::from(step != Step::Delete);
+        }
+        let kind = match (equal, start_left == left, start_right == right) {
+            (true, _, _) => ParagraphChangeKind::Equal,
+            (false, true, _) => ParagraphChangeKind::Insert,
+            (false, _, true) => ParagraphChangeKind::Delete,
+            _ => ParagraphChangeKind::Replace,
+        };
+        let scalar_change = (kind == ParagraphChangeKind::Replace && left - start_left == 1 && right - start_right == 1)
+            .then(|| scalar_change(&before[start_left].text, &after[start_right].text));
+        changes.push(ParagraphChange { kind, before: start_left..left, after: start_right..right, scalar_change });
+    }
+    Ok(changes)
+}
+
+fn alignment_steps(before: &[usize], after: &[usize]) -> Result<Vec<Step>, DocumentCompareError> {
+    let prefix = before.iter().zip(after).take_while(|(left, right)| left == right).count();
+    let suffix = before[prefix..].iter().rev().zip(after[prefix..].iter().rev())
+        .take_while(|(left, right)| left == right).count();
+    let mut steps = Vec::with_capacity(before.len() + after.len());
+    steps.resize(prefix, Step::Equal);
+    let original = &before[prefix..before.len() - suffix];
+    let revised = &after[prefix..after.len() - suffix];
+    let width = revised.len() + 1;
+    let cells = (original.len() + 1).checked_mul(width).ok_or(DocumentCompareError::AlignmentTooLarge)?;
+    if cells > MAX_ALIGNMENT_CELLS {
+        return Err(DocumentCompareError::AlignmentTooLarge);
+    }
+    let mut lcs = vec![0u16; cells];
+    let offset = |row, column| row * width + column;
+    for (row, left) in original.iter().enumerate().rev() {
+        for (column, right) in revised.iter().enumerate().rev() {
+            lcs[offset(row, column)] = if left == right {
+                lcs[offset(row + 1, column + 1)] + 1
+            } else {
+                lcs[offset(row + 1, column)].max(lcs[offset(row, column + 1)])
+            };
+        }
+    }
+    let (mut row, mut column) = (0, 0);
+    while row < original.len() || column < revised.len() {
+        if row < original.len() && column < revised.len() && original[row] == revised[column] {
+            steps.push(Step::Equal);
+            row += 1;
+            column += 1;
+        } else if column < revised.len() && (row == original.len()
+            || lcs[offset(row, column + 1)] > lcs[offset(row + 1, column)])
+        {
+            steps.push(Step::Insert);
+            column += 1;
+        } else {
+            // When alternatives preserve the same number of matches, consume the old paragraph first.
+            steps.push(Step::Delete);
+            row += 1;
+        }
+    }
+    steps.resize(steps.len() + suffix, Step::Equal);
+    Ok(steps)
+}
+
+fn scalar_change(before: &str, after: &str) -> ParagraphScalarChange {
+    let prefix = before.chars().zip(after.chars()).take_while(|(left, right)| left == right).count();
+    let left_count = before.chars().count();
+    let right_count = after.chars().count();
+    let suffix = before.chars().rev().zip(after.chars().rev()).take(left_count.min(right_count) - prefix)
+        .take_while(|(left, right)| left == right).count();
+    ParagraphScalarChange { before: prefix..left_count - suffix, after: prefix..right_count - suffix }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        CellParagraph, CellTextRange, DocumentFormat, ReplaceCellText, ReplaceText, TextPosition,
+        TextRange, open,
+    };
+
+    const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+
+    fn author(editor: &mut Jueony, lines: &[&str]) -> DocumentVersion {
+        let mut version = editor.create_document().unwrap();
+        for (index, &text) in lines.iter().enumerate() {
+            let paragraph = Paragraph { section: 0, index };
+            if index > 0 {
+                version = editor.split_paragraph(version, TextPosition {
+                    paragraph: Paragraph { section: 0, index: index - 1 },
+                    byte: lines[index - 1].len(),
+                }).unwrap().version;
+            }
+            version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+        }
+        version
+    }
+
+    #[test]
+    fn compares_reopened_hwp_and_hwpx_and_preserves_bytes_and_edit_history() {
+        let mut editor = open();
+        let a = author(&mut editor, &["표지", "삭제할 문단", "공통 가", "앞😀e\u{301}끝", "공통 나", "마무리"]);
+        let b = author(&mut editor, &["표지", "공통 가", "앞😀é끝", "공통 나", "추가 문단", "임시"]);
+        let a_file = editor.encode_document(a, DocumentFormat::Hwp).unwrap();
+        let b_file = editor.encode_document(b, DocumentFormat::Hwpx).unwrap();
+        let before = editor.open_document(&a_file).unwrap();
+        let after = editor.open_document(&b_file).unwrap();
+        let final_position = Paragraph { section: 0, index: 5 };
+        let edited = editor.replace_text(ReplaceText {
+            version: after,
+            range: TextRange { paragraph: final_position, bytes: 0.."임시".len() },
+            replacement: "마무리",
+        }).unwrap();
+        assert_eq!(before.revision, 0);
+        assert_eq!(edited.revision, 1);
+        let before_export = editor.encode_document(before, DocumentFormat::Hwp).unwrap();
+        let after_export = editor.encode_document(edited, DocumentFormat::Hwpx).unwrap();
+
+        let report = compare_documents(&editor, before, &editor, edited).unwrap();
+        assert_eq!(report.before_version(), before);
+        assert_eq!(report.after_version(), edited);
+        assert_eq!(report.validate_current(&editor, &editor), Ok(()));
+        use ParagraphChangeKind::*;
+        let positions: Vec<_> = report.hunks().iter().map(|hunk| {
+            (hunk.kind, hunk.before.clone(), hunk.after.clone())
+        }).collect();
+        assert_eq!(positions, [
+            (Equal, 0..1, 0..1),
+            (Delete, 1..2, 1..1),
+            (Equal, 2..3, 1..2),
+            (Replace, 3..4, 2..3),
+            (Equal, 4..5, 3..4),
+            (Insert, 5..5, 4..5),
+            (Equal, 5..6, 5..6),
+        ]);
+        assert_eq!(report.hunks()[3].scalar_change,
+            Some(ParagraphScalarChange { before: 2..4, after: 2..3 }));
+        assert_eq!(report.before_paragraphs()[3], ComparedParagraph {
+            address: Paragraph { section: 0, index: 3 }, text: "앞😀e\u{301}끝".to_owned(),
+        });
+        assert_eq!(report.after_paragraphs()[2], ComparedParagraph {
+            address: Paragraph { section: 0, index: 2 }, text: "앞😀é끝".to_owned(),
+        });
+        assert!(!format!("{report:?} {:?}", report.before_paragraphs()).contains("삭제할 문단"));
+        let repeated = compare_documents(&editor, before, &editor, edited).unwrap();
+        assert_eq!(repeated.hunks(), report.hunks());
+        assert_eq!(repeated.before_paragraphs(), report.before_paragraphs());
+        assert_eq!(repeated.after_paragraphs(), report.after_paragraphs());
+        assert_eq!(editor.encode_document(before, DocumentFormat::Hwp).unwrap(), before_export);
+        assert_eq!(editor.encode_document(edited, DocumentFormat::Hwpx).unwrap(), after_export);
+
+        assert_eq!(editor.undo(before), Err(DocumentError::HistoryUnavailable));
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.paragraph(undone, final_position).unwrap(), "임시");
+        assert_eq!(report.validate_current(&editor, &editor), Err(DocumentCompareError::Unreadable {
+            side: ComparisonSide::After, error: DocumentError::StaleVersion,
+        }));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.paragraph(redone, final_position).unwrap(), "마무리");
+    }
+
+    #[test]
+    fn excludes_table_content_and_keeps_the_existing_body_addresses() {
+        let mut editor = open();
+        let authored = author(&mut editor, &["테이블 앞", "", "테이블 뒤"]);
+        let version = editor.insert_table(
+            authored, TextPosition { paragraph: FIRST, byte: "테이블 앞".len() }, 1, 1,
+        ).unwrap();
+        let anchor = Paragraph { section: 0, index: 1 };
+        let cell = CellParagraph {
+            table: editor.tables(version, anchor).unwrap()[0], row: 0, column: 0, paragraph: 0,
+        };
+        let original = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "셀 내용 하나",
+        }).unwrap().version;
+        let file = editor.encode_document(original, DocumentFormat::Hwp).unwrap();
+        let revised = editor.replace_cell_text(ReplaceCellText {
+            version: original,
+            range: CellTextRange { paragraph: cell, bytes: 0.."셀 내용 하나".len() },
+            replacement: "셀 내용 둘",
+        }).unwrap().version;
+        let revised_file = editor.encode_document(revised, DocumentFormat::Hwpx).unwrap();
+        let before = editor.open_document(&file).unwrap();
+        let after = editor.open_document(&revised_file).unwrap();
+        assert_eq!(editor.source_text(before, DocumentSourceLocation::Cell(cell)).unwrap(), "셀 내용 하나");
+        assert_eq!(editor.source_text(after, DocumentSourceLocation::Cell(cell)).unwrap(), "셀 내용 둘");
+
+        let report = compare_documents(&editor, before, &editor, after).unwrap();
+        let body = report.before_paragraphs();
+        assert_eq!(body, report.after_paragraphs());
+        assert!(body.iter().any(|item| item.text.is_empty()));
+        assert_eq!(body.first().unwrap().address, FIRST);
+        assert!(body.iter().all(|item| item.address != anchor && !item.text.starts_with("셀 내용")));
+        assert!(body.iter().any(|item| item.address.index > 1 && item.text == "테이블 뒤"));
+        assert_eq!(report.hunks().len(), 1);
+        assert_eq!(report.hunks()[0].kind, ParagraphChangeKind::Equal);
+    }
+
+    #[test]
+    fn validity_is_bound_to_each_open_host_and_revision_even_when_ids_overlap() {
+        let mut a = open();
+        let mut b = open();
+        let mut unrelated = open();
+        let left = author(&mut a, &["기준"]);
+        let right = author(&mut b, &["비교"]);
+        let foreign = author(&mut unrelated, &["다른 편집기"]);
+        assert_eq!(left, right);
+        assert_eq!(left, foreign);
+        assert_eq!(compare_documents(&a, left, &a, left).unwrap_err(), DocumentCompareError::SameDocument);
+        let report = compare_documents(&a, left, &b, right).unwrap();
+        assert_eq!(report.validate_current(&a, &b), Ok(()));
+        assert_eq!(report.validate_current(&unrelated, &b), Err(DocumentCompareError::WrongHost(ComparisonSide::Before)));
+        assert_eq!(report.validate_current(&a, &unrelated), Err(DocumentCompareError::WrongHost(ComparisonSide::After)));
+        a.close_document(left).unwrap();
+        assert_eq!(report.validate_current(&a, &b), Err(DocumentCompareError::Unreadable {
+            side: ComparisonSide::Before, error: DocumentError::DocumentNotFound,
+        }));
+    }
+
+    fn comparable(entries: impl IntoIterator<Item = String>) -> Vec<ComparedParagraph> {
+        entries.into_iter().enumerate().map(|(index, text)| ComparedParagraph {
+            address: Paragraph { section: 0, index }, text,
+        }).collect()
+    }
+
+    #[test]
+    fn alignment_is_deterministic_with_duplicates_and_bounds_large_changed_inputs() {
+        let before = comparable(["기준", "같은 문단", "중간", "같은 문단", "끝"].map(str::to_owned));
+        let after = comparable(["기준", "같은 문단", "같은 문단", "중간", "끝"].map(str::to_owned));
+        let changes = compare_paragraphs(&before, &after).unwrap();
+        use ParagraphChangeKind::*;
+        let kinds: Vec<_> = changes.iter().map(|change| change.kind).collect();
+        assert_eq!(kinds, [Equal, Delete, Equal, Insert, Equal]);
+        for _ in 0..8 {
+            assert_eq!(compare_paragraphs(&before, &after).unwrap(), changes);
+        }
+
+        let before = comparable((0..MAX_BODY_PARAGRAPHS).map(|index| format!("문단 {index}")));
+        let mut after = before.clone();
+        after[1_023].text = "바뀐 문단".into();
+        let changes = compare_paragraphs(&before, &after).unwrap();
+        assert_eq!(changes.len(), 3);
+        assert_eq!(changes[1].kind, Replace);
+        assert_eq!(changes[1].before, 1_023..1_024);
+        let changed_completely = comparable((0..MAX_BODY_PARAGRAPHS).map(|index| format!("다른 문단 {index}")));
+        assert_eq!(compare_paragraphs(&before, &changed_completely),
+            Err(DocumentCompareError::AlignmentTooLarge));
+    }
+}

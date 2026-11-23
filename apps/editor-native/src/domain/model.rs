@@ -71,6 +71,12 @@ pub struct ReplaceHeaderFooterText<'a> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeaderFooterReceipt {
+    pub version: DocumentVersion,
+    pub address: HeaderFooterAddress,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPosition {
     pub paragraph: Paragraph,
     pub byte: usize,

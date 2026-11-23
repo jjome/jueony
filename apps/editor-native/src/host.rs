@@ -8,7 +8,8 @@ use crate::history::Direction;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
+    PageCaretRect, PageLayout,
     Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
@@ -173,6 +174,13 @@ impl Host {
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         self.editing.header_footers(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn create_header_footer(
+        &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_header_footer(doc, version, section, kind, pages)
     }
 
     pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {

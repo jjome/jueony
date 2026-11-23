@@ -1,6 +1,7 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -23,6 +24,7 @@ pub enum DocumentError {
     Unsupported,
     InvalidDocument,
     InvalidImage,
+    HeaderFooterAlreadyDeclared,
     ImageLimit,
     ProtectedDocument,
     EngineFailure,
@@ -115,6 +117,10 @@ pub(crate) trait DocumentEngine {
     ) -> Result<(), DocumentError>;
 
     fn header_footers(&self, document: &Self::Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError>;
+
+    fn create_header_footer(
+        &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, DocumentError>;
 
     fn header_footer_text<'a>(
         &self, document: &'a Self::Document, address: HeaderFooterAddress,

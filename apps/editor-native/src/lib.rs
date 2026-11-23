@@ -40,7 +40,7 @@ pub use model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
-    HeaderFooterPages, PageCaretRect, PageLayout, PageLength,
+    HeaderFooterPages, HeaderFooterReceipt, PageCaretRect, PageLayout, PageLength,
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TableRowReceipt, TextPosition, TextRange,

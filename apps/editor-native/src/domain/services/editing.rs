@@ -3,7 +3,8 @@ use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, Paragraph, ParagraphAlignment, ReplaceCellText,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
+    PageCaretRect, PageLayout, Paragraph, ParagraphAlignment, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
@@ -235,6 +236,19 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         self.engine.header_footers(&document.document, section)
+    }
+
+    pub(crate) fn create_header_footer(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
+        kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| {
+            engine.create_header_footer(document, section, kind, pages)
+        })?;
+        Ok(HeaderFooterReceipt { version, address })
     }
 
     pub(crate) fn header_footer_text<'a>(
@@ -560,6 +574,12 @@ mod tests {
         }
 
         fn header_footers(&self, _: &String, _: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn create_header_footer(
+            &self, _: &mut String, _: usize, _: HeaderFooterKind, _: HeaderFooterPages,
+        ) -> Result<HeaderFooterAddress, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

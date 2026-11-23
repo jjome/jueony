@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
-    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, Jueony,
+    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
+    HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
     TableDimensions, TextPosition, TextRange, open,
 };
@@ -124,6 +125,21 @@ impl Preview {
         self.cell_focus.map_or(self.caret.paragraph.section, |cell| cell.caret.paragraph.table.anchor.section)
     }
 
+    pub(crate) fn header_footer_target(&self) -> (DocumentVersion, usize) {
+        (self.version, self.active_section())
+    }
+
+    pub(crate) fn create_header_footer(
+        &mut self, target: (DocumentVersion, usize), kind: HeaderFooterKind,
+    ) -> Result<(), DocumentError> {
+        if self.header_footer_target() != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.create_header_footer(target.0, target.1, kind, HeaderFooterPages::All)?;
+        self.refresh_story_page(receipt.version);
+        Ok(())
+    }
+
     pub(crate) fn header_footer_for_edit(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<(DocumentVersion, HeaderFooterAddress, String)>, DocumentError> {
@@ -152,11 +168,15 @@ impl Preview {
         let updated = self.editor.replace_header_footer_text(ReplaceHeaderFooterText {
             version, address, bytes, replacement,
         })?;
+        self.refresh_story_page(updated);
+        Ok(updated != version)
+    }
+
+    fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;
         self.page = document_page(&self.editor, updated, index).or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
-        Ok(updated != version)
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {

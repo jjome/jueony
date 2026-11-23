@@ -66,15 +66,22 @@ fn footer_address(address: rhwp_wrap::HeaderFooterAddress) -> HeaderFooterAddres
 fn engine_footer(address: HeaderFooterAddress) -> rhwp_wrap::HeaderFooterAddress {
     rhwp_wrap::HeaderFooterAddress {
         anchor: body_paragraph(address.anchor), control: address.control,
-        kind: match address.kind {
-            HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
-            HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
-        },
-        pages: match address.pages {
-            HeaderFooterPages::All => rhwp_wrap::HeaderFooterPages::All,
-            HeaderFooterPages::Even => rhwp_wrap::HeaderFooterPages::Even,
-            HeaderFooterPages::Odd => rhwp_wrap::HeaderFooterPages::Odd,
-        },
+        kind: engine_story_kind(address.kind), pages: engine_story_pages(address.pages),
+    }
+}
+
+fn engine_story_kind(kind: HeaderFooterKind) -> rhwp_wrap::HeaderFooterKind {
+    match kind {
+        HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
+        HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
+    }
+}
+
+fn engine_story_pages(pages: HeaderFooterPages) -> rhwp_wrap::HeaderFooterPages {
+    match pages {
+        HeaderFooterPages::All => rhwp_wrap::HeaderFooterPages::All,
+        HeaderFooterPages::Even => rhwp_wrap::HeaderFooterPages::Even,
+        HeaderFooterPages::Odd => rhwp_wrap::HeaderFooterPages::Odd,
     }
 }
 
@@ -82,7 +89,8 @@ fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
         SectionNotFound | StoryNotFound | InvalidRange => DocumentError::InvalidRange,
-        AlreadyDeclared | AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
+        AlreadyDeclared => DocumentError::HeaderFooterAlreadyDeclared,
+        AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
         UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }
@@ -417,6 +425,13 @@ impl DocumentEngine for RhwpWrap {
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         document.section_header_footers(section).map_err(footer_error)
             .map(|addresses| addresses.into_iter().map(footer_address).collect())
+    }
+
+    fn create_header_footer(
+        &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, DocumentError> {
+        document.create_header_footer(section, engine_story_kind(kind), engine_story_pages(pages))
+            .map(footer_address).map_err(footer_error)
     }
 
     fn header_footer_text<'a>(&self, document: &'a Document, address: HeaderFooterAddress) -> Result<&'a str, DocumentError> {

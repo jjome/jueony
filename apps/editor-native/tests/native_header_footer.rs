@@ -42,3 +42,26 @@ fn edits_one_direct_header_in_a_single_revision_and_preserves_neighbor_text() {
         assert_eq!(editor.header_footer_text(reopened, actual).unwrap(), "가한글📝다");
     }
 }
+
+#[test]
+fn creates_one_versioned_empty_story_and_rejects_an_already_declared_kind() {
+    let mut editor = open();
+    let base = editor.create_document().unwrap();
+    let header = editor.create_header_footer(base, 0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+    assert_eq!(header.version.revision, base.revision + 1);
+    assert_eq!(editor.header_footer_text(header.version, header.address).unwrap(), "");
+    assert_eq!(editor.create_header_footer(base, 0, HeaderFooterKind::Footer, HeaderFooterPages::Odd), Err(DocumentError::StaleVersion));
+    assert_eq!(editor.create_header_footer(header.version, 0, HeaderFooterKind::Header, HeaderFooterPages::Even),
+        Err(DocumentError::HeaderFooterAlreadyDeclared));
+    let removed = editor.undo(header.version).unwrap();
+    assert!(editor.header_footers(removed, 0).unwrap().is_empty());
+    let redone = editor.redo(removed).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(redone, format).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        let stories = editor.header_footers(reopened, 0).unwrap();
+        assert_eq!(stories.len(), 1);
+        assert_eq!(stories[0].pages, HeaderFooterPages::All);
+        assert_eq!(editor.header_footer_text(reopened, stories[0]).unwrap(), "");
+    }
+}

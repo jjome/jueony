@@ -116,6 +116,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
+    CreateStory(HeaderFooterKind),
     Close,
 }
 
@@ -478,6 +479,8 @@ impl WindowState {
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
+            MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
+            MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
@@ -1392,6 +1395,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1473,6 +1477,27 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 변경을 적용할 수 없습니다."),
+        }
+    }
+
+    fn create_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_target();
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let question: Vec<_> = format!("현재 구역의 모든 쪽에 적용할 빈 {name}을 만들까요?").encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 만들기"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        if !confirmed { return; }
+        let created = self.preview.borrow_mut().create_header_footer(target, kind);
+        match created {
+            Ok(()) => {
+                self.set_notice(hwnd, format!("{name}을 만들었습니다. 편집 메뉴에서 내용을 입력할 수 있습니다."));
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::HeaderFooterAlreadyDeclared) => self.set_notice(hwnd, format!("현재 구역에 {name}이 이미 있습니다.")),
+            Err(_) => self.set_notice(hwnd, format!("현재 구역에 {name}을 만들 수 없습니다.")),
         }
     }
 

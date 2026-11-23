@@ -5,7 +5,8 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
-    FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -128,6 +129,13 @@ impl Jueony {
 
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         self.host.header_footers(version, section)
+    }
+
+    /// Creates one empty header or footer directly declared by the selected section.
+    pub fn create_header_footer(
+        &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterReceipt, DocumentError> {
+        self.host.create_header_footer(version, section, kind, pages)
     }
 
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {

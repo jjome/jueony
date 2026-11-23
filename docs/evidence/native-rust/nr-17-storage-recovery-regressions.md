@@ -42,6 +42,16 @@ HWP와 HWPX 각각 최초 파일 재열기, 복구본 게시 후 복원, 원래 
 
 AUTO 시료는 HWP 변환의 `docInfo/paraShape/0/textDir` 손실을 보고한다. 앱은 변환에서 `FileError::Document(DocumentError::ContentLoss)`, HWP 복구본 캡처에서 `DocumentError::ContentLoss`를 반환한다. 새 출력은 생성되지 않고, 기존 대상은 `TargetExists`와 함께 바이트가 보존된다. 실패 뒤 원본 바이트를 대조하고 HWPX 복구본 복원, 원본 바인딩으로 일반 저장, 저장 파일 재열기를 확인한다. 실행 로그는 `build/nr-17/native_multipage_storage.log`, 원본 XML 구조와 직렬화 보고는 `build/nr-17/nested-serializer-report.log`에 있다.
 
+## N001 · N002 페이지 경계를 넘는 겹침 표
+
+다쪽 합성 문서를 HWPX로 내보낸 뒤 첫 쪽의 부동 표를 복제했다. 두 표를 같은 문단에 두고 `allowOverlap="1"`, `textWrap="IN_FRONT_OF_TEXT"`와 페이지 기준 위치를 지정했다. 세로 오프셋은 70,000 HWPUNIT이다. 가로 오프셋은 6,500 및 8,500 HWPUNIT이며 각각 높이 8,000 HWPUNIT인 두 행을 사용했다. 두 프레임은 첫 쪽에서 실제로 겹치며 페이지 하단을 넘는다. 두 번째 쪽에는 별도의 표가 있으며 첫 쪽 표 텍스트가 중복되지 않는다.
+
+기본 시료의 구조 지문 SHA-256은 `03ea6061e0bc8f0c215c7f109e4e04bfb347c4ba8d3b700b9b450dd322951c61`이다. HWP와 HWPX 각각 원본 재열기, 복구본 복원, 같은 형식 사본과 반대 형식 사본의 일반 저장·재열기에서 페이지 소유, 프레임·셀·그림 위치, 텍스트 지문을 대조한다. 원본 바이트를 보존한다.
+
+두 번째 시료는 같은 HWPX 패키지에 명시적 `textDir="AUTO"`만 더했다. HWP 변환과 HWP 복구본 캡처는 `ContentLoss`로 거절된다. HWPX 복구와 재저장은 구조를 보존한다. 거절된 대상의 부재, 기존 대상의 `TargetExists`, 원본 바인딩, 원본과 기존 대상의 SHA-256도 확인한다. 직렬화 보고에서 기본 시료의 두 형식은 빈 목록이며, AUTO 시료의 HWP 보고는 `docInfo/paraShape/0/textDir` 손실 한 건이다. 이 시료는 첫 쪽 하단을 넘는 부동 프레임의 소유와 위치를 검증한다. 표 행이 다음 쪽으로 분할되는 조판과 독립 한글 검수는 후속 범위다.
+
+시료는 `apps/editor-native/tests/fixtures/nr17-page-overlap*.hwpx`에 있다. 테스트와 직렬화 보고 로그는 `build/nr-17/overlap-corpus/cargo-overlap-final.log`와 `build/nr-17/overlap-corpus/serializer-report.log`다.
+
 ## 재현
 
 준비된 엔진은 기준 `1a76570e833917d15817415a53c09ad61ab3203f`, 소스 ID `1bf746d86ab660f6`이다. 시작 전에 준비 매니페스트의 기준과 패치 253개 해시를 확인했다. 기존 Windows GNU 도구 환경에서 Cargo 출력과 임시 프로필 경로를 이 worktree의 `build/nr-17` 아래로 설정한다.

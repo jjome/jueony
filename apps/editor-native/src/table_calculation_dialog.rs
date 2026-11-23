@@ -26,6 +26,7 @@ pub(super) struct CalculationApproval {
 }
 
 struct DialogState<'a> {
+    result_label: &'static str,
     evaluate: &'a dyn Fn(&str) -> std::result::Result<String, &'static str>,
     preview: RefCell<Option<CalculationApproval>>,
 }
@@ -33,14 +34,27 @@ struct DialogState<'a> {
 pub(super) fn approve_calculation(
     owner: HWND, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
 ) -> Result<Option<CalculationApproval>> {
+    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)   결과는 소수 2자리", "결과", evaluate)
+}
+
+pub(super) fn approve_formula_fill(
+    owner: HWND, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
+) -> Result<Option<CalculationApproval>> {
+    approve_formula(owner, "수식 채우기", "첫 셀의 수식 입력   예: =A1+$A$1", "적용할 수식", evaluate)
+}
+
+fn approve_formula(
+    owner: HWND, title: &str, label: &str, result_label: &'static str,
+    evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
+) -> Result<Option<CalculationApproval>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(Error::from_hresult(HRESULT::from_win32(1400)));
     }
-    let state = DialogState { evaluate, preview: RefCell::new(None) };
-    let template = native_template();
+    let state = DialogState { result_label, evaluate, preview: RefCell::new(None) };
+    let template = native_template(title, label);
     let instance = unsafe { GetModuleHandleW(None)? };
     let answer = unsafe {
         DialogBoxIndirectParamW(Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(),
@@ -78,7 +92,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if word.0 == usize::from(PREVIEW) {
         match (state.evaluate)(&formula) {
             Ok(value) => {
-                let displayed = set_result(window, &format!("결과  {value}"));
+                let displayed = set_result(window, &format!("{}  {value}", state.result_label));
                 state.preview.replace(displayed.then_some(CalculationApproval { formula, value }));
             }
             Err(message) => {
@@ -113,13 +127,13 @@ fn set_result(window: HWND, text: &str) -> bool {
     unsafe { SetDlgItemTextW(window, RESULT.into(), PCWSTR(wide.as_ptr())) }.is_ok()
 }
 
-fn native_template() -> Vec<u32> {
+fn native_template(title: &str, label: &str) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
     let fields = [
         (FORMULA, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32, ""),
-        (u16::MAX, STATIC, [10, 12, 282, 12], 0, "수식 입력   예: =SUM(A1:A3)   결과는 소수 2자리"),
+        (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
         (RESULT, STATIC, [10, 53, 282, 14], 0, ""),
         (PREVIEW, BUTTON, [90, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "미리 보기"),
         (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
@@ -127,7 +141,7 @@ fn native_template() -> Vec<u32> {
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, 100, 0, 0];
-    units.extend("표 계산".encode_utf16().chain([0, 9]));
+    units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {
         if units.len() % 2 != 0 { units.push(0); }

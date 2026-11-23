@@ -1,6 +1,12 @@
 use super::*;
 
 impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn body_span_fragments(
+        &self, document: &EngineDocument<E>, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.engine.body_span_fragments(&document.document, page, start, end)
+    }
+
     pub(crate) fn paste_body(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         anchor: TextPosition, caret: TextPosition, clipboard: &str,
@@ -8,7 +14,7 @@ impl<E: DocumentEngine> Editing<E> {
         if version != document.version() {
             return Err(DocumentError::StaleVersion);
         }
-        if anchor.paragraph.section != caret.paragraph.section || clipboard.is_empty() {
+        if anchor.paragraph.section != caret.paragraph.section || (anchor == caret && clipboard.is_empty()) {
             return Err(DocumentError::InvalidRange);
         }
         for at in [anchor, caret] {

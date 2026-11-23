@@ -78,3 +78,7 @@ pwsh -NoProfile -File scripts/Test-NativeWorkspaceExport.ps1 -Executable <jueony
 업무 및 채팅 창의 **이전 업무 가져오기**에서 v1 JSON 파일을 선택한다. 미리 보기 대화상자는 업무·채팅·메시지 수와 최대 6개 업무의 이름을 보여 준다. 기본 버튼은 취소다. 확인하면 미리 보기에서 계산한 해시로 같은 파일을 검증한 뒤 현재 네이티브 프로필에 게시한다. 저장 파일이 이미 있거나 승인 전에 원본이 달라졌으면 업무 창에 오류가 표시된다.
 
 Win32 회귀 검사 `legacy_import_native_preview_cancel_approve_and_conflict`는 임시 JSON 경로로 실제 미리 보기 대화상자를 열어 취소·확인·기존 저장 파일 거절을 시험한다. 원본과 기존 스냅샷 바이트를 비교하고 다시 연 업무의 채팅 격리를 확인한다. 파일 선택기 조작은 이 테스트에서 생략하고 합성 경로를 직접 전달한다.
+
+별도 Win32 검사 `windows_dialog_cancel_and_absolute_paths`는 실제 JSON 파일 선택기에 임시 폴더와 파일명을 자동 입력한다. 취소 시 경로가 없고, 확인 시 선택한 절대 경로가 읽기 전용 미리 보기까지 전달되며 원본 바이트가 같은 것을 확인했다. 로그는 `build/rhwp-wrap/nr18-4a65-picker.log`에 있다.
+
+오프라인으로 빌드한 `jueony-workspace --help`의 형식·버전·해시 인수를 합성 내보내기와 대조하고 왕복 검사를 통과했다. 로그는 `build/rhwp-wrap/nr18-4a65-contract.log`에 있다.

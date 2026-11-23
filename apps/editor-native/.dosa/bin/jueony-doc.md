@@ -37,3 +37,9 @@ Windows 검증은 실제 HWP와 HWPX를 작성해 구조와 쪽 배치, 반복 �
 2026-11-24 · `cargo test --locked --offline --target x86_64-pc-windows-gnu --bin jueony-doc` CLI 테스트 6건 통과. 합성 두 쪽 문서를 양방향으로 변환하고 `inspect 1-2`로 다시 열었다. 두 형식에서 기존 대상과 동일 경로를 거절했고, 손상 입력을 처리할 때 기존 대상과 원본의 SHA-256이 유지됐다. 검증 자료의 병합 표 HWPX는 HWP 저장 중 엔진 오류를 반환했으며 새 대상이 생기지 않고 원본 해시가 유지됐다.
 
 작업 트리의 `build/rhwp-wrap/task13`에 `verify-conversion.ps1`, `conversion-smoke.log`, `conversion-engine-failure.log`를 남겼다.
+
+## 중첩·병합 셀 검사
+
+`audit`의 기존 `issues`, `overlap_scan_limited`, `cell_overlap_scope`는 종전 투영을 유지한다. 추가 `projected_cell_issues`에는 중첩·병합 셀과 같은 표의 다른 셀 사이 겹침 및 해당 셀의 원문 글줄 경계 초과를 담는다. `projected_cell_scan_limited`는 추가 검사에서 셀, 비교 쌍, 텍스트 구간 또는 결과 상한에 걸렸는지를 나타낸다.
+
+`table.ancestors`는 바깥 표에서 안쪽 표까지의 순서를 유지한다. 쪽 번호는 1부터 시작한다. 구역·문단·컨트롤·모델 셀·행·열 및 문자 위치는 0부터 시작한다. `row_end`, `column_end`, `text.end`는 끝을 포함하지 않는다. `text.start`와 `text.end`는 소유 셀 문단의 유니코드 스칼라 범위다. 쪽으로 분할된 셀의 글줄은 쪽 절단 경계 때문에 넘침 검사에서 제외한다. 위치 확인에는 원문 대신 범위와 DIP 경계를 반환한다.

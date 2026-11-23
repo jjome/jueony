@@ -335,6 +335,12 @@ impl Host {
         self.editing.layout(doc, pages)
     }
 
+    pub(crate) fn project_table_cells(
+        &self, version: DocumentVersion, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        self.editing.project_table_cells(self.current_document(version)?, pages)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

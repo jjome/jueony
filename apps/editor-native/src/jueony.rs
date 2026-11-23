@@ -284,6 +284,12 @@ impl Jueony {
         self.host.layout(version, pages)
     }
 
+    pub(crate) fn project_table_cells(
+        &self, version: DocumentVersion, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        self.host.project_table_cells(version, pages)
+    }
+
     pub fn section_page_setup(
         &self,
         version: DocumentVersion,

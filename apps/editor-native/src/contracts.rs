@@ -224,6 +224,12 @@ pub(crate) trait DocumentEngine {
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError>;
 
+    fn project_table_cells(
+        &self, _document: &Self::Document, _pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

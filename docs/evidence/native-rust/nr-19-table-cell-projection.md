@@ -13,3 +13,9 @@
 문자 포함 병합 표에는 `한글🧭A`를 넣었다. 두 형식 모두 병합 셀의 문단 0에서 `0..3`과 `3..4`를 반환했다. 유니코드 보충 평면 문자도 스칼라 하나로 계산한다. 세 문서 유형의 양형식 쌍에서 쪽과 셀 투영 전체가 일치했고, 반복 호출 및 호출 전후 재인코딩 결과가 같았으며 입력 파일 바이트도 유지됐다.
 
 `cargo build --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-doc` 및 `run-table-projection.ps1`이 성공했다. 로그는 `build/rhwp-wrap/task13/table-projection-build.log`와 `table-projection-test.log`에 있다.
+
+## CLI 검사 연결
+
+`jueony-doc audit <source> 1`에서 기존 JSON과 추가 `projected_cell_issues`를 별도로 대조했다. HWP·HWPX 네 쌍에서 기존 출력이 보존됐고 두 형식의 추가 결과가 일치했다. 중첩 표, 빈 병합 표, 정상 한영 문자를 담은 병합 표는 추가 경고가 없었다. 열 폭을 각각 1,200 HWPUNIT으로 좁힌 뒤 첫 행을 병합하고 72pt 한글 한 글자를 넣은 경우 두 형식 모두 모델 셀 0, 열 `0..2`, 셀 문단의 문자 `0..1`에 `text_outside_cell` 한 건을 냈다. 여덟 입력의 SHA-256이 유지됐다.
+
+직접 투영 테스트는 같은 로컬 컨트롤 번호를 가진 서로 다른 중첩 표 사이의 겹침과 닿기만 하는 모서리를 거절한다. 동일한 전체 소유 경로의 안쪽 셀 겹침, 병합 셀과 같은 표의 일반 셀 겹침 및 글줄 넘침을 보고한다. 분할 셀 글줄의 쪽 절단 경계는 제외한다. 검사 명령은 `cargo test --locked --offline --target x86_64-pc-windows-gnu --lib layout_audit::` 및 `--bin jueony-doc`이다. 작업 트리의 `build/rhwp-wrap/task13`에 `test-projected-audit.ps1`, `verify-projected-audit.ps1`, `projected-audit-*.log`를 보존했다.

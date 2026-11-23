@@ -23,7 +23,7 @@ mod cli {
 
     use jueony_editor_native::{DocumentError, DocumentVersion, FileError, Jueony, PageRect, open};
     use jueony_editor_native::layout_audit::{
-        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout,
+        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout, projected_cells,
     };
     use serde_json::{Number, Value, json};
 
@@ -267,7 +267,11 @@ mod cli {
             LayoutAuditError::TooManyPages => CliError::AuditRangeLimit,
             LayoutAuditError::Document(error) => CliError::Layout(error),
         })?;
-        Ok(audit_json(format, count, &report))
+        let projected = projected_cells::audit(editor, &report).map_err(CliError::Layout)?;
+        let mut result = audit_json(format, count, &report);
+        result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
+        result["projected_cell_scan_limited"] = json!(projected.limited);
+        Ok(result)
     }
 
     fn audit_json(format: &str, count: u32, report: &LayoutAuditReport) -> Value {
@@ -281,6 +285,45 @@ mod cli {
             "overlap_scan_limited": report.overlap_scan_limited,
             "cell_overlap_scope": "visible_direct_unmerged_body_cells",
         })
+    }
+
+    fn projected_issue_json(issue: &projected_cells::Issue) -> Value {
+        use projected_cells::Kind;
+        let mut value = json!({ "page": issue.page_index + 1, "cell": projected_cell_json(&issue.cell) });
+        match &issue.kind {
+            Kind::Overlap { other } => {
+                value["kind"] = json!("overlapping_cell");
+                value["other_cell"] = projected_cell_json(other);
+            }
+            Kind::TextOutside { paragraph, characters, bounds } => {
+                value["kind"] = json!("text_outside_cell");
+                value["text"] = json!({
+                    "paragraph": paragraph, "start": characters.start, "end": characters.end,
+                    "bounds": projected_bounds_json(*bounds),
+                });
+            }
+        }
+        value
+    }
+
+    fn projected_cell_json(cell: &projected_cells::Cell) -> Value {
+        let owner = &cell.owner;
+        json!({
+            "table": {
+                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph, "control": owner.control,
+                "ancestors": owner.ancestors.iter().map(|step| json!({
+                    "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
+                })).collect::<Vec<_>>(),
+            },
+            "model_cell": cell.model_cell,
+            "row": cell.rows.start, "row_end": cell.rows.end,
+            "column": cell.columns.start, "column_end": cell.columns.end,
+            "bounds": projected_bounds_json(cell.bounds),
+        })
+    }
+
+    fn projected_bounds_json(bounds: rhwp_wrap::Rect) -> Value {
+        bounds_json(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     }
 
     fn issue_json(issue: &LayoutIssue) -> Value {

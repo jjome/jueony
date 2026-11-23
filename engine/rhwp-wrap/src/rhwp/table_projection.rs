@@ -2,7 +2,7 @@ use super::{Control, EngineDocument, LayoutDocumentError, Paragraph, RenderNode,
 use crate::{BodyParagraph, PageRange};
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct TableOwnerStep {
     pub control: usize,
     pub cell: usize,

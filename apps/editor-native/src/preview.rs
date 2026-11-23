@@ -1,6 +1,10 @@
 use std::ops::Range;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[path = "preview/body_font_menu.rs"]
+pub(crate) mod body_font_menu;
 
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
@@ -32,6 +36,7 @@ const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
 pub struct Preview {
+    font_menu_owner: Arc<()>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
@@ -123,6 +128,7 @@ impl Preview {
         let version = editor.create_document()?;
         let page = first_page(&editor, version)?;
         Ok(Self {
+            font_menu_owner: Arc::new(()),
             editor,
             version,
             saved_version: Some(version),

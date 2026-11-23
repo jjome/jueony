@@ -289,7 +289,7 @@ mod tests {
             let reopened = editor.open_document(&bytes).unwrap();
             let mut index = ReferenceIndex::new(office).unwrap();
             let approved = index.attach(office, "선택 자료".to_owned(), &editor, reopened).unwrap();
-            index.attach(office, "다른 자료".to_owned(), &editor, excluded).unwrap();
+            let second = index.attach(office, "다른 자료".to_owned(), &editor, excluded).unwrap();
             assert!(matches!(index.find(other, &[approved], "일정"), Err(ReferenceError::WrongWorkspace)));
             let matches = index.find(office, &[approved, approved], "일정 😀").unwrap();
             assert_eq!(matches.citations.len(), 2);
@@ -298,6 +298,17 @@ mod tests {
             assert_eq!(matches.citations[1].location(), DocumentSourceLocation::Cell(cell));
             assert!(matches.citations.iter().all(|citation| citation.reference() == approved));
             assert_eq!(index.read(office, &matches.citations[1]).unwrap(), ("선택 자료", "일정 😀"));
+            let combined = index.find(office, &[approved, second, approved], "일정 😀").unwrap();
+            assert_eq!(combined.citations.len(), 3);
+            let second_citation = &combined.citations[2];
+            assert_eq!(second_citation.reference(), second);
+            assert_eq!(second_citation.location(), DocumentSourceLocation::Body(BODY));
+            assert_eq!(second_citation.bytes(), 0.."일정 😀".len());
+            assert_eq!(index.read(office, second_citation).unwrap(), ("다른 자료", "일정 😀"));
+            assert_eq!(index.read(other, second_citation), Err(ReferenceError::WrongWorkspace));
+            index.remove(office, second).unwrap();
+            assert_eq!(index.read(office, second_citation), Err(ReferenceError::StaleCitation));
+            assert_eq!(index.read(office, &combined.citations[1]).unwrap(), ("선택 자료", "일정 😀"));
             assert!(index.find(office, &[approved], "없는 문구").unwrap().citations.is_empty());
             assert!(index.find(office, &[], "일정").unwrap().citations.is_empty());
         }

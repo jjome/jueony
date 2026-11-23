@@ -1,4 +1,4 @@
-use std::{cell::{Cell, RefCell}, fmt, path::Path};
+use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::Path};
 
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentSourceLocation, open,
@@ -18,7 +18,7 @@ use windows::{
                 DialogBoxIndirectParamW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
                 ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
-                LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
+                LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
                 LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
                 WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -98,7 +98,7 @@ impl std::error::Error for ReferenceSelectionDialogError {
 pub(crate) fn select_workspace_citation(
     owner: HWND,
     store: &WorkspaceStore,
-    load_file: impl FnOnce(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError>,
+    load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError>,
 ) -> Result<Option<SelectedWorkspaceCitation>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::*;
 
@@ -116,24 +116,25 @@ pub(crate) fn select_workspace_citation(
         return Ok(None);
     }
     let Stage::Browse(browser) = browser.stage else { unreachable!() };
-    let (folder, relative_path) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
-    let label = relative_path.as_path().file_name().and_then(|name| name.to_str()).ok_or(WrongFormat)?;
-    let bytes = load_file(store, workspace.id(), folder, &relative_path).map_err(Read)?;
-    if path_format(relative_path.as_path()).zip(bytes_format(&bytes)).is_none_or(|(name, actual)| name != actual) {
-        return Err(WrongFormat);
-    }
-    let source_sha256 = Sha256::digest(&bytes).into();
-    let mut editor = open();
-    let document = editor.open_document(&bytes).map_err(Document)?;
+    let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
     let mut index = ReferenceIndex::new(workspace.id()).map_err(Reference)?;
-    let reference = index.attach(workspace.id(), label.to_owned(), &editor, document).map_err(Reference)?;
-    drop(editor);
-    drop(bytes);
+    let mut sources = BTreeMap::new();
+    for path in paths {
+        let label = path.as_path().file_name().and_then(|name| name.to_str()).ok_or(WrongFormat)?;
+        let bytes = load_file(store, workspace.id(), folder, &path).map_err(Read)?;
+        if path_format(path.as_path()).zip(bytes_format(&bytes)).is_none_or(|(name, actual)| name != actual) {
+            return Err(WrongFormat);
+        }
+        let digest: [u8; 32] = Sha256::digest(&bytes).into();
+        let mut editor = open();
+        let document = editor.open_document(&bytes).map_err(Document)?;
+        let reference = index.attach(workspace.id(), label.to_owned(), &editor, document).map_err(Reference)?;
+        sources.insert(reference, (path, digest));
+    }
     let search = DialogState::new(Stage::Search(Search {
         index: &index,
         workspace: workspace.id(),
-        reference,
-        label,
+        references: sources.keys().copied().collect(),
         results: RefCell::new(None),
         selected: RefCell::new(None),
     }));
@@ -142,6 +143,8 @@ pub(crate) fn select_workspace_citation(
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
     let citation = search.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
+    let (relative_path, source_sha256) = sources.remove(&citation.reference())
+        .ok_or_else(|| Windows(display_error()))?;
     Ok(Some(SelectedWorkspaceCitation {
         workspace: workspace.id(),
         workspace_revision: snapshot.revision(),
@@ -179,7 +182,7 @@ struct Browser<'a> {
     workspace: WorkspaceId,
     roots: Vec<FolderId>,
     cursor: RefCell<Option<FolderCursor>>,
-    selected: RefCell<Option<(FolderId, FolderRelativePath)>>,
+    selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
 }
 
 struct FolderCursor {
@@ -241,29 +244,41 @@ impl Browser<'_> {
         }
         let held = self.cursor.borrow();
         let Some(cursor) = held.as_ref() else { return Ok(false) };
-        let entry = selected_row(window, FILES)?.and_then(|row| cursor.entries.get(row));
-        if id == FILES && notification == LBN_SELCHANGE {
-            let kind = entry.map(|item| item.kind);
-            set_buttons(window, [
-                (OPEN_FOLDER, kind == Some(FolderEntryKind::Directory)),
-                (CHOOSE, kind == Some(FolderEntryKind::File)),
-            ])?;
+        if id != FILES && (notification != 0 || !matches!(id, CHOOSE | PARENT | OPEN_FOLDER)) {
             return Ok(false);
         }
-        if notification != 0 {
+        let mut entries = Vec::new();
+        if id != PARENT {
+            for (row, entry) in cursor.entries.iter().enumerate() {
+                match send(window, FILES, LB_GETSEL, Some(WPARAM(row)), None)? {
+                    0 => {}
+                    1 => entries.push(entry),
+                    _ => return Err(display_error()),
+                }
+            }
+        }
+        let directory = entries.first().filter(|entry| {
+            entries.len() == 1 && entry.kind == FolderEntryKind::Directory
+        });
+        let files_only = !entries.is_empty() && entries.iter().all(|entry| entry.kind == FolderEntryKind::File);
+        if id == FILES {
+            if notification == LBN_SELCHANGE {
+                set_buttons(window, [(OPEN_FOLDER, directory.is_some()), (CHOOSE, files_only)])?;
+            }
             return Ok(false);
         }
         if id == CHOOSE {
-            if let Some(entry) = entry.filter(|entry| entry.kind == FolderEntryKind::File) {
-                self.selected.replace(Some((cursor.root, entry.path.clone())));
+            if files_only {
+                let paths = entries.iter().map(|entry| entry.path.clone()).collect();
+                self.selected.replace(Some((cursor.root, paths)));
                 return Ok(true);
             }
-            set_text(window, STATUS, "검색할 HWP 또는 HWPX 파일 하나를 선택하세요.")?;
+            set_text(window, STATUS, "검색할 HWP·HWPX 파일을 선택하세요.")?;
             return Ok(false);
         }
         let relative = match id {
             PARENT => cursor.relative.as_path().parent().and_then(|path| FolderRelativePath::parse(path).ok()),
-            OPEN_FOLDER => entry.filter(|item| item.kind == FolderEntryKind::Directory).map(|item| item.path.clone()),
+            OPEN_FOLDER => directory.map(|item| item.path.clone()),
             _ => None,
         };
         let root = cursor.root;
@@ -278,8 +293,7 @@ impl Browser<'_> {
 struct Search<'a> {
     index: &'a ReferenceIndex,
     workspace: WorkspaceId,
-    reference: ReferenceId,
-    label: &'a str,
+    references: Vec<ReferenceId>,
     results: RefCell<Option<SearchResults>>,
     selected: RefCell<Option<Citation>>,
 }
@@ -291,7 +305,7 @@ struct SearchResults {
 
 impl Search<'_> {
     fn initialize(&self, window: HWND) -> windows::core::Result<()> {
-        set_text(window, SOURCE, &visible_text(self.label))?;
+        set_text(window, SOURCE, &format!("{}개 파일", self.references.len()))?;
         send(window, QUERY, EM_SETLIMITTEXT, Some(WPARAM(MAX_QUERY_BYTES)), None)?;
         set_buttons(window, [(CHOOSE, false)])
     }
@@ -308,7 +322,7 @@ impl Search<'_> {
         let Some(query) = read_query(window)? else {
             return set_text(window, STATUS, "검색어를 UTF-8 4 KiB 이하로 입력하세요.");
         };
-        match self.index.find(self.workspace, &[self.reference], &query) {
+        match self.index.find(self.workspace, &self.references, &query) {
             Ok(matches) => {
                 let count = matches.citations.len();
                 let status = if count == 0 {
@@ -318,7 +332,12 @@ impl Search<'_> {
                 } else {
                     format!("검색 결과 {count}개")
                 };
-                set_rows(window, MATCHES, matches.citations.iter().map(citation_location))?;
+                let rows = matches.citations.iter().map(|citation| {
+                    let (label, _) = self.index.read(self.workspace, citation)
+                        .map_err(|_| display_error())?;
+                    Ok(format!("{} · {}", visible_text(label), citation_location(citation)))
+                }).collect::<windows::core::Result<Vec<_>>>()?;
+                set_rows(window, MATCHES, rows.into_iter())?;
                 self.results.replace(Some(SearchResults { query, citations: matches.citations }));
                 set_text(window, STATUS, &status)
             }
@@ -580,13 +599,13 @@ const BROWSER_CONTROLS: [Control; 11] = [
     (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
     (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더"),
     (ROOTS, LIST, [12, 43, 142, 142], LIST_BOX, ""),
-    (LABEL, STATIC, [164, 30, 222, 10], 0, "폴더 및 HWP·HWPX 파일"),
-    (FILES, LIST, [164, 43, 222, 142], LIST_BOX, ""),
+    (LABEL, STATIC, [164, 30, 222, 10], 0, "HWP·HWPX (Ctrl/Shift로 여러 파일 선택)"),
+    (FILES, LIST, [164, 43, 222, 142], LIST_BOX | LBS_EXTENDEDSEL as u32, ""),
     (FOLDER_PATH, EDIT, [12, 191, 374, 14], FIELD | ES_READONLY as u32, ""),
     (PARENT, BUTTON, [12, 214, 76, 15], TABS, "상위 폴더"),
     (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
     (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
-    (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "이 파일 검색"),
+    (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
 const SEARCH_CONTROLS: [Control; 12] = [

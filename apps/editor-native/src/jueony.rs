@@ -26,6 +26,10 @@ pub fn open() -> Jueony {
 }
 
 impl Jueony {
+    #[cfg(windows)]
+    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
+        self.host.picture_document(version)
+    }
     pub(crate) fn host_identity(&self) -> Arc<()> {
         Arc::clone(&self.identity)
     }

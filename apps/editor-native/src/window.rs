@@ -1254,7 +1254,8 @@ impl WindowState {
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
                 let cell_view = preview.cell_view_active();
                 let (cell_caret, cell_block) = preview.cell_view_overlay();
-                let snapshot = (!cell_view).then(|| preview.text_snapshot().ok()).flatten();
+                let picture = preview.picture_selection_bounds();
+                let snapshot = (!cell_view && picture.is_none()).then(|| preview.text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
@@ -1296,13 +1297,13 @@ impl WindowState {
                     } else {
                         preview.cell_search_fragments()
                     },
-                    cell_block,
+                    cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        if cell_view {
+                        if cell_view || picture.is_some() {
                             self.clear_tsf_viewport();
                         } else {
                             self.publish_tsf_viewport(hwnd, size, dpi, carets);

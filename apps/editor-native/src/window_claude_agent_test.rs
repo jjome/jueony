@@ -62,9 +62,7 @@ fn native_claude_rewrite_winhttp_integration() {
             let path = scratch.path().join(format!("claude-{scenario}.hwpx"));
             std::fs::write(&path, &original).unwrap();
             state.open_document_path(owner, path.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             let response = json!({"type":"message", "role":"assistant", "stop_reason":"tool_use", "content":content});
             let (port, request, server) = serve_wire("POST /v1/messages HTTP/1.1", response);
             CLAUDE_PORT.set(Some(port));

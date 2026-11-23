@@ -63,9 +63,7 @@ fn native_gemini_rewrite_winhttp_integration() {
             let input = scratch.path().join(format!("gemini-{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();

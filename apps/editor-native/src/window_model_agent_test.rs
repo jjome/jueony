@@ -192,6 +192,20 @@ fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
 }
 
+fn select_wire_test_body(state: &WindowState, original: &[u8]) {
+    use jueony_editor_native::view_preferences::{DocumentContentFingerprint, StoredBodySelection};
+
+    let fingerprint = DocumentContentFingerprint::of(original);
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let selection = StoredBodySelection::capture(
+        fingerprint,
+        TextPosition { paragraph, byte: 0 },
+        TextPosition { paragraph, byte: 4 },
+        |_| Some("ABCD"),
+    ).unwrap();
+    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+}
+
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_openai_rewrite_wire_integration() {
@@ -233,9 +247,7 @@ fn native_openai_rewrite_wire_integration() {
             let input = scratch.path().join(format!("{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));

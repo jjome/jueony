@@ -1,0 +1,331 @@
+use ::rhwp::model::{
+    control::Control,
+    document::Section,
+    header_footer::HeaderFooterApply,
+    paragraph::Paragraph,
+    raw_provenance::{record_digest, section_model_digest},
+};
+use ::rhwp::DocumentCore;
+use std::ops::Range;
+
+use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::{has_unmapped_annotations, replacement_source, EngineDocument};
+use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages};
+
+impl EngineDocument {
+    pub(crate) fn section_header_footers(&self, index: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
+        let section = self.core.document().sections.get(index).ok_or(HeaderFooterError::SectionNotFound)?;
+        let mut addresses: Vec<HeaderFooterAddress> = Vec::new();
+        for (address, story) in direct_stories(section, index) {
+            if !story.has_known_marker() {
+                return Err(HeaderFooterError::UnsupportedContent);
+            }
+            if addresses.iter().any(|other| other.kind == address.kind && other.pages == address.pages) {
+                return Err(HeaderFooterError::AmbiguousDeclaration);
+            }
+            addresses.push(address);
+        }
+        Ok(addresses)
+    }
+
+    pub(crate) fn header_footer_text(&self, address: HeaderFooterAddress) -> Result<&str, HeaderFooterError> {
+        Ok(plain_paragraph(&self.core, address)?.text.as_str())
+    }
+
+    pub(crate) fn replace_header_footer_text(
+        &mut self,
+        address: HeaderFooterAddress,
+        bytes: Range<usize>,
+        replacement: &str,
+    ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
+        let paragraph = plain_paragraph(&self.core, address)?;
+        let (before, selected) = replacement_source(&paragraph.text, &bytes, replacement).map_err(|error| match error {
+            EditDocumentError::InvalidRange => HeaderFooterError::InvalidRange,
+            _ => HeaderFooterError::UnsupportedContent,
+        })?;
+        let changed = selected != replacement;
+        let result = AppliedHeaderFooterEdit { changed, caret_byte: bytes.start + replacement.len() };
+        if !changed {
+            return Ok(result);
+        }
+        let start = before.chars().count();
+        let end = start + selected.chars().count();
+        let new_end = start + replacement.chars().count();
+        let mut expected_text = paragraph.text.clone();
+        expected_text.replace_range(bytes, replacement);
+
+        let document = self.core.document();
+        let section_index = address.anchor.section;
+        let section = &document.sections[section_index];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let before = remove_story_paragraph(&mut expected, address).ok_or(HeaderFooterError::UnsupportedContent)?;
+        let before_styles = character_shapes(&before).ok_or(HeaderFooterError::UnsupportedContent)?;
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+
+        self.atomic_edit(|core| {
+            core.replace_range_in_header_footer_native(
+                section_index, address.kind == HeaderFooterKind::Header, page_marker(address.pages),
+                0, start, 0, end, replacement,
+            ).map_err(|_| EditDocumentError::EditFailed)?;
+            let updated = plain_paragraph(core, address).map_err(|_| EditDocumentError::EditFailed)?;
+            let styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
+            if updated.text != expected_text
+                || styles.get(..start) != before_styles.get(..start)
+                || styles.get(new_end..) != before_styles.get(end..)
+                || !paragraph_properties_preserved(before, updated)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+
+            let document = core.document();
+            let section = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
+            let mut section = copy_section_model(section);
+            if remove_story_paragraph(&mut section, address).is_none()
+                || section_model_digest(&section) != expected_section
+                || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => HeaderFooterError::RecoveryFailed,
+            _ => HeaderFooterError::UpdateFailed,
+        })?;
+        Ok(result)
+    }
+}
+
+struct Story<'a> {
+    kind: HeaderFooterKind,
+    pages: HeaderFooterPages,
+    raw_attr: u32,
+    paragraphs: &'a [Paragraph],
+}
+
+impl<'a> Story<'a> {
+    fn from_control(control: &'a Control) -> Option<Self> {
+        let (kind, pages, raw_attr, paragraphs) = match control {
+            Control::Header(header) => (HeaderFooterKind::Header, header.apply_to, header.raw_attr, &header.paragraphs),
+            Control::Footer(footer) => (HeaderFooterKind::Footer, footer.apply_to, footer.raw_attr, &footer.paragraphs),
+            _ => return None,
+        };
+        let pages = match pages {
+            HeaderFooterApply::Both => HeaderFooterPages::All,
+            HeaderFooterApply::Even => HeaderFooterPages::Even,
+            HeaderFooterApply::Odd => HeaderFooterPages::Odd,
+        };
+        Some(Self { kind, pages, raw_attr, paragraphs })
+    }
+
+    fn has_known_marker(&self) -> bool {
+        // HWPX defines the applicability independently of its absent HWP attr.
+        let stored = self.raw_attr & 0b11;
+        stored == 0 || stored == u32::from(page_marker(self.pages))
+    }
+}
+
+fn page_marker(pages: HeaderFooterPages) -> u8 {
+    match pages {
+        HeaderFooterPages::All => 0,
+        HeaderFooterPages::Even => 1,
+        HeaderFooterPages::Odd => 2,
+    }
+}
+
+fn direct_stories(section: &Section, index: usize) -> impl Iterator<Item = (HeaderFooterAddress, Story<'_>)> {
+    section.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
+        host.controls.iter().enumerate().filter_map(move |(control, node)| {
+            let story = Story::from_control(node)?;
+            let address = HeaderFooterAddress {
+                anchor: BodyParagraph { section: index, paragraph }, control,
+                kind: story.kind, pages: story.pages,
+            };
+            Some((address, story))
+        })
+    })
+}
+
+fn plain_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<&Paragraph, HeaderFooterError> {
+    let section = core.document().sections.get(target.anchor.section).ok_or(HeaderFooterError::SectionNotFound)?;
+    let mut candidates = direct_stories(section, target.anchor.section)
+        .filter(|(address, _)| address.kind == target.kind && address.pages == target.pages);
+    let (address, story) = candidates.next().ok_or(HeaderFooterError::StoryNotFound)?;
+    if candidates.next().is_some() {
+        return Err(HeaderFooterError::AmbiguousDeclaration);
+    }
+    if address != target {
+        return Err(HeaderFooterError::StoryNotFound);
+    }
+    let [paragraph] = story.paragraphs else { return Err(HeaderFooterError::UnsupportedContent) };
+    if !story.has_known_marker() || !paragraph.controls.is_empty() || has_unmapped_annotations(paragraph)
+        || paragraph.text.chars().any(char::is_control)
+    {
+        return Err(HeaderFooterError::UnsupportedContent);
+    }
+    Ok(paragraph)
+}
+
+fn remove_story_paragraph(section: &mut Section, address: HeaderFooterAddress) -> Option<Paragraph> {
+    let control = section.paragraphs.get_mut(address.anchor.paragraph)?.controls.get_mut(address.control)?;
+    let paragraphs = match control {
+        Control::Header(header) if address.kind == HeaderFooterKind::Header => &mut header.paragraphs,
+        Control::Footer(footer) if address.kind == HeaderFooterKind::Footer => &mut footer.paragraphs,
+        _ => return None,
+    };
+    (paragraphs.len() == 1).then(|| paragraphs.pop()).flatten()
+}
+
+fn character_shapes(paragraph: &Paragraph) -> Option<Vec<u32>> {
+    if paragraph.text.chars().count() != paragraph.char_offsets.len()
+        || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos)
+    {
+        return None;
+    }
+    let initial = paragraph.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
+    Some(paragraph.char_offsets.iter().map(|&offset| {
+        let index = paragraph.char_shapes.partition_point(|shape| shape.start_pos <= offset);
+        paragraph.char_shapes.get(index.saturating_sub(1)).map_or(initial, |shape| shape.char_shape_id)
+    }).collect())
+}
+
+fn paragraph_properties_preserved(mut expected: Paragraph, actual: &Paragraph) -> bool {
+    // Only the actual text, associated character runs, and its stored layout
+    // may change. Paragraph style and imported metadata must survive the edit.
+    expected.text.clone_from(&actual.text);
+    expected.char_count = actual.char_count;
+    expected.has_para_text = actual.has_para_text;
+    expected.char_offsets.clone_from(&actual.char_offsets);
+    expected.char_shapes.clone_from(&actual.char_shapes);
+    expected.line_segs.clone_from(&actual.line_segs);
+    expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+    expected.layout_only_fill_lines = actual.layout_only_fill_lines;
+    record_digest(&expected) == record_digest(actual)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, Document, DocumentFormat, NewDocument};
+
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+
+    fn fixture() -> Document {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        core.insert_text_native(0, 0, 0, "본문둘째 구역").unwrap();
+        core.insert_section_break_native(0, 0, 2).unwrap();
+        core.create_header_footer_native(0, true, 2).unwrap();
+        core.insert_text_in_header_footer_native(0, true, 2, 0, 0, "가🙂다").unwrap();
+        core.apply_char_format_in_header_footer_native(0, true, 2, 0, 0, 0, 1, r#"{"bold":true}"#).unwrap();
+        core.apply_char_format_in_header_footer_native(0, true, 2, 0, 2, 0, 3, r#"{"italic":true}"#).unwrap();
+        core.create_header_footer_native(0, false, 1).unwrap();
+        core.insert_text_in_header_footer_native(0, false, 1, 0, 0, "짝수 꼬리말").unwrap();
+        core.create_header_footer_native(1, true, 0).unwrap();
+        core.insert_text_in_header_footer_native(1, true, 0, 0, 0, "다른 구역 머리말").unwrap();
+        document
+    }
+
+    fn assert_current_declarations(document: &Document) -> (HeaderFooterAddress, HeaderFooterAddress, HeaderFooterAddress) {
+        let declarations = document.section_header_footers(0).unwrap();
+        assert_eq!(declarations.len(), 2);
+        let (header, footer) = (declarations[0], declarations[1]);
+        assert_eq!((header.anchor, header.kind, header.pages), (FIRST, HeaderFooterKind::Header, HeaderFooterPages::Odd));
+        assert_eq!((footer.anchor, footer.kind, footer.pages), (FIRST, HeaderFooterKind::Footer, HeaderFooterPages::Even));
+        assert_ne!(header.control, footer.control);
+
+        let other = document.section_header_footers(1).unwrap()[0];
+        assert_eq!((other.anchor.section, other.kind, other.pages), (1, HeaderFooterKind::Header, HeaderFooterPages::All));
+        assert_eq!(document.header_footer_text(other).unwrap(), "다른 구역 머리말");
+        assert_eq!(document.header_footer_text(footer).unwrap(), "짝수 꼬리말");
+        assert_eq!(document.paragraph_text(FIRST).unwrap(), "본문");
+        assert_eq!(document.paragraph_text(BodyParagraph { section: 1, paragraph: 0 }).unwrap(), "둘째 구역");
+        (header, footer, other)
+    }
+
+    #[test]
+    fn styled_header_edit_keeps_exact_suffix_and_other_section_declarations_in_both_formats() {
+        let original = fixture();
+        let (synthetic, _, _) = assert_current_declarations(&original);
+        assert_eq!(original.header_footer_text(synthetic).unwrap(), "가🙂다");
+        for format in FORMATS {
+            let mut document = open_document(&original.encode(format).unwrap()).unwrap();
+            let (header, _, _) = assert_current_declarations(&document);
+            assert_eq!(document.header_footer_text(header).unwrap(), "가🙂다");
+            let applied = document.replace_header_footer_text(header, "가".len().."가🙂".len(), "한글😀").unwrap();
+            assert_eq!(applied, AppliedHeaderFooterEdit { changed: true, caret_byte: "가한글😀".len() });
+            assert_eq!(document.header_footer_text(header).unwrap(), "가한글😀다");
+
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let (header, _, _) = assert_current_declarations(&reopened);
+            assert_eq!(reopened.header_footer_text(header).unwrap(), "가한글😀다");
+            let core = &reopened.inner.core;
+            let paragraph = plain_paragraph(core, header).unwrap();
+            let runs = character_shapes(paragraph).unwrap();
+            let shapes = &core.document().doc_info.char_shapes;
+            assert!(shapes[runs[0] as usize].bold);
+            assert!(!shapes[runs[0] as usize].italic);
+            let suffix = &shapes[*runs.last().unwrap() as usize];
+            assert!(suffix.italic && !suffix.bold);
+        }
+    }
+
+    #[test]
+    fn empty_story_can_be_typed_into_and_cleared() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        assert!(document.section_header_footers(0).unwrap().is_empty());
+        document.inner.core.create_header_footer_native(0, false, 0).unwrap();
+        let footer = document.section_header_footers(0).unwrap()[0];
+        assert_eq!(document.header_footer_text(footer), Ok(""));
+        assert!(document.replace_header_footer_text(footer, 0..0, "새 꼬리말").unwrap().changed);
+        assert_eq!(document.header_footer_text(footer), Ok("새 꼬리말"));
+        assert!(document.replace_header_footer_text(footer, 0.."새 꼬리말".len(), "").unwrap().changed);
+        for format in FORMATS {
+            let document = open_document(&document.encode(format).unwrap()).unwrap();
+            let footer = document.section_header_footers(0).unwrap()[0];
+            assert_eq!(document.header_footer_text(footer), Ok(""));
+        }
+    }
+
+    #[test]
+    fn discovery_can_report_a_story_whose_paragraphs_cannot_be_edited() {
+        let mut document = fixture();
+        let (header, footer, _) = assert_current_declarations(&document);
+        let before = FORMATS.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.section_header_footers(8), Err(HeaderFooterError::SectionNotFound));
+        let forged = HeaderFooterAddress { control: footer.control, ..header };
+        assert_eq!(document.header_footer_text(forged), Err(HeaderFooterError::StoryNotFound));
+        assert_eq!(document.replace_header_footer_text(header, 1..2, "x"), Err(HeaderFooterError::InvalidRange));
+        assert_eq!(document.replace_header_footer_text(header, 0..0, "\n"), Err(HeaderFooterError::UnsupportedContent));
+        assert!(!document.replace_header_footer_text(header, 0.."가".len(), "가").unwrap().changed);
+        assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
+
+        document.inner.core.split_paragraph_in_header_footer_native(0, true, 2, 0, 1, None).unwrap();
+        assert!(document.section_header_footers(0).unwrap().contains(&header));
+        assert_eq!(document.header_footer_text(header), Err(HeaderFooterError::UnsupportedContent));
+        assert_eq!(document.replace_header_footer_text(header, 0..0, "x"), Err(HeaderFooterError::UnsupportedContent));
+    }
+
+    #[test]
+    fn duplicate_applicability_cannot_alias_the_first_declaration() {
+        let mut document = fixture();
+        let (header, _, _) = assert_current_declarations(&document);
+        let section = &mut document.inner.core.document_mut().sections[0];
+        let owner = &mut section.paragraphs[0];
+        owner.controls.push(owner.controls[header.control].clone());
+        owner.align_ctrl_data_records();
+        owner.char_count += 8;
+        section.raw_stream = None;
+        let before = section_model_digest(section);
+        assert_eq!(document.section_header_footers(0), Err(HeaderFooterError::AmbiguousDeclaration));
+        assert_eq!(document.header_footer_text(header), Err(HeaderFooterError::AmbiguousDeclaration));
+        assert_eq!(document.replace_header_footer_text(header, 0..0, "x"), Err(HeaderFooterError::AmbiguousDeclaration));
+        assert_eq!(section_model_digest(&document.inner.core.document().sections[0]), before);
+    }
+}

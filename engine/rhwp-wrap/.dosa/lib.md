@@ -12,6 +12,8 @@
 | `open_document(&[u8]) -> Result<Document, OpenDocumentError>` | 입력 바이트에서 형식을 확인하고 편집 가능한 문서 반환 | 미지원 형식, 손상, 보호된 문서와 처리 실패를 구별. 파일 경로와 입력 바이트는 호출자가 소유. |
 | `Document::paragraph_text(BodyParagraph) -> Result<&str, ReadDocumentError>` · `read_text(TextRange) -> Result<String, ReadDocumentError>` | 본문 한 문단 또는 유효 범위의 텍스트 반환 | 문단 위치와 UTF-8 범위를 검증한다. |
 | `Document::editable_body_paragraphs()` | 구역·문단 순서로 일반 본문의 주소와 UTF-8 문자열을 순회한다. | 빈 일반 문단을 포함한다. 표·필드·주석·제어 문자가 있는 문단을 건너뛰고 이후 문단의 주소를 유지한다. |
+| `Document::section_header_footers(usize)` | 구역이 직접 선언한 머리말과 꼬리말의 본문 소유 주소와 적용 쪽을 본문 순서대로 반환한다. | 같은 종류와 적용 쪽의 선언이 중복되면 오류를 반환한다. 다른 구역에서 상속되거나 개체 안에 있는 머리말·꼬리말의 주소는 조회 대상 밖이다. |
+| `Document::header_footer_text(HeaderFooterAddress)` · `replace_header_footer_text(HeaderFooterAddress, Range<usize>, &str)` | 단일 일반 문단인 기존 머리말·꼬리말의 UTF-8 문자열을 읽고, 교체가 끝난 바이트 위치를 반환한다. | 다문단, 개체, 주석, 제어 문자와 잘못된 주소·범위를 거절한다. 선택 범위 밖의 서식과 다른 선언을 보존한다. |
 | `Document::replace_body_text_ranges(&[TextRange], &str)` | 편집 전 문단의 겹치지 않는 UTF-8 범위들을 한 번에 교체하고 실제 변경 건수를 반환한다. | 빈 범위, 잘못된 경계, 중복·겹침과 지원하지 않는 문단은 적용 전에 거절한다. 실패 시 앞서 바꾼 문단도 복원한다. |
 | `Document::apply(DocumentEdit) -> Result<AppliedEdit, EditDocumentError>` | 본문 텍스트 교체, 문단 나누기·합치기 또는 기본 표 삽입을 완료하고 영향 문단을 반환 | 대상·범위·지원 여부와 엔진 실패를 구별한다. 엔진 실패 시 스냅샷을 복원하고 복원 실패는 별도로 전달한다. |
 | `Document::tables_in_paragraph(BodyParagraph)`, `cell_paragraph_text(CellParagraph)`, `read_cell_text(CellTextRange)` | 본문 직속 표의 주소, 단일 셀 문단 전체 또는 요청 범위의 텍스트를 반환 | 없는 주소, 병합 영역과 개체가 든 셀 문단은 조회할 수 없다. 범위는 UTF-8 경계에서 확인한다. |

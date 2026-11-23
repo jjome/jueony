@@ -33,6 +33,36 @@ pub struct BodyParagraph {
     pub paragraph: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderFooterKind {
+    Header,
+    Footer,
+}
+
+/// The pages to which a stored header or footer declaration applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderFooterPages {
+    All,
+    Even,
+    Odd,
+}
+
+/// A directly declared header or footer at its current body control address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeaderFooterAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub kind: HeaderFooterKind,
+    pub pages: HeaderFooterPages,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedHeaderFooterEdit {
+    pub changed: bool,
+    /// The resulting paragraph-relative UTF-8 caret.
+    pub caret_byte: usize,
+}
+
 /// A borrowed plain body paragraph at its current document address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditableBodyParagraph<'a> {
@@ -299,6 +329,17 @@ pub enum TableStructureError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeaderFooterError {
+    SectionNotFound,
+    StoryNotFound,
+    AmbiguousDeclaration,
+    UnsupportedContent,
+    InvalidRange,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterFormatQueryError {
     ParagraphNotFound,
     InvalidPosition,
@@ -392,6 +433,15 @@ document_error!(TableStructureError,
     TableStructureError::UpdateFailed => "Could not apply and verify the table structure change",
     TableStructureError::RecoveryFailed => "Could not restore the table after a failed structure change",
 );
+document_error!(HeaderFooterError,
+    HeaderFooterError::SectionNotFound => "Section not found",
+    HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
+    HeaderFooterError::AmbiguousDeclaration => "The section declares the same header or footer more than once",
+    HeaderFooterError::UnsupportedContent => "This header or footer requires a different edit",
+    HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
+    HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
+    HeaderFooterError::RecoveryFailed => "Could not restore the header or footer after a failed edit",
+);
 document_error!(CharacterFormatQueryError,
     CharacterFormatQueryError::ParagraphNotFound => "Body paragraph not found",
     CharacterFormatQueryError::InvalidPosition => "Position must be a UTF-8 boundary within the paragraph",
@@ -453,6 +503,27 @@ impl Document {
     /// and the addresses of following paragraphs retain their original indices.
     pub fn editable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
         self.inner.editable_body_paragraphs()
+    }
+
+    /// List declarations owned directly by the section in body control order.
+    /// This discovery also includes declarations whose content cannot be edited.
+    pub fn section_header_footers(&self, section: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.section_header_footers(section)
+    }
+
+    /// Read an unambiguous direct header or footer with a single plain paragraph.
+    pub fn header_footer_text(&self, address: HeaderFooterAddress) -> Result<&str, HeaderFooterError> {
+        self.inner.header_footer_text(address)
+    }
+
+    /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
+    pub fn replace_header_footer_text(
+        &mut self,
+        address: HeaderFooterAddress,
+        bytes: Range<usize>,
+        replacement: &str,
+    ) -> Result<AppliedHeaderFooterEdit, HeaderFooterError> {
+        self.inner.replace_header_footer_text(address, bytes, replacement)
     }
 
     pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {

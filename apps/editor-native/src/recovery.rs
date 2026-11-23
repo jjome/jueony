@@ -1,4 +1,4 @@
-use crate::recovery_store::{RecoveryError, RecoveryId, RecoverySnapshot, RecoveryStore};
+use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoverySnapshot, RecoveryStore};
 use crate::{DocumentError, DocumentFormat, DocumentVersion, Jueony};
 use std::fmt;
 use std::path::Path;
@@ -17,6 +17,12 @@ impl fmt::Debug for DraftId {
 }
 
 pub struct DraftRecoveryError(RecoveryError);
+
+impl DraftRecoveryError {
+    pub fn is_missing_entry(&self) -> bool {
+        self.0.kind() == RecoveryErrorKind::MissingEntry
+    }
+}
 
 impl fmt::Debug for DraftRecoveryError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {

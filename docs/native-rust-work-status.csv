@@ -15,7 +15,7 @@ NR-13,구역·다단·용지·바탕쪽,PARTIAL,PARTIAL,NA,[Windows 구역 용�
 NR-14,머리말·각주·책갈피·필드·메모,PARTIAL,PARTIAL,NA,[Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md),구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중.
 NR-15,그림·도형·글상자·개체,PARTIAL,PARTIAL,NA,[Windows 본문 PNG 삽입](evidence/native-rust/nr-15-inline-png.md),"본문의 정지 PNG, 물리 크기·자산과 주변 서식, 조판 실패 복원을 두 형식에서 검증. 앱·JPEG·기타 개체 진행 중."
 NR-16,메뉴·문서 탭·단축키·접근성,PARTIAL,PARTIAL,NA,[Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md),"파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중."
-NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),복구 시작 안내와 조용한 편집 뒤 파일 게시 연결. 복구본 관리와 실제 창 강제 종료·재시작 검증 진행 중.
+NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·관리·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),"시작 안내, 자동 게시, 파일 메뉴에서 선택 복원·폐기 검증. 실제 편집기 강제 종료·재시작 및 복잡 문서 회귀 진행 중."
 NR-18,업무·채팅·폴더와 설정 복원,PARTIAL,PARTIAL,NA,[Windows 업무·채팅 저장·관리](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md),업무·채팅과 읽기 전용 연결 폴더 추가·탐색·해제를 Windows 창에서 검증. 모델 대화 기록·보기 설정 및 이전 데이터 이관 진행 중.
 NR-19,모아찍기·문서 검사·CLI·MCP,PARTIAL,PARTIAL,NA,[Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md),"HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중."
 NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md),"네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중."

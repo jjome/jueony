@@ -15,6 +15,7 @@ pub(crate) enum MenuCommand {
     SaveAs,
     ExportPdf,
     Print,
+    Recover,
     Close,
     Undo,
     Redo,
@@ -49,6 +50,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::Close, w!("창 닫기")),
     ]),
     (w!("편집(&E)"), &[

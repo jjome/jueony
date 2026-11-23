@@ -59,6 +59,7 @@ use crate::{
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
     profile_directory::{ProfileArea, ProfileDirectory},
+    recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -85,6 +86,7 @@ enum FileCommand {
     SaveNew,
     ExportPdf,
     Print,
+    Recover,
     Close,
 }
 
@@ -412,6 +414,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
+            MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
@@ -1224,6 +1227,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
+            FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1267,6 +1271,32 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
+        }
+    }
+
+    fn manage_recovery(&self, hwnd: HWND) {
+        let result = ProfileDirectory::for_current_user(ProfileArea::Recovery).and_then(|path| path.existing());
+        let directory = match result {
+            Ok(Some(directory)) => directory,
+            Ok(None) => return self.set_notice(hwnd, "보관한 자동 복구본이 없습니다."),
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let snapshot = match show_recovery_manager(hwnd, &directory) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if !self.confirm_document_change(hwnd) {
+            return;
+        }
+        let result = self.preview.borrow_mut().restore_untitled(&snapshot);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.view.set(View::fit());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다."),
         }
     }
 

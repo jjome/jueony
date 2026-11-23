@@ -62,7 +62,10 @@ impl AutoRecovery {
         let worker = thread::Builder::new().name("jueony-auto-recovery".into()).spawn(move || {
             let directory = location.ensure().ok()?;
             let store = DraftRecovery::open(&directory).ok()?;
-            store.publish(previous.as_ref(), &snapshot).ok()
+            match store.publish(previous.as_ref(), &snapshot) {
+                Err(error) if error.is_missing_entry() => store.publish(None, &snapshot).ok(),
+                result => result.ok(),
+            }
         });
         match worker {
             Ok(worker) => {
@@ -148,7 +151,29 @@ mod tests {
         recovery.poll(later + QUIET_PERIOD, Some(updated), |version| DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx));
         assert_eq!(finish(&mut recovery, later + QUIET_PERIOD), RecoveryUpdate::Published);
         assert_eq!(store.drafts().unwrap(), existing);
-        let restored = store.read(&existing[0]).unwrap().unwrap().restore(&mut editor).unwrap();
-        assert_eq!(editor.paragraph(restored, BODY).unwrap(), "한글");
+        let mut restored_editor = open();
+        let restored = store.read(&existing[0]).unwrap().unwrap().restore(&mut restored_editor).unwrap();
+        assert_eq!(restored_editor.paragraph(restored, BODY).unwrap(), "한글");
+
+        assert!(store.discard(&existing[0]).unwrap());
+        let next = later + 2 * QUIET_PERIOD;
+        recovery.poll(next, Some(updated), |_| panic!("discarded revision automatically recreated"));
+        assert!(store.drafts().unwrap().is_empty());
+
+        let after_discard = editor.replace_text(ReplaceText {
+            version: updated,
+            range: TextRange { paragraph: BODY, bytes: 6..6 },
+            replacement: " 끝",
+        }).unwrap();
+        recovery.poll(next, Some(after_discard), |_| panic!("new revision captured early"));
+        recovery.poll(next + QUIET_PERIOD, Some(after_discard), |version| {
+            DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx)
+        });
+        assert_eq!(finish(&mut recovery, next + QUIET_PERIOD), RecoveryUpdate::Published);
+        let recreated = store.drafts().unwrap();
+        assert_eq!(recreated.len(), 1);
+        assert_ne!(recreated, existing);
+        let restored = store.read(&recreated[0]).unwrap().unwrap().restore(&mut restored_editor).unwrap();
+        assert_eq!(restored_editor.paragraph(restored, BODY).unwrap(), "한글 끝");
     }
 }

@@ -533,6 +533,16 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_default_tab_spacing(section, rhwp_wrap::PageLength(spacing.0)).map_err(page_setup_error)
     }
 
+    fn section_columns(&self, document: &Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError> {
+        document.section_columns(section).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(page_setup_error)
+    }
+
+    fn set_section_columns(
+        &self, document: &mut Document, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_columns(section, count, rhwp_wrap::PageLength(gap.0)).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }

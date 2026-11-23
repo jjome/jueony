@@ -689,6 +689,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.project_table_cells(&document.document, pages)
     }
 
+    pub(crate) fn section_columns(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.engine.section_columns(&document.document, section)
+    }
+
+    pub(crate) fn set_section_columns(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_columns(document, section, count, gap)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -838,6 +856,14 @@ mod tests {
         }
 
         fn set_section_default_tab_spacing(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_columns(&self, _: &String, _: usize) -> Result<(u8, crate::PageLength), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_columns(&self, _: &mut String, _: usize, _: u8, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

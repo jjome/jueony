@@ -490,6 +490,20 @@ impl Jueony {
         self.host.project_table_cells(version, pages)
     }
 
+    /// Reads one section's equal-width column count and gap in HWPUNIT.
+    pub fn section_columns(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.host.section_columns(version, section)
+    }
+
+    /// Sets equal-width columns in one undoable edit.
+    pub fn set_section_columns(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_columns(version, section, count, gap)
+    }
+
     pub fn section_page_setup(
         &self,
         version: DocumentVersion,

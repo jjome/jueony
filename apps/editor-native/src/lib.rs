@@ -45,5 +45,5 @@ pub use model::{
     HeaderFooterPages, HeaderFooterReceipt, PageCaretRect, PageLayout, PageLength,
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
-    SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TableRowReceipt, TextPosition, TextRange,
+    SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };

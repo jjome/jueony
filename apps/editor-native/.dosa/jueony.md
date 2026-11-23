@@ -40,6 +40,8 @@
 
 `insert_table_row`는 일반 표의 0부터 시작하는 행 위치에 빈 행을 넣고 새 버전, 표 주소와 크기를 반환한다. 한 번의 Undo/Redo로 복원한다. [표 명령 통합 검사](../tests/native_table_flow.rs)
 
+`insert_table_column`은 현재 버전과 표 주소, 기준 열 번호, 왼쪽 또는 오른쪽을 받아 빈 열 하나를 삽입한다. 반환값은 새 버전과 삽입 열, 결과 표 크기를 담는다. 기존 열의 너비를 유지하며, 새 열 공간이 부족하거나 주변 배치가 바뀔 때 `TableColumnWouldChangeLayout`을 반환한다. [열 삽입 검증](native_table_columns.md)
+
 `set_body_underline`은 현재 버전의 일반 본문에 단일 밑줄을 적용하거나 해제한다. `body_underline_at`은 단일 밑줄, 없음, 다른 밑줄을 구별한다. [서식 통합 검사](../tests/native_character_format.rs)
 
 `source_locations`는 현재 문서 버전의 읽을 수 있는 본문·표 셀 위치를 반환한다. 호출자는 `source_text`에 조회할 위치를 지정한다. 읽기는 새 버전과 이력을 만들지 않는다. [앱 문서 원문 검사](../tests/native_source_flow.rs)

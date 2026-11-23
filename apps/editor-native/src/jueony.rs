@@ -7,7 +7,8 @@ use crate::model::{
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
     PageLayout, PageLength, Paragraph, ParagraphAlignment,
-    ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
+    ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
+    TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -155,6 +156,18 @@ impl Jueony {
         row: u16,
     ) -> Result<TableRowReceipt, DocumentError> {
         self.host.insert_table_row(version, table, row)
+    }
+
+    /// Inserts one blank column on the requested side of the selected column.
+    /// On success this records one versioned edit and preserves the original column widths.
+    pub fn insert_table_column(
+        &mut self,
+        version: DocumentVersion,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<TableColumnReceipt, DocumentError> {
+        self.host.insert_table_column(version, table, selected_column, side)
     }
 
     pub fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {

@@ -3,7 +3,8 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
+    PageTextRun, Paragraph, ParagraphAlignment, SectionPageSetup, TableAddress, TableCellRegion,
+    TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -304,6 +305,30 @@ impl DocumentEngine for RhwpWrap {
             UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
         })?;
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
+    }
+
+    fn insert_table_column(
+        &self,
+        document: &mut Document,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<(u16, TableDimensions), DocumentError> {
+        use rhwp_wrap::TableColumnInsertionError::*;
+
+        let side = match side {
+            TableColumnSide::Left => rhwp_wrap::TableColumnSide::Left,
+            TableColumnSide::Right => rhwp_wrap::TableColumnSide::Right,
+        };
+        let inserted = document.insert_table_column(engine_table(table), selected_column, side)
+            .map_err(|error| match error {
+                TableNotFound | InvalidColumnIndex => DocumentError::InvalidRange,
+                UnsupportedContent => DocumentError::Unsupported,
+                WouldChangeLayout => DocumentError::TableColumnWouldChangeLayout,
+                UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+            })?;
+        let dimensions = TableDimensions { rows: inserted.rows, columns: inserted.columns };
+        Ok((inserted.inserted_column, dimensions))
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {

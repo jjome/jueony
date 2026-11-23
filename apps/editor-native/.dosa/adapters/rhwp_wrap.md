@@ -15,3 +15,5 @@ Jueony의 문서 수명에는 문서 ID와 버전, 선택 및 이력이 있다. 
 실제 선언·호출과 양방향 번역 본문을 `src/adapters/rhwp_wrap.rs`에 연결한다. 엔진 위치 단위, HWP 오류 표현과 공급자 리소스의 번역은 래퍼 쪽의 소유다. [rhwp 번역 어댑터](../../../../engine/rhwp-wrap/.dosa/rhwp.md)
 
 앱이 소유한 표·셀 주소는 래퍼 주소로 변환한다. 바뀐 범위에서 래퍼가 반환한 셀 캐럿과 변경 여부를 편집 서비스에 돌려준다. 엔진의 보호·병합·주소 거절은 문서 오류로 번역한다. [어댑터 구현](../../src/adapters/rhwp_wrap.rs) · [표 명령 통합 테스트](../../tests/native_table_flow.rs)
+
+열 삽입은 래퍼가 확인한 삽입 열 번호와 표 크기를 반환한다. 너비 초과와 배치 변경은 `TableColumnWouldChangeLayout`으로 전달하고, 없는 표나 열은 `InvalidRange`로 전달한다. [열 삽입 검증](../native_table_columns.md)

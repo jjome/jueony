@@ -120,6 +120,20 @@ pub struct TableRowReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableColumnSide {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableColumnReceipt {
+    pub version: DocumentVersion,
+    pub table: TableAddress,
+    pub inserted_column: u16,
+    pub dimensions: TableDimensions,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellParagraph {
     pub table: TableAddress,
     pub row: u16,

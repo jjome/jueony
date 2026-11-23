@@ -6,7 +6,8 @@ use crate::model::{
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, Paragraph, ParagraphAlignment, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
-    TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
+    TableAddress, TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition,
+    TextRange,
 };
 use std::ops::Range;
 
@@ -284,6 +285,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn insert_table_column(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<TableColumnReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, (inserted_column, dimensions)) = self.record_change(document, |engine, document| {
+            engine.insert_table_column(document, table, selected_column, side)
+        })?;
+        Ok(TableColumnReceipt { version, table, inserted_column, dimensions })
+    }
+
     pub(crate) fn cell_paragraph<'a>(
         &self,
         document: &'a EngineDocument<E>,
@@ -492,7 +510,7 @@ impl<E: DocumentEngine> Editing<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CellTextPosition, CellTextRange, CharacterFormat, TextRange};
+    use crate::model::{CellTextPosition, CellTextRange, CharacterFormat, TableDimensions, TextRange};
 
     const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 
@@ -598,6 +616,12 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_table_column(
+            &self, _: &mut String, _: TableAddress, _: u16, _: TableColumnSide,
+        ) -> Result<(u16, TableDimensions), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

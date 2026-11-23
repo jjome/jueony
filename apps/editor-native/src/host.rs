@@ -11,7 +11,7 @@ use crate::model::{
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout,
     Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
-    TableAddress, TableRowReceipt, TextPosition, TextRange,
+    TableAddress, TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -200,6 +200,17 @@ impl Host {
     ) -> Result<TableRowReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_table_row(doc, version, table, row)
+    }
+
+    pub(crate) fn insert_table_column(
+        &mut self,
+        version: DocumentVersion,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<TableColumnReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_column(doc, version, table, selected_column, side)
     }
 
     pub(crate) fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {

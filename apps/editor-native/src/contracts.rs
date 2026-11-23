@@ -2,7 +2,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
-    SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
+    SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
 
@@ -25,6 +25,7 @@ pub enum DocumentError {
     InvalidDocument,
     InvalidImage,
     HeaderFooterAlreadyDeclared,
+    TableColumnWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
     EngineFailure,
@@ -142,6 +143,15 @@ pub(crate) trait DocumentEngine {
         table: TableAddress,
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
+
+    /// Returns the new column index and table dimensions. On failure the document is unchanged.
+    fn insert_table_column(
+        &self,
+        document: &mut Self::Document,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<(u16, TableDimensions), DocumentError>;
 
     fn cell_paragraph<'a>(
         &self,

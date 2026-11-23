@@ -27,3 +27,9 @@ Windows GNU 앱·테스트 빌드와 `modal-tests.exe nr23_win32`, `latest-libra
 추가된 ID 622는 매크로 목록 대화 상자 안에서 처리한다. 공용 메뉴 등록과 엔진 경계는 기존 것을 사용한다. Win32 테스트는 목록에서 사본 동작을 선택하고 실제 승인 창에 승인 또는 취소를 보낸다. 합성 양형식에서 새 대상만 저장하고, 기존 대상 및 원본 SHA-256을 보존하는지 대조한다. 잘못된 변수 타입, 중복·잘못된 변수 입력, 누락된 원본은 각각 기존 파서와 라이브러리 검증을 사용한다.
 
 Windows GNU 앱을 빌드했고 `modal-tests.exe nr23_win32` 1개와 `latest-library-tests.exe nr23_` 6개가 통과했다. 매크로 변수 파서 3개, 공용 메뉴 ID, 기존 대상 저장 보호 및 실제 파일 대화 상자 취소 검사도 통과했다. 로그는 `build/rhwp-wrap/nr23-form-menu/verification.log`와 `menu-file.log`에 있다. 목록·승인과 저장 대화 상자를 각 표적에서 검증했으며 Window 전체 메뉴 호출을 통한 단일 종단간 검사는 포함하지 않았다.
+
+## 실제 업무 메뉴에서 사본 저장까지
+
+`form-e2e-tests.exe native_business_form_menu_saves_only_approved_new_paths --include-ignored --test-threads=1`이 격리 Win32 데스크톱에서 통과했다. 테스트는 실제 업무 메뉴에 명령을 보내고 임시 프로필의 정의를 선택한다. 변수·검토 창을 거친 후 실제 Shell 파일 저장 대화 상자를 연다. 파일 미연결 문서는 저장 안내를 표시하고, 승인 취소 때 저장 창을 열지 않는다. 승인 뒤 저장 창을 취소하면 새 파일이 생기지 않는다. 기존 파일 이름은 실제 대상 검사에서 거절했다. 두 형식의 새 사본을 재열어 결과를 확인했고, 기존 대상 바이트와 원본 SHA-256, 활성 문서의 파일 경로와 리비전은 유지됐다.
+
+로그는 `build/rhwp-wrap/nr23-form-menu/form-e2e-result.log`에 있다. 임시 프로필과 저장 창 구동 코드는 테스트 빌드에서만 사용한다.

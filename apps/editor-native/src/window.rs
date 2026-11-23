@@ -2888,6 +2888,10 @@ mod window_section_break_test;
 #[path = "window_section_merge_test.rs"]
 mod window_section_merge_test;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_form_copy_test.rs"]
+mod window_form_copy_test;
+
 #[cfg(test)]
 #[path = "window_section_columns_test.rs"]
 mod window_section_columns_test;

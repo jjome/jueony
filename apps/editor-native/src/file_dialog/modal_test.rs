@@ -34,6 +34,18 @@ const SAVE_NAME: &str = "synthetic-save.hwpx";
 const EXPORT_NAME: &str = "합성 업무.json";
 const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVersion":1,"state":{"version":1,"activeWorkspaceId":null,"workspaces":[],"chats":[]}}"#;
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+thread_local! {
+    pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_form_save(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
+    let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+    check_dialog(dialog, owner, &item, path, cancel, selected_path)
+}
+
 #[test]
 #[ignore = "requires an interactive Windows desktop"]
 fn windows_dialog_cancel_and_absolute_paths() {

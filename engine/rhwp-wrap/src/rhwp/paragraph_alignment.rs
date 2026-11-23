@@ -138,6 +138,49 @@ impl EngineDocument {
     }
 
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
+        let (para_shape_id, char_shape_id) = style_shapes(&self.core.document().doc_info, source)?;
+        self.add_paragraph_style(name, para_shape_id, char_shape_id)
+    }
+
+    pub(crate) fn import_paragraph_style(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        let from = &source.core.document().doc_info;
+        let to = &self.core.document().doc_info;
+        let (para, chars) = style_shapes(from, style)?;
+        let mut para = from.para_shapes[usize::from(para)].clone();
+        let mut chars = from.char_shapes[usize::from(chars)].clone();
+        if para.head_type != HeadType::None || para.numbering_id != 0
+            || !matching_border(from, to, para.border_fill_id)
+            || !matching_border(from, to, chars.border_fill_id)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let source_tab = from.tab_defs.get(usize::from(para.tab_def_id))
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        para.tab_def_id = existing_shape(&to.tab_defs, source_tab, |tab| tab.raw_data = None)?;
+        for (slot, id) in chars.font_ids.iter_mut().enumerate() {
+            let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
+                .ok_or(EditDocumentError::UnsupportedContent)?;
+            if font.is_embedded || font.resolved_bin_data_id.is_some() || !font.bin_item_id_ref.is_empty()
+                || font.subst_font.as_ref().is_some_and(|substitute| {
+                    substitute.is_embedded || substitute.resolved_bin_data_id.is_some()
+                        || !substitute.bin_item_id_ref.is_empty()
+                })
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let fonts = to.font_faces.get(slot).ok_or(EditDocumentError::UnsupportedContent)?;
+            *id = existing_shape(fonts, font, |_| {})?;
+        }
+        let para = existing_shape(&to.para_shapes, &para, |shape| shape.raw_data = None)?;
+        let chars = existing_shape(&to.char_shapes, &chars, |shape| shape.raw_data = None)?;
+        self.add_paragraph_style(name, para, chars)
+    }
+
+    fn add_paragraph_style(
+        &mut self, name: &str, para_shape_id: u16, char_shape_id: u16,
+    ) -> Result<u8, EditDocumentError> {
         if name.is_empty() || name.trim() != name || name.encode_utf16().count() > 80
             || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
         {
@@ -145,12 +188,10 @@ impl EngineDocument {
         }
         let document = self.core.document();
         let resources = &document.doc_info;
-        let source = resources.styles.get(usize::from(source)).filter(|style| style.style_type == 0)
-            .ok_or(EditDocumentError::InvalidRange)?;
         if resources.styles.iter().any(|style| style.local_name == name || style.english_name == name) {
             return Err(EditDocumentError::InvalidRange);
         }
-        if !style_references_exist(resources, source) || !doc_info_can_rebuild(document) {
+        if !doc_info_can_rebuild(document) {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let id = u8::try_from(resources.styles.len()).map_err(|_| EditDocumentError::UnsupportedContent)?;
@@ -161,8 +202,8 @@ impl EngineDocument {
             style_type: 0,
             next_style_id: id,
             lang_id: 1042,
-            para_shape_id: source.para_shape_id,
-            char_shape_id: source.char_shape_id,
+            para_shape_id,
+            char_shape_id,
             lock_form: false,
         };
         let mut planned = resources.clone();
@@ -428,6 +469,37 @@ fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
         && usize::from(style.char_shape_id) < resources.char_shapes.len()
 }
 
+fn style_shapes(resources: &DocInfo, id: u8) -> Result<(u16, u16), EditDocumentError> {
+    let style = resources.styles.get(usize::from(id)).filter(|style| style.style_type == 0)
+        .ok_or(EditDocumentError::InvalidRange)?;
+    if !style_references_exist(resources, style) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((style.para_shape_id, style.char_shape_id))
+}
+
+fn existing_shape<T: Clone + serde::Serialize>(
+    entries: &[T], source: &T, normalize: impl Fn(&mut T),
+) -> Result<u16, EditDocumentError> {
+    let fingerprint = |entry: &T| {
+        let mut entry = entry.clone();
+        normalize(&mut entry);
+        record_digest(&entry)
+    };
+    let wanted = fingerprint(source);
+    entries.iter().position(|entry| fingerprint(entry) == wanted)
+        .and_then(|id| u16::try_from(id).ok())
+        .ok_or(EditDocumentError::UnsupportedContent)
+}
+
+fn matching_border(from: &DocInfo, to: &DocInfo, id: u16) -> bool {
+    let Some(index) = id.checked_sub(1).map(usize::from) else { return true };
+    from.border_fills.get(index).zip(to.border_fills.get(index)).is_some_and(|(from, to)| {
+        from.fill.image.is_none() && from.fill.fill_type != ::rhwp::model::style::FillType::Image
+            && record_digest(from) == record_digest(to)
+    })
+}
+
 fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
     if allows_reflow {
         let Some(after) = actual.paragraphs.get(paragraph) else { return false };
@@ -505,6 +577,55 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn imported_style_remaps_colliding_font_tab_and_shape_ids() {
+        for format in FORMATS {
+            let blank = EngineDocument::create(NewDocument::default()).unwrap();
+            let mut source = EngineDocument::open(&blank.encode(format).unwrap()).unwrap();
+            let style = source.body_paragraph_style(BODY).unwrap();
+            let mut target = EngineDocument::create(NewDocument::default()).unwrap();
+            target.core.insert_text_native(0, 0, 0, "기존 📝 서식").unwrap();
+            let doc = &mut target.core.document_mut().doc_info;
+            let (para, chars) = style_shapes(doc, style).unwrap();
+            let mut new_para = doc.para_shapes[usize::from(para)].clone();
+            let mut new_chars = doc.char_shapes[usize::from(chars)].clone();
+            let font = usize::from(new_chars.font_ids[0]);
+            new_chars.font_ids[0] = doc.font_faces[0].len() as u16;
+            let matching_font = doc.font_faces[0][font].clone();
+            doc.font_faces[0].push(matching_font);
+            doc.font_faces[0][font].name = "Collision Font".into();
+            doc.font_faces[0][font].raw_data = None;
+            let tab = usize::from(new_para.tab_def_id);
+            new_para.tab_def_id = doc.tab_defs.len() as u16;
+            doc.tab_defs.push(doc.tab_defs[tab].clone());
+            doc.tab_defs[tab].tabs.push(TabItem { position: 4200, tab_type: 0, fill_type: 0 });
+            doc.tab_defs[tab].raw_data = None;
+            let target_refs = (doc.para_shapes.len() as u16, doc.char_shapes.len() as u16);
+            new_para.raw_data = None;
+            new_chars.raw_data = None;
+            doc.para_shapes.push(new_para);
+            doc.char_shapes.push(new_chars);
+            doc.raw_stream_dirty = true;
+            let mut target = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
+            let section = section_model_digest(&target.core.document().sections[0]);
+            let name = "옮긴 스타일";
+            let imported = target.import_paragraph_style(&source, style, name).unwrap();
+            assert_eq!(section_model_digest(&target.core.document().sections[0]), section);
+            let resources = document_resource_state(target.core.document());
+            assert_eq!(target.import_paragraph_style(&source, style, name), Err(EditDocumentError::InvalidRange));
+            source.core.document_mut().doc_info.font_faces[0][font].name = "Unavailable Font".into();
+            assert_eq!(target.import_paragraph_style(&source, style, "거절"), Err(EditDocumentError::UnsupportedContent));
+            assert!(document_resource_state(target.core.document()) == resources);
+            let mut target = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
+            assert_eq!(style_shapes(&target.core.document().doc_info, imported), Ok(target_refs));
+            assert_eq!(target.body_paragraph_style(BODY), Ok(style));
+            target.set_body_paragraph_style(BODY, imported).unwrap();
+            let target = EngineDocument::open(&target.encode(format).unwrap()).unwrap();
+            assert_eq!(target.body_paragraph_style(BODY), Ok(imported));
+            assert_eq!(style_shapes(&target.core.document().doc_info, imported), Ok(target_refs));
+        }
+    }
 
     #[test]
     fn new_paragraph_style_reuses_stored_shapes_in_both_formats() {

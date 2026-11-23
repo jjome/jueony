@@ -346,6 +346,12 @@ impl DocumentEngine for RhwpWrap {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }
 
+    fn import_paragraph_style(
+        &self, document: &mut Document, source: &Document, style: u8, name: &str,
+    ) -> Result<u8, DocumentError> {
+        document.import_paragraph_style(source, style, name).map_err(edit_error)
+    }
+
     fn set_paragraph_style(
         &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
     ) -> Result<bool, DocumentError> {

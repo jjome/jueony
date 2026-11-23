@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 22 · 검증 1/246 · 부분 22 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 23 · 검증 1/246 · 부분 22 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -12,10 +12,10 @@
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
-| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 5 | 2/9 · 부분 5 | — |
+| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 6 | 2/9 · 부분 6 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 2 | 0/10 · 부분 2 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 | 0/7 | 0/6 |
-| **전체 작업** | 26 | 2/26 · 부분 7 | 2/26 · 부분 7 | 0/6 |
+| **전체 작업** | 26 | 2/26 · 부분 8 | 2/26 · 부분 8 | 0/6 |
 
 ## 기능별 요약
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#native-feature-security) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#native-feature-tools) | 23 | 0/3 | 0/3 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 9 | 1/25 · 부분 9 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 10 | 1/25 · 부분 9 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -54,7 +54,7 @@
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 표 명령·셀 주소 및 두 형식 표시 영역 확인. Windows 마우스 셀 선택과 다중 쪽 보기 연결 진행 중. · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 셀 위치 검사](evidence/native-rust/nr-05-table-cell-regions.md) |
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ☑ 완료 | ☑ 완료 | — | 첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ◐ 진행 | ◐ 부분 | — | 선택 쪽 래퍼 PDF·한글 추출과 공개 앱 PDF 저장 검증. 창 내보내기·출력 비교·인쇄 진행 중. · [Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
-| <a id="nr-08"></a>NR-08 | 새 문서 한글 2024 비교 | [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-07](#nr-07) | ☐ 계획 | ☐ 미검증 | — | — |
+| <a id="nr-08"></a>NR-08 | 새 문서 한글 2024 비교 | [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-07](#nr-07) | ◐ 진행 | ◐ 부분 | — | Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기. · [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md) |
 | <a id="nr-09"></a>NR-09 | 네이티브 성능 실측 | [NR-02](#nr-02) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 
 <a id="phase-2"></a>
@@ -459,7 +459,7 @@
 | [R11](<features/16-architecture-and-validation.md#r11>) 매크로와 업무 템플릿 경계 분리 | [NR-23](#nr-23) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G002](<features/16-architecture-and-validation.md#g002>) 제3자 고지와 실행 묶음 고지 포함 | [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N045](<features/16-architecture-and-validation.md#n045>) 기관 배포용 완전 오프라인 자산/허용 서버 정책 | [NR-25](#nr-25) · [NR-20](#nr-20) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | — | — |
-| [N041](<features/16-architecture-and-validation.md#n041>) 독립 한글에서 복합 코퍼스 일괄 검수 | [NR-26](#nr-26) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-17](#nr-17) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N041](<features/16-architecture-and-validation.md#n041>) 독립 한글에서 복합 코퍼스 일괄 검수 | [NR-26](#nr-26) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-17](#nr-17) | ◐ 진행 | ☐ 미검증 | — | [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md) |
 | [R15](<features/16-architecture-and-validation.md#r15>) 통합 회귀와 모듈별 변경 영향 검증 | [NR-26](#nr-26) · [NR-09](#nr-09) | ☐ 계획 | ☐ 미검증 | — | — |
 
 </details>

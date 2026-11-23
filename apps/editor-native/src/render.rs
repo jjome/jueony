@@ -1,4 +1,4 @@
-use jueony_editor_native::{BodyCaretRect, DocumentPage, PageRect, PageTextRun};
+use jueony_editor_native::{BodyCaretRect, DocumentPage, FontSlant, FontWeight, PageRect, PageTextRun};
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
@@ -9,11 +9,12 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
+    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-    DWRITE_TEXT_METRICS, IDWriteTextFormat, IDWriteTextLayout,
+    IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{PCWSTR, Result, w};
 use windows_numerics::Vector2;
@@ -314,7 +315,14 @@ impl CompositionLayout {
         let width = paper.right - origin.X;
         let height = paper.bottom - origin.Y;
         let font_size = ((anchor.bottom - anchor.top) * 0.8).max(1.0);
-        let layout = native_text_layout(write, &text, w!("Segoe UI"), font_size, width, height)?;
+        let layout = native_text_layout(
+            write,
+            &text,
+            w!("Segoe UI"),
+            font_size,
+            (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL),
+            (width, height),
+        )?;
         let mut metrics = DWRITE_TEXT_METRICS::default();
         unsafe { layout.GetMetrics(&mut metrics)? };
         if metrics.widthIncludingTrailingWhitespace > width || metrics.height > height {
@@ -362,14 +370,25 @@ impl TextSpan {
         let family: Vec<_> = family.encode_utf16().chain(std::iter::once(0)).collect();
         let text: Vec<_> = run.text.encode_utf16().collect();
         let size = (run.font_size as f32 * page.zoom).max(1.0);
+        let weight = match run.font_weight {
+            FontWeight::Regular => DWRITE_FONT_WEIGHT_NORMAL,
+            FontWeight::Bold => DWRITE_FONT_WEIGHT_BOLD,
+        };
+        let style = match run.font_slant {
+            FontSlant::Upright => DWRITE_FONT_STYLE_NORMAL,
+            FontSlant::Italic => DWRITE_FONT_STYLE_ITALIC,
+        };
         unsafe {
             let layout = native_text_layout(
                 write,
                 &text,
                 PCWSTR(family.as_ptr()),
                 size,
-                (page.right - page.left).max(1.0),
-                (page.bottom - page.top).max(1.0),
+                (weight, style),
+                (
+                    (page.right - page.left).max(1.0),
+                    (page.bottom - page.top).max(1.0),
+                ),
             )?;
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
@@ -384,12 +403,17 @@ impl TextSpan {
 }
 
 fn native_text_layout(
-    write: &IDWriteFactory, text: &[u16], family: PCWSTR, size: f32, width: f32, height: f32,
+    write: &IDWriteFactory,
+    text: &[u16],
+    family: PCWSTR,
+    size: f32,
+    (weight, style): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
+    (width, height): (f32, f32),
 ) -> Result<IDWriteTextLayout> {
     unsafe {
         let format = write.CreateTextFormat(
-            family, None::<&IDWriteFontCollection>, DWRITE_FONT_WEIGHT_NORMAL,
-            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ko-KR"),
+            family, None::<&IDWriteFontCollection>, weight, style,
+            DWRITE_FONT_STRETCH_NORMAL, size, w!("ko-KR"),
         )?;
         format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         write.CreateTextLayout(text, &format, width, height)
@@ -428,6 +452,48 @@ const fn rgb(red: u8, green: u8, blue: u8) -> D2D1_COLOR_F {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directwrite_body_layout_uses_run_weight_slant_and_baseline() -> Result<()> {
+        let write: IDWriteFactory = unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)? };
+        let page = View::fit().page(800.0, 600.0, Sheet::A4);
+        let run = PageTextRun {
+            text: "Sample".into(),
+            bounds: PageRect { x: 45.0, y: 60.0, width: 100.0, height: 16.0 },
+            baseline_y: 72.0,
+            font_family: "Segoe UI".into(),
+            font_size: 14.0,
+            font_weight: FontWeight::Regular,
+            font_slant: FontSlant::Upright,
+        };
+        for (font_weight, expected_weight) in [
+            (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),
+            (FontWeight::Bold, DWRITE_FONT_WEIGHT_BOLD),
+        ] {
+            for (font_slant, expected_style) in [
+                (FontSlant::Upright, DWRITE_FONT_STYLE_NORMAL),
+                (FontSlant::Italic, DWRITE_FONT_STYLE_ITALIC),
+            ] {
+                let run = PageTextRun { font_weight, font_slant, ..run.clone() };
+                let span = TextSpan::new(&write, &run, &page)?;
+                let mut weight = DWRITE_FONT_WEIGHT::default();
+                let mut style = DWRITE_FONT_STYLE::default();
+                let mut line = [DWRITE_LINE_METRICS::default()];
+                let mut count = 0;
+                unsafe {
+                    span.layout.GetFontWeight(0, &mut weight, None)?;
+                    span.layout.GetFontStyle(0, &mut style, None)?;
+                    span.layout.GetLineMetrics(Some(&mut line), &mut count)?;
+                }
+                assert_eq!(weight, expected_weight);
+                assert_eq!(style, expected_style);
+                assert_eq!(count, 1);
+                let expected_baseline = page.top + run.baseline_y as f32 * page.zoom;
+                assert!((span.origin.Y + line[0].baseline - expected_baseline).abs() < 0.001);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn suppresses_body_carets_beyond_the_rendered_page() {

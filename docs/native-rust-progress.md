@@ -63,7 +63,7 @@
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 문단 편집을 실제 Win32 문자 입력과 연결. 찾기·바꾸기·서식 클립보드 대기. · [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
-| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 래퍼 설정·조회와 앱 버전 검증·명령·Undo/Redo·두 형식 재열기 확인. 창 표시 및 토글·다른 서식 진행 중. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) |
+| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 래퍼 설정·조회와 앱 명령·Undo·두 형식 재열기 및 실제 DirectWrite 굵기·기울임 표시 확인. 창 토글·다른 서식 진행 중. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 직속 표 삽입·셀 주소·텍스트·이력의 공개 앱 경로 검증. 화면 셀 선택·복합 표 기능 대기. · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |

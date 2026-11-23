@@ -145,6 +145,20 @@ pub struct AppliedTableRowInsertion {
     pub columns: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableColumnSide {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedTableColumnInsertion {
+    pub table: TableAddress,
+    pub inserted_column: u16,
+    pub rows: u16,
+    pub columns: u16,
+}
+
 /// A top-level picture control in a body paragraph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureAddress {
@@ -377,6 +391,16 @@ pub enum TableStructureError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableColumnInsertionError {
+    TableNotFound,
+    InvalidColumnIndex,
+    UnsupportedContent,
+    WouldChangeLayout,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterError {
     SectionNotFound,
     StoryNotFound,
@@ -509,6 +533,15 @@ document_error!(TableStructureError,
     TableStructureError::UnsupportedContent => "This table requires a different structural edit",
     TableStructureError::UpdateFailed => "Could not apply and verify the table structure change",
     TableStructureError::RecoveryFailed => "Could not restore the table after a failed structure change",
+);
+
+document_error!(TableColumnInsertionError,
+    TableColumnInsertionError::TableNotFound => "Body table not found",
+    TableColumnInsertionError::InvalidColumnIndex => "Selected table column is out of range",
+    TableColumnInsertionError::UnsupportedContent => "This table requires a different structural edit",
+    TableColumnInsertionError::WouldChangeLayout => "The extra column would overflow or move existing page content",
+    TableColumnInsertionError::UpdateFailed => "Could not apply and verify the table column insertion",
+    TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
 document_error!(HeaderFooterError,
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -678,6 +711,17 @@ impl Document {
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         self.inner.insert_table_row(table, index)
+    }
+
+    /// Adds an empty column to the requested side of an existing column, preserving
+    /// the original column widths. The table must still fit within its original body.
+    pub fn insert_table_column(
+        &mut self,
+        table: TableAddress,
+        selected_column: u16,
+        side: TableColumnSide,
+    ) -> Result<AppliedTableColumnInsertion, TableColumnInsertionError> {
+        self.inner.insert_table_column(table, selected_column, side)
     }
 
     /// List direct picture controls in one body paragraph in control order.

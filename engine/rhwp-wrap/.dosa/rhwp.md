@@ -15,6 +15,7 @@
 | 본문 문단 나누기와 합치기 | 일반 문단의 경계와 구조를 검사하고 반환 캐럿을 UTF-8 바이트로 결정한다. | `split_paragraph_native`, `merge_paragraph_native`. 영향 구역의 문단 개수와 편집한 문단의 실제 텍스트가 예상과 다르면 원복한다. |
 | 직속 표의 셀 문단 조회·교체 | 행과 열을 각각 검증한 다음 그리드에서 실제 셀 인덱스를 찾고 단일 셀 앵커인지 검사한다. 보호·필드·개체가 포함된 내용의 변경은 거절한다. | `cell_index_at`, `delete_text_in_cell_native`, `insert_text_in_cell_native`. 재확인한 셀과 텍스트가 예상과 다르면 원복한다. |
 | 직속 표 행 삽입 | 일반 단일 쪽 격자, 원래 행의 치수와 이동한 기존 셀을 확인한다. | `insert_table_row_native`에 구역·호스트·표 주소와 기준 행을 넘기고 결과를 검증한다. [표 행 어댑터](table_rows.md) |
+| 직속 표 열 삽입 | 일반 단일 쪽 격자에서 기준 열 너비, 열 주소 이동과 삽입 후 전체 쪽 배치를 확인한다. | `insert_table_column_native`를 호출하고 새 열의 채움·모양, 기존 셀과 자산, 표 밖 조판을 대조한다. [표 열 어댑터](table_columns.md) |
 | 본문 정지 PNG | 원본 PNG가 제한 안에서 디코딩되고 본문에 지정 치수로 표시되는지 확인한다. | 네이티브 그림 삽입과 글자처럼 취급 적용을 같은 스냅샷 안에서 수행한다. [본문 PNG 어댑터](pictures.md) |
 | 편집 상태 캡처와 복원 | 래퍼가 소유한 토큰과 엔진 스냅샷을 연결한다. 토큰이 발급된 문서에서만 사용할 수 있다. | `save_snapshot_native`, `restore_snapshot_native`, `discard_snapshot_native`. 활성 체크포인트에는 `MAX_SNAPSHOTS`에서 한 칸을 뺀 수를 할당해 편집 원복 자리를 확보한다. |
 | 쪽 범위와 조판 | 쪽 크기, 수평 텍스트, 표 경계를 래퍼 미리보기 값으로 번역한다. | `page_count`, `build_page_render_tree`. 표시하지 않는 노드와 편집기 보조 표시는 제외한다. |

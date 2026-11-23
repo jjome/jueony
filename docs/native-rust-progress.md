@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 2/246 · 부분 45 · 검증 2/246 · 부분 44 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 2/246 · 부분 46 · 검증 2/246 · 부분 45 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -28,7 +28,7 @@
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 2 | 0/25 · 부분 2 | 0/16 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 4 | 0/43 · 부분 4 | 0/35 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 5 | 0/43 · 부분 5 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 · 부분 2 | 0/9 · 부분 2 | 0/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#native-feature-objects) | 18 | 0/1 | 0/1 | — | [NR-15](#nr-15) |
@@ -64,7 +64,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo. Windows에서 28개 특수 문자 선택창과 유니코드 선택 교체·Undo를 검증. 표·중첩 영역과 여러 줄 시각 선택 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) · [특수 문자 선택·삽입](../apps/editor-native/.dosa/symbol_dialog.md) |
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 편집 메뉴에서 일반 문단의 여섯 정렬과 굵게·기울임·밑줄. 실제 좌우 캐럿 이동·선택/서식 보존, 두 형식 재열기·Undo 확인. 기타 문단·글꼴·스타일 진행 중. · [Windows 글자 서식](evidence/native-rust/nr-11-underline.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
-| <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 한 쪽 단순 표에서 선택 셀의 위·아래 행 삽입, 기존 입력 위치와 내용 유지 및 구조 Undo에서 대상 재선택. 양형식 재열기 확인. 열·병합·복합 표는 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
+| <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 단순 표의 위·아래 행 삽입과 Windows Undo 확인. 기존 너비·서식·주변 조판을 보존하는 열 삽입 래퍼의 HWP/HWPX 저장·재열기 및 원복 검증. 편집기 연결·병합·복합 표 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) · [단순 표 열 넣기 래퍼](../engine/rhwp-wrap/.dosa/table_columns.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 직접 선언 한 줄의 새 머리말·꼬리말 생성과 이전 선언 편집, 현재 구역·쪽·버전 검증. 두 형식 재열기·Undo/Redo 확인. 상속·선택 쪽 생성 UI·각주·필드는 진행 중. · [Windows 머리말·꼬리말 생성·편집](evidence/native-rust/nr-14-header-footer.md) |
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [실제 HWND와 그림 픽셀](../apps/editor-native/.dosa/render.md) |
@@ -267,7 +267,7 @@
 | [A007](<features/08-tables.md#a007>) 표 쪽 나눔 none/cell/row | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A033](<features/08-tables.md#a033>) 단순 셀 서식·안 여백·열 너비·행 높이 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A035](<features/08-tables.md#a035>) 단순 표 행 추가 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 표 행 삽입 메뉴와 양형식 재열기](evidence/native-rust/nr-12-table-row.md) |
-| [A036](<features/08-tables.md#a036>) 단순 표 열 추가 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A036](<features/08-tables.md#a036>) 단순 표 열 추가 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [단순 표 열 넣기 래퍼](../engine/rhwp-wrap/.dosa/table_columns.md) |
 | [A037](<features/08-tables.md#a037>) 단순 표 행 삭제 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A038](<features/08-tables.md#a038>) 단순 표 열 삭제 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A047](<features/08-tables.md#a047>) 기본 병합 셀 증거 격자 분할 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

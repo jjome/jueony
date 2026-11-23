@@ -6,6 +6,7 @@ mod pictures;
 mod preservation;
 mod sources;
 mod table_rows;
+mod table_columns;
 
 use ::rhwp::model::{
     control::Control,

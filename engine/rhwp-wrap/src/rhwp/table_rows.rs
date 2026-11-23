@@ -24,12 +24,7 @@ impl EngineDocument {
         }
         let rows = table.row_count.checked_add(1).ok_or(TableStructureError::UnsupportedContent)?;
         let columns = table.col_count;
-        let anchor = body_paragraph(&self.core, address.anchor).ok_or(TableStructureError::TableNotFound)?;
-        let body_only = anchor.text.is_empty() && !has_unmapped_annotations(anchor)
-            && anchor.controls.iter().enumerate().all(|(index, control)| {
-                index == address.control || matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
-            });
-        if !body_only || !supports_row_insert(table) {
+        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table) {
             return Err(TableStructureError::UnsupportedContent);
         }
         if !complete_table_on_one_page(&self.core, address, table.row_count, columns)
@@ -75,7 +70,16 @@ impl EngineDocument {
     }
 }
 
-fn supports_row_insert(table: &Table) -> bool {
+pub(super) fn simple_table_anchor(core: &DocumentCore, address: TableAddress) -> bool {
+    body_paragraph(core, address.anchor).is_some_and(|anchor| {
+        anchor.text.is_empty() && !has_unmapped_annotations(anchor)
+            && anchor.controls.iter().enumerate().all(|(index, control)| {
+                index == address.control || matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
+            })
+    })
+}
+
+pub(super) fn supports_simple_table(table: &Table) -> bool {
     if table.row_count == 0 || !(1..=256).contains(&table.col_count)
         || table.repeat_header || table.page_break != TablePageBreak::None
         || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
@@ -133,7 +137,7 @@ fn can_preserve_table_header(table: &Table) -> bool {
     raw.get(extension_start..).is_some_and(|tail| tail == table.common.raw_extra)
 }
 
-fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>> {
+pub(super) fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>> {
     let target = section.paragraphs.get_mut(address.anchor.paragraph)?.controls.get_mut(address.control)?;
     if let Control::Table(table) = target {
         return Some(std::mem::take(table));
@@ -143,7 +147,7 @@ fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>
 
 fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16) -> bool {
     if after.row_count != before.row_count + 1 || after.col_count != before.col_count
-        || !supports_row_insert(after) || table_metadata(before) != table_metadata(after)
+        || !supports_simple_table(after) || table_metadata(before) != table_metadata(after)
     {
         return false;
     }
@@ -191,20 +195,33 @@ fn complete_table_on_one_page(
     rows: u16,
     columns: u16,
 ) -> Result<bool, EditDocumentError> {
-    let mut fragments = 0;
+    let mut found = false;
     for page in 0..core.page_count() {
         let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
-        inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, columns, &mut fragments);
-        if fragments > 1 {
-            return Ok(false);
+        match complete_table_fragment(&tree.root, address, rows, columns) {
+            Ok(None) => (),
+            Ok(Some(_)) if !found => found = true,
+            _ => return Ok(false),
         }
     }
-    Ok(fragments == 1)
+    Ok(found)
 }
 
-fn inspect_table_layout(node: &RenderNode, address: TableAddress, mut clip: Rect, rows: u16, columns: u16, fragments: &mut usize) {
+/// A visible direct table must have all requested cells in one fragment and within its page/body clip.
+pub(super) fn complete_table_fragment(
+    root: &RenderNode, address: TableAddress, rows: u16, columns: u16,
+) -> Result<Option<&RenderNode>, ()> {
+    let mut found = None;
+    inspect_table_layout(root, address, page_rect(root.bbox), rows, columns, &mut found)?;
+    Ok(found)
+}
+
+fn inspect_table_layout<'a>(
+    node: &'a RenderNode, address: TableAddress, mut clip: Rect, rows: u16, columns: u16,
+    found: &mut Option<&'a RenderNode>,
+) -> Result<(), ()> {
     if !node.visible || node.editor_only {
-        return;
+        return Ok(());
     }
     match &node.node_type {
         RenderNodeType::Table(table) => {
@@ -224,24 +241,28 @@ fn inspect_table_layout(node: &RenderNode, address: TableAddress, mut clip: Rect
                                 && child.visible && !child.editor_only && contained(page_rect(child.bbox), clip)
                         })
                     }) && cells.next().is_none();
-                *fragments += if complete { 1 } else { 2 };
+                if !complete || found.is_some() {
+                    return Err(());
+                }
+                *found = Some(node);
             }
-            return;
+            return Ok(());
         }
         RenderNodeType::Body { clip_rect } => {
             let body = intersect_rects(clip, page_rect(node.bbox));
             let Some(bounds) = body.and_then(|body| {
                 clip_rect.map_or(Some(body), |clip| intersect_rects(body, page_rect(clip)))
-            }) else { return };
+            }) else { return Ok(()) };
             clip = bounds;
         }
         RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage
-        | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_) => return,
+        | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_) => return Ok(()),
         _ => {}
     }
     for child in &node.children {
-        inspect_table_layout(child, address, clip, rows, columns, fragments);
+        inspect_table_layout(child, address, clip, rows, columns, found)?;
     }
+    Ok(())
 }
 
 fn contained(inner: Rect, bounds: Rect) -> bool {

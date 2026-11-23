@@ -6,6 +6,7 @@ use ::rhwp::model::{
     raw_provenance::{record_digest, section_model_digest},
 };
 use ::rhwp::DocumentCore;
+use ::rhwp::renderer::render_tree::HeaderFooterKind as RenderedStoryKind;
 use std::ops::Range;
 
 use super::preservation::{
@@ -16,6 +17,31 @@ use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages};
 
 impl EngineDocument {
+    pub(crate) fn page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        if page >= self.core.page_count() {
+            return Err(HeaderFooterError::PageNotFound);
+        }
+        let tree = self.core.build_page_render_tree(page).map_err(|_| HeaderFooterError::UnsupportedContent)?;
+        let rendered_kind = match kind {
+            HeaderFooterKind::Header => RenderedStoryKind::Header,
+            HeaderFooterKind::Footer => RenderedStoryKind::Footer,
+        };
+        let mut sources = tree.root.children.iter()
+            .filter_map(|node| node.header_footer_source.as_ref())
+            .filter(|(_, reference)| reference.kind == rendered_kind);
+        let Some((section, source)) = sources.next() else { return Ok(None) };
+        if sources.next().is_some() {
+            return Err(HeaderFooterError::AmbiguousDeclaration);
+        }
+        let address = self.section_header_footers(*section)?.into_iter().find(|address| {
+            address.kind == kind && address.anchor.paragraph == source.outer_para_index
+                && address.control == source.outer_control_index
+        }).ok_or(HeaderFooterError::UnsupportedContent)?;
+        Ok(Some(address))
+    }
+
     pub(crate) fn section_header_footers(&self, index: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
         let section = self.core.document().sections.get(index).ok_or(HeaderFooterError::SectionNotFound)?;
         let mut addresses: Vec<HeaderFooterAddress> = Vec::new();
@@ -43,7 +69,9 @@ impl EngineDocument {
     ) -> Result<HeaderFooterAddress, HeaderFooterError> {
         let document = self.core.document();
         let section = document.sections.get(section_index).ok_or(HeaderFooterError::SectionNotFound)?;
-        if direct_stories(section, section_index).any(|(address, _)| address.kind == kind) {
+        if direct_stories(section, section_index).any(|(address, _)| {
+            address.kind == kind && (address.pages == pages || address.pages == HeaderFooterPages::All || pages == HeaderFooterPages::All)
+        }) {
             return Err(HeaderFooterError::AlreadyDeclared);
         }
         if !supports_story_creation(section) {
@@ -314,6 +342,33 @@ mod tests {
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const SECOND: BodyParagraph = BodyParagraph { section: 1, paragraph: 0 };
+
+    #[test]
+    fn rendered_page_resolves_the_exact_inherited_parity_declaration() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        core.insert_text_native(0, 0, 0, "첫 구역둘째 구역").unwrap();
+        core.insert_section_break_native(0, 0, "첫 구역".chars().count()).unwrap();
+        let odd = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
+        let even = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Even).unwrap();
+        document.replace_header_footer_text(odd, 0..0, "홀수 머리말").unwrap();
+        document.replace_header_footer_text(even, 0..0, "짝수 머리말").unwrap();
+        for format in FORMATS {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.section_header_footers(1).unwrap().is_empty());
+            let rendered_odd = reopened.page_header_footer(0, HeaderFooterKind::Header).unwrap().unwrap();
+            let rendered_even = reopened.page_header_footer(1, HeaderFooterKind::Header).unwrap().unwrap();
+            assert_eq!(rendered_odd.anchor, FIRST);
+            assert_eq!(rendered_even.anchor, FIRST);
+            assert_eq!(rendered_odd.pages, HeaderFooterPages::Odd);
+            assert_eq!(rendered_even.pages, HeaderFooterPages::Even);
+            assert_eq!(reopened.header_footer_text(rendered_odd).unwrap(), "홀수 머리말");
+            assert_eq!(reopened.header_footer_text(rendered_even).unwrap(), "짝수 머리말");
+            assert_eq!(reopened.page_header_footer(1, HeaderFooterKind::Footer), Ok(None));
+            assert_eq!(reopened.page_header_footer(u32::MAX, HeaderFooterKind::Footer), Err(HeaderFooterError::PageNotFound));
+        }
+    }
+
     const PNG: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
         8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 48, 41, 155, 2,
@@ -450,7 +505,7 @@ mod tests {
         for format in FORMATS {
             let mut document = open_document(&original.encode(format).unwrap()).unwrap();
             let before = document.encode(format).unwrap();
-            assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Even), Err(HeaderFooterError::AlreadyDeclared));
+            assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All), Err(HeaderFooterError::AlreadyDeclared));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(1, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::SectionNotFound));
             assert!(document.encode(format).unwrap() == before, "rejected requests must preserve {format:?} bytes");

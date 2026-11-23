@@ -9,6 +9,7 @@ pub(crate) mod body_font_menu;
 pub(crate) mod body_style_selection;
 
 use jueony_editor_native::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
@@ -52,6 +53,7 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
+    picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -66,6 +68,13 @@ pub struct Preview {
 
 #[path = "preview_cell_search.rs"]
 mod cell_search;
+
+pub(crate) struct SelectedCaptionEdit {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+    paragraph: usize,
+    pub(crate) original: String,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
@@ -85,6 +94,7 @@ enum PointerPosition {
     Body(TextPosition),
     Cell(CellTextPosition),
     MergedCell,
+    Picture,
     CellView,
 }
 
@@ -145,6 +155,7 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             cell_focus: None,
+            picture_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -253,12 +264,8 @@ impl Preview {
     pub(crate) fn header_footer_for_edit(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<(DocumentVersion, HeaderFooterAddress, String)>, DocumentError> {
-        let addresses = self.editor.header_footers(self.version, self.active_section())?;
-        let mut matching = addresses.into_iter().filter(|address| address.kind == kind);
-        let Some(address) = matching.next() else { return Ok(None) };
-        if matching.next().is_some() {
-            return Err(DocumentError::Unsupported);
-        }
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        let Some(address) = self.editor.page_header_footer(self.version, page.index, kind)? else { return Ok(None) };
         let original = self.editor.header_footer_text(self.version, address)?.to_owned();
         Ok(Some((self.version, address, original)))
     }
@@ -266,7 +273,8 @@ impl Preview {
     pub(crate) fn apply_header_footer_text(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {
-        if self.version != version || self.active_section() != address.anchor.section
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?;
+        if self.version != version || self.editor.page_header_footer(version, page.index, address.kind)? != Some(address)
             || self.editor.header_footer_text(version, address)? != original
         {
             return Err(DocumentError::StaleVersion);
@@ -279,6 +287,68 @@ impl Preview {
             version, address, bytes, replacement,
         })?;
         self.refresh_story_page(updated);
+        Ok(updated != version)
+    }
+
+    fn selected_direct_table(&self) -> Option<BodyObjectAddress> {
+        let (path, _) = self.cell_view_location()?;
+        if !path.owners().is_empty() {
+            return None;
+        }
+        let table = path.root();
+        Some(BodyObjectAddress { anchor: table.anchor, control: table.control })
+    }
+
+    fn selected_caption_owner(&self) -> Option<BodyObjectAddress> {
+        if let Some((version, page, owner)) = self.picture_focus {
+            return (version == self.version && self.page().is_some_and(|current| current.index == page))
+                .then_some(owner);
+        }
+        self.selected_direct_table()
+    }
+
+    pub(crate) fn selected_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let owner = self.selected_caption_owner().ok_or(DocumentError::Unsupported)?;
+        let story = BodyObjectStory::Caption;
+        if !self.editor.body_object_owners(self.version, owner.anchor, story)?.contains(&owner) {
+            return Err(DocumentError::Unsupported);
+        }
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(self.version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(self.version, owner, story, paragraph + 1) {
+                Ok(next) => {
+                    paragraph += 1;
+                    original = next;
+                }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(SelectedCaptionEdit { version: self.version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_selected_caption_text(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let SelectedCaptionEdit { version, owner, paragraph, original } = capture;
+        let story = BodyObjectStory::Caption;
+        if self.version != version || self.selected_caption_owner() != Some(owner)
+            || self.editor.body_object_text(version, owner, story, paragraph)? != original
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&original, edited);
+        let updated = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version, owner, story, paragraph, bytes, replacement,
+        })?;
+        self.refresh_story_page(updated);
+        if let Some((_, page, owner)) = self.picture_focus {
+            self.picture_focus = Some((updated, page, owner));
+        }
         Ok(updated != version)
     }
 
@@ -441,6 +511,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.picture_focus = None;
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
@@ -478,7 +549,21 @@ impl Preview {
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         let version = self.version;
-        let anchor = if let Some(caret) = self.cell_hit(x, y) {
+        self.picture_focus = None;
+        let picture = self.page().and_then(|page| {
+            page.pictures.iter().rev().find_map(|picture| {
+                let bounds = picture.bounds;
+                (x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)
+                    .then_some(picture.owner).flatten().map(|owner| (page.index, owner))
+            })
+        });
+        let anchor = if let Some((page, owner)) = picture {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.picture_focus = Some((version, page, owner));
+            self.show_notice("그림을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
         } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
@@ -511,7 +596,7 @@ impl Preview {
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
-            PointerPosition::MergedCell | PointerPosition::CellView => None,
+            PointerPosition::MergedCell | PointerPosition::CellView | PointerPosition::Picture => None,
         }.unwrap_or(false)
     }
 
@@ -538,6 +623,7 @@ impl Preview {
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        self.picture_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
@@ -574,6 +660,7 @@ impl Preview {
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.picture_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
         self.cell_view = None;
@@ -1740,6 +1827,64 @@ fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_table_caption_rejects_approval_after_owner_switch_in_both_formats() {
+        let select = |preview: &mut Preview, table: TableAddress| {
+            for page in 0..preview.page_count().unwrap() {
+                let layout = document_page(&preview.editor, preview.version, page).unwrap();
+                if let Some(cell) = layout.table_cells.iter().find(|cell| cell.table == table) {
+                    let x = cell.bounds.x + cell.bounds.width / 2.0;
+                    let y = cell.bounds.y + cell.bounds.height / 2.0;
+                    preview.page = Some(layout);
+                    assert!(preview.begin_text_drag(x, y).is_some());
+                    assert_eq!(preview.selected_direct_table(), Some(BodyObjectAddress {
+                        anchor: table.anchor, control: table.control,
+                    }));
+                    return;
+                }
+            }
+            panic!("table has no clickable cell");
+        };
+        for (format, fixture) in [
+            (DocumentFormat::Hwp, include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let mut preview = Preview::new().unwrap();
+            let version = preview.editor.open_document(fixture).unwrap();
+            let anchor = Paragraph { section: 0, index: 1 };
+            let first = preview.editor.tables(version, anchor).unwrap()[0];
+            let receipt = preview.editor.insert_table_with_width(version, TextPosition {
+                paragraph: Paragraph { section: 0, index: 2 }, byte: 0,
+            }, 1, 1, PageLength(6_000)).unwrap();
+            let before = preview.editor.encode_document(receipt.version, format).unwrap();
+            preview.version = preview.editor.open_document(&before).unwrap();
+            let before = preview.editor.encode_document(preview.version, format).unwrap();
+            let version = preview.version;
+
+            select(&mut preview, first);
+            let approved = preview.selected_caption_for_edit().unwrap();
+            assert_eq!(approved.original, "가😀다");
+            select(&mut preview, receipt.table);
+            assert_eq!(preview.apply_selected_caption_text(approved, "가한글𐐷다"), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, version);
+            assert_eq!(preview.editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(preview.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            select(&mut preview, first);
+            let approved = preview.selected_caption_for_edit().unwrap();
+            let owner = approved.owner;
+            let paragraph = approved.paragraph;
+            assert_eq!(preview.apply_selected_caption_text(approved, "가한글𐐷다"), Ok(true));
+            assert_eq!(preview.version.revision, version.revision + 1);
+            let output = preview.editor.encode_document(preview.version, format).unwrap();
+            let reopened = preview.editor.open_document(&output).unwrap();
+            assert_eq!(preview.editor.body_object_text(reopened, owner, BodyObjectStory::Caption, paragraph), Ok("가한글𐐷다"));
+            assert_eq!(preview.editor.tables(reopened, receipt.table.anchor).unwrap(), [receipt.table]);
+            let undone = preview.editor.undo(preview.version).unwrap();
+            assert_eq!(preview.editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
 
     struct TestClipboard {
         text: Option<String>,

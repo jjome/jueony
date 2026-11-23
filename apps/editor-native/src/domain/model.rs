@@ -89,6 +89,27 @@ pub struct HeaderFooterAddress {
     pub pages: HeaderFooterPages,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyObjectAddress {
+    pub anchor: Paragraph,
+    pub control: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyObjectStory {
+    TextBox,
+    Caption,
+}
+
+pub struct ReplaceBodyObjectText<'a> {
+    pub version: DocumentVersion,
+    pub owner: BodyObjectAddress,
+    pub story: BodyObjectStory,
+    pub paragraph: usize,
+    pub bytes: Range<usize>,
+    pub replacement: &'a str,
+}
+
 pub struct ReplaceHeaderFooterText<'a> {
     pub version: DocumentVersion,
     pub address: HeaderFooterAddress,
@@ -403,6 +424,7 @@ pub struct DocumentPage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PagePicture {
+    pub owner: Option<BodyObjectAddress>,
     pub bounds: PageRect,
     pub png: Vec<u8>,
 }

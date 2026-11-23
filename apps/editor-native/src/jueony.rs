@@ -4,6 +4,7 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
@@ -234,11 +235,35 @@ impl Jueony {
         self.host.header_footers(version, section)
     }
 
+    pub fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.page_header_footer(version, page, kind)
+    }
+
     /// Creates one empty header or footer directly declared by the selected section.
     pub fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterReceipt, DocumentError> {
         self.host.create_header_footer(version, section, kind, pages)
+    }
+
+    pub fn body_object_owners(
+        &self, version: DocumentVersion, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.host.body_object_owners(version, anchor, story)
+    }
+
+    pub fn body_object_text(
+        &self, version: DocumentVersion, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.host.body_object_text(version, owner, story, paragraph)
+    }
+
+    pub fn replace_body_object_text(
+        &mut self, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_object_text(request)
     }
 
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {

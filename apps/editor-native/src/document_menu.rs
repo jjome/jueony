@@ -96,6 +96,7 @@ pub(crate) enum MenuCommand {
     ParagraphFirstLineIndent = 1510,
     SectionTwoColumns = 1511,
     ParagraphSpacingAfter = 1512,
+    EditObjectCaption = 1513,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -164,6 +165,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),

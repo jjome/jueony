@@ -14,6 +14,7 @@ mod section_merge;
 mod paragraph_alignment;
 mod pictures;
 mod section_break;
+mod objects;
 mod preservation;
 mod sources;
 mod table_calculation;

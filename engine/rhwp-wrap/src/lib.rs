@@ -436,8 +436,55 @@ pub struct Page {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagePicture {
+    pub address: PictureAddress,
     pub bounds: Rect,
     pub png: Vec<u8>,
+}
+
+/// Direct body object identity within the current document state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyObjectAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyObjectKind {
+    Table,
+    Picture,
+    Shape,
+    TextBox,
+    Group,
+    Equation,
+    Chart,
+    Ole,
+}
+
+/// Stored object dimensions and offsets, in HWPUNIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyObject {
+    pub address: BodyObjectAddress,
+    pub kind: BodyObjectKind,
+    pub width: PageLength,
+    pub height: PageLength,
+    pub horizontal_offset: PageLength,
+    pub vertical_offset: PageLength,
+    pub z_order: i32,
+    pub inline: bool,
+    pub locked: bool,
+    pub caption_paragraphs: Option<usize>,
+    pub text_box_paragraphs: Option<usize>,
+}
+
+impl Page {
+    /// Find the topmost visible PNG at a page-local point in DIPs.
+    pub fn picture_at(&self, x: f64, y: f64) -> Option<PictureAddress> {
+        self.pictures.iter().rev().find_map(|picture| {
+            let Rect { x: left, y: top, width, height } = picture.bounds;
+            (x >= left && x < left + width && y >= top && y < top + height)
+                .then_some(picture.address)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -596,6 +643,7 @@ impl std::error::Error for TableCreationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterError {
+    PageNotFound,
     SectionNotFound,
     StoryNotFound,
     AlreadyDeclared,
@@ -738,10 +786,11 @@ document_error!(TableColumnInsertionError,
     TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
 document_error!(HeaderFooterError,
+    HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
     HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
     HeaderFooterError::AmbiguousDeclaration => "The section declares the same header or footer more than once",
-    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer",
+    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer for overlapping pages",
     HeaderFooterError::UnsupportedContent => "This header or footer requires a different edit",
     HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
     HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
@@ -847,6 +896,13 @@ impl Document {
     /// This discovery also includes declarations whose content cannot be edited.
     pub fn section_header_footers(&self, section: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
         self.inner.section_header_footers(section)
+    }
+
+    /// The direct declaration rendered on this page, which may belong to an earlier section.
+    pub fn page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.page_header_footer(page, kind)
     }
 
     /// Creates one plain, empty declaration when the section has no existing declaration of this kind.
@@ -1074,6 +1130,41 @@ impl Document {
         self.inner.insert_table_with_width(at, rows, columns, width)
     }
 
+    /// List direct body objects and their stored properties in control order.
+    pub fn body_objects(&self, paragraph: BodyParagraph) -> Option<Vec<BodyObject>> {
+        self.inner.body_objects(paragraph)
+    }
+
+    /// Read one paragraph in a direct body text box at the current owner address.
+    pub fn body_text_box_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_text_box_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range inside one plain text-box paragraph atomically.
+    pub fn replace_body_text_box_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
+    }
+
+    /// Read one paragraph of an existing caption on a direct body table or picture.
+    pub fn body_caption_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_caption_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range in a plain caption paragraph. Returns whether it changed.
+    pub fn replace_body_caption_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_caption_text(owner, paragraph, bytes, replacement)
+    }
+
     /// List direct picture controls in one body paragraph in control order.
     pub fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         self.inner.pictures_in_paragraph(paragraph)
@@ -1082,6 +1173,16 @@ impl Document {
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
+    }
+
+    /// Resize a direct inline PNG without replacing its embedded image.
+    pub fn resize_inline_png(
+        &mut self,
+        address: PictureAddress,
+        width: PageLength,
+        height: PageLength,
+    ) -> Result<(), PictureError> {
+        self.inner.resize_inline_png(address, width, height)
     }
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.

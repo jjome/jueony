@@ -380,6 +380,7 @@ pub enum TableStructureError {
 pub enum HeaderFooterError {
     SectionNotFound,
     StoryNotFound,
+    AlreadyDeclared,
     AmbiguousDeclaration,
     UnsupportedContent,
     InvalidRange,
@@ -513,6 +514,7 @@ document_error!(HeaderFooterError,
     HeaderFooterError::SectionNotFound => "Section not found",
     HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
     HeaderFooterError::AmbiguousDeclaration => "The section declares the same header or footer more than once",
+    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer",
     HeaderFooterError::UnsupportedContent => "This header or footer requires a different edit",
     HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
     HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
@@ -618,6 +620,13 @@ impl Document {
     /// This discovery also includes declarations whose content cannot be edited.
     pub fn section_header_footers(&self, section: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
         self.inner.section_header_footers(section)
+    }
+
+    /// Creates one plain, empty declaration when the section has no existing declaration of this kind.
+    pub fn create_header_footer(
+        &mut self, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        self.inner.create_header_footer(section, kind, pages)
     }
 
     /// Read an unambiguous direct header or footer with a single plain paragraph.

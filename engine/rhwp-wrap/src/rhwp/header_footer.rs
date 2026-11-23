@@ -1,14 +1,17 @@
 use ::rhwp::model::{
     control::Control,
     document::Section,
-    header_footer::HeaderFooterApply,
+    header_footer::{Footer, Header, HeaderFooterApply},
     paragraph::Paragraph,
     raw_provenance::{record_digest, section_model_digest},
 };
 use ::rhwp::DocumentCore;
 use std::ops::Range;
 
-use super::preservation::{character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::preservation::{
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
+    raw_section_can_rebuild,
+};
 use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages};
 
@@ -30,6 +33,62 @@ impl EngineDocument {
 
     pub(crate) fn header_footer_text(&self, address: HeaderFooterAddress) -> Result<&str, HeaderFooterError> {
         Ok(plain_paragraph(&self.core, address)?.text.as_str())
+    }
+
+    pub(crate) fn create_header_footer(
+        &mut self,
+        section_index: usize,
+        kind: HeaderFooterKind,
+        pages: HeaderFooterPages,
+    ) -> Result<HeaderFooterAddress, HeaderFooterError> {
+        let document = self.core.document();
+        let section = document.sections.get(section_index).ok_or(HeaderFooterError::SectionNotFound)?;
+        if direct_stories(section, section_index).any(|(address, _)| address.kind == kind) {
+            return Err(HeaderFooterError::AlreadyDeclared);
+        }
+        if !supports_story_creation(section) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        for address in self.section_header_footers(section_index)? {
+            plain_paragraph(&self.core, address)?;
+        }
+
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let owner = &mut expected.paragraphs[0];
+        let address = HeaderFooterAddress {
+            anchor: BodyParagraph { section: section_index, paragraph: 0 },
+            control: owner.controls.len(),
+            kind,
+            pages,
+        };
+        // A representable extended HWP control occupies eight UTF-16 code units.
+        // Predict its append-only delta and leave all original control slots intact.
+        owner.char_count = owner.char_count.checked_add(8).ok_or(HeaderFooterError::UnsupportedContent)?;
+        owner.controls.push(empty_story(kind, pages));
+        owner.align_ctrl_data_records();
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            core.create_header_footer_native(section_index, kind == HeaderFooterKind::Header, page_marker(pages))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            verify_created_story(core, address, expected_section)?;
+
+            let document = core.document();
+            if other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => HeaderFooterError::RecoveryFailed,
+            _ => HeaderFooterError::UpdateFailed,
+        })?;
+        Ok(address)
     }
 
     pub(crate) fn replace_header_footer_text(
@@ -138,6 +197,58 @@ fn page_marker(pages: HeaderFooterPages) -> u8 {
     }
 }
 
+fn supports_story_creation(section: &Section) -> bool {
+    let Some(owner) = section.paragraphs.first() else { return false };
+    let definition = &section.section_def;
+    if definition.text_direction != 0 || !definition.master_pages.is_empty()
+        || !definition.extra_child_records.is_empty() || has_unmapped_annotations(owner)
+        || owner.text.chars().any(char::is_control)
+        || owner.ctrl_data_records.len() > owner.controls.len()
+        || !owner.controls.iter().all(|control| match control {
+            Control::ColumnDef(columns) => columns.column_count <= 1,
+            Control::SectionDef(_) | Control::Header(_) | Control::Footer(_) => true,
+            _ => false,
+        })
+    {
+        return false;
+    }
+    let mut definitions = section.paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
+        paragraph.controls.iter().filter_map(move |control| match control {
+            Control::SectionDef(definition) => Some((index, definition.as_ref())),
+            _ => None,
+        })
+    });
+    let Some((0, owner_definition)) = definitions.next() else { return false };
+    definitions.next().is_none() && record_digest(owner_definition) == record_digest(definition)
+}
+
+fn empty_story(kind: HeaderFooterKind, pages: HeaderFooterPages) -> Control {
+    let apply_to = match pages {
+        HeaderFooterPages::All => HeaderFooterApply::Both,
+        HeaderFooterPages::Even => HeaderFooterApply::Even,
+        HeaderFooterPages::Odd => HeaderFooterApply::Odd,
+    };
+    let raw_attr = u32::from(page_marker(pages));
+    let paragraphs = vec![Paragraph::default()];
+    match kind {
+        HeaderFooterKind::Header => Control::Header(Box::new(Header { apply_to, raw_attr, paragraphs, ..Header::default() })),
+        HeaderFooterKind::Footer => Control::Footer(Box::new(Footer { apply_to, raw_attr, paragraphs, ..Footer::default() })),
+    }
+}
+
+fn verify_created_story(
+    core: &DocumentCore,
+    address: HeaderFooterAddress,
+    expected: [u8; 32],
+) -> Result<(), EditDocumentError> {
+    let paragraph = plain_paragraph(core, address).map_err(|_| EditDocumentError::EditFailed)?;
+    let section = &core.document().sections[address.anchor.section];
+    if !paragraph.text.is_empty() || section_model_digest(section) != expected || section.raw_stream.is_some() {
+        return Err(EditDocumentError::EditFailed);
+    }
+    Ok(())
+}
+
 fn direct_stories(section: &Section, index: usize) -> impl Iterator<Item = (HeaderFooterAddress, Story<'_>)> {
     section.paragraphs.iter().enumerate().flat_map(move |(paragraph, host)| {
         host.controls.iter().enumerate().filter_map(move |(control, node)| {
@@ -202,6 +313,12 @@ mod tests {
 
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
     const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const SECOND: BodyParagraph = BodyParagraph { section: 1, paragraph: 0 };
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+        8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84, 120, 156, 99, 48, 41, 155, 2,
+        0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
 
     fn fixture() -> Document {
         let mut document = new_document(NewDocument::default()).unwrap();
@@ -267,8 +384,8 @@ mod tests {
     fn empty_story_can_be_typed_into_and_cleared() {
         let mut document = new_document(NewDocument::default()).unwrap();
         assert!(document.section_header_footers(0).unwrap().is_empty());
-        document.inner.core.create_header_footer_native(0, false, 0).unwrap();
-        let footer = document.section_header_footers(0).unwrap()[0];
+        let footer = document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::All).unwrap();
+        assert_eq!(document.section_header_footers(0).unwrap(), [footer]);
         assert_eq!(document.header_footer_text(footer), Ok(""));
         assert!(document.replace_header_footer_text(footer, 0..0, "새 꼬리말").unwrap().changed);
         assert_eq!(document.header_footer_text(footer), Ok("새 꼬리말"));
@@ -277,6 +394,101 @@ mod tests {
             let document = open_document(&document.encode(format).unwrap()).unwrap();
             let footer = document.section_header_footers(0).unwrap()[0];
             assert_eq!(document.header_footer_text(footer), Ok(""));
+        }
+    }
+
+    #[test]
+    fn creation_appends_exact_addresses_and_preserves_other_sections_and_assets_in_both_formats() {
+        let mut original = new_document(NewDocument::default()).unwrap();
+        let core = &mut original.inner.core;
+        core.insert_text_native(0, 0, 0, "앞🙂뒤편").unwrap();
+        core.insert_section_break_native(0, 0, "앞🙂".chars().count()).unwrap();
+        core.create_header_footer_native(1, true, 0).unwrap();
+        core.insert_text_in_header_footer_native(1, true, 0, 0, 0, "이웃 구역").unwrap();
+        core.insert_picture_native(1, 0, 0, &[], PNG, 1800, 1800, 1, 1, "png", "이웃 그림", None, None).unwrap();
+
+        for format in FORMATS {
+            let source_bytes = original.encode(format).unwrap();
+            let mut document = open_document(&source_bytes).unwrap();
+            let before = document.inner.core.document();
+            let owner_slots = before.sections[0].paragraphs[0].controls.len();
+            let neighbors = other_section_state(before, 0);
+            let resources = document_resource_state(before);
+            let neighbor = document.section_header_footers(1).unwrap()[0];
+
+            let header = document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Odd).unwrap();
+            let footer = document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::Even).unwrap();
+            assert_eq!(header, HeaderFooterAddress { anchor: FIRST, control: owner_slots, kind: HeaderFooterKind::Header, pages: HeaderFooterPages::Odd });
+            assert_eq!(footer, HeaderFooterAddress { anchor: FIRST, control: owner_slots + 1, kind: HeaderFooterKind::Footer, pages: HeaderFooterPages::Even });
+            let after = document.inner.core.document();
+            assert!(other_section_state(after, 0) == neighbors);
+            assert!(document_resource_state(after) == resources);
+
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_header_footers(0).unwrap(), [header, footer]);
+            assert_eq!(reopened.header_footer_text(header), Ok(""));
+            assert_eq!(reopened.header_footer_text(footer), Ok(""));
+            assert_eq!(reopened.paragraph_text(FIRST), Ok("앞🙂"));
+            assert_eq!(reopened.paragraph_text(SECOND), Ok("뒤편"));
+            assert_eq!(reopened.section_header_footers(1).unwrap(), [neighbor]);
+            assert_eq!(reopened.header_footer_text(neighbor), Ok("이웃 구역"));
+            let [asset] = &reopened.inner.core.document().bin_data_content[..] else { panic!("expected one asset") };
+            assert_eq!(asset.data.load(), PNG);
+            assert!(reopened.inner.core.document().sections[1].paragraphs[0].controls.iter().any(|control| matches!(control, Control::Picture(_))));
+            assert!(open_document(&source_bytes).unwrap().section_header_footers(0).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn duplicate_kind_complex_story_and_unrebuildable_raw_section_leave_input_unchanged() {
+        let mut original = new_document(NewDocument::default()).unwrap();
+        let core = &mut original.inner.core;
+        core.create_header_footer_native(0, true, 2).unwrap();
+        core.insert_text_in_header_footer_native(0, true, 2, 0, 0, "복합문단").unwrap();
+        core.split_paragraph_in_header_footer_native(0, true, 2, 0, 2, None).unwrap();
+
+        for format in FORMATS {
+            let mut document = open_document(&original.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::Even), Err(HeaderFooterError::AlreadyDeclared));
+            assert_eq!(document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::UnsupportedContent));
+            assert_eq!(document.create_header_footer(1, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::SectionNotFound));
+            assert!(document.encode(format).unwrap() == before, "rejected requests must preserve {format:?} bytes");
+        }
+
+        let mut document = open_document(&new_document(NewDocument::default()).unwrap().encode(DocumentFormat::Hwp).unwrap()).unwrap();
+        let section = &mut document.inner.core.document_mut().sections[0];
+        let raw = section.raw_stream.as_mut().unwrap();
+        raw.extend_from_slice(&[0x44, 0x51, 0x5a]);
+        section.seal_raw_provenance();
+        let before = document.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All), Err(HeaderFooterError::UnsupportedContent));
+        assert!(document.encode(DocumentFormat::Hwp).unwrap() == before);
+    }
+
+    #[test]
+    fn failed_creation_postcondition_rolls_back_the_real_native_mutation() {
+        let original = new_document(NewDocument::default()).unwrap();
+        for format in FORMATS {
+            let mut document = open_document(&original.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let section = &document.inner.core.document().sections[0];
+            let unchanged_section = section_model_digest(section);
+            let address = HeaderFooterAddress {
+                anchor: FIRST, control: section.paragraphs[0].controls.len(),
+                kind: HeaderFooterKind::Header, pages: HeaderFooterPages::Odd,
+            };
+            let result = document.inner.atomic_edit(|core| {
+                core.create_header_footer_native(0, true, 2).unwrap();
+                assert!(plain_paragraph(core, address).unwrap().text.is_empty());
+                // A wrong model prediction exercises the production postcondition
+                // after the exact native operation has already mutated the document.
+                verify_created_story(core, address, unchanged_section)
+            });
+            assert_eq!(result, Err(EditDocumentError::EditFailed));
+            assert!(document.section_header_footers(0).unwrap().is_empty());
+            assert!(document.encode(format).unwrap() == before, "rollback must restore {format:?} bytes");
+            assert_eq!(document.create_header_footer(0, address.kind, address.pages), Ok(address));
         }
     }
 

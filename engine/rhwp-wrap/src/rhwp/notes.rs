@@ -1,0 +1,285 @@
+use std::ops::Range;
+
+use ::rhwp::{
+    model::{control::Control, document::Section, paragraph::Paragraph, raw_provenance::section_model_digest},
+    DocumentCore,
+};
+
+use super::{
+    has_unmapped_annotations, header_footer::paragraph_properties_preserved,
+    preservation::{character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild},
+    replacement_source, EngineDocument,
+};
+use crate::{AppliedBodyNoteEdit, BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, EditDocumentError, TextPosition};
+
+impl EngineDocument {
+    pub(crate) fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
+        let owner = body(&self.core, anchor)?;
+        Ok(owner.controls.iter().enumerate().flat_map(|(control, value)| {
+            let (kind, count) = match value {
+                Control::Footnote(note) => (BodyNoteKind::Footnote, note.paragraphs.len()),
+                Control::Endnote(note) => (BodyNoteKind::Endnote, note.paragraphs.len()),
+                _ => return None,
+            };
+            Some((0..count).map(move |paragraph| BodyNoteAddress { anchor, control, paragraph, kind }))
+        }).flatten().collect())
+    }
+
+    pub(crate) fn body_note_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        Ok(&note_paragraph(&self.core, address)?.text)
+    }
+
+    pub(crate) fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
+        note_paragraph(&self.core, address)?;
+        let owner = body(&self.core, address.anchor)?;
+        let scalar = note_marker_scalar(owner, address.control).ok_or(BodyNoteError::UnsupportedContent)?;
+        let byte = if scalar == owner.text.chars().count() {
+            owner.text.len()
+        } else {
+            owner.text.char_indices().nth(scalar).ok_or(BodyNoteError::UnsupportedContent)?.0
+        };
+        Ok(TextPosition { paragraph: address.anchor, byte })
+    }
+
+    pub(crate) fn replace_body_note_text(
+        &mut self,
+        address: BodyNoteAddress,
+        bytes: Range<usize>,
+        replacement: &str,
+    ) -> Result<AppliedBodyNoteEdit, BodyNoteError> {
+        let paragraph = note_paragraph(&self.core, address)?;
+        let (prefix, selected) = replacement_source(&paragraph.text, &bytes, replacement)
+            .map_err(|error| match error {
+                EditDocumentError::InvalidRange => BodyNoteError::InvalidRange,
+                _ => BodyNoteError::UnsupportedContent,
+            })?;
+        let start = prefix.chars().count();
+        let removed = selected.chars().count();
+        let new_end = start + replacement.chars().count();
+        if has_unmapped_annotations(paragraph)
+            || paragraph.text.chars().any(char::is_control)
+            || !paragraph.controls.iter().enumerate().all(|(index, control)| {
+                matches!(control, Control::AutoNumber(_))
+                    && note_marker_scalar(paragraph, index).is_some_and(|marker| marker < start)
+            })
+        {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        let result = AppliedBodyNoteEdit {
+            changed: selected != replacement,
+            caret_byte: bytes.start + replacement.len(),
+            return_to: self.body_note_return_position(address)?,
+        };
+        if !result.changed {
+            return Ok(result);
+        }
+
+        let section_index = address.anchor.section;
+        let document = self.core.document();
+        let section = &document.sections[section_index];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        let before = take_note_paragraph(&mut expected, address).ok_or(BodyNoteError::NoteNotFound)?;
+        let styles = character_shapes(&before).ok_or(BodyNoteError::UnsupportedContent)?;
+        let markers = before.logical_control_positions();
+        let mut expected_text = before.text.clone();
+        expected_text.replace_range(bytes, replacement);
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+
+        self.atomic_edit(|core| {
+            let BodyNoteAddress { anchor, control, paragraph, .. } = address;
+            // Insert first so replacing all text retains the initial character style.
+            if !replacement.is_empty() {
+                core.insert_text_in_footnote_native(section_index, anchor.paragraph, control, paragraph, start, replacement)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if removed != 0 {
+                core.delete_text_in_footnote_native(section_index, anchor.paragraph, control, paragraph, new_end, removed)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let updated = note_paragraph(core, address).map_err(|_| EditDocumentError::EditFailed)?;
+            let after_styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
+            let active_style = styles.get(start.saturating_sub(1)).copied()
+                .or_else(|| before.char_shapes.first().map(|shape| shape.char_shape_id)).unwrap_or(0);
+            if updated.text != expected_text
+                || after_styles.get(..start) != styles.get(..start)
+                || after_styles.get(new_end..) != styles.get(start + removed..)
+                || !after_styles[start..new_end].iter().all(|&style| style == active_style)
+                || updated.logical_control_positions() != markers
+                || !paragraph_properties_preserved(before, updated)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            let document = core.document();
+            let mut section = copy_section_model(&document.sections[section_index]);
+            if take_note_paragraph(&mut section, address).is_none()
+                || section_model_digest(&section) != expected_section
+                || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => BodyNoteError::RecoveryFailed,
+            _ => BodyNoteError::UpdateFailed,
+        })?;
+        Ok(result)
+    }
+}
+
+fn body(core: &DocumentCore, anchor: BodyParagraph) -> Result<&Paragraph, BodyNoteError> {
+    core.document().sections.get(anchor.section)
+        .and_then(|section| section.paragraphs.get(anchor.paragraph))
+        .ok_or(BodyNoteError::BodyNotFound)
+}
+
+fn note_marker_scalar(owner: &Paragraph, control: usize) -> Option<usize> {
+    let preceding = owner.controls.get(..control)?.iter().filter(|value| value.is_logical_inline()).count();
+    owner.logical_control_positions().get(control)?.checked_sub(preceding)
+}
+
+pub(super) fn supports_body_caret(paragraph: &Paragraph) -> bool {
+    paragraph.controls.iter().all(|control| {
+        matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Footnote(_) | Control::Endnote(_))
+    })
+}
+
+pub(super) fn body_caret_offset(paragraph: &Paragraph, scalar: usize) -> usize {
+    let mut logical = scalar;
+    for (control, position) in paragraph.controls.iter().zip(paragraph.logical_control_positions()) {
+        if matches!(control, Control::Footnote(_) | Control::Endnote(_)) && position < logical {
+            logical += 1;
+        }
+    }
+    logical
+}
+
+fn note_paragraph(core: &DocumentCore, address: BodyNoteAddress) -> Result<&Paragraph, BodyNoteError> {
+    let owner = body(core, address.anchor)?;
+    let paragraphs = match (owner.controls.get(address.control), address.kind) {
+        (Some(Control::Footnote(note)), BodyNoteKind::Footnote) => &note.paragraphs,
+        (Some(Control::Endnote(note)), BodyNoteKind::Endnote) => &note.paragraphs,
+        _ => return Err(BodyNoteError::NoteNotFound),
+    };
+    paragraphs.get(address.paragraph).ok_or(BodyNoteError::NoteNotFound)
+}
+
+fn take_note_paragraph(section: &mut Section, address: BodyNoteAddress) -> Option<Paragraph> {
+    let owner = section.paragraphs.get_mut(address.anchor.paragraph)?;
+    let paragraphs = match (owner.controls.get_mut(address.control)?, address.kind) {
+        (Control::Footnote(note), BodyNoteKind::Footnote) => &mut note.paragraphs,
+        (Control::Endnote(note), BodyNoteKind::Endnote) => &mut note.paragraphs,
+        _ => return None,
+    };
+    paragraphs.get_mut(address.paragraph).map(std::mem::take)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn inserted_footnote_uses_the_named_style_after_the_index_moves() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        core.insert_text_native(0, 0, 0, "본문").unwrap();
+        let info = &mut core.document_mut().doc_info;
+        let previous_index = info.styles.iter().position(|style| {
+            style.style_type == 0 && (style.local_name == "각주" || style.english_name.eq_ignore_ascii_case("Footnote"))
+        }).unwrap();
+        let named = info.styles[previous_index].clone();
+        info.styles[previous_index].local_name = "다른 문단 스타일".into();
+        info.styles[previous_index].english_name = "Relocated note placeholder".into();
+        let new_index = u8::try_from(info.styles.len()).unwrap();
+        assert_ne!(new_index, 11);
+        info.styles.push(named);
+        info.raw_stream_dirty = true;
+
+        core.insert_footnote_native(0, 0, 1).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let address = reopened.body_notes(anchor).unwrap()[0];
+            let paragraph = note_paragraph(&reopened.inner.core, address).unwrap();
+            assert_eq!(paragraph.style_id, new_index);
+            let stored = &reopened.inner.core.document().doc_info.styles[new_index as usize];
+            assert!(stored.local_name == "각주" || stored.english_name.eq_ignore_ascii_case("Footnote"));
+        }
+    }
+
+    #[test]
+    fn body_note_edit_preserves_owner_sibling_text_style_and_checkpoint() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let core = &mut fixture.inner.core;
+        core.insert_text_native(0, 0, 0, "가😀나다").unwrap();
+        core.insert_footnote_native(0, 0, 2).unwrap();
+        core.insert_footnote_native(0, 0, 4).unwrap();
+        let addresses = fixture.body_notes(anchor).unwrap();
+        assert_eq!(addresses.len(), 2);
+        for (address, text) in addresses.iter().copied().zip(["각주😀끝", "다른 각주"]) {
+            fixture.inner.core.insert_text_in_footnote_native(0, 0, address.control, 0, 2, text).unwrap();
+        }
+        let model = fixture.inner.core.document_mut();
+        assert!(model.doc_info.char_shapes.len() >= 2);
+        let Control::Footnote(note) = &mut model.sections[0].paragraphs[0].controls[addresses[0].control] else {
+            panic!("body control is a footnote");
+        };
+        let paragraph = &mut note.paragraphs[0];
+        let initial = paragraph.char_shapes[0].char_shape_id;
+        let marker = paragraph.text.chars().position(|ch| ch == '😀').unwrap();
+        paragraph.char_shapes.push(::rhwp::model::paragraph::CharShapeRef {
+            start_pos: paragraph.char_offsets[marker],
+            char_shape_id: u32::from(initial == 0),
+        });
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = fixture.encode(format).unwrap();
+            let mut document = open_document(&bytes).unwrap();
+            let notes = document.body_notes(anchor).unwrap();
+            let first = notes[0];
+            let sibling = document.body_note_text(notes[1]).unwrap().to_owned();
+            let text = document.body_note_text(first).unwrap().to_owned();
+            let start = text.find('😀').unwrap();
+            let end = start + '😀'.len_utf8();
+            let before = note_paragraph(&document.inner.core, first).unwrap();
+            let initial_styles = character_shapes(before).unwrap();
+            let paragraph_style = (before.style_id, before.para_shape_id);
+            let return_to = TextPosition { paragraph: anchor, byte: "가😀".len() };
+            assert_eq!(document.body_note_return_position(first), Ok(return_to));
+            assert!(document.caret_rect(return_to).is_ok());
+            let wrong_kind = BodyNoteAddress { kind: BodyNoteKind::Endnote, ..first };
+            assert_eq!(document.body_note_text(wrong_kind), Err(BodyNoteError::NoteNotFound));
+            assert_eq!(document.replace_body_note_text(first, start + 1..end, "x"), Err(BodyNoteError::InvalidRange));
+            let checkpoint = document.checkpoint().unwrap();
+            let applied = document.replace_body_note_text(first, start..end, "한🙂").unwrap();
+            assert_eq!(applied, AppliedBodyNoteEdit { changed: true, caret_byte: start + "한🙂".len(), return_to });
+            let edited_bytes = document.encode(format).unwrap();
+            let reopened = open_document(&edited_bytes).unwrap();
+            let mut expected = text.clone();
+            expected.replace_range(start..end, "한🙂");
+            assert_eq!(reopened.body_notes(anchor).unwrap(), notes);
+            assert_eq!(reopened.body_note_text(first).unwrap(), expected);
+            assert_eq!(reopened.body_note_text(notes[1]).unwrap(), sibling);
+            assert_eq!(reopened.body_note_return_position(first), Ok(return_to));
+            let after = note_paragraph(&reopened.inner.core, first).unwrap();
+            assert_eq!((after.style_id, after.para_shape_id), paragraph_style);
+            let mut expected_styles = initial_styles;
+            let scalar = text[..start].chars().count();
+            assert_ne!(expected_styles[scalar - 1], expected_styles[scalar]);
+            let inherited = expected_styles[scalar - 1];
+            expected_styles.splice(scalar..scalar + 1, [inherited, inherited]);
+            assert_eq!(character_shapes(after).unwrap(), expected_styles);
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_note_text(first).unwrap(), text);
+            assert_eq!(document.body_note_text(notes[1]).unwrap(), sibling);
+            assert_eq!(document.body_note_return_position(first), Ok(return_to));
+        }
+    }
+}

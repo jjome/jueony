@@ -50,5 +50,5 @@ pub use model::{
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
-    TableDimensions, TableRowReceipt, TextPosition, TextRange,
+    TableDimensions, TableRowReceipt, TableSpanEdit, TextPosition, TextRange,
 };

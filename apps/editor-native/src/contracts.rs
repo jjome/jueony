@@ -95,6 +95,17 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn paste_body(
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
+        _paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
+
+    fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,
@@ -156,6 +167,13 @@ pub(crate) trait DocumentEngine {
         table: TableAddress,
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
+
+    fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
+
+    /// Apply one table-span transaction. Errors preserve the document.
+    fn edit_table_span(
+        &self, document: &mut Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<(), DocumentError>;
 
     /// Returns the new column index and table dimensions. On failure the document is unchanged.
     fn insert_table_column(

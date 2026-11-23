@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 2/246 · 부분 47 · 검증 2/246 · 부분 46 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 6/246 · 부분 48 · 검증 5/246 · 부분 48 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -26,12 +26,12 @@
 | [파일·저장·복구·형식 보존](#파일저장복구형식-보존) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#본문-편집입력선택찾기) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#글자문단스타일번호) | 18 | 0/25 · 부분 2 | 0/25 · 부분 2 | 0/16 | [NR-11](#nr-11) |
-| [표·셀·크기·계산](#표셀크기계산) | 24 | 0/43 · 부분 5 | 0/43 · 부분 5 | 0/35 | [NR-05](#nr-05) |
+| [표·셀·크기·계산](#표셀크기계산) | 24 | 1/43 · 부분 6 | 0/43 · 부분 7 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 0/9 · 부분 2 | 0/9 · 부분 2 | 0/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 0/1 | 0/1 | — | [NR-15](#nr-15) |
-| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 0/11 · 부분 3 | 0/11 · 부분 3 | 0/1 | [NR-16](#nr-16) |
-| [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 0/21 · 부분 1 | 0/21 · 부분 1 | 0/1 | [NR-17](#nr-17) |
+| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 1/11 · 부분 3 | 1/11 · 부분 3 | 0/1 | [NR-16](#nr-16) |
+| [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 2/21 · 부분 1 | 2/21 · 부분 1 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 0/3 · 부분 1 | 0/3 · 부분 1 | — | [NR-19](#nr-19) |
 | [모듈·실행 기반·배포·최종 검수](#모듈실행-기반배포최종-검수) | 0 | 1/25 · 부분 11 | 1/25 · 부분 10 | — | [NR-01](#nr-01) |
@@ -82,9 +82,9 @@
 
 **한글 IME·선택·클립보드**
 
-실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. 여러 문단·다른 창·다중 모니터 회귀 진행 중.
+실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. `ae5f0b50`으로 기존 클립보드 진입점에 여러 문단 붙여넣기를 통합했다. HWP·HWPX 단일 Undo/Redo, 실패 시 원복 및 한 문단 붙여넣기 호환을 Windows에서 검증했다. 문단 사이의 포인터 범위 선택과 새 통합 기준의 물리 IME 검증 진행 중.
 
-[TSF 위치](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 두벌식 본문·표 셀](evidence/native-rust/nr-04-cell-input-window.md)
+[TSF 위치](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 두벌식 본문·표 셀](evidence/native-rust/nr-04-cell-input-window.md) · [IME·클립보드 회귀](evidence/native-rust/nr-04-ime-focus-retest.md)
 
 #### NR-05
 
@@ -122,7 +122,7 @@ Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 
 
 **네이티브 성능 실측**
 
-짧은 문서 30회 및 73쪽 HWP/HWPX 실제 창 5회씩. 첫 쪽·후반·입력·휠과 1.5초 유휴 작업 집합/전용 커밋 측정. 한글/레거시 비교와 대형 문서 편집 지연 개선 진행 중.
+짧은 문서 30회 및 73쪽 HWP/HWPX 실제 창 5회씩. 첫 쪽·후반·입력·휠과 1.5초 유휴 작업 집합/전용 커밋 측정. 한글/레거시 비교와 대형 문서 편집 지연 개선 진행 중. 작업 브랜치 `df12c64b`의 같은 73쪽 합성 두 형식에서 GUI 없이 편집 호출 154~192ms, 쪽 생성 후 같은 캐럿 재조회 0.03~0.12ms를 계측했다. 오류 복구·재조판과 창 렌더의 후속 실측 진행 중. 작업 브랜치 `33a159af`의 같은 73쪽 입력에서 오류 복구 스냅샷 0.57~0.92ms와 엔진 삽입·재조판 181~345ms를 계측했다. 격리 창 14개 생성·정상 종료를 확인했으며 부하 통제와 재빌드는 진행 중. 작업 브랜치 `33cbcc9f`의 73쪽 양형식 표적 계측에서 한 글자 편집의 재페이지네이션 중앙값 67.670~117.953ms를 확인했다. 기존 문단 포맷 재사용 후보의 정확도와 개선 전후 검증은 진행 중.
 
 [실제 Windows 창·화면 응답](../apps/editor-native/.dosa/window_performance_test.md) · [73쪽 HWP/HWPX·유휴 메모리](../apps/editor-native/.dosa/window_large_document_performance_test.md) · [DirectWrite 형식 캐시](../apps/editor-native/.dosa/render/text_formats.md)
 
@@ -145,7 +145,7 @@ Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 
 
 **찾기·바꾸기·본문 편집 확장**
 
-Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo. Windows에서 28개 특수 문자 선택창과 유니코드 선택 교체·Undo를 검증. 표·중첩 영역과 여러 줄 시각 선택 진행 중.
+Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo. Windows에서 28개 특수 문자 선택창과 유니코드 선택 교체·Undo를 검증. 표·중첩 영역과 여러 줄 시각 선택 진행 중. 작업 브랜치 `7a5b933a`에서 직접 편집 가능한 일반 표 셀 검색·교체와 단일 Undo, 여러 셀 수정 중 오류의 HWP·HWPX 원복을 검증했다. 중첩 셀·창 검색 연결은 진행 중. 작업 브랜치 `43fc601e`에서 문서 버전·전체 셀 경로·UTF-8 경계를 대조하는 중첩 표 검색·교체와 보호 경로 거절, 양형식 재열기와 일괄 실패 원복을 검증했다. 창에서 이동·강조와 실제 IME는 대기.
 
 [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) · [특수 문자 선택·삽입](../apps/editor-native/.dosa/symbol_dialog.md)
 
@@ -153,7 +153,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **글자·문단 서식과 스타일**
 
-편집 메뉴에서 일반 문단의 여섯 정렬과 굵게·기울임·밑줄. 실제 좌우 캐럿 이동·선택/서식 보존, 두 형식 재열기·Undo 확인. 기타 문단·글꼴·스타일 진행 중.
+편집 메뉴에서 일반 문단의 여섯 정렬과 굵게·기울임·밑줄. 실제 좌우 캐럿 이동·선택/서식 보존, 두 형식 재열기·Undo 확인. 기타 문단·글꼴·스타일 진행 중. 작업 브랜치 `675cdc33`에서 저장된 문단 번호 적용·해제를 편집 이력에 연결했다. 양형식 재열기, 기존 서식과 실패 후 원본 보존을 검증했다. 작업 브랜치 `7e804df3`에서 문단 탭 적용·해제·재적용과 양형식 재열기, 문단 서식·Undo/Redo를 검증했다. 창의 선택·캐럿 검증 대기.
 
 [Windows 글자 서식](evidence/native-rust/nr-11-underline.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md)
 
@@ -161,7 +161,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **표 병합·분할·계산·쪽 나눔**
 
-단순 표 행·좌우 열·너비 지정 생성과 활성 셀·Undo/Redo·양형식 보존. 좁은 표 생성 뒤 빈 열 넣기 검증. 병합·계산·복합 표 진행 중.
+단순 표 행·좌우 열·너비 지정 생성과 활성 셀·Undo/Redo·양형식 보존. 좁은 표 생성 뒤 빈 열 넣기 검증. 병합·계산·복합 표 진행 중. 작업 브랜치 `08cf3a53`의 단순·한 단계 중첩 표 병합/분할, 자동 쪽 경계·반복 제목행, 셀 계산과 날짜 채우기를 Windows 표적 15건으로 검증했다. 편집기 명령 연결 진행 중. 작업 브랜치 `3aac9405`·`ee150387`에서 병합·분할, 수동 계산·날짜 채우기를 편집기 명령에 연결했다. Windows 표적 7건에서 양형식 재열기와 실패 시 Undo/Redo 보존을 검증했다. 창 연결은 진행 중. `0d3a8d4a`로 한 쪽 직접 표 병합·분할을 Windows 편집 메뉴에 통합했다. 셀 클릭 선택, 단일 Undo/Redo, HWP·HWPX 재열기와 원본 보존을 확인했다. 작업 브랜치 `a067880e`의 정수 채우기는 표적 10건 통과, 창 연결 대기.
 
 [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) · [Windows 왼쪽·오른쪽 열 삽입](../apps/editor-native/.dosa/native_table_columns.md) · [명시 너비 양형식·Undo](../apps/editor-native/.dosa/native_table_width.md)
 
@@ -169,7 +169,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **구역·다단·용지·바탕쪽**
 
-파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중.
+파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. 작업 브랜치에서 본문 쪽 나누기 `056fc060`, 구역 합치기·나누기·삭제, 동일 너비 다단, 단색 배경과 공통 바탕쪽, 기본 본문 쪽 복사를 구현했다. Windows 래퍼 50건과 양형식 재열기를 확인했다. 편집기 창 연결은 진행 중. `0d3a8d4a`로 현재 본문 쪽 나누기를 Windows 편집 메뉴에 통합했다. 메뉴 활성 조건과 새 쪽 시작 TSF 캐럿, Undo/Redo, 양형식 재열기를 검증했다. 작업 브랜치 `691a63f1`에서 구역 기본 탭·인접 조판 및 실패 복원을 래퍼 51건으로 확인했다.
 
 [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md)
 
@@ -177,7 +177,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **머리말·각주·책갈피·필드·메모**
 
-직접 선언 한 줄의 새 머리말·꼬리말 생성과 이전 선언 편집, 현재 구역·쪽·버전 검증. 두 형식 재열기·Undo/Redo 확인. 상속·선택 쪽 생성 UI·각주·필드는 진행 중.
+직접 선언 한 줄의 새 머리말·꼬리말 생성과 이전 선언 편집, 현재 구역·쪽·버전 검증. 두 형식 재열기·Undo/Redo 확인. 상속·선택 쪽 생성 UI·각주·필드는 진행 중. 작업 브랜치 `8609225c`까지 각주·미주 텍스트와 본문 복귀 위치, 홀짝 머리말·꼬리말 상속, 점 책갈피·메모 및 단순 입력 누름틀의 편집을 양형식에서 검증했다. 창 연결은 진행 중. 작업 브랜치 `cc2cba0a`에서 본문 글자 앞 각주·미주 추가·삭제·같은 종류 이동·복귀 위치와 다쪽 양형식 재열기 및 실패 원복을 검증했다.
 
 [Windows 머리말·꼬리말 생성·편집](evidence/native-rust/nr-14-header-footer.md)
 
@@ -185,7 +185,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **그림·도형·글상자·개체**
 
-본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중.
+본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중. 작업 브랜치 `fedebdca`에서 본문 직속 글상자 문자 교체와 양형식 재열기를 표적 2건으로 검증했다. 강제 사후 실패와 창 통합은 진행 중. 작업 브랜치 `638a2ae6`까지 글상자와 본문 직속 표·그림 캡션 편집에 대해 엔진 변경 직후 실패를 주입해 HWP·HWPX 저장 바이트 원복 및 성공 후 재열기를 검증했다.
 
 [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [실제 HWND와 그림 픽셀](../apps/editor-native/.dosa/render.md)
 
@@ -193,15 +193,15 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **메뉴·문서 탭·단축키·접근성**
 
-기본 메뉴·단축키와 새 문서·Undo, 실제 Windows UI Automation의 현재 쪽 읽기 전용 Unicode 텍스트와 문서 교체 시 초기화 검증. 탭·패널·선택과 텍스트 범위 접근성 진행 중.
+기본 메뉴·단축키·새 문서·Undo와 현재 쪽 UI Automation에 이어 `ae5f0b50`으로 문서 탭을 통합했다. 격리 Win32에서 세 탭 클릭·양방향 Ctrl+Tab·닫기 취소와 탭별 Undo·저장·복구·UIA·TSF 분리를 검증했다. 통합 기준에서 앱 135건·편집기 라이브러리 94건·래퍼 40건 통과, 조건부 18건 제외. 패널·선택 텍스트 접근성과 별도 데스크톱의 물리 입력은 진행 중.
 
-[Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) · [Windows UI Automation 현재 쪽](../apps/editor-native/.dosa/accessibility.md)
+[Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) · [Windows UI Automation 현재 쪽](../apps/editor-native/.dosa/accessibility.md) · [Windows 문서 탭](../apps/editor-native/.dosa/document_tabs.md)
 
 #### NR-17
 
 **파일 권한·원본 보호·복구**
 
-실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중.
+실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. 작업 브랜치 `43843f8f`에서 격리 Windows 창 강제 종료 뒤 두 형식 복구와, 병합 표의 변환 손실이 생길 때 기존 원본·경로 보존을 검증했다. 작업 브랜치 `cd4436ca`에서 다쪽 표·그림 구조 지문으로 두 형식의 사본·변환·복구와 원본 불변을 검증했다. `b68af750`의 변환 손실 오류는 파일 포트를 통해 전달된다. 작업 브랜치 `c947973e`의 다쪽 중첩 표·그림에서 HWP·HWPX 문서 구조 지문·원본 보존, 저장 잠금 해제 후 재시도 및 손실 변환 뒤 정상 저장을 검증했다.
 
 [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md)
 
@@ -209,15 +209,15 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **업무·채팅·폴더와 설정 복원**
 
-업무·채팅·연결 폴더, 응답 저장 승인과 읽기 전용 채팅을 검증. Windows 보기 메뉴에서 저장한 쪽 맞춤·실제 크기·정수 배율을 첫 화면·새 문서·열기에 적용. 문서별 보기·이전 사용자 데이터 이전 진행 중.
+업무·채팅·연결 폴더, 응답 저장 승인과 시작 보기 복원에 이어 `ae5f0b50`으로 탭별 배율·스크롤·역방향 본문 선택을 통합했다. 격리 Win32 시작 화면·최근 문서·TSF와 프로필·업무·정확한 파일·바이트 검증, 오래된 저장·선택 거절을 확인했다. 작업 브랜치 `1bb4c8f0`에서 중첩 셀 커서 및 블록의 스코프·지문·주소 검증 21건 통과. 실제 창의 표 선택 복원과 이전 사용자 데이터 이전은 진행 중. 작업 브랜치 `e9c8dae8`의 실제 HWP·HWPX에서 두 단계 중첩 셀의 저장 경로 해석과 셀 선택 복원, 가짜 경로·이전 리비전 거절을 표적 8건으로 검증했다. 창의 캐럿·F5 적용 대기.
 
-[Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) · [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md)
+[Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) · [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) · [문서별 보기·본문 선택 복원](evidence/native-rust/nr-18-document-view-state.md)
 
 #### NR-19
 
 **모아찍기·문서 검사·CLI·MCP**
 
-A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실제 WinRT/GDI 메모리 DC에서 5쪽의 3·2면, 순서·빈 칸·간격·비대칭 DPI 검증. 물리 장치·홀짝/역순·기관 검사·MCP 진행 중.
+A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실제 WinRT/GDI 메모리 DC에서 5쪽의 3·2면, 순서·빈 칸·간격·비대칭 DPI 검증. 물리 장치·홀짝/역순·기관 검사·MCP 진행 중. 작업 브랜치 `b35a2b9b`에서 홀짝·역순 선택과 2·4쪽 메모리 DC 배치를 Windows 표적 21건으로 검증했다. 메뉴와 물리 프린터 검증 대기. 작업 브랜치 `efbf66c2`의 실제 Windows CLI에서 HWP·HWPX 변환 사본을 양방향 재열기했다. 기존 대상·같은 경로·손상 원본과 손실 변환을 거절하고 원본과 기존 대상의 SHA-256을 보존했다. 작업 브랜치 `170f5ee7`에서 전체 표 소유 경로, 병합 별칭 및 정확한 Unicode 범위의 읽기 전용 투영을 합성 HWP·HWPX 세 쌍에서 검증했다. 새로운 CLI 검사 연결 대기.
 
 [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) · [쪽 배치 검사](../apps/editor-native/.dosa/layout_audit.md) · [Windows 1·2·4쪽 모아보기](../apps/editor-native/.dosa/print_preview.md) · [Windows 2·4쪽 인쇄 작업](../apps/editor-native/.dosa/print_workflow.md)
 
@@ -237,7 +237,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **모델 제공자·인증·실계정 연결**
 
-네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중.
+네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. 작업 브랜치 `a6a6c362`의 네 제공자 WinHTTP 루프백 회귀 34건이 통과했다. 실계정과 외부 호출은 검증 대기. 작업 브랜치 `5690d482`에서 채팅별 모델 설정과 승인 이후 업무·제공자·모델 변경 거절, 손상 설정과 합성 키 비노출을 검증했다. 창·업무 저장소 연동 대기. 작업 브랜치 `d320e3f1`에서 채팅별 모델 설정을 업무 저장소에 연결하고 오래된 승인·다른 채팅 설정을 전송 직전에 거절했다. 저장소 13건과 모델 27건 통과. 외부 요청·실계정은 사용하지 않았다.
 
 [Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md)
 
@@ -245,7 +245,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **Agent 도구 실행·승인·되돌리기**
 
-본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중.
+본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. 작업 브랜치 `e6c777eb`에서 본문 도구 묶음 승인·오래된 요청 거절·실패 원복과 Undo를 Windows 표적 8건으로 검증했다. 제공자·승인 창 연결 대기. 작업 브랜치 `bc73b173`에서 적용 직전 문서 버전·허용 범위 확인, 취소 및 재사용 승인 거절, 복수 편집을 한 Undo로 되돌리는 계약을 표적 12건으로 검증했다. 실제 승인 창의 취소·포커스와 모델 연결은 진행 중. 작업 브랜치 `eee5a9ec`의 격리 Win32 검토 창에서 Escape·닫기, 문서 변경 후 거절, 한 Undo, 명시적 포커스 복원을 검증했다. 앱 메시지 큐 통합 대기.
 
 [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md)
 
@@ -253,7 +253,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **자료 첨부·검색·인용·RAG**
 
-현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중.
+현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중. 작업 브랜치 `64a9cbe4`에서 여러 HWP/HWPX 자료·원문 갱신·첨부 해제 거절을 Windows 표적 8건으로 검증했다. 선택 창 직접 검증과 채팅 단위 격리 대기. 작업 브랜치 `3c8a7507`에서 텍스트 PDF의 페이지별 인용, 원본 교체 시 인용 무효화, 갱신 실패 전 색인 보존을 Windows 표적 3건으로 검증했다. 작업 브랜치 `4baebecb`에서 PDF·HWP/HWPX 혼합 검색, 페이지 인용 소유권, 원본 교체·첨부 제거 뒤 인용 거절을 Windows 표적 28건으로 확인했다.
 
 [Windows 업무 자료 검색·로컬 문서 읽기](evidence/native-rust/nr-22-reference-index.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md)
 
@@ -261,7 +261,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **반복 작업·매크로·기관 양식**
 
-업무 메뉴에서 치환 정의 이름·템플릿 저장, 다시 불러와 변수 입력·본문 검토, 정확한 선택 삭제 확인. 표·구역 recipe, 기록·재생·기관 양식은 진행 중.
+업무 메뉴에서 치환 정의 이름·템플릿 저장, 다시 불러와 변수 입력·본문 검토, 정확한 선택 삭제 확인. 표·구역 recipe, 기록·재생·기관 양식은 진행 중. 작업 브랜치 `e40ff25a`에서 구역 쪽 설정의 기록·승인·재생과 양형식 사본의 원본 불변·Undo/Redo·구형 기록 호환을 검증했다. 실제 창에서의 검토 연결 대기. 작업 브랜치 `c094f9b3`에서 셀 문단 치환의 기록·검토·재생과 양형식 사본의 Undo/Redo, 기록 스키마 1~3 호환과 원본 보존을 검증했다.
 
 [반복 치환 입력·검토 창](../apps/editor-native/.dosa/macro_dialog.md) · [업무별 치환 정의 목록](../apps/editor-native/.dosa/macro_library_dialog.md)
 
@@ -277,7 +277,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **Windows 설치·오프라인 배포**
 
-휴대 패키지·명시 문서 시작·Open With 생성, 해시 검증 후 버전별 복사 설치. 강제 중단 뒤 이전 CLI와 재시도 확인. 실제 등록·서명·클린 GUI 진행 중.
+휴대 패키지·명시 문서 시작·Open With 생성, 해시 검증 후 버전별 복사 설치. 강제 중단 뒤 이전 CLI와 재시도 확인. 실제 등록·서명·클린 GUI 진행 중. 작업 브랜치 `953acecb`에서 격리 프로필로 체크포인트 GUI와 양형식 CLI를 확인했다. 이전 휴대 패키지의 GUI는 기대 제목을 보고하지 않았고 통합 릴리스·망 분리 검증이 남았다. 작업 브랜치 `bc5e42e8`의 `514ffa84` 기준 오프라인 키트에서 두 설치판의 HWP·HWPX 열기·종료와 중단·재시도·구형 복구 저장을 검증했다. 격리 프로필의 원자 교체가 거절되어 구형 업무·보기 변경 저장은 검증 대기.
 
 [Windows 휴대 패키지](native-editor-portable-package.md) · [HWP/HWPX 연결 프로그램](native-editor-file-association.md) · [버전별 오프라인 설치](native-editor-portable-install.md)
 
@@ -285,7 +285,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **전체 기능·한글·Agent 출시 검수**
 
-현 작업 휴대 패키지·CLI에서 HWP/HWPX와 독립 PDF 물리 치수·한영 추출·보존 확인. 한글 2024·실계정·물리 인쇄·오프라인 클린 설치 진행 중.
+현 작업 휴대 패키지·CLI에서 HWP/HWPX와 독립 PDF 물리 치수·한영 추출·보존 확인. 한글 2024·실계정·물리 인쇄·오프라인 클린 설치 진행 중. 작업 브랜치 `a5cddaba`에서 기존 `8130bd3d` 바이너리의 합성 코퍼스 HWP·HWPX 8개가 통과했다. 첫 줄의 들여쓰기 24pt 이동과 원본·기존 출력 보존을 확인했다. 새로운 통합 기준과 외부 검수 항목은 대기. 작업 브랜치 `7649aff8`에서 정확한 `ae5f0b50` Git 아카이브의 합성 코퍼스 8개와 탭 모델·다문단 붙여넣기·보기 상태 표적 회귀를 검증했다. 새 통합 기준과 실제 환경 검수는 진행 중.
 
 [Windows 릴리스 자동 검수](native-editor-release-check.md) · [HWP/HWPX PDF 치수·텍스트 독립 검수](evidence/native-rust/nr-07-cli-pdf-poppler.md)
 
@@ -459,7 +459,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [A031](<features/08-tables.md#a031>) 새 단순 표 생성 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 새 표](../apps/editor-native/.dosa/insert_table_dialog.md) · [Windows 양형식 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | [A032](<features/08-tables.md#a032>) 단순 셀 원문 검사·교체 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-12](#nr-12) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 단순 셀 전환과 입력](evidence/native-rust/nr-04-cell-input-window.md) |
-| [A005](<features/08-tables.md#a005>) 사각형 셀 병합 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A005](<features/08-tables.md#a005>) 사각형 셀 병합 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 표 셀 병합·Undo/Redo](../apps/editor-native/src/window_tabs_test.rs) |
 | [A006](<features/08-tables.md#a006>) 연속 제목 행 지정·반복 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A007](<features/08-tables.md#a007>) 표 쪽 나눔 none/cell/row | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A033](<features/08-tables.md#a033>) 단순 셀 서식·안 여백·열 너비·행 높이 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
@@ -467,7 +467,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [A036](<features/08-tables.md#a036>) 단순 표 열 추가 | [NR-12](#nr-12) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 왼쪽·오른쪽 열 삽입](../apps/editor-native/.dosa/native_table_columns.md) |
 | [A037](<features/08-tables.md#a037>) 단순 표 행 삭제 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A038](<features/08-tables.md#a038>) 단순 표 열 삭제 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [A047](<features/08-tables.md#a047>) 기본 병합 셀 증거 격자 분할 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A047](<features/08-tables.md#a047>) 기본 병합 셀 증거 격자 분할 | [NR-12](#nr-12) | ☑ 완료 | ◐ 부분 | ☐ 미연결 | [Windows 표 셀 분할·두 형식 저장](../apps/editor-native/tests/native_table_spans.rs) |
 | [A048](<features/08-tables.md#a048>) 표 내부 행 경계 나누기 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A049](<features/08-tables.md#a049>) 조회된 호환 다음 표 붙이기 | [NR-12](#nr-12) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A050](<features/08-tables.md#a050>) 병합 주 셀의 지정 문단 교체 | [NR-12](#nr-12) · [NR-21](#nr-21) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
@@ -565,7 +565,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | [G013](<features/12-ui-and-shortcuts.md#g013>) 채팅·문서 사이 가변 너비 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G014](<features/12-ui-and-shortcuts.md#g014>) 채팅 목록·폴더 트리 사이 가변 높이 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G015](<features/12-ui-and-shortcuts.md#g015>) 문서 집중 보기·패널 복원 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G016](<features/12-ui-and-shortcuts.md#g016>) 문서 탭 순환과 활성 탭 소유 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G016](<features/12-ui-and-shortcuts.md#g016>) 문서 탭 순환과 활성 탭 소유 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 문서 탭과 독립 상태](../apps/editor-native/.dosa/document_tabs.md) |
 | [G017](<features/12-ui-and-shortcuts.md#g017>) 채팅 Enter 전송·Shift+Enter 줄바꿈 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G018](<features/12-ui-and-shortcuts.md#g018>) 미지원 기능의 성공 표시 차단 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N019](<features/12-ui-and-shortcuts.md#n019>) 한글의 모든 리본·빠른 메뉴·문맥 메뉴 비교 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -581,8 +581,8 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [G035](<features/13-state-and-preferences.md#g035>) 문서 bytes·dirty의 미저장 workspace 복원 | [NR-17](#nr-17) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G025](<features/13-state-and-preferences.md#g025>) 숫자 배율·쪽/폭 맞춤 복원 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) |
-| [G026](<features/13-state-and-preferences.md#g026>) 활성 문서 스크롤 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G027](<features/13-state-and-preferences.md#g027>) 본문 커서·역방향 선택 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G026](<features/13-state-and-preferences.md#g026>) 활성 문서 스크롤 복원 | [NR-18](#nr-18) | ☑ 완료 | ☑ 완료 | — | [Windows 문서별 스크롤 복원](evidence/native-rust/nr-18-document-view-state.md) |
+| [G027](<features/13-state-and-preferences.md#g027>) 본문 커서·역방향 선택 복원 | [NR-18](#nr-18) | ☑ 완료 | ☑ 완료 | — | [Windows 본문 역방향 선택 복원](evidence/native-rust/nr-18-document-view-state.md) |
 | [G028](<features/13-state-and-preferences.md#g028>) 표 셀 커서·F5 셀 블록 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G029](<features/13-state-and-preferences.md#g029>) 중첩 셀 경로의 선택 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G030](<features/13-state-and-preferences.md#g030>) 본문 그림 선택 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |

@@ -75,6 +75,12 @@ impl Host {
         Ok(version)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.view_source()
+    }
+
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {
@@ -129,6 +135,24 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.restore(doc, version, direction)
+    }
+
+    pub(crate) fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_body(doc, version, anchor, caret, clipboard)
+    }
+
+    pub(crate) fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_insert_page_break(document, at))
+    }
+
+    pub(crate) fn insert_page_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_page_break(document, version, at)
     }
 
     pub(crate) fn split_paragraph(
@@ -214,6 +238,19 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn can_edit_table_span(
+        &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_edit_table_span(document, table, edit))
+    }
+
+    pub(crate) fn edit_table_span(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_table_span(doc, version, table, edit)
+    }
+
     pub(crate) fn insert_table_column(
         &mut self,
         version: DocumentVersion,
@@ -227,6 +264,15 @@ impl Host {
 
     pub(crate) fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
         self.editing.cell_paragraph(self.current_document(version)?, address)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn cell_view_resolver(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+        Ok(crate::view_preferences::EngineCellViewResolver {
+            document: self.current_document(version)?.engine_document(),
+        })
     }
 
     pub(crate) fn cell_caret_rect(

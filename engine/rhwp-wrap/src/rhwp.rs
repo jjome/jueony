@@ -1,11 +1,15 @@
 mod cell_geometry;
+mod cell_view;
+mod body_paste;
 mod header_footer;
+mod page_break;
 mod page_setup;
 mod paragraph_alignment;
 mod pictures;
 mod preservation;
 mod sources;
 mod table_rows;
+mod table_spans;
 mod table_columns;
 mod table_creation;
 
@@ -108,6 +112,22 @@ impl EngineDocument {
         let cell = resolve_cell_paragraph(&self.core, paragraph)
             .map_err(|_| ReadDocumentError::ParagraphNotFound)?;
         Ok(cell.paragraph.text.as_str())
+    }
+
+    pub(super) fn view_cell(
+        &self, root: TableAddress, owners: &[crate::NestedTableOwner], row: u16, column: u16,
+    ) -> Option<&Cell> {
+        cell_origin(self.view_table(root, owners)?, row, column)
+    }
+
+    fn view_table(&self, root: TableAddress, owners: &[crate::NestedTableOwner]) -> Option<&Table> {
+        let mut table = body_table(&self.core, root)?;
+        for owner in owners {
+            let paragraph = cell_origin(table, owner.row, owner.column)?.paragraphs.get(owner.paragraph)?;
+            let Control::Table(nested) = paragraph.controls.get(owner.control)? else { return None };
+            table = nested;
+        }
+        Some(table)
     }
 
     pub(super) fn replace_cell_text(
@@ -531,7 +551,8 @@ impl EngineDocument {
         let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
-            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), pictures: Vec::new(),
+            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            pictures: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -800,6 +821,14 @@ fn body_table(core: &DocumentCore, address: TableAddress) -> Option<&Table> {
         Control::Table(table) => Some(table),
         _ => None,
     }
+}
+
+fn cell_origin(table: &Table, row: u16, column: u16) -> Option<&Cell> {
+    if row >= table.row_count || column >= table.col_count {
+        return None;
+    }
+    let cell = table.cells.get(table.cell_index_at(row, column)?)?;
+    (cell.row == row && cell.col == column).then_some(cell)
 }
 
 fn unmerged_cell(
@@ -1084,7 +1113,21 @@ fn collect_table_cells(
         let RenderNodeType::TableCell(cell) = &child.node_type else {
             continue;
         };
-        if !child.visible || child.editor_only || cell.row_span != 1 || cell.col_span != 1 {
+        if !child.visible || child.editor_only {
+            continue;
+        }
+        if cell.row_span != 1 || cell.col_span != 1 {
+            let Some(index) = model.cell_index_at(cell.row, cell.col) else { continue };
+            let Some(source) = model.cells.get(index) else { continue };
+            if cell.page_fragment || source.cell_protect() || (source.row, source.col) != (cell.row, cell.col)
+                || (source.row_span, source.col_span) != (cell.row_span, cell.col_span)
+                || cell.model_cell_index.is_some_and(|candidate| candidate as usize != index)
+            {
+                continue;
+            }
+            if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {
+                page.merged_cells.push(TableCellRegion { table, row: cell.row, column: cell.col, bounds });
+            }
             continue;
         }
         let Ok((model_index, _)) = unmerged_cell(model, cell.row, cell.col) else {

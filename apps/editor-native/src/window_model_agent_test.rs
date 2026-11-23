@@ -2,12 +2,15 @@ use super::*;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
-    model_runtime::{Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderPort},
+    model_runtime::{Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, NetworkConsent, OpenAiResponses, ProviderPort},
     workspaces::{WorkspaceChange, WorkspaceCommand},
 };
 use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpListener},
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
@@ -25,6 +28,80 @@ thread_local! {
     static FIXTURE: RefCell<Option<Fixture>> = const { RefCell::new(None) };
     static REVIEW_ACTION: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
     static CHAT_SWITCH: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
+    static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+pub(super) fn spawn_openai_fixture(
+    selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> std::io::Result<ModelJob> {
+    let port = OPENAI_WIRE.take()
+        .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
+    let key = ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?;
+    ModelJob::spawn_openai_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+        OpenAiResponses::loopback(port).generate_body_tools(request, &key, cancellation, Duration::from_secs(5))
+    })
+}
+
+fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sent, observed) = mpsc::channel();
+    let server = std::thread::spawn(move || {
+        let timeout = Duration::from_secs(5);
+        let deadline = Instant::now() + timeout;
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    assert!(peer.ip().is_loopback());
+                    break stream;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("OpenAI loopback accept: {error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
+        stream.set_write_timeout(Some(timeout)).unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line, "POST /v1/responses HTTP/1.1\r\n");
+        let mut length = None;
+        let mut bearer = false;
+        let mut content_type = false;
+        loop {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" { break; }
+            let (name, value) = line.split_once(':').unwrap();
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = Some(value.trim().parse::<usize>().unwrap()),
+                "authorization" => bearer = value.trim() == "Bearer synthetic-only",
+                "content-type" => content_type = value.trim() == "application/json",
+                _ => {}
+            }
+        }
+        assert!(bearer && content_type);
+        let length = length.unwrap();
+        assert!(length <= 16 * 1024);
+        let mut bytes = vec![0; length];
+        reader.read_exact(&mut bytes).unwrap();
+        let declared = if stalled { response.len() + 1 } else { response.len() };
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
+        stream.write_all(&response).unwrap();
+        sent.send(bytes).unwrap();
+        if stalled {
+            match stream.read(&mut [0]) {
+                Ok(0) => {}
+                Err(error) if matches!(error.kind(), std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted) => {}
+                result => panic!("cancel did not close the loopback connection: {result:?}"),
+            }
+        }
+    });
+    (port, observed, server)
 }
 
 pub(super) fn fixture_active() -> bool {
@@ -56,6 +133,110 @@ impl ProviderPort for SyntheticPort {
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_openai_rewrite_wire_integration() {
+    on_test_desktop("OpenAiRewriteWire", |_| {
+        use serde_json::{Value, json};
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback) }));
+        let provider = ProviderId::OpenAiResponses;
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: "synthetic-openai".into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "ABCD",
+        }).unwrap();
+        let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let call = |name: &str, slot: usize, status: &str| json!({
+            "type": "function_call", "call_id": "call_synthetic", "name": name, "status": status,
+            "arguments": json!({"slot": slot, "replacement":"합성 변경"}).to_string(),
+        });
+        for (scenario, output, review) in [
+            ("decline", vec![call(REPLACE_BODY_TOOL, 0, "completed")], Some(false)),
+            ("stale", vec![call(REPLACE_BODY_TOOL, 0, "completed")], None),
+            ("cancel", vec![call(REPLACE_BODY_TOOL, 0, "completed")], None),
+            ("partial", vec![call(REPLACE_BODY_TOOL, 0, "completed"), call(REPLACE_BODY_TOOL, 0, "in_progress")], None),
+            ("unsupported", vec![call("delete_document", 0, "completed")], None),
+            ("scope", vec![call(REPLACE_BODY_TOOL, 1, "completed")], None),
+            ("apply", vec![call(REPLACE_BODY_TOOL, 0, "completed")], Some(true)),
+        ] {
+            let input = scratch.path().join(format!("{scenario}.hwpx"));
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(owner, input.clone());
+            for _ in 0..4 {
+                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
+            }
+            let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
+            let (port, observed, server) = openai_server(response, scenario == "cancel");
+            OPENAI_WIRE.set(Some(port));
+            with_review_driver(owner, provider, Some("synthetic-openai"), None, None, || {
+                menu(owner, MenuCommand::ModelRewrite);
+            });
+            let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+            assert_eq!(request["model"], "synthetic-openai");
+            assert!(request["input"].as_str().unwrap().ends_with("ABCD"));
+            assert_eq!(request["tools"].as_array().unwrap().len(), 1);
+            let tool = &request["tools"][0];
+            assert_eq!(tool["type"], "function");
+            assert_eq!(tool["name"], REPLACE_BODY_TOOL);
+            assert_eq!(tool["strict"], true);
+            assert_eq!(tool["parameters"], json!({
+                "type":"object", "properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string"}},
+                "required":["slot","replacement"], "additionalProperties":false,
+            }));
+            assert_eq!(request["tool_choice"], json!({"type":"function","name":REPLACE_BODY_TOOL}));
+            for flag in ["parallel_tool_calls", "store", "stream"] {
+                assert_eq!(request[flag], false);
+            }
+            if scenario == "cancel" {
+                state.model_job.borrow().as_ref().unwrap().worker.cancel();
+            }
+            wait_for_worker(state);
+            server.join().unwrap();
+            if scenario == "stale" {
+                unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+            }
+            let timer = review.map(|accept| {
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+                assert_ne!(timer, 0);
+                timer
+            });
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            if let Some(timer) = timer {
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(REVIEW_ACTION.take().is_none());
+            }
+            let current = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+            assert_eq!(current(), if scenario == "stale" { "X" } else { "ABCD" });
+            let mut message = MSG::default();
+            let queued = unsafe {
+                PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+            }.as_bool();
+            assert_eq!(queued, review == Some(true), "{scenario}");
+            if queued {
+                unsafe { DispatchMessageW(&message); }
+                assert_eq!(current(), "합성 변경");
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(current(), "ABCD");
+            }
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+        FIXTURE.take();
+    });
 }
 
 fn exercise_menu() {
@@ -169,7 +350,7 @@ fn assert_prompt_job(
 ) {
     let pending = state.model_job.borrow_mut().take().unwrap();
     unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-    let result = pending.worker.finish().unwrap().unwrap();
+    let ModelOutput::Text(result) = pending.worker.finish().unwrap().unwrap() else { panic!("expected text") };
     let (selection, prompt) = observed.recv_timeout(Duration::from_secs(2)).unwrap();
     assert_eq!((selection.provider(), selection.name()), (provider, name));
     assert_eq!(selection, result.selection);

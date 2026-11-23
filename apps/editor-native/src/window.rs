@@ -84,7 +84,7 @@ use crate::{
         ApprovedModelRequest, confirm_macro_edit, confirm_model_request,
         show_document_comparison, show_model_response,
     },
-    model_job::{ModelJob, load_saved_key, provider_label, remember_key},
+    model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
     n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
@@ -717,8 +717,13 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
+                let instruction = if provider == ProviderId::OpenAiResponses {
+                    "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
+                } else {
+                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
+                };
                 let prompt = format!(
-                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
+                    "{instruction}\n\n{}",
                     edit.selected_text(),
                 );
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
@@ -773,7 +778,7 @@ impl WindowState {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references);
+        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, edit.is_some());
         match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
@@ -801,10 +806,17 @@ impl WindowState {
         let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
-        match worker.finish() {
-            Ok(Ok(result)) => match edit {
+        let cancellation = worker.cancellation();
+        let result = worker.finish();
+        match result {
+            _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
+                Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::Text(result))) => match edit {
                 Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
-                    // The existing rewrite provider returns a literal paragraph for the one selected slot.
+                    // Text-only rewrite providers return a literal paragraph for the selected slot.
                     id: "rewrite".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
                     replacement: result.text,
                 }]),
@@ -2293,8 +2305,15 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
 fn spawn_window_model(
     selection: ModelSelection, prompt: String,
     consent: jueony_editor_native::model_runtime::NetworkConsent,
-    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    if rewrite && selection.provider() == ProviderId::OpenAiResponses {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
+        }
+        return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
+    }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {
         return ModelJob::spawn_with(port, selection, prompt, consent, key, references);

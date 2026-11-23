@@ -1,9 +1,51 @@
 //! The native document boundary for Jueony.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 mod rhwp;
 
 use std::fmt;
 use std::ops::Range;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NestedCellAddress {
+    pub anchor: BodyParagraph,
+    pub path: Vec<CellPathStep>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct CellPathStep {
+    pub control: usize,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NestedCellRange {
+    pub address: NestedCellAddress,
+    pub bytes: Range<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellSearchFragment {
+    pub page_index: u32,
+    pub run: usize,
+    pub utf16: Range<u32>,
+    pub bounds: Rect,
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NewDocument {
@@ -19,6 +61,36 @@ pub enum DocumentFormat {
 
 pub struct Document {
     inner: rhwp::EngineDocument,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellViewPosition {
+    pub root: TableAddress,
+    pub owners: Vec<NestedTableOwner>,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+    pub byte: usize,
+}
+
+impl Document {
+    pub fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
+        self.inner.view_cell_hit(page, x, y)
+    }
+
+    pub fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
+        self.inner.view_cell_caret(position)
+    }
+
+    pub fn view_table_regions(
+        &self, page: u32, root: TableAddress, owners: &[NestedTableOwner],
+    ) -> Vec<TableCellRegion> {
+        self.inner.view_table_regions(page, root, owners)
+    }
+
+    pub fn view_page_count(&self) -> u32 {
+        self.inner.view_page_count()
+    }
 }
 
 /// A reusable snapshot of the owning document's content and formatting.
@@ -165,6 +237,15 @@ pub struct BodyCharacterFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableAddress {
     pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+/// One step from a table through a cell paragraph to a nested table control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedTableOwner {
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
     pub control: usize,
 }
 
@@ -357,6 +438,8 @@ pub struct Page {
     pub tables: Vec<Rect>,
     /// Visible regions of unmerged cells in top-level body tables.
     pub table_cells: Vec<TableCellRegion>,
+    /// Visible direct merged cells for structure commands only.
+    pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded inline PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
 }
@@ -756,6 +839,16 @@ impl Document {
             .ok_or(ReadDocumentError::InvalidRange)
     }
 
+    pub fn body_paragraph_tabs(&self, paragraph: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
+        self.inner.body_paragraph_tabs(paragraph)
+    }
+
+    pub fn set_body_paragraph_tabs(
+        &mut self, paragraph: BodyParagraph, tabs: ParagraphTabs,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_tabs(paragraph, tabs)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }
@@ -812,6 +905,27 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Merge the inclusive rectangle of a flat table that fits on one page.
+    pub fn merge_table_cells(
+        &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, start, Some(end))
+    }
+
+    /// Restore the grid of a merged cell, leaving its paragraphs in the primary cell.
+    /// The address must identify the cell's top-left corner.
+    pub fn split_table_cell(
+        &mut self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, cell, None)
+    }
+
+    pub fn can_edit_table_span(
+        &self, table: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+    ) -> bool {
+        self.inner.can_edit_table_span(table, start, end)
     }
 
     /// Insert a blank row at a zero-based position in an ordinary direct table.
@@ -874,6 +988,23 @@ impl Document {
         self.inner.cell_paragraph_text(paragraph)
     }
 
+    /// Tests for a cell origin in the exact table ownership path.
+    pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column).is_some()
+    }
+
+    /// Reads a plain cell paragraph for caret validation without editing the document.
+    pub fn cell_paragraph_text_at(
+        &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
+    ) -> Result<&str, ReadDocumentError> {
+        self.inner.view_cell(root, owners, row, column)
+            .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
+            .and_then(|cell| cell.paragraphs.get(paragraph))
+            .filter(|paragraph| paragraph.controls.is_empty())
+            .map(|paragraph| paragraph.text.as_str())
+            .ok_or(ReadDocumentError::ParagraphNotFound)
+    }
+
     pub fn read_cell_text(&self, range: CellTextRange) -> Result<String, ReadDocumentError> {
         self.cell_paragraph_text(range.paragraph)?
             .get(range.bytes)
@@ -893,6 +1024,16 @@ impl Document {
         self.inner.apply(edit)
     }
 
+    /// Splits a plain body paragraph at the UTF-8 caret and starts the new
+    /// paragraph on the next physical page. The resulting caret is at its start.
+    pub fn insert_page_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_page_break(at)
+    }
+
+    pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_page_break(at)
+    }
+
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
     /// paragraphs. Every range refers to the document before the first edit.
     /// The return value counts ranges whose text changed.
@@ -902,6 +1043,40 @@ impl Document {
         replacement: &str,
     ) -> Result<usize, EditDocumentError> {
         self.inner.replace_body_text_ranges(ranges, replacement)
+    }
+
+    pub fn replace_cell_ranges(
+        &mut self, ranges: &[CellTextRange], replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.replace_cell_ranges(ranges, replacement)
+    }
+
+    pub fn nested_cell_sources(&self) -> impl Iterator<Item = (NestedCellAddress, &str)> + '_ {
+        self.inner.nested_cell_sources()
+    }
+
+    pub fn cell_search_fragments(&self, range: &CellTextRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.cell_search_fragments(range)
+    }
+
+    pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.nested_cell_search_fragments(range)
+    }
+
+    pub fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {
+        self.inner.nested_cell_text(address)
+    }
+
+    pub fn replace_nested_cell_ranges(
+        &mut self, ranges: &[NestedCellRange], replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.replace_nested_cell_ranges(ranges, replacement)
+    }
+
+    pub fn paste_body(
+        &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.paste_body(start, end, paragraphs)
     }
 
     /// Set weight or slant in a plain body paragraph's UTF-8 range.
@@ -981,6 +1156,16 @@ impl Document {
     /// Read the exact stored paper geometry of a zero-based section.
     pub fn section_page_setup(&self, section: usize) -> Result<SectionPageSetup, PageSetupError> {
         self.inner.section_page_setup(section)
+    }
+
+    pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
+        self.inner.section_default_tab_spacing(section)
+    }
+
+    pub fn set_section_default_tab_spacing(
+        &mut self, section: usize, spacing: PageLength,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_default_tab_spacing(section, spacing)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

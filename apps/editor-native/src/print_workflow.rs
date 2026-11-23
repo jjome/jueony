@@ -1,6 +1,6 @@
 use crate::n_up::NUpMode;
 use crate::print_dialog::{PrintDialogError, PrintSettings};
-use crate::print_raster::{PrintRasterError, render_pages};
+use crate::print_raster::{PrintRasterError, render_page_sequence};
 use crate::print_sink::{GdiPrintJob, PrintScale, PrintSinkError, QueuedPrintJob};
 use std::fmt;
 use std::io;
@@ -32,24 +32,30 @@ impl fmt::Display for PrintWorkflowError {
     }
 }
 
-/// Uses an owned subset PDF, whose first page is the first selected document page.
-pub(crate) fn start_print(
-    pdf: Vec<u8>,
-    settings: PrintSettings,
-    name: String,
-) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
-    start_print_with_layout(pdf, settings, name, NUpMode::One)
+#[derive(Clone, Copy, Default)]
+pub(crate) enum PageParity {
+    #[default]
+    All,
+    Odd,
+    Even,
 }
 
-/// Sends the approved source subset using the selected application-side placement.
-pub(crate) fn start_print_with_layout(
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PageOrder {
+    pub(crate) parity: PageParity,
+    pub(crate) reverse: bool,
+}
+
+/// Prints the selected document subset, before applying order and imposition.
+pub(crate) fn start_print_with_options(
     pdf: Vec<u8>,
     settings: PrintSettings,
     name: String,
     mode: NUpMode,
+    order: PageOrder,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print".into())
-        .spawn(move || submit_pdf(&pdf, settings, &name, mode))
+        .spawn(move || submit_pdf(&pdf, settings, &name, mode, order))
 }
 
 fn submit_pdf(
@@ -57,8 +63,9 @@ fn submit_pdf(
     settings: PrintSettings,
     name: &str,
     mode: NUpMode,
+    order: PageOrder,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
-    let pages = subset_pages(settings.pages())?;
+    let pages = subset_pages(settings.pages(), order)?;
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
     let device = match mode {
         NUpMode::One => settings.open_dc(),
@@ -66,16 +73,13 @@ fn submit_pdf(
     }.map_err(PrintWorkflowError::Device)?;
     let mut job = None;
     let mut queue_error = None;
-    let rendered = render_pages(pdf, pages.clone(), RASTER_DPI, |page| {
+    let rendered = render_page_sequence(pdf, pages.iter().copied(), RASTER_DPI, |page| {
         if job.is_none() {
             // `device` outlives the job and is used exclusively on this worker thread.
             let started = unsafe {
-                match mode {
-                    NUpMode::One => GdiPrintJob::begin(device.handle(), name, PrintScale::ActualSize, pages.clone()),
-                    NUpMode::Two | NUpMode::Four => GdiPrintJob::begin_with_layout(
-                        device.handle(), name, PrintScale::ActualSize, pages.clone(), mode,
-                    ),
-                }
+                GdiPrintJob::begin_sequence(
+                    device.handle(), name, PrintScale::ActualSize, pages.clone(), mode,
+                )
             };
             match started {
                 Ok(started) => job = Some(started),
@@ -107,11 +111,20 @@ fn submit_pdf(
     job.ok_or(PrintWorkflowError::NoPages)?.finish().map_err(PrintWorkflowError::Queue)
 }
 
-fn subset_pages(approved: Range<u32>) -> Result<Range<u32>, PrintWorkflowError> {
-    if approved.is_empty() {
+pub(crate) fn subset_pages(approved: Range<u32>, order: PageOrder) -> Result<Vec<u32>, PrintWorkflowError> {
+    let first = approved.start;
+    let mut pages: Vec<_> = approved.filter(|index| match order.parity {
+        PageParity::All => true,
+        PageParity::Odd => index % 2 == 0,
+        PageParity::Even => index % 2 == 1,
+    }).map(|index| index - first).collect();
+    if pages.is_empty() {
         return Err(PrintWorkflowError::NoPages);
     }
-    Ok(0..approved.end - approved.start)
+    if order.reverse {
+        pages.reverse();
+    }
+    Ok(pages)
 }
 
 #[cfg(test)]
@@ -120,9 +133,12 @@ mod tests {
 
     #[test]
     fn print_worker_renders_only_relative_offsets_of_the_approved_contiguous_source() {
-        assert_eq!(subset_pages(0..1).unwrap(), 0..1);
-        assert_eq!(subset_pages(151..156).unwrap(), 0..5);
-        assert_eq!(subset_pages(u32::MAX - 1..u32::MAX).unwrap(), 0..1);
-        assert!(matches!(subset_pages(6..6), Err(PrintWorkflowError::NoPages)));
+        let odd_reverse = PageOrder { parity: PageParity::Odd, reverse: true };
+        let even_reverse = PageOrder { parity: PageParity::Even, reverse: true };
+        assert_eq!(subset_pages(151..156, PageOrder::default()).unwrap(), [0, 1, 2, 3, 4]);
+        assert_eq!(subset_pages(151..156, odd_reverse).unwrap(), [3, 1]);
+        assert_eq!(subset_pages(151..156, even_reverse).unwrap(), [4, 2, 0]);
+        assert_eq!(subset_pages(u32::MAX - 1..u32::MAX, odd_reverse).unwrap(), [0]);
+        assert!(matches!(subset_pages(151..152, odd_reverse), Err(PrintWorkflowError::NoPages)));
     }
 }

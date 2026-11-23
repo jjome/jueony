@@ -20,6 +20,81 @@ fn create_thread(store: &mut WorkspaceStore, workspace: WorkspaceId, title: &str
 }
 
 #[test]
+fn chat_model_settings_follow_snapshot_lifetime_and_scope() {
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "합성 업무");
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    let other = create_workspace(&mut store, "다른 업무");
+    let revision = store.state().revision();
+    let path = trial.path().join(SNAPSHOT_FILE);
+    let old_snapshot = fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&old_snapshot).contains("model_settings"));
+    let reopened = WorkspaceStore::open(trial.path()).unwrap();
+    assert!(reopened.state().thread(workspace, thread).unwrap().model_settings().is_none());
+
+    let model = ModelSelection::openai("synthetic-model".into()).unwrap();
+    assert!(matches!(store.set_chat_model(other, thread, revision, Some(model.clone())),
+        Err(WorkspaceStoreError::Command(WorkspaceError::ThreadNotInWorkspace))));
+    assert_eq!(store.set_chat_model(workspace, thread, revision, Some(model.clone())).unwrap(),
+        WorkspaceChange::Updated);
+    let revision = store.state().revision();
+    assert_eq!(store.set_chat_model(workspace, thread, revision, Some(model.clone())).unwrap(),
+        WorkspaceChange::Unchanged);
+    let mut reopened = WorkspaceStore::open(trial.path()).unwrap();
+    let settings = reopened.state().thread(workspace, thread).unwrap().model_settings().unwrap();
+    assert_eq!(settings.selection(), &model);
+    let updated = fs::read(&path).unwrap();
+    for (field, value) in [
+        ("workspace", serde_json::to_value(other).unwrap()),
+        ("version", serde_json::json!(2)),
+        ("api_key", serde_json::json!("synthetic-secret-marker")),
+        ("model", serde_json::json!("https://example.invalid")),
+    ] {
+        let mut corrupt: Value = serde_json::from_slice(&updated).unwrap();
+        corrupt["state"]["workspaces"][0]["threads"][0]["model_settings"][field] = value;
+        let corrupt = serde_json::to_vec(&corrupt).unwrap();
+        fs::write(&path, &corrupt).unwrap();
+        assert!(matches!(reopened.refresh(), Err(WorkspaceStoreError::CorruptSnapshot)));
+        assert!(matches!(reopened.set_chat_model(workspace, thread, revision, None),
+            Err(WorkspaceStoreError::CorruptSnapshot)));
+        assert_eq!(fs::read(&path).unwrap(), corrupt);
+    }
+    fs::write(&path, updated).unwrap();
+    assert_eq!(reopened.set_chat_model(workspace, thread, revision, None).unwrap(),
+        WorkspaceChange::Updated);
+    assert!(WorkspaceStore::open(trial.path()).unwrap()
+        .state().thread(workspace, thread).unwrap().model_settings().is_none());
+}
+
+#[test]
+fn chat_model_dispatch_rechecks_disk_revision_active_chat_and_provider() {
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "합성 업무");
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    let first = ModelSelection::openai("same-model".into()).unwrap();
+    let second = ModelSelection::anthropic("same-model".into()).unwrap();
+    store.set_chat_model(workspace, thread, store.state().revision(), Some(first.clone())).unwrap();
+    let revision = store.state().revision();
+    let approved = store.state().thread(workspace, thread).unwrap().model_settings().unwrap().clone();
+    let (selection, _) = store.confirm_chat_model(revision, ChatModelApproval::from_user_approval(&approved)).unwrap();
+    assert_eq!(selection, first);
+
+    let mut other_window = WorkspaceStore::open(trial.path()).unwrap();
+    other_window.set_chat_model(workspace, thread, revision, Some(second)).unwrap();
+    assert!(matches!(store.confirm_chat_model(revision, ChatModelApproval::from_user_approval(&approved)),
+        Err(WorkspaceStoreError::StaleState)));
+    assert!(matches!(store.confirm_chat_model(store.state().revision(), ChatModelApproval::from_user_approval(&approved)),
+        Err(WorkspaceStoreError::ModelApprovalRequired)));
+    other_window.set_chat_model(workspace, thread, other_window.state().revision(), Some(first.clone())).unwrap();
+    let other_thread = create_thread(&mut other_window, workspace, "다른 채팅");
+    other_window.set_chat_model(workspace, other_thread, other_window.state().revision(), Some(first)).unwrap();
+    assert!(matches!(store.confirm_chat_model(other_window.state().revision(), ChatModelApproval::from_user_approval(&approved)),
+        Err(WorkspaceStoreError::ModelApprovalRequired)));
+}
+
+#[test]
 fn reopens_independent_workspaces_threads_and_messages() {
     let trial = tempfile::tempdir().unwrap();
     let mut store = WorkspaceStore::open(trial.path()).unwrap();
@@ -78,6 +153,24 @@ fn reopens_independent_workspaces_threads_and_messages() {
     assert_eq!(last.state().active_workspace(), Some(first));
     assert_eq!(last.state().workspace(first).unwrap().active_thread(), first_thread);
     assert_eq!(last.state().workspace(first).unwrap().threads().len(), 2);
+}
+
+#[test]
+fn an_equivalent_snapshot_with_different_bytes_is_preserved_until_refresh() {
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "회계");
+    let target = trial.path().join(SNAPSHOT_FILE);
+    let mut externally_saved = fs::read(&target).unwrap();
+    externally_saved.push(b'\n');
+    fs::write(&target, &externally_saved).unwrap();
+
+    let command = WorkspaceCommand::RenameWorkspace { workspace, name: "총무" };
+    assert!(matches!(store.apply(command), Err(WorkspaceStoreError::StaleState)));
+    assert_eq!(store.state().workspace(workspace).unwrap().name(), "회계");
+    assert_eq!(fs::read(&target).unwrap(), externally_saved);
+    store.refresh().unwrap();
+    assert_eq!(store.apply(command).unwrap(), WorkspaceChange::Updated);
 }
 
 #[test]

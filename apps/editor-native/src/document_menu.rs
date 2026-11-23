@@ -3,7 +3,7 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
         AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, HMENU,
-        MF_BYPOSITION, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
+        EnableMenuItem, MF_BYCOMMAND, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
     },
 };
 use windows::core::{PCWSTR, Result, w};
@@ -67,6 +67,16 @@ pub(crate) enum MenuCommand {
     InsertColumnRight,
     PrintTwoUp,
     PrintFourUp,
+    NewTab,
+    OpenInNewTab,
+    CloseTab,
+    InsertPageBreak,
+    MarkMergeStart,
+    MergeTableCells,
+    SplitTableCell,
+    PrintOrdered,
+    SectionDefaultTabs,
+    ParagraphTabs,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -86,16 +96,21 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
         (MenuCommand::New, w!("새 문서\tCtrl+N")),
         (MenuCommand::Open, w!("열기\tCtrl+O")),
+        (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
+        (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),
+        (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
         (MenuCommand::Close, w!("창 닫기")),
     ]),
     (w!("편집(&E)"), &[
@@ -107,11 +122,16 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
+        (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
+        (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::SplitTableCell, w!("셀 나누기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
@@ -146,6 +166,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
 ];
 
 impl MenuCommand {
+    pub(crate) fn set_available(self, menu: HMENU, available: bool) {
+        let flags = MF_BYCOMMAND | if available { MF_ENABLED } else { MF_GRAYED };
+        let _ = unsafe { EnableMenuItem(menu, self as u32, flags) };
+    }
+
     pub(crate) fn from_window_message(wparam: WPARAM, lparam: LPARAM) -> Option<Self> {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;

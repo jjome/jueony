@@ -223,7 +223,7 @@ mod tests {
         let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0 };
         let frame = |view| Frame {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
-            caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None,
+            caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],
         };
         for index in 0..8 {
             let dpi = if index < 4 { 96 } else { 144 };
@@ -284,7 +284,7 @@ mod tests {
         DocumentPage {
             index: 0,
             size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },
-            text, tables: Vec::new(), table_cells: Vec::new(), pictures: Vec::new(),
+            text, tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(),
         }
     }
 

@@ -1,3 +1,19 @@
+/// Tab position in HWPUNIT (1/7200 inch) and the HWP alignment and leader codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+/// User tab stops and automatic edge tabs for one body paragraph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -159,6 +175,12 @@ pub enum TableColumnSide {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableSpanEdit {
+    Merge { start: (u16, u16), end: (u16, u16) },
+    Split { cell: (u16, u16) },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableColumnReceipt {
     pub version: DocumentVersion,
     pub table: TableAddress,
@@ -351,6 +373,7 @@ pub struct DocumentPage {
     pub text: Vec<PageTextRun>,
     pub tables: Vec<PageRect>,
     pub table_cells: Vec<TableCellRegion>,
+    pub merged_cells: Vec<TableCellRegion>,
     pub pictures: Vec<PagePicture>,
 }
 
@@ -363,7 +386,15 @@ pub struct PagePicture {
 impl DocumentPage {
     /// Finds a visible direct cell by page-local DIPs, with half-open edges.
     pub fn table_cell_at(&self, x: f64, y: f64) -> Option<&TableCellRegion> {
-        self.table_cells.iter().rev().find(|cell| {
+        Self::cell_at(&self.table_cells, x, y)
+    }
+
+    pub fn merged_cell_at(&self, x: f64, y: f64) -> Option<&TableCellRegion> {
+        Self::cell_at(&self.merged_cells, x, y)
+    }
+
+    fn cell_at(cells: &[TableCellRegion], x: f64, y: f64) -> Option<&TableCellRegion> {
+        cells.iter().rev().find(|cell| {
             let bounds = cell.bounds;
             x >= bounds.x && x < bounds.x + bounds.width &&
                 y >= bounds.y && y < bounds.y + bounds.height

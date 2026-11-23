@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
+use crate::model_runtime::{ChatModelApproval, ModelSelection, NetworkConsent};
+
 use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
 use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
@@ -23,6 +25,7 @@ pub enum WorkspaceStoreError {
     TooLarge,
     Busy,
     StaleState,
+    ModelApprovalRequired,
     Command(WorkspaceError),
     Folder(LinkedFolderError),
     Io(io::Error),
@@ -44,6 +47,7 @@ impl fmt::Display for WorkspaceStoreError {
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
             StaleState => "업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요.",
+            ModelApprovalRequired => "현재 채팅의 모델 전송을 다시 승인하세요.",
             Command(WorkspaceError::InactiveChat) => "저장할 업무와 채팅이 현재 선택과 다릅니다.",
             Command(_) => "업무 변경 요청을 적용할 수 없습니다.",
             Folder(error) => return write!(output, "{error}"),
@@ -69,6 +73,7 @@ struct SnapshotHeader {
 pub struct WorkspaceStore {
     directory: PathBuf,
     state: WorkspaceState,
+    snapshot_bytes: Option<Vec<u8>>,
 }
 
 impl WorkspaceStore {
@@ -82,8 +87,8 @@ impl WorkspaceStore {
             return Err(WorkspaceStoreError::InvalidDirectory);
         }
         let directory = fs::canonicalize(directory)?;
-        let state = load_snapshot(&directory.join(SNAPSHOT_FILE))?;
-        Ok(Self { directory, state })
+        let (state, snapshot_bytes) = load_snapshot(&directory.join(SNAPSHOT_FILE))?;
+        Ok(Self { directory, state, snapshot_bytes })
     }
 
     pub fn state(&self) -> &WorkspaceState {
@@ -91,7 +96,9 @@ impl WorkspaceStore {
     }
 
     pub fn refresh(&mut self) -> Result<(), WorkspaceStoreError> {
-        self.state = load_snapshot(&self.directory.join(SNAPSHOT_FILE))?;
+        let (state, snapshot_bytes) = load_snapshot(&self.directory.join(SNAPSHOT_FILE))?;
+        self.state = state;
+        self.snapshot_bytes = snapshot_bytes;
         Ok(())
     }
 
@@ -100,6 +107,44 @@ impl WorkspaceStore {
             let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
             Ok((change, change != WorkspaceChange::Unchanged))
         })
+    }
+
+    /// Stores or clears a chat model through the same revision and atomic publish path as chat edits.
+    pub fn set_chat_model(
+        &mut self,
+        workspace: WorkspaceId,
+        thread: ThreadId,
+        expected_revision: u64,
+        selection: Option<ModelSelection>,
+    ) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != expected_revision {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let change = next.set_chat_model(workspace, thread, selection)
+                .map_err(WorkspaceStoreError::Command)?;
+            Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+
+    /// Revalidates the latest active chat immediately before dispatching an approved request.
+    pub fn confirm_chat_model(
+        &mut self,
+        expected_revision: u64,
+        approval: ChatModelApproval,
+    ) -> Result<(ModelSelection, NetworkConsent), WorkspaceStoreError> {
+        self.refresh()?;
+        if self.state.revision() != expected_revision {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        let settings = self.state.active_workspace()
+            .and_then(|id| self.state.workspace(id))
+            .and_then(|workspace| self.state.thread(workspace.id(), workspace.active_thread()))
+            .and_then(|thread| thread.model_settings())
+            .ok_or(WorkspaceStoreError::ModelApprovalRequired)?;
+        let consent = approval.into_network_consent(settings)
+            .map_err(|_| WorkspaceStoreError::ModelApprovalRequired)?;
+        Ok((settings.selection().clone(), consent))
     }
 
     /// Publishes the exact approved question and answer in one revision of the active chat.
@@ -156,15 +201,16 @@ impl WorkspaceStore {
     ) -> Result<T, WorkspaceStoreError> {
         let _lock = self.lock_for_write()?;
         let destination = self.directory.join(SNAPSHOT_FILE);
-        if load_snapshot(&destination)? != self.state {
+        if load_snapshot(&destination)?.1 != self.snapshot_bytes {
             return Err(WorkspaceStoreError::StaleState);
         }
         let mut next = self.state.clone();
         let (change, changed) = edit(&mut next)?;
         if changed {
             next.advance_revision().map_err(WorkspaceStoreError::Command)?;
-            self.publish(&destination, &next)?;
+            let bytes = self.publish(&destination, &next)?;
             self.state = next;
+            self.snapshot_bytes = Some(bytes);
         }
         Ok(change)
     }
@@ -183,7 +229,7 @@ impl WorkspaceStore {
         }
     }
 
-    fn publish(&self, path: &Path, state: &WorkspaceState) -> Result<(), WorkspaceStoreError> {
+    fn publish(&self, path: &Path, state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreError> {
         if !state.is_valid() {
             return Err(WorkspaceStoreError::CorruptSnapshot);
         }
@@ -197,11 +243,22 @@ impl WorkspaceStore {
         file.write_all(&data)?;
         file.sync_all()?;
         file.seek(SeekFrom::Start(0))?;
-        if &read_snapshot(file)? != state {
+        let staged_bytes = read_snapshot_bytes(file)?;
+        if staged_bytes != data || &decode_snapshot(&staged_bytes)? != state {
             return Err(WorkspaceStoreError::CorruptSnapshot);
         }
-        staged.persist(path).map_err(|error| WorkspaceStoreError::Io(error.error))?;
-        Ok(())
+        if load_snapshot_bytes(path)? != self.snapshot_bytes {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        if self.snapshot_bytes.is_some() {
+            staged.persist(path).map_err(|error| error.error)?;
+        } else {
+            staged.persist_noclobber(path).map_err(|error| match error.error.kind() {
+                io::ErrorKind::AlreadyExists => WorkspaceStoreError::StaleState,
+                _ => error.error.into(),
+            })?;
+        }
+        Ok(data)
     }
 }
 
@@ -214,9 +271,15 @@ fn regular_metadata(path: &Path) -> Result<Option<Metadata>, WorkspaceStoreError
     }
 }
 
-fn load_snapshot(path: &Path) -> Result<WorkspaceState, WorkspaceStoreError> {
+fn load_snapshot(path: &Path) -> Result<(WorkspaceState, Option<Vec<u8>>), WorkspaceStoreError> {
+    let bytes = load_snapshot_bytes(path)?;
+    let state = bytes.as_deref().map(decode_snapshot).transpose()?.unwrap_or_default();
+    Ok((state, bytes))
+}
+
+fn load_snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, WorkspaceStoreError> {
     let Some(metadata) = regular_metadata(path)? else {
-        return Ok(WorkspaceState::default());
+        return Ok(None);
     };
     if metadata.len() > MAX_SNAPSHOT_BYTES as u64 {
         return Err(WorkspaceStoreError::TooLarge);
@@ -225,21 +288,25 @@ fn load_snapshot(path: &Path) -> Result<WorkspaceState, WorkspaceStoreError> {
     if !file.metadata()?.is_file() {
         return Err(WorkspaceStoreError::InvalidEntry);
     }
-    read_snapshot(file)
+    read_snapshot_bytes(file).map(Some)
 }
 
-fn read_snapshot(read: impl Read) -> Result<WorkspaceState, WorkspaceStoreError> {
+fn read_snapshot_bytes(read: impl Read) -> Result<Vec<u8>, WorkspaceStoreError> {
     let mut data = Vec::new();
     read.take(MAX_SNAPSHOT_BYTES as u64 + 1).read_to_end(&mut data)?;
     if data.len() > MAX_SNAPSHOT_BYTES {
         return Err(WorkspaceStoreError::TooLarge);
     }
-    let header: SnapshotHeader = serde_json::from_slice(&data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+    Ok(data)
+}
+
+fn decode_snapshot(data: &[u8]) -> Result<WorkspaceState, WorkspaceStoreError> {
+    let header: SnapshotHeader = serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
     if header.schema != SCHEMA_VERSION {
         return Err(WorkspaceStoreError::UnsupportedSchema(header.schema));
     }
     let Snapshot { state, .. }: Snapshot<WorkspaceState> =
-        serde_json::from_slice(&data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+        serde_json::from_slice(data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
     if !state.is_valid() {
         return Err(WorkspaceStoreError::CorruptSnapshot);
     }

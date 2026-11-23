@@ -877,6 +877,15 @@ impl DocumentEngine for RhwpWrap {
         document.body_note_text(engine_note(address)).map_err(note_error)
     }
 
+    fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
+        Ok(document.adjacent_body_note(engine_note(from), forward).map_err(note_error)?.map(|address| BodyNoteAddress {
+            anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
+            control: address.control,
+            paragraph: address.paragraph,
+            kind: from.kind,
+        }))
+    }
+
     fn body_note_return_position(&self, document: &Document, address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
         let position = document.body_note_return_position(engine_note(address)).map_err(note_error)?;
         Ok(TextPosition { paragraph: address.anchor, byte: position.byte })

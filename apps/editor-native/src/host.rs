@@ -310,6 +310,12 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn adjacent_body_note(
+        &self, version: DocumentVersion, from: BodyNoteAddress, forward: bool,
+    ) -> Result<Option<BodyNoteAddress>, DocumentError> {
+        self.editing.adjacent_body_note(self.current_document(version)?, from, forward)
+    }
+
     pub(crate) fn body_note_return_position(
         &self, version: DocumentVersion, address: BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

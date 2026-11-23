@@ -13,6 +13,34 @@ use super::{
 use crate::{AppliedBodyNoteEdit, BodyNoteAddress, BodyNoteError, BodyNoteKind, BodyParagraph, EditDocumentError, TextPosition};
 
 impl EngineDocument {
+    pub(crate) fn adjacent_body_note(
+        &self, from: BodyNoteAddress, forward: bool,
+    ) -> Result<Option<BodyNoteAddress>, BodyNoteError> {
+        note_paragraph(&self.core, from)?;
+        let mut previous = None;
+        let mut found = false;
+        for (section, model) in self.core.document().sections.iter().enumerate() {
+            for paragraph in 0..model.paragraphs.len() {
+                let anchor = BodyParagraph { section, paragraph };
+                for address in self.body_notes(anchor)? {
+                    if address.kind != from.kind || address.paragraph != 0 {
+                        continue;
+                    }
+                    if address.anchor == from.anchor && address.control == from.control {
+                        if !forward {
+                            return Ok(previous);
+                        }
+                        found = true;
+                    } else if found {
+                        return Ok(Some(address));
+                    }
+                    previous = Some(address);
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub(crate) fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
         let owner = body(&self.core, anchor)?;
         Ok(owner.controls.iter().enumerate().flat_map(|(control, value)| {
@@ -183,6 +211,55 @@ fn take_note_paragraph(section: &mut Section, address: BodyNoteAddress) -> Optio
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn navigates_same_kind_across_pages_after_reopening() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let core = &mut fixture.inner.core;
+        core.insert_text_native(0, 0, 0, "가😀나다둘째쪽").unwrap();
+        core.insert_section_break_native(0, 0, 4).unwrap();
+        for section in 0..2 {
+            core.insert_footnote_native(section, 0, 1).unwrap();
+            core.insert_endnote_native(section, 0, 2).unwrap();
+        }
+        for section in 0..2 {
+            let notes = fixture.body_notes(BodyParagraph { section, paragraph: 0 }).unwrap();
+            for note in notes {
+                fixture.inner.core.insert_text_in_footnote_native(section, 0, note.control, 0, 2, "원문").unwrap();
+            }
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&fixture.encode(format).unwrap()).unwrap();
+            assert!(document.inner.core.page_count() >= 2);
+            let first = document.body_notes(BodyParagraph { section: 0, paragraph: 0 }).unwrap();
+            let second = document.body_notes(BodyParagraph { section: 1, paragraph: 0 }).unwrap();
+            assert_eq!((first.len(), second.len()), (2, 2));
+            let original = document.encode(format).unwrap();
+            for (&from, &to) in first.iter().zip(&second) {
+                assert_eq!(document.adjacent_body_note(from, true), Ok(Some(to)));
+                assert_eq!(document.adjacent_body_note(to, false), Ok(Some(from)));
+                assert_eq!(document.adjacent_body_note(from, false), Ok(None));
+                assert_eq!(document.adjacent_body_note(to, true), Ok(None));
+                let forged = BodyNoteAddress { paragraph: usize::MAX, ..from };
+                assert_eq!(document.adjacent_body_note(forged, true), Err(BodyNoteError::NoteNotFound));
+                assert_eq!(document.replace_body_note_text(from, usize::MAX..usize::MAX, "x"), Err(BodyNoteError::InvalidRange));
+            }
+            assert_eq!(document.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "가😀나다");
+            assert!(document.encode(format).unwrap() == original);
+            let target = first[0];
+            let old = document.body_note_text(target).unwrap();
+            let start = old.find("원문").unwrap();
+            let receipt = document.replace_body_note_text(target, start..start + "원문".len(), "새😀").unwrap();
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.inner.core.page_count() >= 2);
+            assert_eq!(reopened.body_note_return_position(target), Ok(receipt.return_to));
+            assert_eq!(reopened.adjacent_body_note(target, true), Ok(Some(second[0])));
+            assert!(reopened.body_note_text(target).unwrap().ends_with("새😀"));
+            for sibling in [first[1], second[0], second[1]] {
+                assert!(reopened.body_note_text(sibling).unwrap().ends_with("원문"));
+            }
+        }
+    }
 
     #[test]
     fn inserted_footnote_uses_the_named_style_after_the_index_moves() {

@@ -55,6 +55,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn adjacent_body_note(&self, _document: &Self::Document, _from: BodyNoteAddress, _forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_note_return_position(&self, _document: &Self::Document, _address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -14,6 +14,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) enum ModelOutput {
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
+    AnthropicRewrite(Vec<u8>),
 }
 
 type ModelResult = Result<ModelOutput, ModelFailure>;
@@ -59,18 +60,31 @@ impl ModelJob {
     pub(crate) fn spawn_openai_rewrite(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_openai_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
             OpenAiResponses::new().generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
         })
     }
 
-    pub(crate) fn spawn_openai_rewrite_with(
+    pub(crate) fn spawn_anthropic_rewrite(
+        provider: AnthropicMessages, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
+        })
+    }
+
+    pub(crate) fn spawn_tool_rewrite_with(
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
         complete: impl FnOnce(GenerationRequest<'_>, &Cancellation) -> Result<Vec<u8>, ModelFailure> + Send + 'static,
     ) -> io::Result<Self> {
         Self::start(move |cancellation| {
+            let output = match selection.provider() {
+                ProviderId::OpenAiResponses => ModelOutput::OpenAiRewrite,
+                ProviderId::AnthropicMessages => ModelOutput::AnthropicRewrite,
+                _ => return Err(ModelFailure::InvalidModel),
+            };
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            complete(request, cancellation).map(ModelOutput::OpenAiRewrite)
+            complete(request, cancellation).map(output)
         })
     }
 

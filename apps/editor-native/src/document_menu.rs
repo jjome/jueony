@@ -75,6 +75,24 @@ pub(crate) enum MenuCommand {
     MergeTableCells,
     SplitTableCell,
     PrintOrdered,
+    SectionDefaultTabs,
+    ParagraphTabs,
+    FillTableIntegers,
+    FillTableDatesDaily,
+    FillTableDatesMonthly,
+    FillTableDatesYearly,
+    CalculateTableCell,
+    FillTableFormulas,
+    InsertSectionBreak = 1500,
+    FontHangul = 1501,
+    FontLatin,
+    FontHanja,
+    FontJapanese,
+    FontOther,
+    FontSymbol,
+    FontUser,
+    MergeBodySection = 1508,
+    ParagraphStyle = 1509,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -90,6 +108,16 @@ const ALIGNMENT_ITEMS: MenuItems = &[
     (MenuCommand::ParagraphSplit, w!("나눔 정렬")),
 ];
 
+const FONT_ITEMS: MenuItems = &[
+    (MenuCommand::FontHangul, w!("한글")),
+    (MenuCommand::FontLatin, w!("라틴")),
+    (MenuCommand::FontHanja, w!("한자")),
+    (MenuCommand::FontJapanese, w!("일본어")),
+    (MenuCommand::FontOther, w!("기타")),
+    (MenuCommand::FontSymbol, w!("기호")),
+    (MenuCommand::FontUser, w!("사용자")),
+];
+
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
         (MenuCommand::New, w!("새 문서\tCtrl+N")),
@@ -99,6 +127,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
@@ -119,14 +148,24 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
+        (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::CalculateTableCell, w!("표 계산...")),
+        (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
+        (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
+        (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
+        (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),
+        (MenuCommand::FillTableDatesYearly, w!("날짜 채우기 (한 해씩)...")),
         (MenuCommand::SplitTableCell, w!("셀 나누기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
@@ -162,6 +201,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
 ];
 
 impl MenuCommand {
+    pub(crate) fn font_language(self) -> Option<usize> {
+        FONT_ITEMS.iter().position(|(command, _)| *command == self)
+    }
+
     pub(crate) fn set_available(self, menu: HMENU, available: bool) {
         let flags = MF_BYCOMMAND | if available { MF_ENABLED } else { MF_GRAYED };
         let _ = unsafe { EnableMenuItem(menu, self as u32, flags) };
@@ -171,7 +214,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -209,6 +252,12 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             }
             unsafe { AppendMenuW(popup.0, MF_POPUP, alignment.0.0 as usize, w!("문단 정렬"))? };
             std::mem::forget(alignment);
+            let fonts = OwnedMenu(unsafe { CreatePopupMenu()? });
+            for (command, title) in FONT_ITEMS {
+                unsafe { AppendMenuW(fonts.0, MF_STRING, *command as usize, *title)? };
+            }
+            unsafe { AppendMenuW(popup.0, MF_POPUP, fonts.0.0 as usize, w!("글꼴 선택"))? };
+            std::mem::forget(fonts);
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);
@@ -264,7 +313,8 @@ mod tests {
         let mut ids = HashSet::new();
         for (group, (_, items)) in MENUS.iter().enumerate() {
             let popup = unsafe { GetSubMenu(menu.0, group as i32) };
-            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + usize::from(group < 2)) as i32);
+            let submenus = match group { 0 => 1, 1 => 2, _ => 0 };
+            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + submenus) as i32);
             for (index, (command, _)) in items.iter().enumerate() {
                 let id = unsafe { GetMenuItemID(popup, index as i32) } as usize;
                 assert!(ids.insert(id));
@@ -280,7 +330,25 @@ mod tests {
                     assert!(ids.insert(id));
                     assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
                 }
+                let fonts = unsafe { GetSubMenu(popup, items.len() as i32 + 1) };
+                assert_eq!(unsafe { GetMenuItemCount(Some(fonts)) }, FONT_ITEMS.len() as i32);
+                for (language, (command, _)) in FONT_ITEMS.iter().enumerate() {
+                    let id = unsafe { GetMenuItemID(fonts, language as i32) } as usize;
+                    assert_eq!(id, 1501 + language);
+                    assert!(ids.insert(id));
+                    assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
+                    assert_eq!(command.font_language(), Some(language));
+                }
             }
+        }
+        for (id, command) in [
+            (1016, MenuCommand::Find),
+            (1017, MenuCommand::Replace),
+            (1070, MenuCommand::CalculateTableCell),
+            (1500, MenuCommand::InsertSectionBreak),
+        ] {
+            assert!(ids.contains(&id));
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());
         let recent_paths = [PathBuf::from(r"C:\회의 A&B\보고서.hwp"), PathBuf::from(r"D:\초안\보고서.hwpx")];

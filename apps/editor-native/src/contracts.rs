@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
@@ -21,6 +22,8 @@ pub enum DocumentError {
     InvalidPageRange,
     InvalidPageGeometry,
     InvalidTableWidth,
+    InvalidTableFormula,
+    InvalidTableDate,
     InvalidPoint,
     Unsupported,
     InvalidDocument,
@@ -30,6 +33,8 @@ pub enum DocumentError {
     TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
+    /// Encoding in the requested format would discard document content.
+    ContentLoss,
     EngineFailure,
     HistoryUnavailable,
     DocumentIdExhausted,
@@ -61,6 +66,30 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
+
+    fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_tabs(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style(&self, _: &Self::Document, _: Paragraph) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_style(
+        &self, _: &mut Self::Document, _: Paragraph, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 
@@ -95,6 +124,42 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn body_span_fragments(
+        &self, _document: &Self::Document, _page: u32, _start: TextPosition, _end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn cell_search_fragments(
+        &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, _document: &'a Self::Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        std::iter::empty()
+    }
+
+    fn nested_cell_text<'a>(
+        &self, _document: &'a Self::Document, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_ranges(
+        &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paste_body(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
         _paragraphs: &[&str],
@@ -116,6 +181,14 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         first: Paragraph,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn insert_section_break(
+        &self, document: &mut Self::Document, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn merge_section_boundary(
+        &self, document: &mut Self::Document, right_section: usize,
     ) -> Result<TextPosition, DocumentError>;
 
     fn insert_table(
@@ -168,6 +241,35 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn preview_table_formulas(
+        &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn fill_table_formulas(
+        &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError>;
+
+    fn preview_table_calculation(
+        &self, document: &Self::Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError>;
+
+    fn preview_table_dates(
+        &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn preview_table_integers(
+        &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn fill_table_integers(
+        &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError>;
+
+    /// Return the value result and whether the document changed. Errors preserve the document.
+    fn edit_table_values(
+        &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
 
     /// Apply one table-span transaction. Errors preserve the document.
@@ -224,7 +326,19 @@ pub(crate) trait DocumentEngine {
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError>;
 
+    fn project_table_cells(
+        &self, _document: &Self::Document, _pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
+
+    fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
@@ -266,4 +380,21 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         enabled: bool,
     ) -> Result<bool, DocumentError>;
+
+    fn body_font_ids_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u16; 7], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn font_declarations(&self, _: &Self::Document, _: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_font_ids(
+        &self,
+        _: &mut Self::Document,
+        _: TextRange,
+        _: [u16; 7],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

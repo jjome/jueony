@@ -59,18 +59,35 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
 }
 
 fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
-    // The COM apartment stays alive until the dialog and returned Shell item are released.
-    let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
-    let filters = [COMDLG_FILTERSPEC {
+    configured_input_dialog("문서 열기", &[COMDLG_FILTERSPEC {
         pszName: w!("한글 문서 (*.hwp; *.hwpx)"),
         pszSpec: w!("*.hwp;*.hwpx"),
-    }];
+    }])
+}
+
+pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_workspace_export_dialog()?;
+    selected_filesystem_path(&dialog, owner)
+}
+
+fn configured_workspace_export_dialog() -> Result<IFileOpenDialog, FileDialogError> {
+    configured_input_dialog("이전 업무 파일 선택", &[COMDLG_FILTERSPEC {
+        pszName: w!("업무 내보내기 (*.json)"),
+        pszSpec: w!("*.json"),
+    }])
+}
+
+fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result<IFileOpenDialog, FileDialogError> {
+    // The COM apartment stays alive until the dialog and returned Shell item are released.
+    let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
+    let title: Vec<_> = title.encode_utf16().chain([0]).collect();
     // These filters and names refer to static UTF-16 strings.
     unsafe {
         let options = dialog.GetOptions()? & !FOS_ALLNONSTORAGEITEMS;
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST)?;
-        dialog.SetFileTypes(&filters)?;
-        dialog.SetTitle(w!("문서 열기"))?;
+        dialog.SetFileTypes(filters)?;
+        dialog.SetTitle(PCWSTR(title.as_ptr()))?;
     }
     Ok(dialog)
 }

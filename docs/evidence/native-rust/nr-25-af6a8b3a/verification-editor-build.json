@@ -1,0 +1,13 @@
+{
+  "action": "build",
+  "component": "editor",
+  "profile": "release",
+  "target": "x86_64-pc-windows-gnu",
+  "cargo": "cargo 1.93.1 (083ac5135 2025-12-15)",
+  "engineCommit": "1a76570e833917d15817415a53c09ad61ab3203f",
+  "sourceId": "1bf746d86ab660f6",
+  "patchCount": 253,
+  "sourceManifestSha256": "817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe",
+  "cargoLockSha256": "208c79149c751b9e37826c4cba41000b6e3d4507f26b5ea76c46a2ae66e6fc5f",
+  "appSourceCommit": "af6a8b3a7a0f8346cbd13d6dd5d390bb0485a93b"
+}

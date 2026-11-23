@@ -8,7 +8,7 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
 use windows::Win32::UI::Controls::{TCM_GETCURSEL, TCM_GETITEMRECT, WC_TABCONTROLW};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyboardState, SetFocus, SetKeyboardState};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowTextLengthW, GetWindowTextW, IDCANCEL, PM_REMOVE, PeekMessageW,
     SW_SHOWNOACTIVATE, SendMessageW,
@@ -20,6 +20,221 @@ static TEST_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn native_document_tabs_isolate_document_state() {
     on_test_desktop("Tabs", exercise_tabs);
+}
+
+#[test]
+fn native_directed_body_drag_delete_roundtrips_both_formats() {
+    on_test_desktop("BodySpanDelete", |_| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let blank = editor.create_document().unwrap();
+        let original_paragraphs = ["앞🙂", "중간 한글", "끝뒤"];
+        let original = editor.paste_body(blank, at(0, 0), at(0, 0), &original_paragraphs.join("\n")).unwrap().version;
+        for (name, format, reverse) in [
+            ("forward.hwp", DocumentFormat::Hwp, false),
+            ("reverse.hwp", DocumentFormat::Hwp, true),
+            ("forward.hwpx", DocumentFormat::Hwpx, false),
+            ("reverse.hwpx", DocumentFormat::Hwpx, true),
+        ] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(original, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let point = |at| {
+                let rect = editor.caret_rect(reopened, at).unwrap();
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
+                    .round() as u16 + state.tab_height.get() as u16;
+                LPARAM(((y as isize) << 16) | x as isize)
+            };
+            let start = at(0, "앞".len());
+            let end = at(2, "끝".len());
+            let (anchor, focus) = if reverse { (end, start) } else { (start, end) };
+            let version = || state.preview.borrow().paragraph_snapshot().unwrap().version;
+            let initial = version();
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(anchor)));
+                SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(point(focus)));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point(focus)));
+            }
+            {
+                let preview = state.preview.borrow();
+                assert!(preview.has_body_span(), "{name}");
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!((snapshot.paragraph, snapshot.caret), (focus.paragraph, focus.byte), "{name}");
+                assert_eq!(snapshot.version, initial, "{name}");
+                let units: u32 = preview.body_span_fragments().iter().map(|fragment| fragment.utf16.len() as u32).sum();
+                assert_eq!(units as usize, "🙂중간 한글끝".encode_utf16().count(), "{name}");
+            }
+            state.paint(hwnd);
+            assert_eq!(state.paint_error.get(), None, "{name}");
+            let highlights = state.renderer.borrow().search_highlight_count();
+            assert!(highlights >= 3, "{name}: painted {highlights} highlight rectangles");
+            shortcut(state, hwnd, VK_DELETE.0, false, false);
+            let visible = || state.preview.borrow().page().unwrap().text.iter().map(|run| run.text.as_str()).collect::<String>();
+            assert_eq!(visible(), "앞뒤", "{name}");
+            assert!(!state.preview.borrow().has_body_span(), "{name}");
+            assert_eq!(version().revision, initial.revision + 1, "{name}");
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(visible(), "앞🙂중간 한글끝뒤", "{name}");
+            command(hwnd, MenuCommand::Save);
+            let undone = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            for (index, expected) in original_paragraphs.iter().enumerate() {
+                assert_eq!(editor.paragraph(undone, at(index, 0).paragraph), Ok(*expected), "{name}");
+            }
+            shortcut(state, hwnd, VK_Y.0, true, false);
+            assert_eq!(visible(), "앞뒤", "{name}");
+            command(hwnd, MenuCommand::Save);
+            let edited = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(edited, at(0, 0).paragraph), Ok("앞뒤"), "{name}");
+            assert!(editor.paragraph(edited, at(1, 0).paragraph).is_err(), "{name}");
+            println!("{name}: Win32 drag, UTF-16 highlights, single Delete/Undo/Redo, saved and reopened");
+        }
+    });
+}
+
+#[test]
+fn native_section_default_tab_dialog_preserves_selection_and_neighbor() {
+    on_test_desktop("SectionTabs", |_| {
+        use jueony_editor_native::{DocumentFormat, PageLength};
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap();
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("section-tabs.{extension}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_document(&bytes).unwrap();
+            let neighbor = editor.page_layout(source, 1..2).unwrap();
+            let original = editor.section_default_tab_spacing(source, 0).unwrap();
+            state.open_document_path(window.hwnd, input.clone());
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_LEFT.0, false, true);
+            let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            assert_ne!(selection.start, selection.end);
+            let before = state.preview.borrow().current_section_tabs().unwrap();
+            let x = state.preview.borrow().active_caret_at("가\t".len()).unwrap().x;
+            submit_tab_dialog(&window, MenuCommand::SectionDefaultTabs, "구역 기본 탭 간격", "6500");
+            let after = state.preview.borrow().current_section_tabs().unwrap();
+            assert_eq!(after.2, PageLength(6500));
+            assert_eq!(after.0.revision, before.0.revision + 1);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+            assert!(state.preview.borrow().active_caret_at("가\t".len()).unwrap().x > x + 20.0);
+            command(window.hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().current_section_tabs().unwrap().2, original);
+            command(window.hwnd, MenuCommand::Redo);
+            let output = scratch.path().join(format!("section-edited.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.section_default_tab_spacing(reopened, 0), Ok(PageLength(6500)));
+            assert_eq!(editor.page_layout(reopened, 1..2).unwrap(), neighbor);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+fn native_paragraph_tab_dialog_preserves_caret_and_neighbor_in_both_formats() {
+    on_test_desktop("ParagraphTabs", |_| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphTabStop, TextPosition};
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let fixture = editor.paste_body(blank, at, at, "앞🙂뒤\n이웃 문단").unwrap().version;
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("paragraph-tabs.{extension}"));
+            let original = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            let source = editor.open_document(&original).unwrap();
+            let adjacent_tabs = editor.paragraph_tabs(source, neighbor).unwrap();
+            state.open_document_path(window.hwnd, input.clone());
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_LEFT.0, false, true);
+            let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            assert_ne!(selection.start, selection.end);
+            let snapshot = state.preview.borrow().current_paragraph_tabs().unwrap();
+            let caret = state.preview.borrow().active_caret_at("앞".len()).unwrap();
+            submit_tab_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                "자동왼쪽:0; 자동오른쪽:1; 14400:오른쪽:1; 7200:왼쪽:0");
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap(), snapshot);
+            submit_tab_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                "자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0; 14400:오른쪽:1");
+            let updated = state.preview.borrow().current_paragraph_tabs().unwrap();
+            assert_eq!(updated.0.revision, snapshot.0.revision + 1);
+            assert_eq!(updated.2.stops, [
+                ParagraphTabStop { position: 7200, alignment: 0, leader: 0 },
+                ParagraphTabStop { position: 14400, alignment: 1, leader: 1 },
+            ]);
+            assert!(updated.2.auto_right);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+            assert_eq!(state.preview.borrow().active_caret_at("앞".len()).unwrap(), caret);
+            command(window.hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap().2, snapshot.2);
+            command(window.hwnd, MenuCommand::Redo);
+            let output = scratch.path().join(format!("paragraph-edited.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_tabs(reopened, paragraph), Ok(updated.2));
+            assert_eq!(editor.paragraph_tabs(reopened, neighbor), Ok(adjacent_tabs));
+            assert_eq!(editor.paragraph(reopened, neighbor), Ok("이웃 문단"));
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, input: &'static str) {
+    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
+
+    thread_local! { static SAMPLE: Cell<Option<(&'static str, &'static str)>> = const { Cell::new(None) }; }
+    unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some((title, sample)) = SAMPLE.get() else { return };
+        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+        let sample: Vec<_> = sample.encode_utf16().chain([0]).collect();
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            if GetDlgItem(Some(dialog), 610).is_ok()
+                && SetDlgItemTextW(dialog, 610, PCWSTR(sample.as_ptr())).is_ok()
+            {
+                SAMPLE.set(None);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+            } else {
+                SendMessageW(dialog, WM_CLOSE, None, None);
+            }
+        }
+    }
+    SAMPLE.set(Some((title, input)));
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
+    command(window.hwnd, menu);
+    let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
+    assert!(SAMPLE.replace(None).is_none(), "native tab dialog did not accept input");
 }
 
 #[test]
@@ -61,6 +276,10 @@ fn native_nested_caret_and_f5_block_restore_in_both_formats() {
             let caret = resolver.caret(&table, CellViewLocation::Caret {
                 cell: anchor, paragraph: 0, byte: "중".len() as u32,
             }).expect("nested UTF-8 boundary");
+            let end = resolver.caret(&table, CellViewLocation::Caret {
+                cell: anchor, paragraph: 0, byte: "중첩 셀🙂".len() as u32,
+            }).unwrap_or_else(|| panic!("{ext}: caret after the final emoji"));
+            assert!(end.y > caret.y || (end.y == caret.y && end.x > caret.x));
             assert!(caret.x >= bounds[0].x);
             let (width, height) = state.document_viewport(hwnd).unwrap();
             let view = state.view.get().page(width, height, state.preview.borrow().sheet());
@@ -78,6 +297,16 @@ fn native_nested_caret_and_f5_block_restore_in_both_formats() {
             command(hwnd, MenuCommand::New);
             state.open_document_path(hwnd, path.clone());
             assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(selected));
+            for _ in "중첩 셀🙂".chars() {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(end));
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            window.draw_initial_frame().unwrap();
+            command(hwnd, MenuCommand::New);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(end));
             shortcut(state, hwnd, VK_F5.0, false, false);
             assert_eq!(state.preview.borrow().cell_view_overlay().1, bounds);
             shortcut(state, hwnd, VK_RIGHT.0, false, false);
@@ -224,7 +453,96 @@ fn native_table_span_menus_edit_one_history_step_and_reopen_both_formats() {
     });
 }
 
-fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+#[test]
+fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
+    on_test_desktop("TableFill", |_| {
+        use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (menu, title, seeds, expected) in [
+                (MenuCommand::FillTableIntegers, "정수 채우기", ["007", "010"], "013"),
+                (MenuCommand::FillTableDatesMonthly, "날짜 채우기", ["2024-01-31", ""], "2024-03-31"),
+            ] {
+                let mut editor = jueony_editor_native::open();
+                let version = editor.create_document().unwrap();
+                let anchor = Paragraph { section: 0, index: 0 };
+                let mut version = editor.insert_table(version, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+                let table = editor.tables(version, anchor).unwrap()[0];
+                for (row, column, replacement) in [(0, 0, seeds[0]), (0, 1, seeds[1]), (1, 2, "보존")] {
+                    if !replacement.is_empty() {
+                        let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+                        version = editor.replace_cell_text(ReplaceCellText {
+                            version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                        }).unwrap().version;
+                    }
+                }
+                let input = scratch.path().join(format!("{menu:?}-input.{ext}"));
+                let output = scratch.path().join(format!("{menu:?}-output.{ext}"));
+                let original = editor.encode_document(version, format).unwrap();
+                std::fs::write(&input, &original).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                assert!(!edit_menu_enabled(hwnd, menu));
+                click_table_cell(&window, 0, 0, false);
+                shortcut(state, hwnd, VK_F5.0, false, false);
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                assert!(edit_menu_enabled(hwnd, menu));
+
+                let revision = || state.preview.borrow().paragraph_snapshot().unwrap().version.revision;
+                let has_text = |value| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == value);
+                let before = revision();
+                answer_fill_dialog(hwnd, menu, title, IDNO.0);
+                assert_eq!(revision(), before);
+                assert!(!has_text(expected));
+                answer_fill_dialog(hwnd, menu, title, IDYES.0);
+                assert_eq!(revision(), before + 1);
+                assert!(has_text(expected));
+                command(hwnd, MenuCommand::Undo);
+                assert!(!has_text(expected));
+                command(hwnd, MenuCommand::Redo);
+                assert!(has_text(expected));
+
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+                let table = editor.tables(reopened, anchor).unwrap()[0];
+                for (row, value) in [(0, expected), (1, "보존")] {
+                    let cell = CellParagraph { table, row, column: 2, paragraph: 0 };
+                    assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);
+                }
+                assert_eq!(std::fs::read(input).unwrap(), original);
+            }
+        }
+    });
+}
+
+fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answer: i32) {
+    thread_local! { static RESPONSE: Cell<Option<(&'static str, i32)>> = const { Cell::new(None) }; }
+    unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some((title, answer)) = RESPONSE.get() else { return };
+        let title: Vec<_> = title.encode_utf16().chain([0]).collect();
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+        RESPONSE.set(None);
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(answer as usize)), None);
+        }
+    }
+    RESPONSE.set(Some((title, answer)));
+    assert_ne!(unsafe { SetTimer(Some(owner), 126, 10, Some(respond)) }, 0);
+    command(owner, menu);
+    let _ = unsafe { KillTimer(Some(owner), 126) };
+    assert!(RESPONSE.replace(None).is_none(), "native fill confirmation did not open");
+}
+
+pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {

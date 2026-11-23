@@ -7,7 +7,7 @@ impl EngineDocument {
         let first = start.paragraph;
         let last = end.paragraph;
         if first.section != last.section || (first.paragraph, start.byte) > (last.paragraph, end.byte)
-            || inserted.is_empty() || inserted == [""]
+            || inserted.is_empty() || (start == end && inserted == [""])
         {
             return Err(EditDocumentError::InvalidRange);
         }

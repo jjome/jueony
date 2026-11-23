@@ -107,6 +107,36 @@ Assert-Condition ($one.ManifestSha256 -ceq $two.ManifestSha256) 'Package manifes
 Assert-Condition ($one.Target -ceq 'x86_64-pc-windows-gnu') 'Wrong target in result.'
 $verified = & $packager -VerifyDirectory $first -ExpectedManifestSha256 $one.ManifestSha256
 Assert-Condition ($verified.ManifestSha256 -ceq $one.ManifestSha256) 'Trusted-digest verification failed.'
+$kitBuilder = Join-Path $PSScriptRoot 'New-NativeEditorOfflineKit.ps1'
+$kitPath = Join-Path $scratch '오프라인 키트'
+Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 ('0' * 64) -OutputDirectory $kitPath } 'differs from the expected digest'
+Assert-Condition (!(Test-Path -LiteralPath $kitPath)) 'A digest mismatch published a kit.'
+$kit = & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath
+Assert-Condition (!(Test-Path -LiteralPath (Join-Path $kitPath 'poppler'))) 'The default kit included Poppler.'
+$popplerInput = (New-Item -Path (Join-Path $scratch 'poppler fixture') -ItemType Directory).FullName
+'Synthetic tool bytes' | Set-Content -LiteralPath (Join-Path $popplerInput 'pdftotext.exe')
+'Synthetic notices' | Set-Content -LiteralPath (Join-Path $popplerInput 'THIRD_PARTY_NOTICES.txt')
+$popplerManifest = Join-Path $popplerInput 'poppler.json'
+@{schema=1;files=@(Get-ChildItem -LiteralPath $popplerInput -File | ForEach-Object {
+    @{name=$_.Name;sha256=File-Hash $_.FullName}
+})} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $popplerManifest
+$optional = @{
+    PackageDirectory=$first; ExpectedManifestSha256=$one.ManifestSha256
+    PopplerDirectory=$popplerInput; ExpectedPopplerManifestSha256=(File-Hash $popplerManifest)
+}
+$optionalPath = Join-Path $scratch 'kit with Poppler'
+$withPoppler = & $kitBuilder @optional -OutputDirectory $optionalPath
+Assert-Condition ($withPoppler.PopplerManifestSha256 -ceq $optional.ExpectedPopplerManifestSha256) 'Poppler manifest was not preserved.'
+$copiedTool = Join-Path $optionalPath 'poppler/pdftotext.exe'
+Assert-Condition ((File-Hash $copiedTool) -ceq (File-Hash (Join-Path $popplerInput 'pdftotext.exe'))) 'Poppler tool was not copied verbatim.'
+'Changed fixture' | Set-Content -LiteralPath (Join-Path $popplerInput 'pdftotext.exe')
+$rejectedOptional = Join-Path $scratch 'rejected Poppler kit'
+Assert-Failure { & $kitBuilder @optional -OutputDirectory $rejectedOptional } 'Poppler file SHA-256 mismatch'
+Assert-Condition (!(Test-Path -LiteralPath $rejectedOptional)) 'A tampered Poppler dependency published a kit.'
+$installRoot = (New-Item -Path (Join-Path $scratch 'kit install') -ItemType Directory).FullName
+$installed = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $one.ManifestSha256 -InstallRoot $installRoot
+Assert-Condition ($installed.ManifestSha256 -ceq $one.ManifestSha256) 'Kit installation changed the package digest.'
+Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath } 'destination already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'rhwp-LICENSE.txt')) -ceq (File-Hash (Join-Path $engine 'LICENSE'))) 'License was not copied verbatim.'
 Assert-Failure { & $packager @options -OutputDirectory $first } 'already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'package.json')) -ceq $one.ManifestSha256) 'Existing destination was changed.'

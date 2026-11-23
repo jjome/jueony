@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
@@ -13,6 +14,10 @@ use std::ops::Range;
 
 #[path = "body_paste.rs"]
 mod body_paste;
+#[path = "cell_find.rs"]
+pub(crate) mod cell_find;
+#[path = "nested_cell_find.rs"]
+pub(crate) mod nested_cell_find;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -42,6 +47,46 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    pub(crate) fn paragraph_tabs(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphTabs, DocumentError> {
+        self.engine.paragraph_tabs(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_tabs(doc, paragraph, tabs).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_style(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<u8, DocumentError> {
+        self.engine.paragraph_style(&document.document, paragraph)
+    }
+
+    pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.paragraph_style_declarations(&document.document)
+    }
+
+    pub(crate) fn set_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_style(doc, paragraph, style_id).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_alignment(
@@ -267,6 +312,33 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_section_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.insert_section_break(document, at)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn merge_section_boundary(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.merge_section_boundary(document, right_section)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_table(
         &self,
         document: &mut EngineDocument<E>,
@@ -370,6 +442,68 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, dimensions) =
             self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
+    }
+
+    pub(crate) fn preview_table_formulas(
+        &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_formulas(&document.document, request)
+    }
+
+    pub(crate) fn fill_table_formulas(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.fill_table_formulas(document, request)
+        })?;
+        Ok(version)
+    }
+
+    pub(crate) fn preview_table_calculation(
+        &self, document: &EngineDocument<E>, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.engine.preview_table_calculation(&document.document, target, formula, precision, group_thousands)
+    }
+
+    pub(crate) fn preview_table_dates(
+        &self, document: &EngineDocument<E>, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_dates(&document.document, seed, through, step)
+    }
+
+    pub(crate) fn preview_table_integers(
+        &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_integers(&document.document, first, through)
+    }
+
+    pub(crate) fn fill_table_integers(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, changed_cells) = self.record_optional_change(document, |engine, document| {
+            engine.fill_table_integers(document, first, through).map(|count| (count, count != 0))
+        })?;
+        Ok(crate::model::TableIntegerFillReceipt { version, changed_cells })
+    }
+
+    pub(crate) fn edit_table_values(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, outcome) = self.record_optional_change(document, |engine, document| {
+            engine.edit_table_values(document, edit)
+        })?;
+        Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
     pub(crate) fn can_edit_table_span(
@@ -531,6 +665,30 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_default_tab_spacing(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_default_tab_spacing(&document.document, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_default_tab_spacing(document, section, spacing)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn project_table_cells(
+        &self, document: &EngineDocument<E>, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        self.engine.project_table_cells(&document.document, pages)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -602,6 +760,39 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn body_font_ids_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<[u16; 7], DocumentError> {
+        self.engine.body_font_ids_at(&document.document, at)
+    }
+
+    pub(crate) fn font_declarations(
+        &self, document: &EngineDocument<E>, language: usize,
+    ) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.engine.font_declarations(&document.document, language)
+    }
+
+    pub(crate) fn set_body_font_ids(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_font_ids(document, range, font_ids)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,
@@ -639,6 +830,14 @@ mod tests {
         }
 
         fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_default_tab_spacing(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 
@@ -686,6 +885,14 @@ mod tests {
         }
 
         fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn merge_section_boundary(&self, _: &mut String, _: usize) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 
@@ -737,6 +944,47 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn preview_table_formulas(
+            &self, _: &String, _: crate::model::TableFormulaFill<'_>,
+        ) -> Result<Vec<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn fill_table_formulas(
+            &self, _: &mut String, _: crate::model::TableFormulaFill<'_>,
+        ) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_calculation(
+            &self, _: &String, _: CellParagraph, _: &str, _: crate::model::TablePrecision, _: bool,
+        ) -> Result<String, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_dates(
+            &self, _: &String, _: CellParagraph, _: (u16, u16), _: crate::model::TableDateStep,
+        ) -> Result<Vec<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_integers(
+            &self, _: &String, _: CellParagraph, _: (u16, u16),
+        ) -> Result<Vec<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn fill_table_integers(
+            &self, _: &mut String, _: CellParagraph, _: (u16, u16),
+        ) -> Result<usize, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn edit_table_values(
+            &self, _: &mut String, _: crate::model::TableValueEdit<'_>,
+        ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
         fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
 
         fn edit_table_span(

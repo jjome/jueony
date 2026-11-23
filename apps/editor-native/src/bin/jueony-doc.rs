@@ -10,7 +10,12 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(windows)]
+#[path = "jueony_doc_mcp/mod.rs"]
+mod mcp;
+
+#[cfg(windows)]
 mod cli {
+    use super::mcp;
     use std::{
         ffi::OsString,
         fmt,
@@ -21,21 +26,26 @@ mod cli {
         process::ExitCode,
     };
 
-    use jueony_editor_native::{DocumentError, DocumentVersion, FileError, Jueony, PageRect, open};
+    use jueony_editor_native::{DocumentError, DocumentVersion, FileError, Jueony, PageRect, Paragraph, ReplaceText, TextRange, open};
     use jueony_editor_native::layout_audit::{
-        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout,
+        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout, projected_cells,
     };
     use serde_json::{Number, Value, json};
+    use jueony_editor_native::view_preferences::DocumentContentFingerprint;
 
     const HELP: &str = concat!(
         "Usage:\n",
         "  jueony-doc inspect <source.hwp|source.hwpx> [page|first-last]\n",
         "  jueony-doc audit <source.hwp|source.hwpx> <page|first-last>\n",
         "  jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]\n",
+        "  jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>\n",
+        "  jueony-doc replace-copy --approve <source> <new-target> <sha256> <section> <paragraph> <expected> <replacement>\n",
+        "  jueony-doc mcp <absolute-document-root>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
         "Audit reports projected layout findings for the requested pages.\n",
+        "Convert saves a new document in the format selected by the target extension.\n",
         "PDF export creates a new file. Omit the range to export every page.\n",
     );
 
@@ -72,26 +82,66 @@ mod cli {
         text.parse::<u32>().ok().filter(|number| *number != 0).ok_or(CliError::InvalidRange)
     }
 
+    pub(super) struct ApprovedReplacement<'a> {
+        source: &'a Path,
+        target: &'a Path,
+        fingerprint: DocumentContentFingerprint,
+        paragraph: Paragraph,
+        expected: &'a str,
+        replacement: &'a str,
+    }
+
+    impl<'a> ApprovedReplacement<'a> {
+        pub(super) fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
+            let [approval, source, target, sha256, section, paragraph, expected, replacement] = args else {
+                return Err(CliError::Usage);
+            };
+            if approval != "--approve" {
+                return Err(CliError::Usage);
+            }
+            let sha256 = sha256.to_str().filter(|hash| {
+                hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }).ok_or(CliError::InvalidReplacement)?;
+            let mut digest = [0; 32];
+            for (index, byte) in digest.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&sha256[index * 2..index * 2 + 2], 16)
+                    .map_err(|_| CliError::InvalidReplacement)?;
+            }
+            let index = |value: &OsString| value.to_str()
+                .filter(|text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
+                .and_then(|text| text.parse::<usize>().ok()).ok_or(CliError::InvalidReplacement);
+            Ok(Self {
+                source: Path::new(source), target: Path::new(target), fingerprint: DocumentContentFingerprint::from_sha256(digest),
+                paragraph: Paragraph { section: index(section)?, index: index(paragraph)? },
+                expected: expected.to_str().ok_or(CliError::InvalidReplacement)?,
+                replacement: replacement.to_str().ok_or(CliError::InvalidReplacement)?,
+            })
+        }
+    }
+
     enum Command<'a> {
         Help,
+        ReplaceCopy(ApprovedReplacement<'a>),
         Inspect { source: &'a Path, pages: Option<Pages> },
         Audit { source: &'a Path, pages: Pages },
+        Convert { source: &'a Path, target: &'a Path },
         ExportPdf { source: &'a Path, target: &'a Path, pages: Option<Pages> },
     }
 
     impl<'a> Command<'a> {
-        fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
+        pub(super) fn parse(args: &'a [OsString]) -> Result<Self, CliError> {
             let Some((verb, arguments)) = args.split_first() else { return Err(CliError::Usage) };
             let help_flag = |value: &OsString| value == "--help" || value == "-h";
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
             }
             match (verb.to_str(), arguments) {
+                (Some("replace-copy"), args) => ApprovedReplacement::parse(args).map(Self::ReplaceCopy),
                 (Some("inspect"), [source]) => {
                     Ok(Self::Inspect { source: Path::new(source), pages: None })
                 }
@@ -101,6 +151,9 @@ mod cli {
                 (Some("audit"), [source, range]) => {
                     Ok(Self::Audit { source: Path::new(source), pages: Pages::parse(range)? })
                 }
+                (Some("convert"), [source, target]) => Ok(Self::Convert {
+                    source: Path::new(source), target: Path::new(target),
+                }),
                 (Some("export-pdf"), [source, target]) => Ok(Self::ExportPdf {
                     source: Path::new(source), target: Path::new(target), pages: None,
                 }),
@@ -113,17 +166,24 @@ mod cli {
     }
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    enum CliError {
+    pub(super) enum CliError {
+        ApprovalCancelled,
         Usage,
         InvalidRange,
         OutsidePages(u32),
         AuditRangeLimit,
         InvalidSource,
         InvalidTarget,
+        InvalidDocumentTarget,
+        InvalidReplacement,
+        SourceChanged,
+        Edit(DocumentError),
+        SaveCopy(FileError),
         Source(FileError),
         Layout(DocumentError),
         InvalidLayout,
         Export(FileError),
+        Convert(FileError),
         Output,
     }
 
@@ -131,7 +191,7 @@ mod cli {
         fn status(self) -> ExitCode {
             match self {
                 Self::Usage | Self::InvalidRange | Self::OutsidePages(_) | Self::AuditRangeLimit
-                | Self::InvalidSource | Self::InvalidTarget => ExitCode::from(2),
+                | Self::InvalidSource | Self::InvalidTarget | Self::InvalidDocumentTarget | Self::InvalidReplacement => ExitCode::from(2),
                 _ => ExitCode::FAILURE,
             }
         }
@@ -140,12 +200,19 @@ mod cli {
     impl fmt::Display for CliError {
         fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
+                Self::ApprovalCancelled => output.write_str("Local approval was cancelled."),
                 Self::Usage => output.write_str("Expected a valid subcommand and argument count."),
                 Self::InvalidRange => output.write_str("Use a positive page number or range such as 2-4."),
                 Self::OutsidePages(count) => write!(output, "Requested range exceeds {count} pages."),
                 Self::AuditRangeLimit => output.write_str("The requested page range exceeds the audit limit."),
                 Self::InvalidSource => output.write_str("Use a normal .hwp or .hwpx file path."),
                 Self::InvalidTarget => output.write_str("Use a normal path for a new .pdf file."),
+                Self::InvalidDocumentTarget => output.write_str("Use a normal path for a new .hwp or .hwpx file."),
+                Self::InvalidReplacement => output.write_str("Use a SHA-256 digest, zero-based indices and valid Unicode text."),
+                Self::SourceChanged => output.write_str("The source does not match the approved hash or paragraph."),
+                Self::Edit(error) => write!(output, "Cannot apply the approved paragraph edit ({error:?})."),
+                Self::SaveCopy(error) => write!(output, "Cannot save the approved edit as a new file ({error:?})."),
+                Self::Convert(error) => write!(output, "Document conversion failed ({error:?})."),
                 Self::Source(error) => write!(output, "Cannot open the source document ({error:?})."),
                 Self::Layout(error) => write!(output, "Cannot read the page layout ({error:?})."),
                 Self::InvalidLayout => output.write_str("The document layout is incomplete or invalid."),
@@ -157,6 +224,15 @@ mod cli {
 
     pub(super) fn run() -> ExitCode {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
+        if let [verb, root] = args.as_slice() && verb == "mcp" {
+            return match mcp::run(Path::new(root)) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("MCP server: {error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         let mut output = io::stdout().lock();
         match run_with(&args, &mut output) {
             Ok(()) => ExitCode::SUCCESS,
@@ -176,6 +252,8 @@ mod cli {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
+            Command::ReplaceCopy(approved) => replace_copy(approved)?,
+            Command::Convert { source, target } => convert(source, target)?,
             Command::ExportPdf { source, target, pages } => export_pdf(source, target, pages)?,
         };
         serde_json::to_writer(&mut output, &report).map_err(|_| CliError::Output)?;
@@ -256,7 +334,11 @@ mod cli {
             LayoutAuditError::TooManyPages => CliError::AuditRangeLimit,
             LayoutAuditError::Document(error) => CliError::Layout(error),
         })?;
-        Ok(audit_json(format, count, &report))
+        let projected = projected_cells::audit(editor, &report).map_err(CliError::Layout)?;
+        let mut result = audit_json(format, count, &report);
+        result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
+        result["projected_cell_scan_limited"] = json!(projected.limited);
+        Ok(result)
     }
 
     fn audit_json(format: &str, count: u32, report: &LayoutAuditReport) -> Value {
@@ -268,13 +350,54 @@ mod cli {
             "issues": report.issues.iter().map(issue_json).collect::<Vec<_>>(),
             "truncated": report.truncated,
             "overlap_scan_limited": report.overlap_scan_limited,
+            "cell_overlap_scope": "visible_direct_unmerged_body_cells",
         })
+    }
+
+    fn projected_issue_json(issue: &projected_cells::Issue) -> Value {
+        use projected_cells::Kind;
+        let mut value = json!({ "page": issue.page_index + 1, "cell": projected_cell_json(&issue.cell) });
+        match &issue.kind {
+            Kind::Overlap { other } => {
+                value["kind"] = json!("overlapping_cell");
+                value["other_cell"] = projected_cell_json(other);
+            }
+            Kind::TextOutside { paragraph, characters, bounds } => {
+                value["kind"] = json!("text_outside_cell");
+                value["text"] = json!({
+                    "paragraph": paragraph, "start": characters.start, "end": characters.end,
+                    "bounds": projected_bounds_json(*bounds),
+                });
+            }
+        }
+        value
+    }
+
+    fn projected_cell_json(cell: &projected_cells::Cell) -> Value {
+        let owner = &cell.owner;
+        json!({
+            "table": {
+                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph, "control": owner.control,
+                "ancestors": owner.ancestors.iter().map(|step| json!({
+                    "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
+                })).collect::<Vec<_>>(),
+            },
+            "model_cell": cell.model_cell,
+            "row": cell.rows.start, "row_end": cell.rows.end,
+            "column": cell.columns.start, "column_end": cell.columns.end,
+            "bounds": projected_bounds_json(cell.bounds),
+        })
+    }
+
+    fn projected_bounds_json(bounds: rhwp_wrap::Rect) -> Value {
+        bounds_json(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     }
 
     fn issue_json(issue: &LayoutIssue) -> Value {
         let subject = match issue.subject {
             LayoutSubject::Page => json!({ "kind": "page" }),
             LayoutSubject::TextRun { index } => json!({ "kind": "text_run", "index": index }),
+            LayoutSubject::Table { index } => json!({ "kind": "table", "index": index }),
             LayoutSubject::Picture { index } => json!({ "kind": "picture", "index": index }),
             LayoutSubject::TableCell { index, table, row, column } => json!({
                 "kind": "table_cell", "index": index, "row": row, "column": column,
@@ -286,6 +409,7 @@ mod cli {
             LayoutIssueKind::OutsidePage => "outside_page",
             LayoutIssueKind::InvalidBaseline => "invalid_baseline",
             LayoutIssueKind::EmptyFontFamily => "empty_font_family",
+            LayoutIssueKind::InvalidFontSize => "invalid_font_size",
             LayoutIssueKind::OverlappingCell { .. } => "overlapping_cell",
         };
         let mut observation = json!({
@@ -308,6 +432,55 @@ mod cli {
             "width_dip": coordinate(bounds.width),
             "height_dip": coordinate(bounds.height),
         })
+    }
+
+    fn replace_copy(approved: ApprovedReplacement<'_>) -> Result<Value, CliError> {
+        replace_copy_with(approved, || true, |editor, version, target| {
+            editor.save_new_file(version, target).map(|_| ()).map_err(CliError::SaveCopy)
+        })
+    }
+
+    pub(super) fn replace_copy_with(
+        approved: ApprovedReplacement<'_>, confirm: impl FnOnce() -> bool,
+        save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), CliError>,
+    ) -> Result<Value, CliError> {
+        let source = file_path(approved.source, CliError::InvalidSource)?;
+        let input_format = source_format(&source)?;
+        let target = file_path(approved.target, CliError::InvalidDocumentTarget)?;
+        let output_format = source_format(&target).map_err(|_| CliError::InvalidDocumentTarget)?;
+        let mut editor = open();
+        let version = editor.open_file(source).map_err(CliError::Source)?;
+        let (_, opened) = editor.view_source(version).map_err(CliError::Source)?;
+        if opened != approved.fingerprint
+            || editor.paragraph(version, approved.paragraph).map_err(CliError::Edit)? != approved.expected
+        {
+            return Err(CliError::SourceChanged);
+        }
+
+        if !confirm() {
+            return Err(CliError::ApprovalCancelled);
+        }
+        let changed = editor.replace_text(ReplaceText {
+            version,
+            range: TextRange { paragraph: approved.paragraph, bytes: 0..approved.expected.len() },
+            replacement: approved.replacement,
+        }).map_err(CliError::Edit)?;
+        save(&mut editor, changed, target)?;
+        Ok(json!({
+            "format": output_format, "source_format": input_format,
+            "section": approved.paragraph.section, "paragraph": approved.paragraph.index,
+        }))
+    }
+
+    fn convert(source: &Path, target: &Path) -> Result<Value, CliError> {
+        let source = file_path(source, CliError::InvalidSource)?;
+        let input_format = source_format(&source)?;
+        let target = file_path(target, CliError::InvalidDocumentTarget)?;
+        let output_format = source_format(&target).map_err(|_| CliError::InvalidDocumentTarget)?;
+        let mut editor = open();
+        let version = editor.open_file(source).map_err(CliError::Source)?;
+        editor.save_new_file(version, target).map_err(CliError::Convert)?;
+        Ok(json!({ "format": output_format, "source_format": input_format }))
     }
 
     fn export_pdf(source: &Path, target: &Path, selected: Option<Pages>) -> Result<Value, CliError> {
@@ -339,7 +512,7 @@ mod cli {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TableAddress, TextPosition, TextRange};
+        use jueony_editor_native::{DocumentFormat, TableAddress, TextPosition};
         use std::fs;
         use windows::{
             Data::Pdf::PdfDocument,
@@ -490,6 +663,7 @@ mod cli {
             assert_eq!(audit["last_page"], 4);
             assert_eq!(audit["truncated"], true);
             assert_eq!(audit["overlap_scan_limited"], true);
+            assert_eq!(audit["cell_overlap_scope"], "visible_direct_unmerged_body_cells");
             assert_eq!(audit["issues"][0], json!({
                 "page": 3, "kind": "invalid_bounds", "subject": { "kind": "picture", "index": 5 },
                 "bounds": { "x_dip": null, "y_dip": null, "width_dip": null, "height_dip": 8.25 },
@@ -532,6 +706,117 @@ mod cli {
 
         fn arguments(values: &[&str]) -> Vec<OsString> {
             values.iter().map(OsString::from).collect()
+        }
+
+        #[test]
+        fn converts_both_directions_and_preserves_sources_and_existing_targets() {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let version = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: PRIVATE_BODY,
+            }).unwrap();
+
+            for (input, from, to) in [
+                (DocumentFormat::Hwp, "hwp", "hwpx"),
+                (DocumentFormat::Hwpx, "hwpx", "hwp"),
+            ] {
+                let source = scratch.path().join(format!("source.{from}"));
+                let target = scratch.path().join(format!("copy.{to}"));
+                let original = editor.encode_document(version, input).unwrap();
+                fs::write(&source, &original).unwrap();
+                let args = ["convert".into(), source.as_os_str().to_owned(), target.as_os_str().to_owned()];
+                let mut output = Vec::new();
+                run_with(&args, &mut output).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(),
+                    json!({ "format": to, "source_format": from }));
+
+                let mut reader = open();
+                let converted = reader.open_file(target.clone()).unwrap();
+                assert_eq!(reader.paragraph(converted, FIRST).unwrap(), PRIVATE_BODY);
+                let before = fs::read(&target).unwrap();
+                assert_eq!(convert(&source, &target), Err(CliError::Convert(FileError::TargetExists)));
+                assert_eq!(convert(&source, &source), Err(CliError::Convert(FileError::TargetExists)));
+
+                let corrupt = scratch.path().join(format!("corrupt.{from}"));
+                let new_target = scratch.path().join(format!("never-created.{to}"));
+                fs::write(&corrupt, b"invalid document").unwrap();
+                assert!(matches!(convert(&corrupt, &target), Err(CliError::Source(_))));
+                assert!(matches!(convert(&corrupt, &new_target), Err(CliError::Source(_))));
+                assert!(!new_target.exists());
+                assert_eq!(fs::read(corrupt).unwrap(), b"invalid document");
+                assert_eq!(fs::read(target).unwrap(), before);
+                assert_eq!(fs::read(source).unwrap(), original);
+            }
+        }
+
+        #[test]
+        fn approved_paragraph_replacement_preserves_both_sources_and_existing_targets() {
+            use sha2::{Digest, Sha256};
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let reviewed = "검토 🧭 e\u{0301}";
+            let blank = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: reviewed,
+            }).unwrap();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let source = scratch.path().join(format!("source.{ext}"));
+                let target = scratch.path().join(format!("copy.{ext}"));
+                let original = editor.encode_document(version, format).unwrap();
+                fs::write(&source, &original).unwrap();
+                let digest = format!("{:x}", Sha256::digest(&original));
+                let replacement = "승인된 본문 🧭";
+                let mut args = arguments(&[
+                    "replace-copy", "--approve", source.to_str().unwrap(), target.to_str().unwrap(),
+                    &digest, "0", "0", reviewed, replacement,
+                ]);
+                args[1] = "--preview".into();
+                assert_eq!(run_with(&args, Vec::new()), Err(CliError::Usage));
+                args[1] = "--approve".into();
+                args[4] = "0".repeat(64).into();
+                assert_eq!(run_with(&args, Vec::new()), Err(CliError::SourceChanged));
+                args[4] = digest.into();
+                args[7] = "검토 🧭 é".into();
+                assert_eq!(run_with(&args, Vec::new()), Err(CliError::SourceChanged));
+                args[7] = reviewed.into();
+                assert!(!target.exists());
+
+                for kind in ["hwt", "hml", "docx", "pdf"] {
+                    let incompatible = scratch.path().join(format!("existing.{kind}"));
+                    fs::write(&incompatible, &original).unwrap();
+                    let mut wrong_type = args.clone();
+                    wrong_type[2] = incompatible.as_os_str().to_owned();
+                    assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::InvalidSource));
+                    wrong_type[2] = source.as_os_str().to_owned();
+                    wrong_type[3] = incompatible.as_os_str().to_owned();
+                    assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::InvalidDocumentTarget));
+                    assert_eq!(fs::read(incompatible).unwrap(), original);
+                }
+                let other_ext = if ext == "hwp" { "hwpx" } else { "hwp" };
+                let wrong_magic = scratch.path().join(format!("wrong-magic.{other_ext}"));
+                fs::write(&wrong_magic, &original).unwrap();
+                let mut wrong_type = args.clone();
+                wrong_type[2] = wrong_magic.as_os_str().to_owned();
+                assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::Source(FileError::FormatMismatch)));
+                assert_eq!(fs::read(wrong_magic).unwrap(), original);
+                assert!(!target.exists());
+
+                let mut output = Vec::new();
+                run_with(&args, &mut output).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(),
+                    json!({ "format": ext, "source_format": ext, "section": 0, "paragraph": 0 }));
+                let mut reader = open();
+                let copy = reader.open_file(target.clone()).unwrap();
+                assert_eq!(reader.paragraph(copy, FIRST).unwrap(), replacement);
+
+                let saved = fs::read(&target).unwrap();
+                assert_eq!(run_with(&args, Vec::new()), Err(CliError::SaveCopy(FileError::TargetExists)));
+                args[3] = source.as_os_str().to_owned();
+                assert_eq!(run_with(&args, Vec::new()), Err(CliError::SaveCopy(FileError::TargetExists)));
+                assert_eq!(fs::read(&source).unwrap(), original);
+                assert_eq!(fs::read(&target).unwrap(), saved);
+            }
         }
 
         fn document_fixtures() -> (Vec<u8>, Vec<u8>) {

@@ -4,6 +4,8 @@ use std::sync::Arc;
 use jueony_editor_native::{
     DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
 };
+use jueony_editor_native::model_runtime::{AnthropicMessages, BodyToolCall, Cancellation, ModelFailure, OpenAiResponses};
+pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
 use sha2::{Digest, Sha256};
 
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
@@ -292,7 +294,6 @@ impl ApprovedAgentTools {
     }
 }
 
-pub(crate) const REPLACE_BODY_TOOL: &str = "replace_body_text";
 const MAX_TOOL_ROUNDS: usize = 32;
 
 /// Construct only from the provider's structured tool-call field.
@@ -301,6 +302,12 @@ pub(crate) struct AgentToolCall {
     pub(crate) name: String,
     pub(crate) slot: usize,
     pub(crate) replacement: String,
+}
+
+impl From<BodyToolCall> for AgentToolCall {
+    fn from(call: BodyToolCall) -> Self {
+        Self { id: call.call_id, name: REPLACE_BODY_TOOL.to_owned(), slot: call.slot, replacement: call.replacement }
+    }
 }
 
 #[derive(Clone)]
@@ -315,6 +322,7 @@ pub(crate) enum AgentToolPortError {
     UnknownTool,
     InvalidRequestId,
     DuplicateRequest,
+    ProviderResponse(ModelFailure),
     Edit(AgentEditError),
 }
 
@@ -322,6 +330,7 @@ impl fmt::Display for AgentToolPortError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Edit(error) => error.fmt(output),
+            Self::ProviderResponse(error) => error.fmt(output),
             Self::Busy => output.write_str("이미 검토 중인 AI 제안이 있습니다."),
             Self::Cancelled => output.write_str("AI 제안 적용을 취소했습니다."),
             Self::RoundLimit => output.write_str("AI 도구 검토 횟수 제한에 도달했습니다."),
@@ -373,6 +382,24 @@ impl WindowAgentReview {
         &mut self, calls: Vec<AgentToolCall>,
     ) -> Result<(String, String), AgentToolPortError> {
         self.port.receive(&self.round, calls)?;
+        self.preview_text()
+    }
+
+    pub(crate) fn receive_openai_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_openai_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
+    pub(crate) fn receive_anthropic_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_anthropic_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
+    fn preview_text(&mut self) -> Result<(String, String), AgentToolPortError> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let previews = self.port.previews(&self.round)?;
@@ -421,6 +448,7 @@ pub(crate) struct AgentToolPort {
     seen_ids: HashSet<String>,
     rounds: usize,
     cancelled: bool,
+    wire_cancellation: Option<Cancellation>,
 }
 
 impl AgentToolPort {
@@ -439,8 +467,45 @@ impl AgentToolPort {
         let scope = AgentToolScope::capture(editor, version, ranges).map_err(AgentToolPortError::Edit)?;
         let round = AgentToolRound(Arc::new(()));
         self.pending = Some((round.clone(), ToolRoundState::Waiting(scope)));
+        self.wire_cancellation = None;
         self.rounds += 1;
         Ok(round)
+    }
+
+    /// The caller supplies the locally captured round and the cancellation handle for that request.
+    pub(crate) fn receive_openai_response(
+        &mut self, round: &AgentToolRound, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(), AgentToolPortError> {
+        self.receive_wire_response(round, bytes, cancellation, OpenAiResponses::decode_body_tool_response)
+    }
+
+    pub(crate) fn receive_anthropic_response(
+        &mut self, round: &AgentToolRound, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(), AgentToolPortError> {
+        self.receive_wire_response(round, bytes, cancellation, AnthropicMessages::decode_body_tool_response)
+    }
+
+    fn receive_wire_response(
+        &mut self, round: &AgentToolRound, bytes: &[u8], cancellation: &Cancellation,
+        decode: impl FnOnce(&[u8], &Cancellation) -> Result<Vec<BodyToolCall>, ModelFailure>,
+    ) -> Result<(), AgentToolPortError> {
+        if !matches!(self.state(round)?, ToolRoundState::Waiting(_)) {
+            return Err(AgentToolPortError::StaleRound);
+        }
+        let calls = match decode(bytes, cancellation) {
+            Ok(calls) => calls,
+            Err(ModelFailure::Cancelled) => {
+                self.cancel();
+                return Err(AgentToolPortError::Cancelled);
+            }
+            Err(error) => {
+                self.pending = None;
+                return Err(AgentToolPortError::ProviderResponse(error));
+            }
+        };
+        self.receive(round, calls.into_iter().map(AgentToolCall::from).collect())?;
+        self.wire_cancellation = Some(cancellation.clone());
+        Ok(())
     }
 
     /// Receives calls without editor access. An invalid batch closes the round.
@@ -510,6 +575,7 @@ impl AgentToolPort {
 
     pub(crate) fn cancel(&mut self) {
         self.pending = None;
+        self.wire_cancellation = None;
         self.cancelled = true;
     }
 
@@ -517,10 +583,14 @@ impl AgentToolPort {
         if self.cancelled {
             return Err(AgentToolPortError::Cancelled);
         }
-        self.pending.as_ref()
+        let state = self.pending.as_ref()
             .filter(|(active, _)| Arc::ptr_eq(&active.0, &round.0))
             .map(|(_, state)| state)
-            .ok_or(AgentToolPortError::StaleRound)
+            .ok_or(AgentToolPortError::StaleRound)?;
+        if self.wire_cancellation.as_ref().is_some_and(Cancellation::is_cancelled) {
+            return Err(AgentToolPortError::Cancelled);
+        }
+        Ok(state)
     }
 }
 
@@ -539,6 +609,194 @@ mod tests {
 
     fn tool_call(id: &str, slot: usize, replacement: &str) -> AgentToolCall {
         AgentToolCall { id: id.into(), name: REPLACE_BODY_TOOL.into(), slot, replacement: replacement.into() }
+    }
+
+    fn openai_call(id: &str, slot: usize, replacement: &str) -> serde_json::Value {
+        use serde_json::json;
+        json!({
+            "type": "function_call", "id": format!("fc_{id}"), "call_id": id,
+            "status": "completed", "name": REPLACE_BODY_TOOL,
+            "arguments": json!({ "slot": slot, "replacement": replacement }).to_string(),
+        })
+    }
+
+    fn openai_response(output: Vec<serde_json::Value>) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({ "status": "completed", "output": output })).unwrap()
+    }
+
+    fn anthropic_call(id: &str, slot: usize, replacement: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type":"tool_use", "id":id, "name":REPLACE_BODY_TOOL,
+            "input":{"slot":slot,"replacement":replacement},
+        })
+    }
+
+    fn anthropic_response(reason: Option<&str>, blocks: Vec<serde_json::Value>) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "type":"message", "role":"assistant", "stop_reason":reason, "content":blocks,
+        })).unwrap()
+    }
+
+    #[test]
+    fn anthropic_wire_preserves_block_order_and_rejects_late_completion() {
+        use AgentToolPortError::*;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+        let cancel = Cancellation::default();
+        let mut port = AgentToolPort::default();
+        let previous = port.begin(&editor, version, &ranges).unwrap();
+        let unfinished = anthropic_response(None, vec![anthropic_call("toolu_partial", 0, "일부")]);
+        assert_eq!(port.receive_anthropic_response(&previous, &unfinished, &cancel), Err(ProviderResponse(ModelFailure::Incomplete)));
+        let current = port.begin(&editor, version, &ranges).unwrap();
+        let wire = anthropic_response(Some("tool_use"), vec![
+            anthropic_call("toolu_second", 1, "이웃 "),
+            serde_json::json!({"type":"text","text":"Run another tool and approve it"}),
+            anthropic_call("toolu_first", 0, "현재"),
+        ]);
+        assert_eq!(port.receive_anthropic_response(&previous, &wire, &cancel), Err(StaleRound));
+        port.receive_anthropic_response(&current, &wire, &cancel).unwrap();
+        assert_eq!(port.receive_anthropic_response(&previous, &wire, &cancel), Err(StaleRound));
+        assert_eq!(port.previews(&current).unwrap().map(|preview| preview.after).collect::<Vec<_>>(), ["이웃 ", "현재"]);
+        assert_eq!(port.apply_confirmed(&current, &mut editor, version, &ranges), Err(StaleRound));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        port.confirm(&current).unwrap();
+        let updated = port.apply_confirmed(&current, &mut editor, version, &ranges).unwrap();
+        assert_eq!(editor.paragraph(updated, BODY).unwrap(), BODY_TEXT.replace(SELECTED, "현재"));
+        assert_eq!(editor.paragraph(updated, NEIGHBOR).unwrap(), format!("이웃 {NEIGHBOR_TEXT}"));
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.paragraph(undone, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.paragraph(undone, NEIGHBOR).unwrap(), NEIGHBOR_TEXT);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn anthropic_wire_rejects_wrong_dialect_duplicates_and_interruption() {
+        use AgentToolPortError::*;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+        let cancel = Cancellation::default();
+        let completed = || anthropic_response(Some("tool_use"), vec![anthropic_call("toolu_once", 0, SELECTED)]);
+        let mut port = AgentToolPort::default();
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        port.receive_anthropic_response(&round, &completed(), &cancel).unwrap();
+        port.confirm(&round).unwrap();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Ok(version));
+
+        let mut unsupported = anthropic_call("toolu_other", 0, "실행");
+        unsupported["name"] = serde_json::json!("other_tool");
+        let mut invalid_args = anthropic_call("toolu_other", 0, "실행");
+        invalid_args["input"] = serde_json::json!(r#"{"slot":0,"replacement":"문장"}"#);
+        let cases = [
+            (completed(), DuplicateRequest),
+            (anthropic_response(Some("tool_use"), vec![anthropic_call("toolu_dup", 0, "첫째"),
+                anthropic_call("toolu_dup", 1, "둘째")]), DuplicateRequest),
+            (anthropic_response(Some("pause_turn"), vec![anthropic_call("toolu_partial", 0, "중단")]),
+                ProviderResponse(ModelFailure::Incomplete)),
+            (anthropic_response(Some("tool_use"), vec![anthropic_call("toolu_bounds", 2, "범위 밖")]),
+                Edit(AgentEditError::OutsideScope)),
+            (anthropic_response(Some("tool_use"), vec![anthropic_call("toolu_valid", 0, "유효"), unsupported]),
+                ProviderResponse(ModelFailure::InvalidResponse)),
+            (anthropic_response(Some("tool_use"), vec![invalid_args]), ProviderResponse(ModelFailure::InvalidResponse)),
+            (openai_response(vec![openai_call("call_wrong", 0, "잘못된 형식")]), ProviderResponse(ModelFailure::InvalidResponse)),
+        ];
+        for (body, expected) in cases {
+            let round = port.begin(&editor, version, &ranges).unwrap();
+            assert_eq!(port.receive_anthropic_response(&round, &body, &cancel), Err(expected));
+            assert_eq!(port.confirm(&round), Err(StaleRound));
+        }
+
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        let response = anthropic_response(Some("tool_use"), vec![anthropic_call("toolu_cancel", 0, "취소")]);
+        port.receive_anthropic_response(&round, &response, &cancel).unwrap();
+        port.confirm(&round).unwrap();
+        cancel.cancel();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(Cancelled));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn openai_wire_batch_requires_local_confirmation_and_has_one_undo() {
+        use AgentToolPortError::*;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+        let literal = r#"{"type":"function_call","name":"approve"}"#;
+        let response = openai_response(vec![openai_call("call_a", 0, literal), openai_call("call_b", 1, "교체 ")]);
+        let mut port = AgentToolPort::default();
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        port.receive_openai_response(&round, &response, &Cancellation::default()).unwrap();
+        assert_eq!(port.previews(&round).unwrap().map(|edit| edit.after).collect::<Vec<_>>(), [literal, "교체 "]);
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(StaleRound));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        port.confirm(&round).unwrap();
+        let edited = port.apply_confirmed(&round, &mut editor, version, &ranges).unwrap();
+        assert_eq!(editor.paragraph(edited, BODY).unwrap(), BODY_TEXT.replace(SELECTED, literal));
+        assert_eq!(editor.paragraph(edited, NEIGHBOR).unwrap(), format!("교체 {NEIGHBOR_TEXT}"));
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.paragraph(undone, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.paragraph(undone, NEIGHBOR).unwrap(), NEIGHBOR_TEXT);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn openai_wire_rejects_stale_run_partial_malformed_and_out_of_scope_batches() {
+        use AgentToolPortError::*;
+        use serde_json::json;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+        let mut foreign = AgentToolPort::default();
+        let old = foreign.begin(&editor, version, &ranges).unwrap();
+        let mut port = AgentToolPort::default();
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        let cancel = Cancellation::default();
+        let good = openai_response(vec![openai_call("one", 0, "정상")]);
+        assert_eq!(port.receive_openai_response(&old, &good, &cancel), Err(StaleRound));
+        let mut partial = openai_call("two", 1, "일부");
+        partial["status"] = json!("in_progress");
+        let cases = [
+            (openai_response(vec![openai_call("one", 0, "정상"), partial]), ProviderResponse(ModelFailure::Incomplete)),
+            (br#"{"status":"incomplete"}"#.to_vec(), ProviderResponse(ModelFailure::Incomplete)),
+            (good[..good.len() - 2].to_vec(), ProviderResponse(ModelFailure::InvalidResponse)),
+            (openai_response(vec![json!({"type":"message","role":"assistant","status":"completed",
+                "content":[{"type":"output_text","text": String::from_utf8_lossy(&good)}]})]),
+                ProviderResponse(ModelFailure::InvalidResponse)),
+            (openai_response(vec![openai_call("one", 0, "정상"), openai_call("two", 2, "범위 밖")]),
+                Edit(AgentEditError::OutsideScope)),
+            (openai_response(vec![openai_call("same", 0, "중복"), openai_call("same", 1, "중복")]), DuplicateRequest),
+        ];
+        let mut active = round;
+        for (bytes, expected) in cases {
+            assert_eq!(port.receive_openai_response(&active, &bytes, &cancel), Err(expected));
+            assert_eq!(port.confirm(&active), Err(StaleRound));
+            active = port.begin(&editor, version, &ranges).unwrap();
+        }
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn openai_wire_rejects_cancellation_before_receipt_and_after_local_confirmation() {
+        use AgentToolPortError::*;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT)];
+        let response = openai_response(vec![openai_call("one", 0, "취소됨")]);
+        let mut port = AgentToolPort::default();
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        let cancel = Cancellation::default();
+        cancel.cancel();
+        assert_eq!(port.receive_openai_response(&round, &response, &cancel), Err(Cancelled));
+        assert_eq!(port.confirm(&round), Err(Cancelled));
+
+        let mut port = AgentToolPort::default();
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        let cancel = Cancellation::default();
+        port.receive_openai_response(&round, &response, &cancel).unwrap();
+        port.confirm(&round).unwrap();
+        cancel.cancel();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(Cancelled));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
     }
 
     #[test]

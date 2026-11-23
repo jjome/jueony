@@ -102,6 +102,24 @@ cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path app
 
 오프라인 잠금 메타데이터 검사가 통과했다. Windows GNU Rust 1.93.1에서 현재 라이브러리를 캐시된 의존성과 연결해 `nr22-word-tests.exe reference --include-ignored --test-threads=1`을 실행했고 26개가 통과했다. 신규 Word 2개는 표 안 3번째 문단의 한글·이모지 발췌, XML 엔티티, 탭·줄바꿈, 미선택 문단 제외, 타 업무·채팅·첨부 세션, 원문 교체·종료와 비 Word XML·DTD 거절을 확인했다. 기존 PDF·HWP·HWPX 참고 자료 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-word/reference-regression.log`에 있다.
 
+## Word Win32 선택과 명시 승인
+
+오프라인 Word 포트 `b1c4a106` 위에 별도 Win32 후보를 구성했다. 기존 ‘참고 자료와 AI 요청’ 메뉴에서 업무에 연결된 폴더의 DOCX 파일을 하나씩 선택한다. 검색 결과에는 파일명과 본문 문단 번호가 표시된다. 선택한 발췌만 승인 창에 표시되고, 승인 뒤 연결 폴더 권한, 현재 채팅, 원본 지문을 확인해 송신 DTO를 생성한다. Word 경로에는 Poppler가 필요하지 않다.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests native_word_reference_dispatch -- --include-ignored --test-threads=1
+```
+
+테스트는 합성 DOCX를 격리 테스트 폴더에 생성한다. 같은 텍스트가 있는 두 문단 중 표 안 3번째 문단을 골라 정확한 한글·이모지 발췌를 확인한다. 승인만 합성 공급자에 도달해야 하며 취소, 다른 채팅 전환, 같은 발췌를 남긴 원본 교체 및 Word 네임스페이스가 없는 DOCX는 송신을 시작하지 않아야 한다.
+
+Windows GNU Rust 1.93.1에서 현재 라이브러리와 편집기 테스트 바이너리를 기존 로컬 엔진·의존성 캐시로 컴파일했다. 격리 Win32 데스크톱에서 Word 통합 테스트의 5개 시나리오와 기존 PDF 송신·원본 지문 회귀가 모두 통과했다. 외부 공급자와 사용자 자료는 사용하지 않았다. 로그는 `build/rhwp-wrap/nr22-word-win32/<테스트 이름>.log`에 있다.
+
+| 테스트 | 로그 SHA-256 |
+| --- | --- |
+| `native_word_reference_dispatch` | `9f4ecef4806bf6037359b49557206d441006201db1a5550f2cd7d9c57369de7f` |
+| `native_pdf_chat_model_dispatch` | `8af4a6d6a012b7fd5b9966c5978f24a50fedf9b7990ccf4283218b5a4423cc73` |
+| `approved_workspace_source_is_rechecked_for_external_changes` | `35c880c8308af5638ec4261c2068a7b5fc8af1ed122ede237417c73157516bab` |
+
 ## G126 Excel 저장 값과 셀 인용 포트
 
 `temporary_references::ExcelReference`는 사용자가 고른 XLSX 하나를 현재 프로필·업무·채팅에 등록한다. Word에서 사용한 로컬 `zip 8.6.0`과 `roxmltree 0.21.1`로 패키지 선언, 워크북, 내부 시트 관계 및 공유 문자열을 읽는다. 각 시트의 정확한 이름과 명시된 A1 주소를 사용한다. 인용 바이트 범위는 추출한 저장 값의 UTF-8을 기준으로 한다. 표시 서식과 수식 계산은 적용하지 않으며, 수식의 캐시와 오류·빈 셀에서는 인용을 만들지 않는다. 기존 XLS 형식과 Win32 UI 연결은 별도 범위다.

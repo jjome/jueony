@@ -1,3 +1,19 @@
+/// Tab position in HWPUNIT (1/7200 inch) and the HWP alignment and leader codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+/// User tab stops and automatic edge tabs for one body paragraph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -123,6 +139,53 @@ pub struct TableRowReceipt {
 pub enum TableColumnSide {
     Left,
     Right,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableFormulaFill<'a> {
+    pub first: CellParagraph,
+    pub through: (u16, u16),
+    pub template: &'a str,
+    pub precision: TablePrecision,
+    pub group_thousands: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableIntegerFillReceipt {
+    pub version: DocumentVersion,
+    pub changed_cells: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableDateStep {
+    Days(i32),
+    Months(i32),
+    Years(i32),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TablePrecision {
+    Integer,
+    OneDecimal,
+    TwoDecimals,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableValueEdit<'a> {
+    Calculate { target: CellParagraph, formula: &'a str, precision: TablePrecision, group_thousands: bool },
+    FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TableValueOutcome {
+    Calculated(String),
+    DatesFilled(usize),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableValueReceipt {
+    pub version: DocumentVersion,
+    pub outcome: TableValueOutcome,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

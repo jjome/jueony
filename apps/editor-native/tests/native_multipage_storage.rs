@@ -1,0 +1,407 @@
+#![cfg(windows)]
+
+use jueony_editor_native::{
+    CellParagraph, CellTextRange, DocumentError, DocumentFormat, DocumentVersion, DraftRecovery,
+    DraftSnapshot, FileError, Jueony, PageLength, PageRect, Paragraph, ReplaceCellText, ReplaceText, TextPosition,
+    TextRange, open,
+};
+use sha2::{Digest, Sha256};
+use jueony_editor_native::view_preferences::{
+    CellCoordinate, CellTablePath, DocumentContentFingerprint, NestedTableOwner,
+};
+use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
+
+const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+const STRUCTURE_SHA256: &str = "09462f3323aa3c6651916240577f927fefcbc33b38697399dc30a7bf49893b7c";
+
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct PageStructure {
+    index: u32,
+    size: [i64; 4],
+    text: String,
+    tables: Vec<[i64; 4]>,
+    cells: Vec<([usize; 3], u16, u16, [i64; 4], String)>,
+    pictures: Vec<([i64; 4], [u8; 32])>,
+}
+
+fn document_structure(editor: &Jueony, version: DocumentVersion) -> Vec<PageStructure> {
+    fn bounds(rect: PageRect) -> [i64; 4] {
+        // Normalize sub-layout-unit floating-point differences across serializers.
+        [rect.x, rect.y, rect.width, rect.height].map(|dip| (dip * 16.0).round() as i64)
+    }
+
+    let count = editor.page_layout(version, 0..1).unwrap().total_pages;
+    editor.page_layout(version, 0..count).unwrap().pages.into_iter().map(|page| PageStructure {
+        index: page.index,
+        size: bounds(page.size),
+        text: page.text.iter().map(|run| run.text.as_str()).collect(),
+        tables: page.tables.into_iter().map(bounds).collect(),
+        cells: page.table_cells.into_iter().map(|cell| {
+            let address = CellParagraph { table: cell.table, row: cell.row, column: cell.column, paragraph: 0 };
+            let text = editor.cell_paragraph(version, address).unwrap().to_owned();
+            let table = [cell.table.anchor.section, cell.table.anchor.index, cell.table.control];
+            (table, cell.row, cell.column, bounds(cell.bounds), text)
+        }).collect(),
+        pictures: page.pictures.into_iter().map(|picture| {
+            (bounds(picture.bounds), Sha256::digest(&picture.png).into())
+        }).collect(),
+    }).collect()
+}
+
+fn picture(color: [u8; 4]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&color).unwrap();
+    writer.finish().unwrap();
+    bytes
+}
+
+fn author(editor: &mut Jueony) -> (DocumentVersion, [Vec<u8>; 2]) {
+    let mut version = editor.create_document().unwrap();
+    let mut at = TextPosition { paragraph: FIRST, byte: 0 };
+    let mut second_table = FIRST;
+    // Lay out real lines between two sets of anchored objects so they own different pages.
+    for line in 0..58 {
+        let text = format!("본문 구조 검사용 줄 {line:02}");
+        if (2..56).contains(&line) {
+            version = editor.replace_text(ReplaceText {
+                version,
+                range: TextRange { paragraph: at.paragraph, bytes: 0..0 },
+                replacement: &text,
+            }).unwrap();
+            at.byte = text.len();
+        }
+        let split = editor.split_paragraph(version, at).unwrap();
+        version = split.version;
+        at = split.caret;
+        if line == 55 {
+            second_table = at.paragraph;
+        }
+    }
+
+    let png = [picture([255, 0, 0, 255]), picture([0, 128, 255, 255])];
+    for (table, label, image) in [(second_table, "둘째 표🙂", &png[1]), (FIRST, "첫째 표😀", &png[0])] {
+        let picture_paragraph = Paragraph { index: table.index + 1, ..table };
+        version = editor.insert_inline_png(
+            version, TextPosition { paragraph: picture_paragraph, byte: 0 },
+            PageLength(2400), PageLength(1200), image,
+        ).unwrap();
+        version = editor.insert_table(version, TextPosition { paragraph: table, byte: 0 }, 2, 2).unwrap();
+        let address = editor.tables(version, table).unwrap()[0];
+        version = editor.replace_cell_text(ReplaceCellText {
+            version,
+            range: CellTextRange {
+                paragraph: CellParagraph { table: address, row: 0, column: 0, paragraph: 0 },
+                bytes: 0..0,
+            },
+            replacement: label,
+        }).unwrap().version;
+    }
+    (version, png)
+}
+
+#[test]
+fn page_structure_survives_recovery_and_disk_save_for_both_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(dir.path()).unwrap();
+    let mut authoring = open();
+    let (authored, png) = author(&mut authoring);
+    let expected = document_structure(&authoring, authored);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(expected.len(), 2);
+    assert_eq!(format!("{fingerprint:x}"), STRUCTURE_SHA256);
+    eprintln!("Two pages, structure SHA-256 {fingerprint:x}");
+    let object_pages: Vec<_> = expected.iter().filter(|page| !page.pictures.is_empty()).collect();
+    assert_eq!(object_pages.len(), 2);
+    for (index, page) in object_pages.into_iter().enumerate() {
+        assert_eq!(page.tables.len(), 1);
+        assert_eq!(page.cells.len(), 4);
+        assert_eq!(page.pictures.len(), 1);
+        assert_eq!(page.pictures[0].1, <[u8; 32]>::from(Sha256::digest(&png[index])));
+    }
+    assert_eq!(expected.iter().map(|page| page.tables.len()).sum::<usize>(), 2);
+
+    for (format, ext, alternate_ext) in [
+        (DocumentFormat::Hwp, "hwp", "hwpx"),
+        (DocumentFormat::Hwpx, "hwpx", "hwp"),
+    ] {
+        let source = dir.path().join(format!("source.{ext}"));
+        authoring.save_new_file(authored, source.clone()).unwrap();
+        let source_bytes = fs::read(&source).unwrap();
+        let mut editing = open();
+        let opened = editing.open_file(source.clone()).unwrap();
+        assert_eq!(document_structure(&editing, opened), expected, "{format:?} source");
+        let snapshot = DraftSnapshot::capture(&editing, opened, format).unwrap();
+        let id = store.publish(None, &snapshot).unwrap();
+        let mut recovery = open();
+        let restored = store.read(&id).unwrap().unwrap().restore(&mut recovery).unwrap();
+        assert_eq!(document_structure(&recovery, restored), expected, "{format:?} recovery");
+        for output in [format!("{ext}-native.{ext}"), format!("{ext}-converted.{alternate_ext}")] {
+            let target = dir.path().join(output);
+            recovery.save_new_file(restored, target.clone()).unwrap();
+            assert_eq!(recovery.save_document(restored).unwrap().path, target);
+            let mut verify = open();
+            let reopened = verify.open_file(target.clone()).unwrap();
+            assert_eq!(document_structure(&verify, reopened), expected, "{}", target.display());
+        }
+        assert_eq!(fs::read(source).unwrap(), source_bytes);
+    }
+}
+
+const NESTED: &[u8] = include_bytes!("fixtures/nr17-multipage-nested.hwpx");
+const NESTED_AUTO: &[u8] = include_bytes!("fixtures/nr17-multipage-nested-auto.hwpx");
+const NESTED_TEXT: &str = "중첩 셀 🧩";
+const OVERLAP: &[u8] = include_bytes!("fixtures/nr17-page-overlap.hwpx");
+const OVERLAP_AUTO: &[u8] = include_bytes!("fixtures/nr17-page-overlap-auto.hwpx");
+const OVERLAP_SHA256: &str = "03ea6061e0bc8f0c215c7f109e4e04bfb347c4ba8d3b700b9b450dd322951c61";
+const NESTED_SHA256: &str = "3286a72ab5a64a52be064c443adbdb77b5775e156d1ffa22a4a68512a453aa0b";
+
+fn reopen_structure(path: &Path) -> Vec<PageStructure> {
+    let mut editor = open();
+    let version = editor.open_file(path.to_owned()).unwrap();
+    document_structure(&editor, version)
+}
+
+fn assert_nested_page(structure: &[PageStructure]) {
+    assert_eq!(structure.len(), 2);
+    assert_eq!(structure[0].tables.len(), 2);
+    assert_eq!(structure[1].tables.len(), 1);
+    assert!(structure[0].text.contains(NESTED_TEXT));
+    assert!(!structure[1].text.contains(NESTED_TEXT));
+    assert_eq!(structure[0].pictures.len(), 1);
+    assert_eq!(structure[1].pictures.len(), 1);
+    let [outer_x, outer_y, outer_w, outer_h] = structure[0].cells.iter()
+        .find(|(_, row, column, _, _)| (*row, *column) == (1, 0))
+        .map(|(_, _, _, bounds, _)| *bounds).unwrap();
+    let [inner_x, inner_y, inner_w, inner_h] = structure[0].tables[1];
+    assert!(inner_w > 0 && inner_h > 0);
+    assert!(inner_x > outer_x && inner_y > outer_y);
+    assert!(inner_x + inner_w <= outer_x + outer_w && inner_y + inner_h <= outer_y + outer_h);
+}
+
+#[test]
+fn nested_table_layout_survives_disk_and_recovery_in_both_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(dir.path()).unwrap();
+    let mut seed = open();
+    let seed_version = seed.open_document(NESTED).unwrap();
+    let expected = document_structure(&seed, seed_version);
+    assert_nested_page(&expected);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(format!("{fingerprint:x}"), NESTED_SHA256);
+    eprintln!("Nested table structure SHA-256 {fingerprint:x}");
+
+    for (format, ext, other_format, other_ext) in [
+        (DocumentFormat::Hwp, "hwp", DocumentFormat::Hwpx, "hwpx"),
+        (DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwp, "hwp"),
+    ] {
+        let source = dir.path().join(format!("nested-source.{ext}"));
+        let bytes = if format == DocumentFormat::Hwpx {
+            NESTED.to_vec()
+        } else {
+            seed.encode_document(seed_version, format).unwrap()
+        };
+        fs::write(&source, &bytes).unwrap();
+        let mut editor = open();
+        let opened = editor.open_file(source.clone()).unwrap();
+        assert_eq!(editor.view_source(opened).unwrap(), (
+            source.canonicalize().unwrap(), DocumentContentFingerprint::of(&bytes),
+        ));
+        assert_eq!(document_structure(&editor, opened), expected, "{format:?} source");
+        let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
+        let id = store.publish(None, &snapshot).unwrap();
+        let restarted = DraftRecovery::open(dir.path()).unwrap();
+        let restored_version = restarted.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+        assert_eq!(document_structure(&editor, restored_version), expected, "{format:?} recovery");
+        assert_eq!(editor.save_document(restored_version), Err(FileError::NoFileBinding));
+        assert_eq!(editor.view_source(restored_version), Err(FileError::NoFileBinding));
+
+        for (extension, output_format) in [(ext, format), (other_ext, other_format)] {
+            let target = dir.path().join(format!("{ext}-copy.{extension}"));
+            let receipt = editor.save_new_file(restored_version, target.clone()).unwrap();
+            assert_eq!((receipt.path, receipt.format), (target.clone(), output_format));
+            let written = fs::read(&target).unwrap();
+            let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&target).unwrap();
+            assert!(matches!(editor.save_document(restored_version), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+            assert_eq!(fs::read(&target).unwrap(), written);
+            drop(lock);
+            assert_eq!(editor.save_document(restored_version).unwrap().path, target);
+            assert_eq!(editor.view_source(restored_version).unwrap(), (
+                target.canonicalize().unwrap(), DocumentContentFingerprint::of(&fs::read(&target).unwrap()),
+            ));
+            assert_eq!(reopen_structure(&target), expected, "{}", target.display());
+        }
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert!(restarted.discard(&id).unwrap());
+    }
+}
+
+#[test]
+fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("nested-auto.hwpx");
+    fs::write(&source, NESTED_AUTO).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(source.clone()).unwrap();
+    let binding = (source.canonicalize().unwrap(), DocumentContentFingerprint::of(NESTED_AUTO));
+    assert_eq!(editor.view_source(version).unwrap(), binding);
+    let expected = document_structure(&editor, version);
+    assert_nested_page(&expected);
+    let anchor = CellCoordinate { row: 0, column: 0 };
+    let root = editor.tables(version, FIRST).unwrap()[0];
+    let path = CellTablePath::new(root, &[NestedTableOwner {
+        cell: CellCoordinate { row: 1, column: 0 },
+        paragraph: 1,
+        control: 0,
+    }]).unwrap();
+    let view = editor.cell_view_resolver(version).unwrap().block(&path, anchor, anchor)
+        .expect("nested selection resolves in the bound document");
+    assert_eq!(view.0, 0);
+    assert_eq!(view.1.len(), 1);
+    let find = |editor: &Jueony, version| {
+        let found = editor.find_nested_cell_text(version, NESTED_TEXT).unwrap();
+        assert!(!found.has_more);
+        assert_eq!(found.matches.len(), 1);
+        let hit = &found.matches[0];
+        assert_eq!(hit.address().path.len(), 2);
+        assert_eq!(editor.nested_cell_text(version, hit.address()).unwrap(), NESTED_TEXT);
+        (hit.address().clone(), hit.bytes())
+    };
+    let match_before = find(&editor, version);
+
+    let absent = dir.path().join("nested-auto.hwp");
+    assert_eq!(editor.save_new_file(version, absent.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
+    assert!(!absent.exists());
+    assert!(matches!(DraftSnapshot::capture(&editor, version, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+
+    let occupied = dir.path().join("occupied.hwp");
+    let existing = b"existing target";
+    let target_hash = Sha256::digest(existing);
+    fs::write(&occupied, existing).unwrap();
+    assert_eq!(editor.save_new_file(version, occupied.clone()), Err(FileError::TargetExists));
+    assert_eq!(Sha256::digest(fs::read(occupied).unwrap()), target_hash);
+    assert_eq!(fs::read(&source).unwrap(), NESTED_AUTO);
+    assert_eq!(editor.view_source(version).unwrap(), binding);
+    assert_eq!(find(&editor, version), match_before);
+    assert_eq!(editor.cell_view_resolver(version).unwrap().block(&path, anchor, anchor), Some(view.clone()));
+
+    let store = DraftRecovery::open(dir.path()).unwrap();
+    let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx).unwrap();
+    let id = store.publish(None, &snapshot).unwrap();
+    let mut recovery = open();
+    let restored = store.read(&id).unwrap().unwrap().restore(&mut recovery).unwrap();
+    assert_eq!(document_structure(&recovery, restored), expected);
+    assert_eq!(find(&recovery, restored), match_before);
+    assert_eq!(recovery.cell_view_resolver(restored).unwrap().block(&path, anchor, anchor), Some(view));
+    assert_eq!(recovery.encode_document(restored, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
+
+    let original_binding = editor.save_document(version).unwrap();
+    assert_eq!((original_binding.path, original_binding.format), (source.clone(), DocumentFormat::Hwpx));
+    assert_eq!(reopen_structure(&source), expected);
+    let saved_source = fs::read(&source).unwrap();
+    let copy = dir.path().join("nested-auto-copy.hwpx");
+    assert_eq!(editor.save_new_file(version, copy.clone()).unwrap().path, copy);
+    assert_eq!(editor.view_source(version).unwrap(), (
+        copy.canonicalize().unwrap(), DocumentContentFingerprint::of(&fs::read(&copy).unwrap()),
+    ));
+    assert_eq!(reopen_structure(&copy), expected);
+    assert_eq!(fs::read(source).unwrap(), saved_source);
+}
+
+fn assert_page_overlap(structure: &[PageStructure]) {
+    assert_eq!(structure.len(), 2);
+    let page = &structure[0];
+    assert!(page.text.contains("경계 표 A") && page.text.contains("경계 표 B"));
+    let [left, right] = page.tables.as_slice() else {
+        panic!("expected two overlapping table frames on the first page: {:?}", page.tables);
+    };
+    let overlaps = |axis: usize| {
+        left[axis].max(right[axis]) < (left[axis] + left[axis + 2]).min(right[axis] + right[axis + 2])
+    };
+    assert!(overlaps(0) && overlaps(1), "{left:?}, {right:?}");
+    let bottom = page.size[1] + page.size[3];
+    assert!(left[1] < bottom && left[1] + left[3] > bottom);
+    assert!(right[1] < bottom && right[1] + right[3] > bottom);
+    assert!(left[0] + left[2] <= page.size[2] && right[0] + right[2] <= page.size[2]);
+    assert!(!structure[1].text.contains("경계 표"));
+    assert_eq!(structure[1].tables.len(), 1);
+}
+
+#[test]
+fn page_crossing_overlaps_preserve_frame_ownership_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let mut author = open();
+    let authored = author.open_document(OVERLAP).unwrap();
+    let expected = document_structure(&author, authored);
+    assert_page_overlap(&expected);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(format!("{fingerprint:x}"), OVERLAP_SHA256);
+    eprintln!("Page-crossing overlap SHA-256 {fingerprint:x}");
+
+    for (format, extension, other, other_extension) in [
+        (DocumentFormat::Hwp, "hwp", DocumentFormat::Hwpx, "hwpx"),
+        (DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwp, "hwp"),
+    ] {
+        let input = if format == DocumentFormat::Hwpx {
+            OVERLAP.to_vec()
+        } else {
+            author.encode_document(authored, format).unwrap()
+        };
+        let source = scratch.path().join(format!("overlap-source.{extension}"));
+        fs::write(&source, &input).unwrap();
+        let mut editor = open();
+        let opened = editor.open_file(source.clone()).unwrap();
+        assert_eq!(document_structure(&editor, opened), expected, "{format:?} input");
+        let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
+        let id = store.publish(None, &snapshot).unwrap();
+        let restored = DraftRecovery::open(scratch.path()).unwrap().read(&id).unwrap().unwrap()
+            .restore(&mut editor).unwrap();
+        assert_eq!(document_structure(&editor, restored), expected, "{format:?} recovery");
+        assert_eq!(editor.save_document(restored), Err(FileError::NoFileBinding));
+
+        for (output_format, ext) in [(format, extension), (other, other_extension)] {
+            let target = scratch.path().join(format!("overlap-copy-{extension}.{ext}"));
+            assert_eq!(editor.save_new_file(restored, target.clone()).unwrap().format, output_format);
+            assert_eq!(editor.save_document(restored).unwrap().path, target);
+            assert_eq!(reopen_structure(&target), expected, "{format:?} to {output_format:?}");
+        }
+        assert_eq!(fs::read(source).unwrap(), input);
+    }
+}
+
+#[test]
+fn page_crossing_overlap_with_metadata_loss_keeps_the_source_and_existing_target() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("overlap-auto.hwpx");
+    let target = scratch.path().join("overlap-auto.hwp");
+    fs::write(&source, OVERLAP_AUTO).unwrap();
+    let source_hash = Sha256::digest(OVERLAP_AUTO);
+    let mut editor = open();
+    let opened = editor.open_file(source.clone()).unwrap();
+    let expected = document_structure(&editor, opened);
+    assert_page_overlap(&expected);
+    assert_eq!(editor.save_new_file(opened, target.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
+    assert!(!target.exists());
+    assert!(matches!(DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+
+    let existing = b"existing target bytes";
+    fs::write(&target, existing).unwrap();
+    assert_eq!(editor.save_new_file(opened, target.clone()), Err(FileError::TargetExists));
+    assert_eq!(editor.view_source(opened).unwrap(), (
+        source.canonicalize().unwrap(), DocumentContentFingerprint::of(OVERLAP_AUTO),
+    ));
+    let snapshot = DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwpx).unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let id = store.publish(None, &snapshot).unwrap();
+    let restored = store.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+    assert_eq!(document_structure(&editor, restored), expected);
+    let copy = scratch.path().join("overlap-retry.hwpx");
+    editor.save_new_file(restored, copy.clone()).unwrap();
+    assert_eq!(editor.save_document(restored).unwrap().path, copy);
+    assert_eq!(reopen_structure(&copy), expected);
+    assert_eq!(Sha256::digest(fs::read(source).unwrap()), source_hash);
+    assert_eq!(Sha256::digest(fs::read(target).unwrap()), Sha256::digest(existing));
+}

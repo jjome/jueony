@@ -54,8 +54,9 @@ use crate::{
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_dimensions,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
+    macro_dialog::read_macro_recipe,
     model_dialog::{
-        ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
+        ApprovedModelRequest, confirm_agent_edit, confirm_macro_edit, confirm_model_request,
         show_model_response,
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
@@ -105,6 +106,7 @@ enum FileCommand {
     Print,
     Recover,
     ChatHistory,
+    MacroReplace,
     Close,
 }
 
@@ -483,6 +485,7 @@ impl WindowState {
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
+            MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
@@ -1334,6 +1337,7 @@ impl WindowState {
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
+            FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1370,6 +1374,35 @@ impl WindowState {
         })();
         if let Err(error) = result {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn run_body_macro(&self, hwnd: HWND) {
+        let input = match read_macro_recipe(hwnd) {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let proposal = self.preview.borrow().preview_macro(&input.recipe, &input.variables);
+        let proposal = match proposal {
+            Ok(proposal) => proposal,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if proposal.review().replacements == 0 {
+            return self.set_notice(hwnd, "바꿀 본문 문구가 없습니다.");
+        }
+        match confirm_macro_edit(hwnd, proposal.review()) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        }
+        let applied = self.preview.borrow_mut().apply_macro(proposal.approve());
+        match applied {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 

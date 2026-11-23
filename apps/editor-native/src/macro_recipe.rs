@@ -61,6 +61,17 @@ impl BodyReplacementRecipe {
         })
     }
 
+    /// Resolves the exact literal strings without opening a document or changing its history.
+    pub fn resolve(&self, variables: &BTreeMap<String, String>) -> Result<(String, String), MacroRecipeError> {
+        let needle = self.needle.render(variables)?;
+        if needle.is_empty() {
+            return Err(MacroRecipeError::EmptyNeedle);
+        }
+        let replacement = self.replacement.render(variables)?;
+        check_pair_size(&needle, &replacement)?;
+        Ok((needle, replacement))
+    }
+
     /// Render both templates and capture exact matches from the selected revision.
     pub fn preview(
         &self,
@@ -68,12 +79,7 @@ impl BodyReplacementRecipe {
         version: DocumentVersion,
         variables: &BTreeMap<String, String>,
     ) -> Result<MacroProposal, MacroRecipeError> {
-        let needle = self.needle.render(variables)?;
-        if needle.is_empty() {
-            return Err(MacroRecipeError::EmptyNeedle);
-        }
-        let replacement = self.replacement.render(variables)?;
-        check_pair_size(&needle, &replacement)?;
+        let (needle, replacement) = self.resolve(variables)?;
         let found = complete_matches(editor, version, &needle)?;
         let matches = found.ranges.len();
         let replacements = if needle == replacement { 0 } else { matches };
@@ -219,7 +225,7 @@ impl Template {
     }
 }
 
-fn valid_variable_name(name: &str) -> bool {
+pub fn valid_variable_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     name.len() <= MAX_NAME_BYTES
         && bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic() || byte == b'_')

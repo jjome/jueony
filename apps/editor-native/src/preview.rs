@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
@@ -9,6 +10,7 @@ use jueony_editor_native::{
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
+use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
@@ -472,6 +474,23 @@ impl Preview {
     fn show_replace_count(&mut self, count: usize) {
         let suffix = if self.page.is_none() { " 쪽 표시를 갱신하지 못했습니다." } else { "" };
         self.show_notice(format!("본문 문구 {count}개를 바꿨습니다.{suffix}"));
+    }
+
+    pub(crate) fn preview_macro(
+        &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
+    ) -> Result<MacroProposal, MacroRecipeError> {
+        recipe.preview(&self.editor, self.version, variables)
+    }
+
+    pub(crate) fn apply_macro(&mut self, approved: ApprovedMacro) -> Result<(), MacroRecipeError> {
+        let receipt = approved.apply(&mut self.editor, self.version)?;
+        if receipt.replaced != 0 {
+            let caret = self.adjusted_caret(receipt.version);
+            self.cancel_pending_input();
+            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+        }
+        self.show_replace_count(receipt.replaced);
+        Ok(())
     }
 
     pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
@@ -1072,6 +1091,32 @@ mod tests {
         preview.restore_history(false);
         assert!(preview.page().unwrap().table_cells.is_empty());
         assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(START.paragraph));
+    }
+
+    #[test]
+    fn reviewed_macro_updates_two_paragraphs_once_and_refuses_a_stale_view() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "이전 부서 계획\r이전 부서 결과".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let recipe = BodyReplacementRecipe::new("${old} 부서", "${new} 부서").unwrap();
+        let vars = BTreeMap::from([("old".into(), "이전".into()), ("new".into(), "새".into())]);
+        let proposal = preview.preview_macro(&recipe, &vars).unwrap();
+        assert_eq!((proposal.review().needle, proposal.review().replacement), ("이전 부서", "새 부서"));
+        assert_eq!(proposal.review().replacements, 2);
+        let base = preview.version;
+        preview.apply_macro(proposal.approve()).unwrap();
+        assert_eq!(preview.version.revision, base.revision + 1);
+        assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "새 부서 계획");
+        assert_eq!(preview.text_snapshot().unwrap().text, "새 부서 결과");
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "이전 부서 계획");
+        assert_eq!(preview.text_snapshot().unwrap().text, "이전 부서 결과");
+
+        let stale = preview.preview_macro(&recipe, &vars).unwrap();
+        preview.committed_unit('끝' as u16);
+        assert!(matches!(preview.apply_macro(stale.approve()), Err(MacroRecipeError::StaleRevision)));
+        assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "이전 부서 계획");
     }
 
     #[test]

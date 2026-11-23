@@ -118,13 +118,27 @@ pub(crate) fn confirm_model_request(
 pub(crate) fn confirm_agent_edit(
     owner: HWND, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 본문 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
+pub(crate) fn confirm_macro_edit(
+    owner: HWND, review: jueony_editor_native::macro_recipe::MacroPreview<'_>,
+) -> Result<bool, ModelDialogError> {
+    let before = format!("일치한 문구 {}개\n\n{}", review.matches, review.needle);
+    let after = format!("바꿀 문구 {}개\n\n{}", review.replacements, review.replacement);
+    confirm_text_change(owner, "본문 반복 치환 확인", &before, &after, &MACRO_EDIT_CONTROLS)
+}
+
+fn confirm_text_change(
+    owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
+) -> Result<bool, ModelDialogError> {
     if [before, after].into_iter().any(|text| {
         text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)
     }) {
         return Err(ModelDialogError::TextUnavailable);
     }
     let state = DialogState::new(Stage::AgentEdit { before, after });
-    run_dialog(owner, &state, "AI 본문 변경 확인", 272, &AGENT_EDIT_CONTROLS)
+    run_dialog(owner, &state, title, 272, controls)
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -525,6 +539,15 @@ const AGENT_EDIT_CONTROLS: [Control; 6] = [
     control(LABEL, STATIC, [12, 126, 354, 11], 0, "바꿀 내용"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "변경 적용"),
+];
+
+const MACRO_EDIT_CONTROLS: [Control; 6] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "본문에서 찾을 문구"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 126, 354, 11], 0, "바꿀 문구"),
+    control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "치환 적용"),
 ];
 
 fn native_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {

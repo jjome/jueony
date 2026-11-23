@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 39 · 검증 1/246 · 부분 38 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 40 · 검증 1/246 · 부분 39 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -24,7 +24,7 @@
 | [업무·채팅·폴더 관리](#native-feature-workspaces) | 0 | 0/4 · 부분 4 | 0/4 · 부분 4 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#native-feature-agent) | 0 | 0/21 · 부분 3 | 0/21 · 부분 3 | 0/20 · 부분 2 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 · 부분 3 | 0/11 · 부분 3 | 0/7 | [NR-22](#nr-22) |
-| [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
+| [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 · 부분 1 | 0/7 · 부분 1 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 1 | 0/25 · 부분 1 | 0/16 | [NR-11](#nr-11) |
@@ -81,7 +81,7 @@
 | <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. · [Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. · [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
 | <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중. · [Windows 업무 자료 검색·로컬 문서 읽기](evidence/native-rust/nr-22-reference-index.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md) |
-| <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 변수 치환 미리보기·승인·한 번 적용과 두 형식 재열기/Undo 확인. 목록·저장·화면·기관 양식 진행 중. · [Windows 반복 본문 치환](evidence/native-rust/nr-23-macro-recipe.md) |
+| <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 업무 메뉴의 변수 치환 입력, 전개된 두 문자열과 적용 건수 별도 승인, 한 번 Undo와 오래된 버전 차단. 업무별 재사용 정의·녹화·기관 양식 진행 중. · [Windows 반복 본문 치환](evidence/native-rust/nr-23-macro-recipe.md) · [반복 치환 입력·검토 창](../apps/editor-native/.dosa/macro_dialog.md) |
 | <a id="nr-24"></a>NR-24 | 보안·권한·검토 | [NR-14](#nr-14) · [NR-17](#nr-17) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 검토한 인용문은 편집기에서 선택 업무·원본 지문·모델·주소 검증 뒤 네 제공자의 별도 사용자 데이터로 전달. 실제 계정·기관 환경과 문서 검토 기능 진행 중. · [Windows 참고 자료 검토](../apps/editor-native/.dosa/reference_review_dialog.md) · [공급자 참고 자료 데이터 계약](../apps/editor-native/.dosa/model_runtime/reference_data.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md) |
 | <a id="nr-25"></a>NR-25 | Windows 설치·오프라인 배포 | [NR-09](#nr-09) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | — | 휴대 패키지 검증·실제 CLI, GUI의 HWP/HWPX 시작 인수와 사용자 Open With 등록·제거 파일을 검증. 실제 등록·Explorer, 서명·클린 설치·업데이트 진행 중. · [Windows 휴대 패키지](native-editor-portable-package.md) · [HWP/HWPX 연결 프로그램](native-editor-file-association.md) |
 | <a id="nr-26"></a>NR-26 | 전체 기능·한글·Agent 출시 검수 | [NR-10](#nr-10) · [NR-11](#nr-11) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-14](#nr-14) · [NR-15](#nr-15) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-18](#nr-18) · [NR-19](#nr-19) · [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-22](#nr-22) · [NR-23](#nr-23) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 정상 휴대 패키지 CLI로 HWP/HWPX 검사와 쪽 PDF, 독립 PDF 쪽수, 같은 경로 거절·원본 유지 확인. 한글 2024·오프라인 실환경·실계정·물리 인쇄·클린 설치는 남음. · [Windows 릴리스 자동 검수](native-editor-release-check.md) |
@@ -155,7 +155,7 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G087](<features/04-macros-and-business.md#g087>) 업무별 반복 명령 저장·변수·재실행 | [NR-23](#nr-23) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [G087](<features/04-macros-and-business.md#g087>) 업무별 반복 명령 저장·변수·재실행 | [NR-23](#nr-23) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 반복 치환 입력·검토](../apps/editor-native/.dosa/macro_dialog.md) |
 | [G088](<features/04-macros-and-business.md#g088>) 구역·쪽·바탕쪽 반복 recipe 확장 | [NR-23](#nr-23) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G089](<features/04-macros-and-business.md#g089>) 공문·계획·결과 보고 기본 초안 | [NR-23](#nr-23) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G133](<features/04-macros-and-business.md#g133>) 변수를 채운 기본 업무 양식 사본 | [NR-23](#nr-23) | ☐ 계획 | ☐ 미검증 | — | — |

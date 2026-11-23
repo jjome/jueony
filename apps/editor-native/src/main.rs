@@ -23,6 +23,8 @@ mod insert_table_dialog;
 #[cfg(windows)]
 mod launch_arguments;
 #[cfg(windows)]
+mod macro_dialog;
+#[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod model_job;

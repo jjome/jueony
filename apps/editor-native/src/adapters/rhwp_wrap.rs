@@ -4,7 +4,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, SectionPageSetup, TableAddress, TableCellRegion,
+    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -357,6 +357,29 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError> {
         document.set_body_paragraph_alignment(body_paragraph(paragraph), engine_paragraph_alignment(alignment))
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_geometry(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        document.body_paragraph_geometry(body_paragraph(paragraph)).map(|geometry| ParagraphGeometry {
+                margin_left: geometry.margin_left,
+                margin_right: geometry.margin_right,
+                indent: geometry.indent,
+                spacing_before: geometry.spacing_before,
+                spacing_after: geometry.spacing_after,
+            }).map_err(edit_error)
+    }
+
+    fn set_paragraph_geometry(
+        &self, document: &mut Document, paragraph: Paragraph, geometry: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_geometry(body_paragraph(paragraph), rhwp_wrap::ParagraphGeometry {
+                margin_left: geometry.margin_left,
+                margin_right: geometry.margin_right,
+                indent: geometry.indent,
+                spacing_before: geometry.spacing_before,
+                spacing_after: geometry.spacing_after,
+            })
             .map(|edit| edit.changed).map_err(edit_error)
     }
 

@@ -5,7 +5,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ReplaceCellText,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
     TextRange,
@@ -104,6 +104,24 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, doc| {
             engine.set_paragraph_alignment(doc, paragraph, alignment).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_geometry(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphGeometry, DocumentError> {
+        self.engine.paragraph_geometry(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_geometry(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        geometry: ParagraphGeometry,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_geometry(doc, paragraph, geometry).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

@@ -7,7 +7,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -91,6 +91,17 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_alignment(version, paragraph, alignment)
+    }
+
+    pub fn paragraph_geometry(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.host.paragraph_geometry(version, paragraph)
+    }
+
+    /// Updates one general body paragraph. Equal geometry leaves the version unchanged.
+    pub fn set_paragraph_geometry(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.

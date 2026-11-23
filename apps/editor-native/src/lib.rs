@@ -17,6 +17,8 @@ mod model;
 pub mod model_runtime;
 #[cfg(windows)]
 pub mod reference_index;
+#[cfg(windows)]
+pub mod reference_transfer;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;

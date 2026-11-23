@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CharacterFormat, DocumentError, DocumentFormat, DocumentPage,
     DocumentVersion, DraftSnapshot, EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony,
-    Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
+    Paragraph, ReplaceText, SaveReceipt, SectionPageSetup, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -72,6 +72,31 @@ impl Preview {
             width: page.size.width as f32,
             height: page.size.height as f32,
         })
+    }
+
+    pub(crate) fn current_page_setup(&self) -> Result<(DocumentVersion, usize, SectionPageSetup), DocumentError> {
+        let section = self.caret.paragraph.section;
+        let setup = self.editor.section_page_setup(self.version, section)?;
+        Ok((self.version, section, setup))
+    }
+
+    pub(crate) fn apply_page_setup(
+        &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.caret.paragraph.section != section {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_page_setup(version, section, setup)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let displayed = self.page().map_or(0, |page| page.index);
+        let index = self.editor.caret_rect(updated, self.caret).map_or(displayed, |rect| rect.page_index);
+        self.version = updated;
+        self.page = document_page(&self.editor, updated, index)
+            .or_else(|_| first_page(&self.editor, updated)).ok();
+        self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+        Ok(true)
     }
 
     pub fn notice(&self) -> Option<&str> {

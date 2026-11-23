@@ -65,7 +65,7 @@
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | Ctrl+F/H 일반 본문 이전·다음 및 한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo 확인. 표·중첩 영역과 여러 줄 시각 선택 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) |
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 굵게·기울임·단일 밑줄의 앱 조회·설정·표시·단축키 및 한글 역선택 연결 확인. 글꼴·문단 서식과 스타일 진행 중. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 글자 서식 단축키](evidence/native-rust/nr-11-underline.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 앱 버전형 행 삽입과 실주소 이동, 셀 보존 및 Undo/Redo·두 형식 재열기 확인. 창 셀·행 도구와 열·병합 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
-| <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 용지·방향·여백을 앱 버전 명령에 연결해 Undo/Redo와 두 형식 재열기 확인. 설정 창·다단·바탕쪽 진행 중. · [Windows 구역 용지·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
+| <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문의 정지 PNG, 물리 크기·자산과 주변 서식, 조판 실패 복원을 두 형식에서 검증. 앱·JPEG·기타 개체 진행 중. · [Windows 본문 PNG 삽입](evidence/native-rust/nr-15-inline-png.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
@@ -311,7 +311,7 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [A034](<features/09-pages-and-sections.md#a034>) 용지·방향·여백 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 구역 용지·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
+| [A034](<features/09-pages-and-sections.md#a034>) 용지·방향·여백 | [NR-05](#nr-05) · [NR-08](#nr-08) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 용지 설정 메뉴와 재열기](evidence/native-rust/nr-13-page-setup.md) |
 | [A026](<features/09-pages-and-sections.md#a026>) 검증된 일반 본문 구역 합치기 | [NR-13](#nr-13) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A027](<features/09-pages-and-sections.md#a027>) 검증된 빈 본문 구역 삭제 | [NR-13](#nr-13) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A028](<features/09-pages-and-sections.md#a028>) 일반 본문 구역 나누기 | [NR-13](#nr-13) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

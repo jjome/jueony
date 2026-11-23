@@ -53,6 +53,7 @@ use crate::{
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
+    page_setup_dialog::edit_page_setup,
     pointer::ClientPoint,
     preview::{BodyDrag, CharacterCommand, Preview},
     print_dialog::select_printer,
@@ -84,6 +85,7 @@ enum FileCommand {
     Open,
     Save,
     SaveNew,
+    PageSetup,
     ExportPdf,
     Print,
     Recover,
@@ -412,6 +414,7 @@ impl WindowState {
             MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
@@ -1225,6 +1228,7 @@ impl WindowState {
             FileCommand::Open => self.open_file(hwnd),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
+            FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
@@ -1271,6 +1275,28 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
+        }
+    }
+
+    fn change_page_setup(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_page_setup();
+        let Ok((version, section, original)) = captured else {
+            return self.set_notice(hwnd, "현재 구역의 용지 설정을 읽을 수 없습니다.");
+        };
+        let updated = match edit_page_setup(hwnd, original) {
+            Ok(Some(updated)) => updated,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let applied = self.preview.borrow_mut().apply_page_setup(version, section, updated);
+        match applied {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.view.set(View::fit());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
         }
     }
 
@@ -1675,7 +1701,31 @@ mod tests {
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
         verify_document_menu(&window);
+        verify_page_setup_command(&window);
         verify_character_format_commands(&window);
+    }
+
+    fn verify_page_setup_command(window: &Window) {
+        use jueony_editor_native::{PageLength, PageOrientation};
+
+        let (version, section, original) = window.state.preview.borrow().current_page_setup().unwrap();
+        let hwnd = window.hwnd;
+        let run = |command: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
+        };
+        let timer = unsafe { SetTimer(Some(hwnd), 0x341, 30, Some(crate::page_setup_dialog::apply_landscape_in_test)) };
+        assert_ne!(timer, 0);
+        run(MenuCommand::PageSetup);
+        let applied = window.state.preview.borrow().current_page_setup().unwrap();
+        assert_eq!(applied.0.revision, version.revision + 1);
+        assert_eq!(applied.1, section);
+        assert_eq!(applied.2.orientation, PageOrientation::Landscape);
+        assert_eq!(applied.2.margins.left, PageLength(7200));
+        assert!(window.state.preview.borrow().sheet().width > window.state.preview.borrow().sheet().height);
+        run(MenuCommand::Undo);
+        assert_eq!(window.state.preview.borrow().current_page_setup().unwrap().2, original);
+        run(MenuCommand::Redo);
+        assert_eq!(window.state.preview.borrow().current_page_setup().unwrap().2, applied.2);
     }
 
     fn verify_character_format_commands(window: &Window) {

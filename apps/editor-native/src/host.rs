@@ -440,6 +440,10 @@ impl Host {
         self.editing.body_font_ids_at(self.current_document(version)?, at)
     }
 
+    pub(crate) fn font_declarations(&self, version: DocumentVersion, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.editing.font_declarations(self.current_document(version)?, language)
+    }
+
     pub(crate) fn set_body_font_ids(
         &mut self,
         version: DocumentVersion,

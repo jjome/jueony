@@ -32,10 +32,12 @@ mod cli {
         "  jueony-doc inspect <source.hwp|source.hwpx> [page|first-last]\n",
         "  jueony-doc audit <source.hwp|source.hwpx> <page|first-last>\n",
         "  jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]\n",
+        "  jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
         "Audit reports projected layout findings for the requested pages.\n",
+        "Convert saves a new document in the format selected by the target extension.\n",
         "PDF export creates a new file. Omit the range to export every page.\n",
     );
 
@@ -76,6 +78,7 @@ mod cli {
         Help,
         Inspect { source: &'a Path, pages: Option<Pages> },
         Audit { source: &'a Path, pages: Pages },
+        Convert { source: &'a Path, target: &'a Path },
         ExportPdf { source: &'a Path, target: &'a Path, pages: Option<Pages> },
     }
 
@@ -86,7 +89,7 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
@@ -101,6 +104,9 @@ mod cli {
                 (Some("audit"), [source, range]) => {
                     Ok(Self::Audit { source: Path::new(source), pages: Pages::parse(range)? })
                 }
+                (Some("convert"), [source, target]) => Ok(Self::Convert {
+                    source: Path::new(source), target: Path::new(target),
+                }),
                 (Some("export-pdf"), [source, target]) => Ok(Self::ExportPdf {
                     source: Path::new(source), target: Path::new(target), pages: None,
                 }),
@@ -120,10 +126,12 @@ mod cli {
         AuditRangeLimit,
         InvalidSource,
         InvalidTarget,
+        InvalidDocumentTarget,
         Source(FileError),
         Layout(DocumentError),
         InvalidLayout,
         Export(FileError),
+        Convert(FileError),
         Output,
     }
 
@@ -131,7 +139,7 @@ mod cli {
         fn status(self) -> ExitCode {
             match self {
                 Self::Usage | Self::InvalidRange | Self::OutsidePages(_) | Self::AuditRangeLimit
-                | Self::InvalidSource | Self::InvalidTarget => ExitCode::from(2),
+                | Self::InvalidSource | Self::InvalidTarget | Self::InvalidDocumentTarget => ExitCode::from(2),
                 _ => ExitCode::FAILURE,
             }
         }
@@ -146,6 +154,8 @@ mod cli {
                 Self::AuditRangeLimit => output.write_str("The requested page range exceeds the audit limit."),
                 Self::InvalidSource => output.write_str("Use a normal .hwp or .hwpx file path."),
                 Self::InvalidTarget => output.write_str("Use a normal path for a new .pdf file."),
+                Self::InvalidDocumentTarget => output.write_str("Use a normal path for a new .hwp or .hwpx file."),
+                Self::Convert(error) => write!(output, "Document conversion failed ({error:?})."),
                 Self::Source(error) => write!(output, "Cannot open the source document ({error:?})."),
                 Self::Layout(error) => write!(output, "Cannot read the page layout ({error:?})."),
                 Self::InvalidLayout => output.write_str("The document layout is incomplete or invalid."),
@@ -176,6 +186,7 @@ mod cli {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
+            Command::Convert { source, target } => convert(source, target)?,
             Command::ExportPdf { source, target, pages } => export_pdf(source, target, pages)?,
         };
         serde_json::to_writer(&mut output, &report).map_err(|_| CliError::Output)?;
@@ -311,6 +322,17 @@ mod cli {
             "width_dip": coordinate(bounds.width),
             "height_dip": coordinate(bounds.height),
         })
+    }
+
+    fn convert(source: &Path, target: &Path) -> Result<Value, CliError> {
+        let source = file_path(source, CliError::InvalidSource)?;
+        let input_format = source_format(&source)?;
+        let target = file_path(target, CliError::InvalidDocumentTarget)?;
+        let output_format = source_format(&target).map_err(|_| CliError::InvalidDocumentTarget)?;
+        let mut editor = open();
+        let version = editor.open_file(source).map_err(CliError::Source)?;
+        editor.save_new_file(version, target).map_err(CliError::Convert)?;
+        Ok(json!({ "format": output_format, "source_format": input_format }))
     }
 
     fn export_pdf(source: &Path, target: &Path, selected: Option<Pages>) -> Result<Value, CliError> {
@@ -536,6 +558,48 @@ mod cli {
 
         fn arguments(values: &[&str]) -> Vec<OsString> {
             values.iter().map(OsString::from).collect()
+        }
+
+        #[test]
+        fn converts_both_directions_and_preserves_sources_and_existing_targets() {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let version = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: PRIVATE_BODY,
+            }).unwrap();
+
+            for (input, from, to) in [
+                (DocumentFormat::Hwp, "hwp", "hwpx"),
+                (DocumentFormat::Hwpx, "hwpx", "hwp"),
+            ] {
+                let source = scratch.path().join(format!("source.{from}"));
+                let target = scratch.path().join(format!("copy.{to}"));
+                let original = editor.encode_document(version, input).unwrap();
+                fs::write(&source, &original).unwrap();
+                let args = ["convert".into(), source.as_os_str().to_owned(), target.as_os_str().to_owned()];
+                let mut output = Vec::new();
+                run_with(&args, &mut output).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(),
+                    json!({ "format": to, "source_format": from }));
+
+                let mut reader = open();
+                let converted = reader.open_file(target.clone()).unwrap();
+                assert_eq!(reader.paragraph(converted, FIRST).unwrap(), PRIVATE_BODY);
+                let before = fs::read(&target).unwrap();
+                assert_eq!(convert(&source, &target), Err(CliError::Convert(FileError::TargetExists)));
+                assert_eq!(convert(&source, &source), Err(CliError::Convert(FileError::TargetExists)));
+
+                let corrupt = scratch.path().join(format!("corrupt.{from}"));
+                let new_target = scratch.path().join(format!("never-created.{to}"));
+                fs::write(&corrupt, b"invalid document").unwrap();
+                assert!(matches!(convert(&corrupt, &target), Err(CliError::Source(_))));
+                assert!(matches!(convert(&corrupt, &new_target), Err(CliError::Source(_))));
+                assert!(!new_target.exists());
+                assert_eq!(fs::read(corrupt).unwrap(), b"invalid document");
+                assert_eq!(fs::read(target).unwrap(), before);
+                assert_eq!(fs::read(source).unwrap(), original);
+            }
         }
 
         fn document_fixtures() -> (Vec<u8>, Vec<u8>) {

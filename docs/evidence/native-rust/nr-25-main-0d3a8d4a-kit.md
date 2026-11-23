@@ -51,3 +51,14 @@ Codex에서 얻은 전용 `#!sandbox.{GUID}` Known Folder와 worktree의 새 임
 로컬 후보 커밋 `1817aac6b7337043886943510b4065d1d5064324`의 부모는 `81d2abc5fa886362090fc178f4889d2f0aaf2c29`다. 부모 대비 변경은 `scripts/New-NativeEditorOfflineKit.ps1`, `scripts/test-native-editor-portable-install.ps1`, `scripts/test-package-native-editor.ps1` 세 파일이다. 별도 임시 Git 인덱스에서 검증한 후보이며, main 참조와 사용자 설치 상태를 바꾸지 않았다.
 
 `git archive`로 꺼낸 해당 부모의 스크립트·잠금·고지 파일에 패치를 적용한 뒤 `test-package-native-editor.ps1 -ScratchDirectory <새 폴더>`를 실행해 `PASS`를 확인했다. 후보 패치는 `build/nr25/integration-81d2abc5/nr25-packaging.patch`에 있고 SHA-256은 `85f57f64f7479f6ab46719ba3351d5c2826399e6023c49e5ead74c2dff723e82`다. 후보 위에서 앱을 새로 빌드하는 검수는 수행하지 않았다.
+
+## 64033d63 통합 후보와 로컬 보존
+
+| 로컬 브랜치 | 후보 커밋 | 직접 부모 |
+|---|---|---|
+| `codex/jueony-parallel-16-packaging-81d2abc5` | `1817aac6b7337043886943510b4065d1d5064324` | `81d2abc5fa886362090fc178f4889d2f0aaf2c29` |
+| `codex/jueony-parallel-16-packaging-64033d63` | `9a386939d0af7a5442bac01825b14aca27037301` | `64033d632d10a478f51bf5d4ce926368a7a78d9e` |
+
+새 후보의 차이는 위와 같은 키트 생성기와 검수 스크립트 두 개다. `git diff --check 64033d63 codex/jueony-parallel-16-packaging-64033d63`를 통과했다. 후보에서 `git archive --format=tar <후보> -- scripts LICENSE.txt THIRD_PARTY_NOTICES.md apps/editor-native/Cargo.lock`으로 꺼낸 파일로 `test-package-native-editor.ps1 -ScratchDirectory <새 폴더>`를 실행했다. 합성 패키지 생성·키트 설치·해시 거부 회귀가 `PASS`였으며 `build/nr25/integration-64033d63/package-qa.log` SHA-256은 `7838d963500272fa36c45a89b21e28838b70333a29f27d8446ff21759a2581d1`이다.
+
+업무·보기 설정 GUI 하네스 통과와 설치본 Known Folder의 원자 교체 차단 증거는 위의 `0d3a8d4a` 실행에 해당한다. `64033d63` 후보에서 앱을 다시 빌드하거나 실제 사용자 프로필을 사용하지 않았다.

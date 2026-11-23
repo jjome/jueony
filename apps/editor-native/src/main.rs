@@ -15,6 +15,8 @@ mod find_dialog;
 #[cfg(windows)]
 mod folder_picker;
 #[cfg(windows)]
+mod image_file_dialog;
+#[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod model_job;

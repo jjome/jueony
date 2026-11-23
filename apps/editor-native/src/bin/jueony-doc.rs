@@ -23,7 +23,7 @@ mod cli {
 
     use jueony_editor_native::{DocumentError, DocumentVersion, FileError, Jueony, PageRect, open};
     use jueony_editor_native::layout_audit::{
-        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout,
+        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout, projected_cells,
     };
     use serde_json::{Number, Value, json};
 
@@ -32,10 +32,12 @@ mod cli {
         "  jueony-doc inspect <source.hwp|source.hwpx> [page|first-last]\n",
         "  jueony-doc audit <source.hwp|source.hwpx> <page|first-last>\n",
         "  jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]\n",
+        "  jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
         "Audit reports projected layout findings for the requested pages.\n",
+        "Convert saves a new document in the format selected by the target extension.\n",
         "PDF export creates a new file. Omit the range to export every page.\n",
     );
 
@@ -76,6 +78,7 @@ mod cli {
         Help,
         Inspect { source: &'a Path, pages: Option<Pages> },
         Audit { source: &'a Path, pages: Pages },
+        Convert { source: &'a Path, target: &'a Path },
         ExportPdf { source: &'a Path, target: &'a Path, pages: Option<Pages> },
     }
 
@@ -86,7 +89,7 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
@@ -101,6 +104,9 @@ mod cli {
                 (Some("audit"), [source, range]) => {
                     Ok(Self::Audit { source: Path::new(source), pages: Pages::parse(range)? })
                 }
+                (Some("convert"), [source, target]) => Ok(Self::Convert {
+                    source: Path::new(source), target: Path::new(target),
+                }),
                 (Some("export-pdf"), [source, target]) => Ok(Self::ExportPdf {
                     source: Path::new(source), target: Path::new(target), pages: None,
                 }),
@@ -120,10 +126,12 @@ mod cli {
         AuditRangeLimit,
         InvalidSource,
         InvalidTarget,
+        InvalidDocumentTarget,
         Source(FileError),
         Layout(DocumentError),
         InvalidLayout,
         Export(FileError),
+        Convert(FileError),
         Output,
     }
 
@@ -131,7 +139,7 @@ mod cli {
         fn status(self) -> ExitCode {
             match self {
                 Self::Usage | Self::InvalidRange | Self::OutsidePages(_) | Self::AuditRangeLimit
-                | Self::InvalidSource | Self::InvalidTarget => ExitCode::from(2),
+                | Self::InvalidSource | Self::InvalidTarget | Self::InvalidDocumentTarget => ExitCode::from(2),
                 _ => ExitCode::FAILURE,
             }
         }
@@ -146,6 +154,8 @@ mod cli {
                 Self::AuditRangeLimit => output.write_str("The requested page range exceeds the audit limit."),
                 Self::InvalidSource => output.write_str("Use a normal .hwp or .hwpx file path."),
                 Self::InvalidTarget => output.write_str("Use a normal path for a new .pdf file."),
+                Self::InvalidDocumentTarget => output.write_str("Use a normal path for a new .hwp or .hwpx file."),
+                Self::Convert(error) => write!(output, "Document conversion failed ({error:?})."),
                 Self::Source(error) => write!(output, "Cannot open the source document ({error:?})."),
                 Self::Layout(error) => write!(output, "Cannot read the page layout ({error:?})."),
                 Self::InvalidLayout => output.write_str("The document layout is incomplete or invalid."),
@@ -176,6 +186,7 @@ mod cli {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
+            Command::Convert { source, target } => convert(source, target)?,
             Command::ExportPdf { source, target, pages } => export_pdf(source, target, pages)?,
         };
         serde_json::to_writer(&mut output, &report).map_err(|_| CliError::Output)?;
@@ -256,7 +267,11 @@ mod cli {
             LayoutAuditError::TooManyPages => CliError::AuditRangeLimit,
             LayoutAuditError::Document(error) => CliError::Layout(error),
         })?;
-        Ok(audit_json(format, count, &report))
+        let projected = projected_cells::audit(editor, &report).map_err(CliError::Layout)?;
+        let mut result = audit_json(format, count, &report);
+        result["projected_cell_issues"] = json!(projected.issues.iter().map(projected_issue_json).collect::<Vec<_>>());
+        result["projected_cell_scan_limited"] = json!(projected.limited);
+        Ok(result)
     }
 
     fn audit_json(format: &str, count: u32, report: &LayoutAuditReport) -> Value {
@@ -268,13 +283,54 @@ mod cli {
             "issues": report.issues.iter().map(issue_json).collect::<Vec<_>>(),
             "truncated": report.truncated,
             "overlap_scan_limited": report.overlap_scan_limited,
+            "cell_overlap_scope": "visible_direct_unmerged_body_cells",
         })
+    }
+
+    fn projected_issue_json(issue: &projected_cells::Issue) -> Value {
+        use projected_cells::Kind;
+        let mut value = json!({ "page": issue.page_index + 1, "cell": projected_cell_json(&issue.cell) });
+        match &issue.kind {
+            Kind::Overlap { other } => {
+                value["kind"] = json!("overlapping_cell");
+                value["other_cell"] = projected_cell_json(other);
+            }
+            Kind::TextOutside { paragraph, characters, bounds } => {
+                value["kind"] = json!("text_outside_cell");
+                value["text"] = json!({
+                    "paragraph": paragraph, "start": characters.start, "end": characters.end,
+                    "bounds": projected_bounds_json(*bounds),
+                });
+            }
+        }
+        value
+    }
+
+    fn projected_cell_json(cell: &projected_cells::Cell) -> Value {
+        let owner = &cell.owner;
+        json!({
+            "table": {
+                "section": owner.anchor.section, "paragraph": owner.anchor.paragraph, "control": owner.control,
+                "ancestors": owner.ancestors.iter().map(|step| json!({
+                    "control": step.control, "cell": step.cell, "paragraph": step.paragraph,
+                })).collect::<Vec<_>>(),
+            },
+            "model_cell": cell.model_cell,
+            "row": cell.rows.start, "row_end": cell.rows.end,
+            "column": cell.columns.start, "column_end": cell.columns.end,
+            "bounds": projected_bounds_json(cell.bounds),
+        })
+    }
+
+    fn projected_bounds_json(bounds: rhwp_wrap::Rect) -> Value {
+        bounds_json(PageRect { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height })
     }
 
     fn issue_json(issue: &LayoutIssue) -> Value {
         let subject = match issue.subject {
             LayoutSubject::Page => json!({ "kind": "page" }),
             LayoutSubject::TextRun { index } => json!({ "kind": "text_run", "index": index }),
+            LayoutSubject::Table { index } => json!({ "kind": "table", "index": index }),
             LayoutSubject::Picture { index } => json!({ "kind": "picture", "index": index }),
             LayoutSubject::TableCell { index, table, row, column } => json!({
                 "kind": "table_cell", "index": index, "row": row, "column": column,
@@ -286,6 +342,7 @@ mod cli {
             LayoutIssueKind::OutsidePage => "outside_page",
             LayoutIssueKind::InvalidBaseline => "invalid_baseline",
             LayoutIssueKind::EmptyFontFamily => "empty_font_family",
+            LayoutIssueKind::InvalidFontSize => "invalid_font_size",
             LayoutIssueKind::OverlappingCell { .. } => "overlapping_cell",
         };
         let mut observation = json!({
@@ -308,6 +365,17 @@ mod cli {
             "width_dip": coordinate(bounds.width),
             "height_dip": coordinate(bounds.height),
         })
+    }
+
+    fn convert(source: &Path, target: &Path) -> Result<Value, CliError> {
+        let source = file_path(source, CliError::InvalidSource)?;
+        let input_format = source_format(&source)?;
+        let target = file_path(target, CliError::InvalidDocumentTarget)?;
+        let output_format = source_format(&target).map_err(|_| CliError::InvalidDocumentTarget)?;
+        let mut editor = open();
+        let version = editor.open_file(source).map_err(CliError::Source)?;
+        editor.save_new_file(version, target).map_err(CliError::Convert)?;
+        Ok(json!({ "format": output_format, "source_format": input_format }))
     }
 
     fn export_pdf(source: &Path, target: &Path, selected: Option<Pages>) -> Result<Value, CliError> {
@@ -490,6 +558,7 @@ mod cli {
             assert_eq!(audit["last_page"], 4);
             assert_eq!(audit["truncated"], true);
             assert_eq!(audit["overlap_scan_limited"], true);
+            assert_eq!(audit["cell_overlap_scope"], "visible_direct_unmerged_body_cells");
             assert_eq!(audit["issues"][0], json!({
                 "page": 3, "kind": "invalid_bounds", "subject": { "kind": "picture", "index": 5 },
                 "bounds": { "x_dip": null, "y_dip": null, "width_dip": null, "height_dip": 8.25 },
@@ -532,6 +601,48 @@ mod cli {
 
         fn arguments(values: &[&str]) -> Vec<OsString> {
             values.iter().map(OsString::from).collect()
+        }
+
+        #[test]
+        fn converts_both_directions_and_preserves_sources_and_existing_targets() {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let version = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: PRIVATE_BODY,
+            }).unwrap();
+
+            for (input, from, to) in [
+                (DocumentFormat::Hwp, "hwp", "hwpx"),
+                (DocumentFormat::Hwpx, "hwpx", "hwp"),
+            ] {
+                let source = scratch.path().join(format!("source.{from}"));
+                let target = scratch.path().join(format!("copy.{to}"));
+                let original = editor.encode_document(version, input).unwrap();
+                fs::write(&source, &original).unwrap();
+                let args = ["convert".into(), source.as_os_str().to_owned(), target.as_os_str().to_owned()];
+                let mut output = Vec::new();
+                run_with(&args, &mut output).unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&output).unwrap(),
+                    json!({ "format": to, "source_format": from }));
+
+                let mut reader = open();
+                let converted = reader.open_file(target.clone()).unwrap();
+                assert_eq!(reader.paragraph(converted, FIRST).unwrap(), PRIVATE_BODY);
+                let before = fs::read(&target).unwrap();
+                assert_eq!(convert(&source, &target), Err(CliError::Convert(FileError::TargetExists)));
+                assert_eq!(convert(&source, &source), Err(CliError::Convert(FileError::TargetExists)));
+
+                let corrupt = scratch.path().join(format!("corrupt.{from}"));
+                let new_target = scratch.path().join(format!("never-created.{to}"));
+                fs::write(&corrupt, b"invalid document").unwrap();
+                assert!(matches!(convert(&corrupt, &target), Err(CliError::Source(_))));
+                assert!(matches!(convert(&corrupt, &new_target), Err(CliError::Source(_))));
+                assert!(!new_target.exists());
+                assert_eq!(fs::read(corrupt).unwrap(), b"invalid document");
+                assert_eq!(fs::read(target).unwrap(), before);
+                assert_eq!(fs::read(source).unwrap(), original);
+            }
         }
 
         fn document_fixtures() -> (Vec<u8>, Vec<u8>) {

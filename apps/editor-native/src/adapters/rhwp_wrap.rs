@@ -154,6 +154,40 @@ pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+fn engine_table_date_step(step: crate::model::TableDateStep) -> rhwp_wrap::TableDateStep {
+    use crate::model::TableDateStep;
+    match step {
+        TableDateStep::Days(n) => rhwp_wrap::TableDateStep::Days(n),
+        TableDateStep::Months(n) => rhwp_wrap::TableDateStep::Months(n),
+        TableDateStep::Years(n) => rhwp_wrap::TableDateStep::Years(n),
+    }
+}
+
+fn table_date_error(error: rhwp_wrap::TableDateFillError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableDateFillError::InvalidRange => DocumentError::InvalidRange,
+        rhwp_wrap::TableDateFillError::InvalidDate => DocumentError::InvalidTableDate,
+        rhwp_wrap::TableDateFillError::Edit(error) => edit_error(error),
+    }
+}
+
+fn engine_table_precision(precision: crate::model::TablePrecision) -> rhwp_wrap::TablePrecision {
+    use crate::model::TablePrecision;
+    match precision {
+        TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
+        TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
+        TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
+    }
+}
+
+fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
+        rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
+        rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
+    }
+}
+
 fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
@@ -344,6 +378,55 @@ impl DocumentEngine for RhwpWrap {
             UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
         })?;
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
+    }
+
+    fn fill_table_formulas(
+        &self, document: &mut Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError> {
+        let precision = engine_table_precision(request.precision);
+        let format = rhwp_wrap::TableNumberFormat { precision, group_thousands: request.group_thousands };
+        document.fill_table_formulas(engine_cell(request.first), request.through, request.template, format)
+            .map(|_| ()).map_err(table_calculation_error)
+    }
+
+    fn preview_table_dates(
+        &self, document: &Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_dates(engine_cell(seed), through, engine_table_date_step(step)).map_err(table_date_error)
+    }
+
+    fn preview_table_integers(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
+    fn fill_table_integers(
+        &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError> {
+        document.fill_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
+    fn edit_table_values(
+        &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
+        use crate::model::{TableValueEdit, TableValueOutcome};
+        match edit {
+            TableValueEdit::Calculate { target, formula, precision, group_thousands } => {
+                let target = engine_cell(target);
+                let before = document.cell_paragraph_text(target).ok().map(str::to_owned);
+                let precision = engine_table_precision(precision);
+                let format = rhwp_wrap::TableNumberFormat { precision, group_thousands };
+                let result = document.calculate_table_cell(target, formula, format).map_err(table_calculation_error)?;
+                let changed = before.as_deref() != Some(result.as_str());
+                Ok((TableValueOutcome::Calculated(result), changed))
+            }
+            TableValueEdit::FillDates { seed, through, step } => {
+                let changed = document.fill_table_dates(engine_cell(seed), through, engine_table_date_step(step))
+                    .map_err(table_date_error)?;
+                Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+        }
     }
 
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
@@ -690,6 +773,15 @@ impl DocumentEngine for RhwpWrap {
             }).collect(),
         }).collect();
         Ok(PageLayout { total_pages: layout.total_pages, pages })
+    }
+
+    fn project_table_cells(
+        &self, document: &Document, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        document.project_table_cells(PageRange(pages)).map_err(|error| match error {
+            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
+            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
+        })
     }
 
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

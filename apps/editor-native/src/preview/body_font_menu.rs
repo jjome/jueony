@@ -26,6 +26,9 @@ pub(crate) struct BodyFontMenu {
 
 impl Preview {
     pub(crate) fn capture_body_font_menu(&self, language: usize) -> Result<BodyFontMenu, DocumentError> {
+        if self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
         let bytes = self.selected_bytes()?.ok_or(DocumentError::InvalidRange)?;
         let range = TextRange { paragraph: self.caret.paragraph, bytes };
         let declarations = self.editor.font_declarations(self.version, language)?;
@@ -51,7 +54,7 @@ impl Preview {
         if !Arc::ptr_eq(&self.font_menu_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
         }
-        if self.caret.paragraph != captured.range.paragraph
+        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
             || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
             || !captured.declarations.iter().any(|(id, _)| *id == declaration)
         {
@@ -78,9 +81,8 @@ impl Drop for Popup {
 impl BodyFontMenu {
     fn build_popup(&self) -> WinResult<Popup> {
         let popup = Popup(unsafe { CreatePopupMenu()? });
-        for (id, name) in &self.declarations {
-            let name = name.replace('&', "&&").replace(char::is_control, " ");
-            let title: Vec<_> = format!("{name} ({id})").encode_utf16().chain([0]).collect();
+        for (index, (id, name)) in self.declarations.iter().enumerate() {
+            let title: Vec<_> = menu_title(index, *id, name).encode_utf16().chain([0]).collect();
             let flags = if Some(*id) == self.current { MF_STRING | MF_CHECKED } else { MF_STRING };
             unsafe { AppendMenuW(popup.0, flags, usize::from(*id) + 1, PCWSTR(title.as_ptr()))? };
         }
@@ -97,6 +99,15 @@ impl BodyFontMenu {
             TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
         }.0;
         Ok(u16::try_from(choice - 1).ok().filter(|choice| self.declarations.iter().any(|(id, _)| id == choice)))
+    }
+}
+
+fn menu_title(index: usize, id: u16, name: &str) -> String {
+    let name = name.replace('&', "&&").replace(char::is_control, " ");
+    if index < 9 {
+        format!("&{}  {name} ({id})", index + 1)
+    } else {
+        format!("{name} ({id})")
     }
 }
 
@@ -120,13 +131,13 @@ mod tests {
         let language = 0;
         let captured = preview.capture_body_font_menu(language).unwrap();
         let original = captured.source_ids;
-        let (id, name) = captured.declarations.iter()
-            .find(|(id, name)| *id != original[language] && !name.is_empty()).cloned().unwrap();
+        let (index, (id, name)) = captured.declarations.iter().cloned().enumerate()
+            .find(|(_, (id, name))| *id != original[language] && !name.is_empty()).unwrap();
         let popup = captured.build_popup().unwrap();
         assert_eq!(unsafe { GetMenuItemCount(Some(popup.0)) }, captured.declarations.len() as i32);
         let mut label = [0u16; 256];
         let length = unsafe { GetMenuStringW(popup.0, u32::from(id) + 1, Some(&mut label), MF_BYCOMMAND) };
-        assert_eq!(String::from_utf16_lossy(&label[..length as usize]), format!("{name} ({id})"));
+        assert_eq!(String::from_utf16_lossy(&label[..length as usize]), menu_title(index, id, &name));
 
         let before = preview.version;
         let caret = preview.caret;

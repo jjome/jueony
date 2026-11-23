@@ -19,8 +19,11 @@
 | 본문 클릭 위치 | 쪽 경계와 화면 조판층의 특별 영역을 확인한다. 적합한 경우 엔진이 선택한 문단과 문자 위치를 확인하고 UTF-8 바이트로 변환한다. | `build_page_layer_tree` 및 `hit_test_native`가 엔진의 페이지 트리 캐시를 재사용한다. 표·필드·글상자 등 별도 주소가 오는 응답은 일반 본문 위치로 계산하지 않는다. |
 | 본문 글자 서식 | UTF-8 범위를 Unicode 스칼라 경계로 변환하고 굵기·기울임 변경 여부를 구간별로 확인한다. | `apply_char_format_native`에 지정된 속성만 전달한다. 텍스트와 요청한 서식을 확인하고 실패하면 스냅샷으로 복구한다. 화면 조판 런의 `bold`와 `italic` 값을 래퍼 타입으로 변환한다. |
 | 본문 글자 서식 조회 | UTF-8 경계를 문자 인덱스로 변환해 문단의 적용 서식을 읽는다. | 서식 변경 여부 검사와 같은 글자 모양 ID와 속성을 읽으며 조판이나 문서 상태를 갱신하지 않는다. |
+| 본문 단일 밑줄 | 아래쪽 검정 실선을 적용하거나 위치 속성만 해제한다. 기존 다른 밑줄이 닿는 편집 전체를 적용 전에 거절한다. | 굵기·기울임과 같은 범위 확인과 스냅샷 경로를 사용한다. HWP 글자 모양은 별도 RGB `COLORREF`를 사용하고 HWPX 공식 모델은 밑줄 색을 검정으로 초기화한다. [한글 5.0 형식 1.3](https://cdn.hancom.com/link/docs/%ED%95%9C%EA%B8%80%EB%AC%B8%EC%84%9C%ED%8C%8C%EC%9D%BC%ED%98%95%EC%8B%9D_5.0_revision1.3.pdf) · [한컴 OWPML 모델](https://github.com/hancom-io/hwpx-owpml-model/blob/main/OWPML/Class/Head/underline.cpp#L25-L53) |
 | 인쇄용 PDF 내보내기 | 요청 범위를 확인하고 인쇄 프로필의 PDF를 만든다. 변환된 실제 쪽 수가 요청과 다르면 바이트를 반환하지 않는다. | `render_pages_pdf_native`는 인쇄 레이어를 SVG로 만든 후 vendored `svg2pdf`에 전달한다. 글꼴 임베딩과 외곽선 재시도에 모두 실패하면 해당 쪽을 누락할 수 있어, 고정 writer가 내보낸 페이지 트리의 쪽 수를 비교한다. |
 | HWP·HWPX 바이트 생성 | 엔진이 기록한 내용 손실을 검사하고 지정 형식으로 직렬화한 바이트를 반환한다. | `export_hwp_with_adapter_snapshot_with_report`, `export_hwpx_native_with_report`. |
+
+밑줄 조회는 HWP 원본 글자 모양 레코드의 예약된 위치 값도 `Other`로 전달한다. 화면 런은 엔진이 해석한 밑줄만 반영한다. HWPX 입력의 XML 속성은 고정 엔진이 알려진 위치·색·모양으로 읽은 값을 사용한다.
 
 ## 로컬 IPR · 편집 적용
 

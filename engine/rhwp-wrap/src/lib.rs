@@ -66,6 +66,16 @@ pub enum FontSlant {
     Italic,
 }
 
+/// Underline state exposed by the plain-body formatting contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyUnderline {
+    Off,
+    /// A black solid line below the text.
+    Single,
+    /// A different imported underline style.
+    Other,
+}
+
 /// Direct body formatting. Each `None` preserves the existing property.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CharacterFormat {
@@ -200,6 +210,7 @@ pub struct PageTextRun {
     pub font_size: f64,
     pub font_weight: FontWeight,
     pub font_slant: FontSlant,
+    pub underline: BodyUnderline,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -430,6 +441,25 @@ impl Document {
         position: TextPosition,
     ) -> Result<BodyCharacterFormat, CharacterFormatQueryError> {
         self.inner.body_character_format_at(position)
+    }
+
+    /// Enable or remove the supported single underline in a plain body range.
+    /// Ranges containing an imported `Other` underline are rejected unchanged.
+    pub fn set_body_underline(
+        &mut self,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_underline(range, enabled)
+    }
+
+    /// Read the effective underline at a UTF-8 position using the same boundary
+    /// and inheritance rules as [`Document::body_character_format_at`].
+    pub fn body_underline_at(
+        &self,
+        position: TextPosition,
+    ) -> Result<BodyUnderline, CharacterFormatQueryError> {
+        self.inner.body_underline_at(position)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

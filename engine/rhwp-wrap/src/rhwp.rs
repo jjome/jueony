@@ -1,6 +1,7 @@
 use ::rhwp::model::{
     control::Control,
     paragraph::{ColumnBreakType, Paragraph},
+    style::{CharShape, UnderlineType},
     table::{Cell, Table},
 };
 use ::rhwp::paint::layer_tree::{GroupKind, LayerNode, LayerNodeKind};
@@ -12,7 +13,7 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use crate::{
-    AppliedCellEdit, AppliedEdit, BodyCharacterFormat, BodyHitTestError, BodyParagraph, CaretRect,
+    AppliedCellEdit, AppliedEdit, BodyCharacterFormat, BodyHitTestError, BodyParagraph, BodyUnderline, CaretRect,
     CaretRectError, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     CharacterFormatQueryError, CheckpointError,
     CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError, EditableBodyParagraph,
@@ -167,21 +168,6 @@ impl EngineDocument {
         range: TextRange,
         format: CharacterFormat,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let target = range.paragraph;
-        let paragraph = structurally_editable_paragraph(&self.core, target)?;
-        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
-        let mut result = AppliedEdit { changed: false, affected_from: target, insertion_end: None };
-        if selected.is_empty() || format == CharacterFormat::default() {
-            return Ok(result);
-        }
-
-        let start = before.chars().count();
-        let end = start + selected.chars().count();
-        if character_format_matches(&self.core, paragraph, start..end, format)? {
-            return Ok(result);
-        }
-
-        let expected_text = paragraph.text.clone();
         let mut properties = Vec::new();
         if let Some(weight) = format.weight {
             properties.push(format!("\"bold\":{}", weight == FontWeight::Bold));
@@ -189,13 +175,57 @@ impl EngineDocument {
         if let Some(slant) = format.slant {
             properties.push(format!("\"italic\":{}", slant == FontSlant::Italic));
         }
-        let properties = format!("{{{}}}", properties.join(","));
+        let properties = (!properties.is_empty()).then(|| format!("{{{}}}", properties.join(",")));
+        self.apply_body_format(range, properties.as_deref(), |shape| {
+            let current = character_format_from_flags(shape.bold, shape.italic);
+            Ok(format.weight.is_none_or(|weight| current.weight == weight)
+                && format.slant.is_none_or(|slant| current.slant == slant))
+        })
+    }
+
+    pub(super) fn set_body_underline(
+        &mut self,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (expected, properties) = if enabled {
+            (BodyUnderline::Single, r##"{"underlineType":"Bottom","underlineShape":0,"underlineColor":"#000000"}"##)
+        } else {
+            (BodyUnderline::Off, r#"{"underlineType":"None"}"#)
+        };
+        self.apply_body_format(range, Some(properties), |shape| match shape_underline(shape) {
+            BodyUnderline::Other => Err(EditDocumentError::UnsupportedContent),
+            current => Ok(current == expected),
+        })
+    }
+
+    fn apply_body_format(
+        &mut self,
+        range: TextRange,
+        properties: Option<&str>,
+        matches: impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let target = range.paragraph;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
+        let mut result = AppliedEdit { changed: false, affected_from: target, insertion_end: None };
+        let Some(properties) = properties.filter(|_| !selected.is_empty()) else {
+            return Ok(result);
+        };
+
+        let start = before.chars().count();
+        let end = start + selected.chars().count();
+        if character_shapes_match(&self.core, paragraph, start..end, &matches)? {
+            return Ok(result);
+        }
+
+        let expected_text = paragraph.text.clone();
         self.atomic_edit(|core| {
-            core.apply_char_format_native(target.section, target.paragraph, start, end, &properties)
+            core.apply_char_format_native(target.section, target.paragraph, start, end, properties)
                 .map_err(|_| EditDocumentError::EditFailed)?;
             let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::EditFailed)?;
             if paragraph.text != expected_text
-                || !character_format_matches(core, paragraph, start..end, format)
+                || !character_shapes_match(core, paragraph, start..end, &matches)
                     .map_err(|_| EditDocumentError::EditFailed)?
             {
                 return Err(EditDocumentError::EditFailed);
@@ -210,6 +240,18 @@ impl EngineDocument {
         &self,
         position: TextPosition,
     ) -> Result<BodyCharacterFormat, CharacterFormatQueryError> {
+        let shape = self.body_character_shape_at(position)?;
+        Ok(character_format_from_flags(shape.bold, shape.italic))
+    }
+
+    pub(super) fn body_underline_at(
+        &self,
+        position: TextPosition,
+    ) -> Result<BodyUnderline, CharacterFormatQueryError> {
+        self.body_character_shape_at(position).map(shape_underline)
+    }
+
+    fn body_character_shape_at(&self, position: TextPosition) -> Result<&CharShape, CharacterFormatQueryError> {
         let unsupported = CharacterFormatQueryError::UnsupportedContent;
         let paragraph = structurally_editable_paragraph(&self.core, position.paragraph)
             .map_err(|error| match error {
@@ -225,7 +267,7 @@ impl EngineDocument {
             return Err(unsupported);
         }
         let shape_id = paragraph.char_shape_id_at(scalar).unwrap_or(0);
-        resolved_character_format(&self.core, shape_id).ok_or(unsupported)
+        character_shape(&self.core, shape_id).ok_or(unsupported)
     }
 
     fn replace_text(
@@ -905,11 +947,11 @@ fn supports_plain_body_edit(paragraph: &Paragraph) -> bool {
         && !paragraph.text.chars().any(char::is_control)
 }
 
-fn character_format_matches(
+fn character_shapes_match(
     core: &DocumentCore,
     paragraph: &Paragraph,
     range: Range<usize>,
-    format: CharacterFormat,
+    matches: &impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
 ) -> Result<bool, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let offsets = &paragraph.char_offsets;
@@ -934,17 +976,30 @@ fn character_format_matches(
                 && shapes.get(index + 1).is_none_or(|next| next.start_pos > shape.start_pos)
         })
         .map(|(_, shape)| shape.char_shape_id);
-    std::iter::once(initial).chain(transitions).try_fold(true, |matches, id| {
-        let current = resolved_character_format(core, id).ok_or(unsupported)?;
-        Ok(matches
-            && format.weight.is_none_or(|weight| current.weight == weight)
-            && format.slant.is_none_or(|slant| current.slant == slant))
+    std::iter::once(initial).chain(transitions).try_fold(true, |all_match, id| {
+        let shape = character_shape(core, id).ok_or(unsupported)?;
+        Ok(matches(shape)? && all_match)
     })
 }
 
-fn resolved_character_format(core: &DocumentCore, shape_id: u32) -> Option<BodyCharacterFormat> {
-    let shape = core.document().doc_info.char_shapes.get(shape_id as usize)?;
-    Some(character_format_from_flags(shape.bold, shape.italic))
+fn character_shape(core: &DocumentCore, shape_id: u32) -> Option<&CharShape> {
+    core.document().doc_info.char_shapes.get(shape_id as usize)
+}
+
+fn shape_underline(shape: &CharShape) -> BodyUnderline {
+    // HWP type 2 is reserved. rhwp normalizes it to None but keeps the raw record.
+    if shape.raw_data.is_some() && (shape.attr >> 2) & 0b11 == 2 {
+        return BodyUnderline::Other;
+    }
+    rendered_underline(shape.underline_type, shape.underline_shape, shape.underline_color)
+}
+
+fn rendered_underline(kind: UnderlineType, line: u8, color: u32) -> BodyUnderline {
+    match (kind, line, color) {
+        (UnderlineType::None, ..) => BodyUnderline::Off,
+        (UnderlineType::Bottom, 0, 0) => BodyUnderline::Single,
+        _ => BodyUnderline::Other,
+    }
 }
 
 fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat {
@@ -1057,6 +1112,7 @@ fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut 
                     font_size: run.style.font_size,
                     font_weight: format.weight,
                     font_slant: format.slant,
+                    underline: rendered_underline(run.style.underline, run.style.underline_shape, run.style.underline_color),
                 });
             }
         }
@@ -1098,6 +1154,46 @@ mod tests {
 
     fn first_visible_font_size(document: &EngineDocument) -> f64 {
         document.layout(PageRange(0..1)).unwrap().pages[0].text[0].font_size
+    }
+
+    #[test]
+    fn foreign_underline_styles_survive_adjacent_edits_and_both_file_formats() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.apply(insert("가나다라")).unwrap();
+        let foreign = [
+            (r#"{"underlineType":"Top"}"#, UnderlineType::Top, 0, 0),
+            (r#"{"underlineType":"Bottom","underlineShape":2}"#, UnderlineType::Bottom, 2, 0),
+            (r##"{"underlineType":"Bottom","underlineColor":"#3366AA"}"##, UnderlineType::Bottom, 0, 0xAA6633),
+        ];
+        for (index, (properties, ..)) in foreign.iter().enumerate() {
+            document.core.apply_char_format_native(0, 0, index + 1, index + 2, properties).unwrap();
+        }
+        let entire = TextRange { paragraph: FIRST, bytes: 0.."가나다라".len() };
+        let first = TextRange { paragraph: FIRST, bytes: 0.."가".len() };
+        assert!(document.set_body_underline(first.clone(), true).unwrap().changed);
+        assert!(document.set_body_underline(first, false).unwrap().changed);
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let bytes = formats.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.set_body_underline(entire.clone(), true), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.set_body_underline(entire, false), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), bytes);
+
+        for file in bytes {
+            let reopened = EngineDocument::open(&file).unwrap();
+            let rendered = reopened.layout(PageRange(0..1)).unwrap();
+            let flags: Vec<_> = rendered.pages[0].text.iter().flat_map(|run| {
+                run.text.chars().map(|_| run.underline)
+            }).collect();
+            assert_eq!(flags, [BodyUnderline::Off, BodyUnderline::Other, BodyUnderline::Other, BodyUnderline::Other]);
+            for ((byte, _), (_, kind, line, color)) in "가나다라".char_indices().skip(1).zip(foreign) {
+                let position = TextPosition { paragraph: FIRST, byte };
+                assert_eq!(reopened.body_underline_at(position), Ok(BodyUnderline::Other));
+                let shape = reopened.body_character_shape_at(position).unwrap();
+                assert_eq!((shape.underline_type, shape.underline_shape, shape.underline_color), (kind, line, color));
+            }
+        }
+        let reserved = CharShape { raw_data: Some(Vec::new()), attr: 2 << 2, ..CharShape::default() };
+        assert_eq!(shape_underline(&reserved), BodyUnderline::Other);
     }
 
     #[test]

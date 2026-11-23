@@ -22,6 +22,7 @@
 | `Document::hit_test_body(page_index, x, y) -> Result<Option<TextPosition>, BodyHitTestError>` | 쪽 좌상단 DIP 좌표에서 그 줄에 가장 가까운 일반 본문 UTF-8 위치를 반환 | 잘못된 쪽 번호, 비유한 좌표와 조판 실패를 구별한다. 쪽 밖, 표나 특별 영역의 위치는 반환하지 않는다. |
 | `Document::set_body_character_format(TextRange, CharacterFormat)` | 한 본문 문단의 UTF-8 범위에 굵기와 기울임 서식을 지정한다. 조판 텍스트 런은 두 속성을 반환한다. | 지정하지 않은 속성과 선택 범위 밖의 서식은 유지한다. 빈 범위와 이미 같은 서식은 변경으로 기록하지 않는다. |
 | `Document::body_character_format_at(TextPosition)` | UTF-8 경계에서 실제 굵기와 기울임을 조회한다. | 문단 끝은 앞 문자, 빈 문단은 문단의 상속 서식을 조회한다. 유효하지 않거나 지원하지 않는 위치는 오류로 반환한다. |
+| `Document::set_body_underline(TextRange, bool)` · `body_underline_at(TextPosition)` | 검정 단일 실선 밑줄을 적용하거나 해제하고 현재 상태를 조회한다. 조판 텍스트 런에도 밑줄 상태가 포함된다. | 기존 윗줄, 다른 모양이나 색의 밑줄은 `Other`로 전달한다. 해당 글자가 포함된 범위의 밑줄 변경은 거절한다. |
 | `Document::export_pdf(PageRange) -> Result<Vec<u8>, PdfExportError>` | 지정한 쪽을 순서대로 포함하는 인쇄용 PDF 바이트를 반환 | 빈 범위와 유효하지 않은 쪽을 거절한다. 변환 실패 또는 쪽 누락을 오류로 반환한다. 파일 출력은 호출자가 맡는다. |
 | `Document::encode(DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError>` | HWP 또는 HWPX 바이트를 완성해 반환 | 엔진이 감지한 내용 손실과 직렬화 실패를 구별한다. 파일 쓰기와 바인딩은 호출자가 맡는다. |
 
@@ -44,6 +45,8 @@
 `hit_test_body`의 쪽 경계는 좌측·상단을 포함하고 우측·하단은 제외한다. 앱은 확대·스크롤을 적용하기 전 DIP 좌표를 넘긴다. 반환값은 현재 확정된 본문의 Unicode 스칼라 경계에 대응하는 UTF-8 바이트이며, 표 셀 선택과 머리말·꼬리말 등에는 별도 위치 계약이 필요하다. [본문 클릭 검증](../tests/body_hit_test.rs)
 
 `CharacterFormat`은 굵게·보통과 기울임·바로 세우기를 각각 지정한다. 잘못된 범위와 개체 또는 특수 주석을 포함한 문단은 거절한다. 성공한 서식 편집은 기존 선택을 유지할 수 있도록 새 캐럿을 반환하지 않는다. [직접 글자 서식 검증](../tests/character_format.rs)
+
+밑줄 조회의 문단 끝과 빈 문단은 굵기·기울임 조회와 같은 위치 규칙을 따른다. 일반 본문의 빈 범위와 이미 같은 밑줄은 변경 건수를 만들지 않는다. [직접 밑줄 검증](../tests/underline.rs)
 
 PDF의 쪽 범위는 기존 `PageRange`와 같은 0부터 시작하는 반개구간이다. 화면과 PDF는 쪽 나눔과 용지 크기를 공유한다. PDF는 인쇄 프로필을 사용하고 Windows의 글꼴 환경에서 글꼴을 찾는다. 글꼴 임베딩이 실패하면 엔진이 해당 쪽을 외곽선으로 그릴 수 있으므로 모든 문서의 텍스트 검색 가능성을 보장하지 않는다. PDF와 화면의 글리프 배치 및 Windows 실물 인쇄는 별도 검증 범위다. [PDF 범위와 용지 검증](../tests/pdf_export.rs)
 

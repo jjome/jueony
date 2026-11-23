@@ -6,14 +6,27 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::workspaces::{CheckedDirectory, LinkedFolderError};
+use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
+use crate::{Paragraph, TextPosition};
+
+#[path = "cell_view_state.rs"]
+mod cell_view_state;
+pub use cell_view_state::{
+    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
+    EngineCellViewResolver, NestedTableOwner, StoredCellSelection,
+};
 
 const SCHEMA: u32 = 1;
+const DOCUMENT_STATE_SCHEMA: u32 = 2;
+const CELL_STATE_SCHEMA: u32 = 3;
 const SNAPSHOT_FILE: &str = "view-preferences.json";
 const LOCK_FILE: &str = "view-preferences.lock";
 const MAX_BYTES: u64 = 512;
+const MAX_DOCUMENT_BYTES: u64 = 768;
+const MAX_CELL_DOCUMENT_BYTES: u64 = 2048;
 const REPARSE_POINT: u32 = 0x0400;
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const BACKUP_SEMANTICS: u32 = 0x0200_0000;
@@ -79,16 +92,151 @@ impl From<ViewPreferences> for StoredView {
     }
 }
 
+/// Absolute viewport offsets in device-independent pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "[f32; 2]", into = "[f32; 2]")]
+pub struct DocumentScroll([f32; 2]);
+
+impl DocumentScroll {
+    pub fn new(x: f32, y: f32) -> Result<Self, ViewPreferencesError> {
+        Self::try_from([x, y]).map_err(|_| ViewPreferencesError::InvalidScroll)
+    }
+
+    /// Call after layout, passing the maximum offsets for the current viewport.
+    pub fn clamped(self, maximum: Self) -> (f32, f32) {
+        (self.0[0].min(maximum.0[0]), self.0[1].min(maximum.0[1]))
+    }
+}
+
+impl TryFrom<[f32; 2]> for DocumentScroll {
+    type Error = &'static str;
+
+    fn try_from(offsets: [f32; 2]) -> Result<Self, Self::Error> {
+        if offsets.iter().all(|offset| offset.is_finite() && *offset >= 0.0) {
+            Ok(Self(offsets))
+        } else {
+            Err("invalid scroll offsets")
+        }
+    }
+}
+
+impl From<DocumentScroll> for [f32; 2] {
+    fn from(scroll: DocumentScroll) -> Self {
+        scroll.0
+    }
+}
+
+/// Exact bytes of the clean document or recovery checkpoint used to obtain the positions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DocumentContentFingerprint([u8; 32]);
+
+impl DocumentContentFingerprint {
+    pub fn of(bytes: &[u8]) -> Self {
+        Self(Sha256::digest(bytes).into())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredBodyPosition {
+    section: u32,
+    paragraph: u32,
+    byte: u32,
+    paragraph_bytes: u32,
+}
+
+impl StoredBodyPosition {
+    fn capture(position: TextPosition, text: Option<&str>) -> Result<Self, ViewPreferencesError> {
+        let text = text.filter(|text| text.is_char_boundary(position.byte))
+            .ok_or(ViewPreferencesError::InvalidBodyPosition)?;
+        let narrow = |value| u32::try_from(value).map_err(|_| ViewPreferencesError::InvalidBodyPosition);
+        Ok(Self {
+            section: narrow(position.paragraph.section)?,
+            paragraph: narrow(position.paragraph.index)?,
+            byte: narrow(position.byte)?,
+            paragraph_bytes: narrow(text.len())?,
+        })
+    }
+
+    fn position(self) -> TextPosition {
+        TextPosition {
+            paragraph: Paragraph { section: self.section as usize, index: self.paragraph as usize },
+            byte: self.byte as usize,
+        }
+    }
+}
+
+/// A caret or directed body selection. Offsets always refer to complete UTF-8 paragraph text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredBodySelection {
+    fingerprint: DocumentContentFingerprint,
+    anchor: StoredBodyPosition,
+    focus: StoredBodyPosition,
+}
+
+impl StoredBodySelection {
+    pub fn capture<'a>(
+        fingerprint: DocumentContentFingerprint,
+        anchor: TextPosition,
+        focus: TextPosition,
+        mut paragraph_text: impl FnMut(Paragraph) -> Option<&'a str>,
+    ) -> Result<Self, ViewPreferencesError> {
+        Ok(Self {
+            fingerprint,
+            anchor: StoredBodyPosition::capture(anchor, paragraph_text(anchor.paragraph))?,
+            focus: StoredBodyPosition::capture(focus, paragraph_text(focus.paragraph))?,
+        })
+    }
+
+    /// Returns anchor first and focus second, including for reversed selections and carets.
+    pub fn restore<'a>(
+        self,
+        current: DocumentContentFingerprint,
+        mut paragraph_text: impl FnMut(Paragraph) -> Option<&'a str>,
+    ) -> Result<(TextPosition, TextPosition), ViewPreferencesError> {
+        if self.fingerprint != current {
+            return Err(ViewPreferencesError::DocumentChanged);
+        }
+        let anchor = self.anchor.position();
+        let focus = self.focus.position();
+        for (endpoint, stored) in [(anchor, self.anchor), (focus, self.focus)] {
+            if !paragraph_text(endpoint.paragraph).is_some_and(|text| {
+                text.len() == stored.paragraph_bytes as usize && text.is_char_boundary(endpoint.byte)
+            }) {
+                return Err(ViewPreferencesError::InvalidBodyPosition);
+            }
+        }
+        Ok((anchor, focus))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentViewState {
+    pub view: ViewPreferences,
+    pub scroll: Option<DocumentScroll>,
+    pub selection: Option<StoredBodySelection>,
+}
+
 #[derive(Clone)]
 pub struct VersionedViewPreferences {
-    directory: PathBuf,
+    target: PathBuf,
     current: Option<Snapshot>,
     bytes: Option<Vec<u8>>,
 }
 
 impl VersionedViewPreferences {
     pub fn value(&self) -> Option<ViewPreferences> {
-        self.current.map(|snapshot| snapshot.view)
+        self.document_state().map(|snapshot| snapshot.view)
+    }
+
+    pub fn document_state(&self) -> Option<DocumentViewState> {
+        self.current.as_ref().map(|snapshot| snapshot.state)
+    }
+
+    pub fn cell_selection(&self) -> Option<&StoredCellSelection> {
+        self.current.as_ref()?.cell_selection.as_ref()
     }
 }
 
@@ -102,6 +250,10 @@ impl fmt::Debug for VersionedViewPreferences {
 pub enum ViewPreferencesError {
     InvalidDirectory,
     InvalidEntry,
+    InvalidScroll,
+    InvalidBodyPosition,
+    InvalidCellPath,
+    DocumentChanged,
     UnsupportedSchema(u32),
     CorruptSnapshot,
     TooLarge,
@@ -116,6 +268,10 @@ impl fmt::Display for ViewPreferencesError {
         use ViewPreferencesError::*;
         output.write_str(match self {
             InvalidDirectory | InvalidEntry => "보기 설정을 저장할 로컬 폴더나 파일을 확인하세요.",
+            InvalidScroll => "문서 스크롤 위치가 올바르지 않습니다.",
+            InvalidBodyPosition => "본문 커서 또는 선택 위치를 확인할 수 없습니다.",
+            InvalidCellPath => "표 셀의 소유 경로나 선택 위치를 확인할 수 없습니다.",
+            DocumentChanged => "문서가 변경되어 저장한 본문 선택을 복원할 수 없습니다.",
             UnsupportedSchema(_) => "이 버전의 보기 설정 파일을 열 수 없습니다.",
             CorruptSnapshot | TooLarge => "보기 설정 파일을 읽을 수 없습니다.",
             GenerationExhausted => "보기 설정의 저장 한도에 도달했습니다.",
@@ -152,14 +308,27 @@ struct SnapshotHeader {
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Snapshot {
+struct ZoomSnapshot {
     schema: u32,
     generation: NonZeroU64,
     view: ViewPreferences,
 }
 
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    schema: u32,
+    generation: NonZeroU64,
+    state: DocumentViewState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cell_selection: Option<StoredCellSelection>,
+}
+
 pub struct ViewPreferencesStore {
     directory: PathBuf,
+    target: PathBuf,
+    lock: PathBuf,
+    document: bool,
 }
 
 impl ViewPreferencesStore {
@@ -167,13 +336,38 @@ impl ViewPreferencesStore {
     pub fn open(directory: &Path) -> Result<Self, ViewPreferencesError> {
         let checked = checked_directory(directory)?;
         let directory = checked.canonical_path().map_err(directory_error)?;
-        Ok(Self { directory })
+        Ok(Self { target: directory.join(SNAPSHOT_FILE), lock: directory.join(LOCK_FILE), directory, document: false })
+    }
+
+    /// Uses a separate snapshot for a document in a workspace. The caller supplies
+    /// the canonical document path used by the editor for that open document.
+    pub fn open_document(
+        directory: &Path,
+        workspace: WorkspaceId,
+        canonical_document: &Path,
+    ) -> Result<Self, ViewPreferencesError> {
+        use std::os::windows::ffi::OsStrExt;
+
+        if !canonical_document.is_absolute() || canonical_document.file_name().is_none() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let mut store = Self::open(directory)?;
+        let mut digest = Sha256::new();
+        digest.update(workspace.get().to_le_bytes());
+        for unit in canonical_document.as_os_str().encode_wide() {
+            digest.update(unit.to_le_bytes());
+        }
+        let key = format!("document-view-{:x}", digest.finalize());
+        store.target = store.directory.join(format!("{key}.json"));
+        store.lock = store.directory.join(format!("{key}.lock"));
+        store.document = true;
+        Ok(store)
     }
 
     /// Reads a preference and its revision without creating any files.
     pub fn load(&self) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let _directory = checked_directory(&self.directory)?;
-        self.observe(&self.directory.join(SNAPSHOT_FILE))
+        self.observe()
     }
 
     /// Saves the selected setting if the loaded revision is still current.
@@ -182,56 +376,147 @@ impl ViewPreferencesStore {
         expected: &VersionedViewPreferences,
         value: ViewPreferences,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
-        if expected.directory != self.directory {
+        let mut state = expected.document_state().unwrap_or(DocumentViewState { view: value, scroll: None, selection: None });
+        state.view = value;
+        self.save_state(expected, state, expected.cell_selection().cloned())
+    }
+
+    /// Saves zoom, scroll and selection together using the revision from this document store.
+    pub fn save_document_state(
+        &self,
+        expected: &VersionedViewPreferences,
+        state: DocumentViewState,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        self.save_state(expected, state, None)
+    }
+
+    /// Replaces any body selection with a cell selection in the same revision.
+    pub fn save_document_cell_state(
+        &self,
+        expected: &VersionedViewPreferences,
+        view: ViewPreferences,
+        scroll: Option<DocumentScroll>,
+        selection: StoredCellSelection,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if !selection.is_valid() {
+            return Err(ViewPreferencesError::InvalidCellPath);
+        }
+        if selection.scope() != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_state(expected, DocumentViewState { view, scroll, selection: None }, Some(selection))
+    }
+
+    pub fn cell_document_fingerprint(&self, bytes: &[u8]) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
+        self.cell_fingerprint_for_content(DocumentContentFingerprint::of(bytes))
+    }
+
+    pub fn cell_fingerprint_for_content(
+        &self, content: DocumentContentFingerprint,
+    ) -> Result<CellDocumentFingerprint, ViewPreferencesError> {
+        if !self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        Ok(CellDocumentFingerprint { scope: self.cell_scope(), content })
+    }
+
+    fn save_state(
+        &self,
+        expected: &VersionedViewPreferences,
+        state: DocumentViewState,
+        cell_selection: Option<StoredCellSelection>,
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.directory.join(SNAPSHOT_FILE);
-        let observed = self.observe(&target)?;
+        let target = &self.target;
+        let observed = self.observe()?;
         if expected.bytes != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if observed.value() == Some(value) {
+        if observed.document_state() == Some(state) && observed.cell_selection() == cell_selection.as_ref() {
             return Ok(observed);
         }
 
-        let generation = match observed.current {
+        let generation = match observed.current.as_ref() {
             Some(snapshot) => snapshot.generation.checked_add(1).ok_or(ViewPreferencesError::GenerationExhausted)?,
             None => NonZeroU64::MIN,
         };
-        let updated = Snapshot { schema: SCHEMA, generation, view: value };
-        let bytes = serde_json::to_vec(&updated).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-        let _writer = lock_writers(&self.directory.join(LOCK_FILE))?;
+        let schema = if cell_selection.is_some() {
+            CELL_STATE_SCHEMA
+        } else if state.scroll.is_some() || state.selection.is_some()
+            || observed.current.as_ref().is_some_and(|snapshot| snapshot.schema >= DOCUMENT_STATE_SCHEMA)
+        {
+            DOCUMENT_STATE_SCHEMA
+        } else {
+            SCHEMA
+        };
+        let updated = Snapshot { schema, generation, state, cell_selection };
+        let bytes = if schema == SCHEMA {
+            serde_json::to_vec(&ZoomSnapshot { schema, generation, view: state.view })
+        } else {
+            serde_json::to_vec(&updated)
+        }.map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        let max_bytes = self.max_bytes();
+        if bytes.len() as u64 > max_bytes {
+            return Err(ViewPreferencesError::TooLarge);
+        }
+        let _writer = lock_writers(&self.lock)?;
         let mut stage = NamedTempFile::new_in(&self.directory)?;
         let file = stage.as_file_mut();
         file.write_all(&bytes)?;
         file.sync_all()?;
         file.seek(SeekFrom::Start(0))?;
-        let staged = read_bounded(file)?;
-        if staged != bytes || decode(&staged)? != updated {
+        let staged = read_bounded(file, max_bytes)?;
+        if staged != bytes || decode(&staged, self.document)? != updated {
             return Err(ViewPreferencesError::CorruptSnapshot);
         }
 
-        if snapshot_bytes(&target)? != observed.bytes {
+        if snapshot_bytes(target, max_bytes)? != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
         if observed.bytes.is_some() {
-            stage.persist(&target).map_err(|error| error.error)?;
+            stage.persist(target).map_err(|error| error.error)?;
         } else {
-            stage.persist_noclobber(&target).map_err(|error| {
+            stage.persist_noclobber(target).map_err(|error| {
                 match error.error.kind() {
                     io::ErrorKind::AlreadyExists => ViewPreferencesError::Conflict,
                     _ => error.error.into(),
                 }
             })?;
         }
-        Ok(VersionedViewPreferences { directory: self.directory.clone(), current: Some(updated), bytes: Some(bytes) })
+        Ok(VersionedViewPreferences { target: self.target.clone(), current: Some(updated), bytes: Some(bytes) })
     }
 
-    fn observe(&self, target: &Path) -> Result<VersionedViewPreferences, ViewPreferencesError> {
-        let bytes = snapshot_bytes(target)?;
-        let current = bytes.as_deref().map(decode).transpose()?;
-        Ok(VersionedViewPreferences { directory: self.directory.clone(), current, bytes })
+    fn observe(&self) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        let bytes = snapshot_bytes(&self.target, self.max_bytes())?;
+        let current = bytes.as_deref().map(|bytes| decode(bytes, self.document)).transpose()?;
+        if current.as_ref().and_then(|snapshot| snapshot.cell_selection.as_ref())
+            .is_some_and(|selection| selection.scope() != self.cell_scope())
+        {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        Ok(VersionedViewPreferences { target: self.target.clone(), current, bytes })
+    }
+
+    fn cell_scope(&self) -> [u8; 32] {
+        use std::os::windows::ffi::OsStrExt;
+        let mut digest = Sha256::new();
+        for unit in self.target.as_os_str().encode_wide() {
+            digest.update(unit.to_le_bytes());
+        }
+        digest.finalize().into()
+    }
+
+    fn max_bytes(&self) -> u64 {
+        if self.document { MAX_CELL_DOCUMENT_BYTES } else { MAX_BYTES }
     }
 }
 
@@ -278,7 +563,7 @@ fn regular_length(file: &File) -> Result<u64, ViewPreferencesError> {
     Ok(metadata.len())
 }
 
-fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, ViewPreferencesError> {
+fn snapshot_bytes(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, ViewPreferencesError> {
     let file = match OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_DELETE)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
     {
@@ -286,28 +571,56 @@ fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, ViewPreferencesError> 
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    if regular_length(&file)? > MAX_BYTES {
+    if regular_length(&file)? > max_bytes {
         return Err(ViewPreferencesError::TooLarge);
     }
-    read_bounded(file).map(Some)
+    read_bounded(file, max_bytes).map(Some)
 }
 
-fn read_bounded(file: impl Read) -> Result<Vec<u8>, ViewPreferencesError> {
+fn read_bounded(file: impl Read, max_bytes: u64) -> Result<Vec<u8>, ViewPreferencesError> {
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_BYTES {
+    file.take(max_bytes + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max_bytes {
         return Err(ViewPreferencesError::TooLarge);
     }
     Ok(bytes)
 }
 
-fn decode(bytes: &[u8]) -> Result<Snapshot, ViewPreferencesError> {
+fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError> {
     let invalid = |_| ViewPreferencesError::CorruptSnapshot;
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(invalid)?;
-    if header.schema != SCHEMA {
-        return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
+    match header.schema {
+        SCHEMA => {
+            if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+                return Err(ViewPreferencesError::TooLarge);
+            }
+            let zoom: ZoomSnapshot = serde_json::from_slice(bytes).map_err(invalid)?;
+            Ok(Snapshot {
+                schema: zoom.schema,
+                generation: zoom.generation,
+                state: DocumentViewState { view: zoom.view, scroll: None, selection: None },
+                cell_selection: None,
+            })
+        }
+        DOCUMENT_STATE_SCHEMA | CELL_STATE_SCHEMA if document => {
+            if header.schema == DOCUMENT_STATE_SCHEMA && bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+                return Err(ViewPreferencesError::TooLarge);
+            }
+            let snapshot: Snapshot = serde_json::from_slice(bytes).map_err(invalid)?;
+            match (&snapshot.cell_selection, header.schema) {
+                (Some(selection), CELL_STATE_SCHEMA) if snapshot.state.selection.is_none() && selection.is_valid() => {},
+                (None, DOCUMENT_STATE_SCHEMA) => {},
+                _ => return Err(ViewPreferencesError::CorruptSnapshot),
+            }
+            if snapshot.state.selection.is_some_and(|selection| {
+                [selection.anchor, selection.focus].iter().any(|endpoint| endpoint.byte > endpoint.paragraph_bytes)
+            }) {
+                return Err(ViewPreferencesError::CorruptSnapshot);
+            }
+            Ok(snapshot)
+        }
+        schema => Err(ViewPreferencesError::UnsupportedSchema(schema)),
     }
-    serde_json::from_slice(bytes).map_err(invalid)
 }
 
 #[cfg(test)]

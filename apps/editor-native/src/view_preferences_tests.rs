@@ -108,6 +108,384 @@ const CHILD_MARKER: &str = "synthetic-test-profile.txt";
 const CHILD_MARKER_BYTES: &[u8] = b"temporary view preferences subprocess fixture";
 
 #[test]
+fn document_views_follow_workspace_and_document_after_restart() {
+    use crate::workspaces::{MessageRole, WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+    const PROFILE: &str = "JUEONY_DOCUMENT_VIEW_RESTART_TEST_PROFILE";
+    const TEXT: &str = "문서…";
+    let first = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let last = TextPosition { byte: TEXT.len(), ..first };
+    let document_state = |value, scroll| DocumentViewState {
+        view: value,
+        scroll: Some(DocumentScroll::new(0.0, scroll).unwrap()),
+        selection: Some(StoredBodySelection::capture(
+            DocumentContentFingerprint::of(TEXT.as_bytes()), last, first, |_| Some(TEXT),
+        ).unwrap()),
+    };
+    let check = |directory: &Path| {
+        let workspaces = WorkspaceStore::open(directory).unwrap();
+        let workspaces = workspaces.state().workspaces();
+        assert_eq!(workspaces.len(), 2);
+        let document = fs::canonicalize(directory.join("공유 문서.hwp")).unwrap();
+        let other_document = fs::canonicalize(directory.join("다른 문서.hwp")).unwrap();
+        for (workspace, state) in workspaces.iter().zip([
+            document_state(percent(125), 125.5), document_state(ViewPreferences::ActualSize, 900.0),
+        ]) {
+            let chat = workspace.threads().iter().find(|thread| thread.id() == workspace.active_thread()).unwrap();
+            assert_eq!(chat.title(), workspace.name());
+            assert_eq!(chat.messages()[0].text(), workspace.name());
+            assert!(workspace.threads()[0].messages().is_empty());
+            let store = ViewPreferencesStore::open_document(directory, workspace.id(), &document).unwrap();
+            let restored = store.load().unwrap().document_state().unwrap();
+            assert_eq!(restored, state);
+            let fingerprint = DocumentContentFingerprint::of(&fs::read(&document).unwrap());
+            assert_eq!(restored.selection.unwrap().restore(fingerprint, |_| Some(TEXT)).unwrap(), (last, first));
+            let other = ViewPreferencesStore::open_document(directory, workspace.id(), &other_document).unwrap();
+            assert_eq!(other.load().unwrap().value(), None);
+        }
+        assert_eq!(ViewPreferencesStore::open(directory).unwrap().load().unwrap().value(), Some(ViewPreferences::FitPage));
+    };
+    if let Some(directory) = env::var_os(PROFILE) {
+        let directory = Path::new(&directory);
+        assert_eq!(fs::read(directory.join(CHILD_MARKER)).unwrap(), CHILD_MARKER_BYTES);
+        check(directory);
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let directory = fs::canonicalize(profile.path()).unwrap();
+    fs::write(directory.join(CHILD_MARKER), CHILD_MARKER_BYTES).unwrap();
+    let startup = ViewPreferencesStore::open(&directory).unwrap();
+    let startup_revision = startup.save(&startup.load().unwrap(), ViewPreferences::FitPage).unwrap();
+    let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+    fs::write(directory.join("공유 문서.hwp"), TEXT.as_bytes()).unwrap();
+    fs::write(directory.join("다른 문서.hwp"), b"other document identity fixture").unwrap();
+    let document = fs::canonicalize(directory.join("공유 문서.hwp")).unwrap();
+    for (name, state) in [
+        ("회계", document_state(percent(125), 125.5)),
+        ("총무", document_state(ViewPreferences::ActualSize, 900.0)),
+    ] {
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() else {
+            panic!("workspace must be created");
+        };
+        let WorkspaceChange::ThreadCreated(thread) = workspaces.apply(WorkspaceCommand::CreateThread { workspace, title: name }).unwrap() else {
+            panic!("chat must be created");
+        };
+        workspaces.apply(WorkspaceCommand::AppendMessage { workspace, thread, role: MessageRole::User, text: name }).unwrap();
+        let store = ViewPreferencesStore::open_document(&directory, workspace, &document).unwrap();
+        let initial = store.load().unwrap();
+        assert!(matches!(store.save_document_state(&startup_revision, state), Err(ViewPreferencesError::Conflict)));
+        store.save_document_state(&initial, state).unwrap();
+        assert!(matches!(store.save(&initial, percent(200)), Err(ViewPreferencesError::Conflict)));
+    }
+    drop(workspaces);
+    drop(startup);
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "view_preferences::tests::document_views_follow_workspace_and_document_after_restart"])
+        .env(PROFILE, &directory).output().unwrap();
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn document_state_round_trips_scroll_and_directed_body_selection() {
+    use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+    let profile = tempfile::tempdir().unwrap();
+    let other_profile = tempfile::tempdir().unwrap();
+    let mut workspaces = WorkspaceStore::open(profile.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+        WorkspaceCommand::CreateWorkspace { name: "원본" },
+    ).unwrap() else {
+        panic!("workspace must be created");
+    };
+    let path = profile.path().join("문서.hwp");
+    let first = Paragraph { section: 0, index: 0 };
+    let last = Paragraph { section: 0, index: 2 };
+    let text = format!("첫 줄…{}끝", "한글".repeat(1024));
+    fs::write(&path, text.as_bytes()).unwrap();
+    let path = fs::canonicalize(path).unwrap();
+    let fingerprint = DocumentContentFingerprint::of(&fs::read(&path).unwrap());
+    let paragraphs = |paragraph| match paragraph {
+        p if p == first => Some("첫째"),
+        p if p == last => Some(text.as_str()),
+        _ => None,
+    };
+    let anchor = TextPosition { paragraph: last, byte: text.len() };
+    let focus = TextPosition { paragraph: first, byte: "첫".len() };
+    let selection = StoredBodySelection::capture(fingerprint, anchor, focus, paragraphs).unwrap();
+    let caret = StoredBodySelection::capture(fingerprint, focus, focus, paragraphs).unwrap();
+    assert_eq!(caret.restore(fingerprint, paragraphs).unwrap(), (focus, focus));
+    let leading = TextPosition { byte: "첫".len(), ..anchor };
+    let leading_caret = StoredBodySelection::capture(fingerprint, leading, leading, paragraphs).unwrap();
+    assert!(matches!(leading_caret.restore(fingerprint, |_| Some("첫 줄…")), Err(ViewPreferencesError::InvalidBodyPosition)));
+    for endpoint in [TextPosition { byte: 1, ..anchor }, TextPosition { byte: text.len() + 1, ..anchor }] {
+        assert!(matches!(StoredBodySelection::capture(fingerprint, endpoint, focus, paragraphs),
+            Err(ViewPreferencesError::InvalidBodyPosition)));
+    }
+    assert!(matches!(selection.restore(fingerprint, |_| Some("첫 줄…")), Err(ViewPreferencesError::InvalidBodyPosition)));
+    assert!(matches!(StoredBodySelection::capture(
+        fingerprint, TextPosition { byte: usize::MAX, ..anchor }, focus, paragraphs,
+    ), Err(ViewPreferencesError::InvalidBodyPosition)));
+    for value in [-1.0, f32::INFINITY, f32::NAN] {
+        assert!(matches!(DocumentScroll::new(value, 0.0), Err(ViewPreferencesError::InvalidScroll)));
+    }
+
+    let store = ViewPreferencesStore::open_document(profile.path(), workspace, &path).unwrap();
+    let old = store.save(&store.load().unwrap(), percent(150)).unwrap();
+    assert_eq!(old.document_state().unwrap().selection, None);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&fs::read(&store.target).unwrap()).unwrap()["schema"], 1);
+    let state = DocumentViewState {
+        view: percent(150),
+        scroll: Some(DocumentScroll::new(81.25, 1400.5).unwrap()),
+        selection: Some(selection),
+    };
+    let startup = ViewPreferencesStore::open(profile.path()).unwrap();
+    assert!(matches!(startup.save_document_state(&startup.load().unwrap(), state), Err(ViewPreferencesError::InvalidEntry)));
+    store.save_document_state(&old, state).unwrap();
+    assert!(matches!(store.save(&old, percent(100)), Err(ViewPreferencesError::Conflict)));
+    let foreign = ViewPreferencesStore::open_document(other_profile.path(), workspace, &path).unwrap();
+    assert!(matches!(foreign.save_document_state(&store.load().unwrap(), state), Err(ViewPreferencesError::Conflict)));
+    assert_eq!(foreign.load().unwrap().document_state(), None);
+    let target = store.target.clone();
+    drop(store);
+
+    let store = ViewPreferencesStore::open_document(profile.path(), workspace, &path).unwrap();
+    let restored = store.load().unwrap();
+    assert_eq!(restored.document_state(), Some(state));
+    assert_eq!(state.scroll.unwrap().clamped(DocumentScroll::new(100.0, 900.0).unwrap()), (81.25, 900.0));
+    assert_eq!(restored.document_state().unwrap().selection.unwrap().restore(fingerprint, paragraphs).unwrap(), (anchor, focus));
+    fs::write(&path, format!("{text}\n")).unwrap();
+    let changed = DocumentContentFingerprint::of(&fs::read(&path).unwrap());
+    assert!(matches!(selection.restore(changed, |_| panic!("changed selection must never read a position")),
+        Err(ViewPreferencesError::DocumentChanged)));
+    let updated = store.save(&restored, percent(200)).unwrap();
+    assert_eq!(updated.document_state(), Some(DocumentViewState { view: percent(200), ..state }));
+
+    let bytes = fs::read(&target).unwrap();
+    assert!(bytes.len() < MAX_DOCUMENT_BYTES as usize);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["schema"], 2);
+    assert!(!String::from_utf8(bytes.clone()).unwrap().contains("첫 줄…"));
+    let mut corrupt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    corrupt["state"]["scroll"] = serde_json::json!([10.0, -1.0]);
+    let corrupt = serde_json::to_vec(&corrupt).unwrap();
+    fs::write(&target, &corrupt).unwrap();
+    assert!(matches!(store.load(), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert!(matches!(store.save_document_state(&updated, state), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert_eq!(fs::read(&target).unwrap(), corrupt);
+    let mut corrupt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    corrupt["state"]["selection"]["anchor"]["paragraph_bytes"] = serde_json::json!(1);
+    let corrupt = serde_json::to_vec(&corrupt).unwrap();
+    fs::write(&target, &corrupt).unwrap();
+    assert!(matches!(store.load(), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert!(matches!(store.save_document_state(&updated, state), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert_eq!(fs::read(&target).unwrap(), corrupt);
+    let mut oversized = bytes;
+    oversized.resize(MAX_DOCUMENT_BYTES as usize + 1, b' ');
+    fs::write(&target, &oversized).unwrap();
+    assert!(matches!(store.load(), Err(ViewPreferencesError::TooLarge)));
+    assert!(matches!(store.save_document_state(&updated, state), Err(ViewPreferencesError::TooLarge)));
+    assert_eq!(fs::read(&target).unwrap(), oversized);
+    assert_eq!(startup.load().unwrap().value(), None);
+    assert_eq!(foreign.load().unwrap().document_state(), None);
+}
+
+#[test]
+fn cell_state_checks_owner_path_bytes_and_profile_before_restoring() {
+    use crate::TableAddress;
+    use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+    struct FixtureTable {
+        path: CellTablePath,
+        text: &'static str,
+    }
+    impl CellViewResolver for FixtureTable {
+        fn contains_cell(&self, table: &CellTablePath, cell: CellCoordinate) -> bool {
+            *table == self.path && cell.row < 2 && cell.column < 3
+        }
+        fn cell_paragraph(&self, table: &CellTablePath, cell: CellCoordinate, paragraph: u32) -> Option<&str> {
+            (self.contains_cell(table, cell) && paragraph == 0).then_some(self.text)
+        }
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let other_profile = tempfile::tempdir().unwrap();
+    let mut workspaces = WorkspaceStore::open(profile.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+        WorkspaceCommand::CreateWorkspace { name: "표 검토" },
+    ).unwrap() else { panic!("workspace must be created"); };
+    let original = "합성 파일: 표 안에 중첩된 셀…".as_bytes();
+    let first = profile.path().join("표.hwp");
+    let second = profile.path().join("복사본.hwp");
+    fs::write(&first, original).unwrap();
+    fs::write(&second, original).unwrap();
+    let first = fs::canonicalize(first).unwrap();
+    let second = fs::canonicalize(second).unwrap();
+    let store = ViewPreferencesStore::open_document(profile.path(), workspace, &first).unwrap();
+    let other = ViewPreferencesStore::open_document(profile.path(), workspace, &second).unwrap();
+    let foreign = ViewPreferencesStore::open_document(other_profile.path(), workspace, &first).unwrap();
+    let fingerprint = store.cell_document_fingerprint(&fs::read(&first).unwrap()).unwrap();
+    let root = TableAddress { anchor: Paragraph { section: 1, index: 2 }, control: 3 };
+    let first_cell = CellCoordinate { row: 0, column: 0 };
+    let last_cell = CellCoordinate { row: 1, column: 2 };
+    let owner = NestedTableOwner { cell: last_cell, paragraph: 1, control: 2 };
+    let path = CellTablePath::new(root, &[owner, NestedTableOwner { cell: first_cell, ..owner }]).unwrap();
+    let resolver = FixtureTable { path: path.clone(), text: "한글…" };
+    let caret = CellViewLocation::Caret { cell: last_cell, paragraph: 0, byte: 3 };
+    let selected = StoredCellSelection::capture(fingerprint, path.clone(), caret, &resolver).unwrap();
+    assert_eq!(selected.restore(fingerprint, &resolver).unwrap(), (&path, caret));
+    assert!(matches!(CellTablePath::new(root, &[owner; 9]), Err(ViewPreferencesError::InvalidCellPath)));
+    let wrong_owner = CellTablePath::new(root, &[NestedTableOwner { control: 99, ..owner }]).unwrap();
+    let wrong_model = FixtureTable { path: wrong_owner, text: resolver.text };
+    assert!(matches!(selected.restore(fingerprint, &wrong_model), Err(ViewPreferencesError::InvalidCellPath)));
+    for invalid in [
+        CellViewLocation::Caret { cell: last_cell, paragraph: 0, byte: 1 },
+        CellViewLocation::Caret { cell: last_cell, paragraph: 99, byte: 3 },
+        CellViewLocation::Block { anchor: first_cell, focus: CellCoordinate { row: 2, column: 2 } },
+    ] {
+        assert!(matches!(StoredCellSelection::capture(fingerprint, path.clone(), invalid, &resolver),
+            Err(ViewPreferencesError::InvalidCellPath)));
+    }
+    let root_resolver = FixtureTable { path: CellTablePath::new(root, &[]).unwrap(), text: resolver.text };
+    let root_caret = crate::CellTextPosition {
+        paragraph: crate::CellParagraph { table: root, row: 1, column: 2, paragraph: 0 },
+        byte: 3,
+    };
+    let root_selection = StoredCellSelection::capture_root_caret(fingerprint, root_caret, &root_resolver).unwrap();
+    assert_eq!(root_selection.restore(fingerprint, &root_resolver).unwrap(), (&root_resolver.path, caret));
+
+    let initial = store.load().unwrap();
+    let revision = store.save_document_cell_state(&initial, percent(150), None, selected.clone()).unwrap();
+    let block = CellViewLocation::Block { anchor: last_cell, focus: first_cell };
+    let stored_block = StoredCellSelection::capture(fingerprint, path.clone(), block, &resolver).unwrap();
+    assert!(matches!(store.save_document_cell_state(&initial, percent(150), None, stored_block.clone()),
+        Err(ViewPreferencesError::Conflict)));
+    store.save_document_cell_state(&revision, percent(150), None, stored_block.clone()).unwrap();
+    let reopened = ViewPreferencesStore::open_document(profile.path(), workspace, &first).unwrap();
+    let loaded = reopened.load().unwrap();
+    assert_eq!(loaded.cell_selection().unwrap().restore(fingerprint, &resolver).unwrap(), (&path, block));
+    assert_eq!(loaded.document_state().unwrap().selection, None);
+    let saved = fs::read(&store.target).unwrap();
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap()["schema"], CELL_STATE_SCHEMA);
+
+    for isolated in [&other, &foreign] {
+        let blank = isolated.load().unwrap();
+        assert_eq!(blank.cell_selection(), None);
+        assert!(matches!(stored_block.restore(isolated.cell_document_fingerprint(original).unwrap(), &resolver),
+            Err(ViewPreferencesError::DocumentChanged)));
+        assert!(matches!(isolated.save_document_cell_state(&blank, percent(150), None, stored_block.clone()),
+            Err(ViewPreferencesError::Conflict)));
+        assert!(!isolated.target.exists());
+    }
+    let stale = store.cell_document_fingerprint(b"previous version").unwrap();
+    assert!(matches!(stored_block.restore(stale, &resolver), Err(ViewPreferencesError::DocumentChanged)));
+    assert_eq!(fs::read(&first).unwrap(), original);
+    assert_eq!(fs::read(&second).unwrap(), original);
+    assert_eq!(fs::read(&store.target).unwrap(), saved);
+    fs::write(&other.target, &saved).unwrap();
+    assert!(matches!(other.load(), Err(ViewPreferencesError::Conflict)));
+    assert_eq!(fs::read(&other.target).unwrap(), saved);
+    let zoomed = reopened.save(&loaded, percent(100)).unwrap();
+    assert_eq!(zoomed.cell_selection(), Some(&stored_block));
+    let cleared = reopened.save_document_state(&zoomed, zoomed.document_state().unwrap()).unwrap();
+    assert_eq!(cleared.cell_selection(), None);
+
+    let mut corrupt: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    corrupt["cell_selection"]["table"]["owners"] = serde_json::to_value([owner; 9]).unwrap();
+    let corrupt = serde_json::to_vec(&corrupt).unwrap();
+    fs::write(&store.target, &corrupt).unwrap();
+    assert!(matches!(store.load(), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert!(matches!(store.save(&loaded, percent(100)), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert_eq!(fs::read(&store.target).unwrap(), corrupt);
+    assert_eq!(fs::read(&first).unwrap(), original);
+}
+
+#[test]
+fn real_nested_cell_paths_restore_in_hwp_and_hwpx() {
+    use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    use crate::{CellParagraph, CellTextRange, DocumentError, DocumentFormat, ReplaceCellText};
+
+    const HWPX: &[u8] = include_bytes!("../tests/fixtures/nested-cell-state.hwpx");
+    let mut editor = crate::open();
+    let source = editor.open_document(HWPX).unwrap();
+    let hwp = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
+    editor.close_document(source).unwrap();
+
+    let profile = tempfile::tempdir().unwrap();
+    let mut workspaces = WorkspaceStore::open(profile.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+        WorkspaceCommand::CreateWorkspace { name: "중첩 표 실제 문서" },
+    ).unwrap() else { panic!("workspace must be created"); };
+    for (name, bytes, format) in [
+        ("중첩.hwp", hwp.as_slice(), DocumentFormat::Hwp),
+        ("중첩.hwpx", HWPX, DocumentFormat::Hwpx),
+    ] {
+        let path = profile.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        let path = fs::canonicalize(path).unwrap();
+        let version = editor.open_file(path.clone()).unwrap();
+        let root = (0..8).find_map(|index| {
+            editor.tables(version, Paragraph { section: 0, index }).ok()?.into_iter().next()
+        }).expect("outer table");
+        let owners = [
+            NestedTableOwner { cell: CellCoordinate { row: 0, column: 1 }, paragraph: 0, control: 0 },
+            NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 },
+        ];
+        let table = CellTablePath::new(root, &owners).unwrap();
+        let anchor = CellCoordinate { row: 1, column: 1 };
+        let focus = CellCoordinate { row: 0, column: 0 };
+        let store = ViewPreferencesStore::open_document(profile.path(), workspace, &path).unwrap();
+        let fingerprint = store.cell_document_fingerprint(bytes).unwrap();
+        let original = editor.encode_document(version, format).unwrap();
+        {
+            let resolver = editor.cell_view_resolver(version).unwrap();
+            assert_eq!(resolver.cell_paragraph(&table, focus, 0), Some("중첩 셀🙂"), "{name}");
+            let caret = CellViewLocation::Caret { cell: focus, paragraph: 0, byte: "중첩 셀🙂".len() as u32 };
+            let block = CellViewLocation::Block { anchor, focus };
+            for location in [caret, block] {
+                let selection = StoredCellSelection::capture(fingerprint, table.clone(), location, &resolver).unwrap();
+                store.save_document_cell_state(&store.load().unwrap(), percent(125), None, selection).unwrap();
+                let reopened = ViewPreferencesStore::open_document(profile.path(), workspace, &path).unwrap();
+                assert_eq!(reopened.load().unwrap().cell_selection().unwrap().restore(fingerprint, &resolver).unwrap(),
+                    (&table, location));
+            }
+            for owner in [
+                NestedTableOwner { control: 99, ..owners[1] },
+                NestedTableOwner { paragraph: 99, ..owners[1] },
+                NestedTableOwner { cell: CellCoordinate { row: 0, column: 2 }, ..owners[1] },
+                NestedTableOwner { cell: focus, ..owners[1] },
+            ] {
+                let fake = CellTablePath::new(root, &[owners[0], owner]).unwrap();
+                assert!(matches!(StoredCellSelection::capture(fingerprint, fake, caret, &resolver),
+                    Err(ViewPreferencesError::InvalidCellPath)), "{name}: {owner:?}");
+            }
+        }
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(editor.encode_document(version, format).unwrap(), original);
+        let saved = fs::read(&store.target).unwrap();
+        let selected = store.load().unwrap();
+        let edit = editor.replace_cell_text(ReplaceCellText {
+            version,
+            range: CellTextRange { paragraph: CellParagraph { table: root, row: 0, column: 0, paragraph: 0 }, bytes: 0..0 },
+            replacement: "수정 ",
+        }).unwrap();
+        assert!(matches!(editor.cell_view_resolver(version), Err(DocumentError::StaleVersion)));
+        let changed_path = profile.path().join(format!("changed-{name}"));
+        fs::write(&changed_path, editor.encode_document(edit.version, format).unwrap()).unwrap();
+        let changed = fs::read(changed_path).unwrap();
+        assert_ne!(bytes, changed);
+        let changed_version = editor.open_document(&changed).unwrap();
+        let changed_resolver = editor.cell_view_resolver(changed_version).unwrap();
+        assert_eq!(changed_resolver.cell_paragraph(&table, focus, 0), Some("중첩 셀🙂"));
+        assert!(matches!(selected.cell_selection().unwrap().restore(
+            store.cell_document_fingerprint(&changed).unwrap(), &changed_resolver,
+        ), Err(ViewPreferencesError::DocumentChanged)));
+        assert_eq!(fs::read(&store.target).unwrap(), saved);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn a_separate_process_saves_and_an_older_generation_cannot_overwrite_it() {
     let scratch = tempfile::tempdir().unwrap();
     fs::write(scratch.path().join(CHILD_MARKER), CHILD_MARKER_BYTES).unwrap();

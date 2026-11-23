@@ -106,12 +106,18 @@ fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
     }
 }
 
-fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
+pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
 
-fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
+pub(crate) fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
     TableAddress { anchor: app_paragraph(table.anchor), control: table.control }
+}
+
+fn app_cell_region(cell: rhwp_wrap::TableCellRegion) -> TableCellRegion {
+    TableCellRegion {
+        table: app_table(cell.table), row: cell.row, column: cell.column, bounds: page_rect(cell.bounds),
+    }
 }
 
 fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
@@ -137,7 +143,7 @@ fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
 
-fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
+pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
@@ -315,6 +321,33 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
+        use crate::model::TableSpanEdit;
+
+        let (start, end) = match edit {
+            TableSpanEdit::Merge { start, end } => (start, Some(end)),
+            TableSpanEdit::Split { cell } => (cell, None),
+        };
+        document.can_edit_table_span(engine_table(table), start, end)
+    }
+
+    fn edit_table_span(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<(), DocumentError> {
+        use crate::model::TableSpanEdit;
+        use rhwp_wrap::TableStructureError::*;
+
+        let table = engine_table(table);
+        match edit {
+            TableSpanEdit::Merge { start, end } => document.merge_table_cells(table, start, end),
+            TableSpanEdit::Split { cell } => document.split_table_cell(table, cell),
+        }.map_err(|error| match error {
+            TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+            UnsupportedContent => DocumentError::Unsupported,
+            UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+        })
+    }
+
     fn insert_table_column(
         &self,
         document: &mut Document,
@@ -395,6 +428,26 @@ impl DocumentEngine for RhwpWrap {
             .apply(DocumentEdit::ReplaceText { range, replacement })
             .map(|_| ())
             .map_err(edit_error)
+    }
+
+    fn paste_body(
+        &self, document: &mut Document, start: TextPosition, end: TextPosition, paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        let position = |at: TextPosition| rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph), byte: at.byte,
+        };
+        let edit = document.paste_body(position(start), position(end), paragraphs).map_err(edit_error)?;
+        let changed = edit.changed;
+        Ok((returned_caret(edit)?, changed))
+    }
+
+    fn can_insert_page_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_page_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_page_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_page_break(at).map_err(edit_error)?)
     }
 
     fn split_paragraph(
@@ -580,12 +633,8 @@ impl DocumentEngine for RhwpWrap {
                 underline: app_underline(run.underline),
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
-            table_cells: page.table_cells.into_iter().map(|cell| TableCellRegion {
-                table: app_table(cell.table),
-                row: cell.row,
-                column: cell.column,
-                bounds: page_rect(cell.bounds),
-            }).collect(),
+            table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
+            merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
                 bounds: page_rect(picture.bounds), png: picture.png,
             }).collect(),

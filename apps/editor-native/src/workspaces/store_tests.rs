@@ -81,6 +81,24 @@ fn reopens_independent_workspaces_threads_and_messages() {
 }
 
 #[test]
+fn an_equivalent_snapshot_with_different_bytes_is_preserved_until_refresh() {
+    let trial = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(trial.path()).unwrap();
+    let workspace = create_workspace(&mut store, "회계");
+    let target = trial.path().join(SNAPSHOT_FILE);
+    let mut externally_saved = fs::read(&target).unwrap();
+    externally_saved.push(b'\n');
+    fs::write(&target, &externally_saved).unwrap();
+
+    let command = WorkspaceCommand::RenameWorkspace { workspace, name: "총무" };
+    assert!(matches!(store.apply(command), Err(WorkspaceStoreError::StaleState)));
+    assert_eq!(store.state().workspace(workspace).unwrap().name(), "회계");
+    assert_eq!(fs::read(&target).unwrap(), externally_saved);
+    store.refresh().unwrap();
+    assert_eq!(store.apply(command).unwrap(), WorkspaceChange::Updated);
+}
+
+#[test]
 fn stale_writer_keeps_the_old_cache_and_never_overwrites_the_published_state() {
     let trial = tempfile::tempdir().unwrap();
     let mut first = WorkspaceStore::open(trial.path()).unwrap();

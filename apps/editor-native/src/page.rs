@@ -1,4 +1,4 @@
-use jueony_editor_native::view_preferences::{ViewPreferences, ZoomPercent};
+use jueony_editor_native::view_preferences::{DocumentScroll, ViewPreferences, ZoomPercent};
 
 const DIP_PER_MM: f32 = 96.0 / 25.4;
 const GUTTER: f32 = 24.0;
@@ -117,12 +117,26 @@ impl View {
     }
 
     pub fn scroll(&mut self, steps_x: f32, steps_y: f32, width: f32, height: f32, sheet: Sheet) {
-        let page = self.page(width, height, sheet);
-        let content_height = (height - STATUS_HEIGHT).max(1.0);
-        let (_, max_x) = position(width, page.right - page.left, 0.0);
-        let (_, max_y) = position(content_height, page.bottom - page.top, 0.0);
+        let (max_x, max_y) = self.scroll_limits(width, height, sheet);
         self.scroll_x = (self.scroll_x + steps_x * SCROLL_STEP).clamp(0.0, max_x);
         self.scroll_y = (self.scroll_y + steps_y * SCROLL_STEP).clamp(0.0, max_y);
+    }
+
+    pub fn saved_scroll(self) -> Option<DocumentScroll> {
+        DocumentScroll::new(self.scroll_x, self.scroll_y).ok()
+    }
+
+    pub fn restore_scroll(&mut self, scroll: DocumentScroll, width: f32, height: f32, sheet: Sheet) {
+        let (max_x, max_y) = self.scroll_limits(width, height, sheet);
+        if let Ok(maximum) = DocumentScroll::new(max_x, max_y) {
+            (self.scroll_x, self.scroll_y) = scroll.clamped(maximum);
+        }
+    }
+
+    fn scroll_limits(self, width: f32, height: f32, sheet: Sheet) -> (f32, f32) {
+        let zoom = self.page(width, height, sheet).zoom;
+        let content_height = (height - STATUS_HEIGHT).max(1.0);
+        (position(width, sheet.width * zoom, 0.0).1, position(content_height, sheet.height * zoom, 0.0).1)
     }
 }
 

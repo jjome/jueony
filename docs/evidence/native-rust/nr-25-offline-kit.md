@@ -62,3 +62,41 @@ Codex 실행 컨테이너에서 호출한 `SHGetKnownFolderPath`는 전용 `#!sa
 다른 격리 프로필에서 schema 1 업무 목록에 `이전 업무 · 현재`가 표시되는 것을 확인했다. 이름 변경은 오류 `업무 저장 데이터를 읽거나 쓸 수 없습니다.`를 표시했고 revision 7을 보존했다. 합성 파일 교체 비교에서 동일 유형의 격리 Known Folder 아래 `[IO.File]::Move(원본, 대상, $true)`가 접근 거부됐고 worktree에서는 성공했다. 로그는 `build/nr25/checkpoint-workspace.log`, `build/nr25/profile-rename.log`다.
 
 `test-native-editor-portable-install.ps1 -GuiSmoke -ProfileSmoke -DisposableProfileRoot $profileRoot`로 동일한 합성 schema 1 업무·복구·보기 저장 경로를 검사할 수 있다. 문서는 기존 HWP/HWPX 검수용 입력을 사용하며 프로필은 기존 Jueony 데이터 없이 시작해야 한다.
+
+## 기준 514ffa84 Windows 릴리스 입력
+
+`git diff --quiet 514ffa844fbbd5320f2db1056ce302f1ef319978 -- apps/editor-native engine`로 빌드 소스가 기준과 동일함을 확인했다. 준비 매니페스트 SHA-256 `817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe` 및 매니페스트의 정렬된 패치 253개 이름과 개별 해시를 작업 트리와 대조했다. 준비 소스는 이 worktree의 `build/rhwp-wrap/pinned-rhwp`에 복사했다. `apps/editor-native/Cargo.lock` SHA-256은 `df9ef9e5d8cf14e6748651aabaa4e8e26863d0f8e5716b31c713b28e71a603a2`다.
+
+원래 작업 폴더의 `.tools`에서 Rust 1.93.1 GNU 도구·LLVM-MinGW를 읽었다. Cargo 레지스트리 인덱스와 압축 캐시는 별도 `build/nr25/baseline-build/cargo/registry`에 복사했다. 아래 명령의 `$rust`는 `rustup/toolchains/1.93.1-x86_64-pc-windows-gnu`, `$mingw`는 `downloads/llvm-mingw-20261117-ucrt-x86_64/bin`이다. 프로세스 환경에서 `RUSTC`는 이 도구의 `rustc.exe`, `CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER`와 `CC_x86_64_pc_windows_gnu`는 `$mingw/x86_64-w64-mingw32-gcc.exe`, `AR_x86_64_pc_windows_gnu`는 같은 폴더의 `x86_64-w64-mingw32-ar.exe`, `LIBRARY_PATH`는 `$rust/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained`로 지정했다.
+
+```powershell
+$run = 'build/nr25/baseline-build'
+$env:CARGO_HOME = (Resolve-Path "$run/cargo").Path
+$env:PATH = "$mingw;$rust/bin;$env:PATH"
+& "$rust/bin/cargo.exe" build --locked --offline --release --jobs 2 `
+  --target x86_64-pc-windows-gnu --target-dir "$run/target" `
+  --manifest-path apps/editor-native/Cargo.toml
+```
+
+오프라인 release 빌드는 15분 29초에 완료됐다. 해당 실행의 실제 영수증으로 `Package-NativeEditor.ps1 -IncludeCommandLine`을 실행한 뒤, 패키지 지문을 `New-NativeEditorOfflineKit.ps1`에 전달했다. 패키지 버전은 이 기준 빌드임을 표시하기 위해 `0.1.0-baseline.514ffa84`를 사용했다.
+
+| `build/nr25/baseline-build` 아래 산출물 | SHA-256 |
+|---|---|
+| `build.log` | `63071103226ac068d26724f5fc7c22a5f0cc2c9c2c8cc904087ee7c882867cc2` |
+| `verification-editor-build.json` | `661d8beddafb8fcee78ca83b0647e79e3377cf527675f5eb04eedfe452fdd059` |
+| `kit/package/package.json` | `ebe537319afe1957064fdaabd0595d8175e9c669045ddaffece48fc19f90080f` |
+| `kit/package/jueony-editor-native.exe` | `20625544edd677d6acc28e64f163fb12540c8c4c23a037ede85f6ee4198db5cd` |
+| `kit/package/jueony-doc.exe` | `cf8e6abc4a890281a284bb36129212e2bfb4df9249b0ca20f88f0a53d0641a0b` |
+
+### 기준 키트 실행 결과
+
+검수 대상은 `$run/kit/package`, 신뢰 지문은 위 매니페스트 SHA-256이다. 스크립트는 별도 임시 폴더와 빈 Codex 샌드박스 Known Folder를 사용했다. 버전별 설치 검증의 두 설치 디렉터리는 동일한 기준 릴리스 바이트를 사용한다.
+
+| 검사 | 결과 및 `$run` 아래 증거 |
+|---|---|
+| `Verify-NativeRelease.ps1 -ProbePage 2` | `AUTOMATED_PASS`. 두 형식의 2쪽 검사, 1쪽 PDF 내보내기, 범위·기존 출력 거부와 입력 보존. `release-qa/release-check.json` SHA-256 `b462159e6cc47b4ced41a1255477a248378ed80c7050ba6ab64e735bcf85b16f`. |
+| `test-native-editor-association.ps1` | `PASS`. 합성 Open With 레지스트리 파일을 텍스트로 비교했다. `association-qa.log`. |
+| `test-native-editor-portable-install.ps1 -GuiSmoke -DisposableProfileRoot $profileRoot` | `PASS`. 게시 직전 강제 중단과 재시도, 이전·새 설치판 CLI, 두 형식의 실제 GUI 창과 정상 종료를 확인했다. 정션 생성 제한으로 두 재분석 지점 검사는 `NOT_RUN`이었다. `gui-qa.log` SHA-256 `8bf99952d7858d430506f99603d0edcb2ae8059fd5939b704f0e16130abe4ea9`. |
+| `test-native-editor-portable-install.ps1 -GuiSmoke -ProfileSmoke -DisposableProfileRoot $profileRoot` | 두 설치판에서 HWP·HWPX GUI 제목과 정상 종료를 확인했다. 합성 schema 1 업무 행 `이전 업무 · 현재`를 읽었다. 복구 대화상자에서 schema 1 초안을 열어 새 HWPX에 저장했고 CLI 결과가 원본과 일치했다. 업무 이름과 보기 설정 저장은 revision/generation 7에 머물러 프로필 전체 명령은 종료 코드 1을 반환했다. `profile-qa.log` SHA-256 `42bd9b6b28479fbc30d7687126929a988cf4c8b3cf7d4dd2abf8e0c63e7e0b49`. |
+
+환경 호환 재검수에는 합성 파일의 원자 교체를 허용하는 폐기 Windows 프로필이 필요하다. 보기 저장 명령을 호출했으며 기존 배율이 적용됐는지는 이번 검수에서 별도로 관측하지 않았다. 망 분리, 실제 파일 연결 등록, 서명, 외부 배포는 시행하지 않았다.

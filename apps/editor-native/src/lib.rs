@@ -43,7 +43,7 @@ pub use model::{
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, HeaderFooterReceipt, PageCaretRect, PageLayout, PageLength,
-    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment,
+    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TextPosition, TextRange,

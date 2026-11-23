@@ -10,7 +10,7 @@ use crate::model::{
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength,
-    Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
+    Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
@@ -62,6 +62,17 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_paragraph_alignment(doc, version, paragraph, alignment)
+    }
+
+    pub(crate) fn paragraph_geometry(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.editing.paragraph_geometry(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_geometry(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
     }
 
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {

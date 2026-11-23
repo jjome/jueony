@@ -1,4 +1,5 @@
 use ::rhwp::model::{
+    document::Section,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
     style::{Alignment, ParaShape, ParaShapeMods, ParagraphTextDirection},
 };
@@ -10,7 +11,7 @@ use super::preservation::{
     other_section_state, raw_section_can_rebuild,
 };
 use super::{EngineDocument, structurally_editable_paragraph};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry};
 
 impl EngineDocument {
     pub(crate) fn body_paragraph_alignment(&self, target: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
@@ -30,9 +31,47 @@ impl EngineDocument {
         target: BodyParagraph,
         alignment: ParagraphAlignment,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let (source_id, current_shape) = supported_shape(&self.core, target)?;
         let (native, properties) = native_alignment(alignment);
-        if current_shape.alignment == native {
+        let mods = ParaShapeMods { alignment: Some(native), ..ParaShapeMods::default() };
+        self.apply_body_paragraph_shape(target, &mods, properties)
+    }
+
+    pub(crate) fn body_paragraph_geometry(&self, target: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        Ok(ParagraphGeometry {
+            margin_left: shape.margin_left,
+            margin_right: shape.margin_right,
+            indent: shape.indent,
+            spacing_before: shape.spacing_before,
+            spacing_after: shape.spacing_after,
+        })
+    }
+
+    pub(crate) fn set_body_paragraph_geometry(
+        &mut self, target: BodyParagraph, geometry: ParagraphGeometry,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let mods = ParaShapeMods {
+            margin_left: Some(geometry.margin_left),
+            margin_right: Some(geometry.margin_right),
+            indent: Some(geometry.indent),
+            spacing_before: Some(geometry.spacing_before),
+            spacing_after: Some(geometry.spacing_after),
+            ..ParaShapeMods::default()
+        };
+        let properties = format!(
+            r#"{{"marginLeft":{},"marginRight":{},"indent":{},"spacingBefore":{},"spacingAfter":{}}}"#,
+            geometry.margin_left, geometry.margin_right, geometry.indent,
+            geometry.spacing_before, geometry.spacing_after,
+        );
+        self.apply_body_paragraph_shape(target, &mods, &properties)
+    }
+
+    fn apply_body_paragraph_shape(
+        &mut self, target: BodyParagraph, mods: &ParaShapeMods, properties: &str,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source_id, current_shape) = supported_shape(&self.core, target)?;
+        let desired = mods.apply_to(current_shape);
+        if &desired == current_shape {
             return Ok(applied(target, false));
         }
         if !raw_shape_can_rebuild(current_shape) {
@@ -45,7 +84,6 @@ impl EngineDocument {
         if !raw_section_can_rebuild(original, &expected) {
             return Err(EditDocumentError::UnsupportedContent);
         }
-        let desired = ParaShapeMods { alignment: Some(native), ..ParaShapeMods::default() }.apply_to(current_shape);
         let resources = &document.doc_info;
         let existing = resources.para_shapes.iter().position(|shape| shape == &desired);
         let expected_id = u16::try_from(existing.unwrap_or(resources.para_shapes.len()))
@@ -59,8 +97,6 @@ impl EngineDocument {
             document_resource_state_with_doc_info(document, &resources)
         };
         expected.paragraphs[target.paragraph].para_shape_id = expected_id;
-        let expected_section = section_model_digest(&expected);
-        drop(expected);
         let other_sections = other_section_state(document, target.section);
         let raw_doc_info = resources.raw_stream.as_deref().map(bytes_digest);
         let original_doc_info_seal = resources.raw_provenance.clone();
@@ -71,7 +107,7 @@ impl EngineDocument {
             let document = core.document();
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             if !same_target_shape(shape, &desired)
-                || section_model_digest(&document.sections[target.section]) != expected_section
+                || !matches_section(&mut expected, &document.sections[target.section], target.paragraph, mods.indent.is_some())
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
@@ -83,6 +119,18 @@ impl EngineDocument {
         })?;
         Ok(applied(target, true))
     }
+}
+
+fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
+    if allows_reflow {
+        let Some(after) = actual.paragraphs.get(paragraph) else { return false };
+        let before = &mut expected.paragraphs[paragraph];
+        // The engine may regenerate the target's cached line layout.
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+    section_model_digest(expected) == section_model_digest(actual)
 }
 
 fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &ParaShape), EditDocumentError> {
@@ -150,6 +198,35 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn paragraph_geometry_roundtrips_and_restores_checkpoint() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"alignment":"center","lineSpacing":170}"#).unwrap();
+        let geometry = ParagraphGeometry {
+            margin_left: 2400,
+            margin_right: 1200,
+            indent: -600,
+            spacing_before: 400,
+            spacing_after: 800,
+        };
+
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let before = document.body_paragraph_geometry(BODY).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_body_paragraph_geometry(BODY, geometry).unwrap().changed);
+            assert!(!document.set_body_paragraph_geometry(BODY, geometry).unwrap().changed);
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_geometry(BODY), Ok(geometry));
+            assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(ParagraphAlignment::Center));
+            assert_eq!(supported_shape(&reopened.core, BODY).unwrap().1.line_spacing, 170);
+            assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_paragraph_geometry(BODY), Ok(before));
+        }
+    }
 
     #[test]
     fn named_styles_and_other_section_assets_are_preserved() {

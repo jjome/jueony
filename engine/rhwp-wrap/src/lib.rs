@@ -49,6 +49,16 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+/// Paragraph distances in the document model's native units (1/14400 inch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphGeometry {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub spacing_before: i32,
+    pub spacing_after: i32,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -727,6 +737,16 @@ impl Document {
 
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
+    }
+
+    pub fn body_paragraph_geometry(&self, paragraph: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        self.inner.body_paragraph_geometry(paragraph)
+    }
+
+    pub fn set_body_paragraph_geometry(
+        &mut self, paragraph: BodyParagraph, geometry: ParagraphGeometry,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_geometry(paragraph, geometry)
     }
 
     pub fn set_body_paragraph_alignment(

@@ -1,7 +1,7 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -67,6 +67,16 @@ pub(crate) trait DocumentEngine {
     fn set_paragraph_alignment(
         &self, document: &mut Self::Document, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError>;
+
+    fn paragraph_geometry(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_geometry(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn source_locations<'a>(
         &self,

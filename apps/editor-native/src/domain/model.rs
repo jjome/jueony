@@ -41,6 +41,16 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+/// Paragraph distances in 1/14400 inch. A negative indent hangs the first line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphGeometry {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub spacing_before: i32,
+    pub spacing_after: i32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,

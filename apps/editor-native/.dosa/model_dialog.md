@@ -1,13 +1,13 @@
-# OpenAI 요청 입력과 외부 전송 확인
+# 모델 요청 입력과 외부 전송 확인
 
 이 문서는 [Windows 요청 대화상자](../src/model_dialog.rs)에 대응한다. 사용자에게 모델 ID, 이번 요청에 쓸 API 키와 보낼 문장을 받는다. 편집기의 UI 스레드에서 해당 프로세스에 속한 소유 창을 전달한다. [Windows 모달 대화상자](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-dialogboxindirectparamw)
 
 ## 자기 계약과 사용 계약
 
-- `confirm_model_request`는 설정의 유효한 모델 ID를 채울 수 있다. 저장된 키를 사용할 수 있는 경우 키 입력란을 비워 둘 수 있다. 입력란은 마스킹되며, 읽은 UTF-16 버퍼는 사용 후 지운다. 새 키는 런타임의 `ApiKey`가 소유한다.
+- `confirm_model_request`는 선택한 공급자와 유효한 모델 ID를 사용한다. 저장된 키를 사용할 수 있는 경우 키 입력란을 비워 둘 수 있다. 입력란은 마스킹되며, 읽은 UTF-16 버퍼는 사용 후 지운다. 새 키는 런타임의 `ApiKey`가 소유한다.
 - 일반 요청의 프롬프트는 빈 상태로 열린다. 사용자가 선택한 범위로 요청을 시작한 경우에는 호출자가 `confirm_model_request_with_prompt`에 초깃값을 전달할 수 있다. 사용자는 전송 확인 전에 이 값을 고칠 수 있다.
-- 이어지는 확인 창은 실제 전송 주소 `https://api.openai.com/v1/responses`, 모델 ID와 프롬프트 전문을 표시한다. 전문을 위아래로 스크롤할 수 있고 읽기 전용이다. 두 창은 취소가 기본 선택이다.
-- `OpenAI로 보내기`를 선택한 뒤 화면의 주소, 모델과 문장을 다시 검증해 `ApprovedModelRequest`를 반환한다. 취소는 `Ok(None)`이다. 호출자는 결과를 받은 뒤 연결과 저장을 별도로 처리한다. [모델 연결 계약](model_runtime/mod.md)
+- 이어지는 확인 창은 선택한 모델의 실제 HTTPS 요청 주소, 모델 ID와 프롬프트 전문을 표시한다. 전문을 위아래로 스크롤할 수 있고 읽기 전용이다. 두 창은 취소가 기본 선택이다.
+- `외부 전송`를 선택한 뒤 화면의 주소, 모델과 문장을 다시 검증해 `ApprovedModelRequest`를 반환한다. 취소는 `Ok(None)`이다. 호출자는 결과를 받은 뒤 연결과 저장을 별도로 처리한다. [모델 연결 계약](model_runtime/mod.md)
 - `show_model_response`는 모델 ID와 응답 전문을 읽기 전용 스크롤 창에 표시한다. 닫기만 제공하며 텍스트를 편집 문서에 적용하는 경로는 없다.
 - `confirm_agent_edit`는 현재 선택 내용과 바꿀 내용을 별도의 읽기 전용 스크롤 창에 표시한다. 기본 선택은 취소이며, 두 필드의 전문을 확인한 뒤 `변경 적용`을 선택한 경우에만 승인을 반환한다. [본문 변경 검토와 승인](agent_review.md)
 

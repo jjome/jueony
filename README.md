@@ -13,7 +13,7 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 
 검수용 창에서 `Ctrl+O`로 열고, `Ctrl+S`로 저장하며, `Ctrl+Shift+S`로 새 이름을 선택한다. `Ctrl+Shift+E`는 현재 문서를 새 PDF로 내보낸다. `Ctrl+P`는 Windows 인쇄 설정을 연다.
 
-`Ctrl+F`와 `Ctrl+H`는 본문 찾기와 바꾸기를 연다. `Ctrl+Shift+M`에서 OpenAI 모델과 보낼 문장을 직접 입력하고 전송 확인을 할 수 있다.
+`Ctrl+F`와 `Ctrl+H`는 본문 찾기와 바꾸기를 연다. AI 메뉴에서 OpenAI, Claude, Gemini 또는 HyperCLOVA X를 골라 요청한다. `Ctrl+Shift+M`은 이번 실행에서 마지막으로 사용한 공급자의 요청을 연다.
 
 본문 한 문단의 일부를 선택하고 `Ctrl+Shift+R`을 누르면 수정 제안을 요청할 수 있다. 전송 전에 문장을, 적용 전에 변경 전후를 확인한다.
 

@@ -1,6 +1,7 @@
 use std::{cell::{Cell, RefCell}, fmt};
 
-use jueony_editor_native::model_runtime::{ApiKey, ModelSelection, NetworkConsent};
+use crate::model_job::{provider_label, select_model};
+use jueony_editor_native::model_runtime::{ApiKey, ModelSelection, NetworkConsent, ProviderId};
 use windows::{
     Win32::{
         Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
@@ -45,7 +46,6 @@ const MAX_RESPONSE_UNITS: usize = MAX_RESPONSE_BYTES * 2;
 // DWLP_USER follows the dialog message result and dialog procedure in window extra data.
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const DIALOG_FAILED: isize = 3;
-const DESTINATION: &str = "https://api.openai.com/v1/responses";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ModelDialogError {
@@ -76,48 +76,33 @@ pub(crate) struct ApprovedModelRequest {
 /// Opens the request and consent stages on the owning editor window's UI thread.
 pub(crate) fn confirm_model_request(
     owner: HWND,
-    preferred_model: Option<&str>,
-    stored_key_available: bool,
-) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
-    confirm_request(owner, preferred_model, stored_key_available, None)
-}
-
-/// Prepares a selection-based request after the user explicitly chose that operation.
-pub(crate) fn confirm_model_request_with_prompt(
-    owner: HWND,
-    preferred_model: Option<&str>,
-    stored_key_available: bool,
-    initial_prompt: &str,
-) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
-    if initial_prompt.len() > MAX_PROMPT_BYTES
-        || initial_prompt.encode_utf16().count() > MAX_PROMPT_UNITS
-        || initial_prompt.as_bytes().contains(&0)
-    {
-        return Err(ModelDialogError::TextUnavailable);
-    }
-    confirm_request(owner, preferred_model, stored_key_available, Some(initial_prompt))
-}
-
-fn confirm_request(
-    owner: HWND,
+    provider: ProviderId,
     preferred_model: Option<&str>,
     stored_key_available: bool,
     initial_prompt: Option<&str>,
 ) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
+    if initial_prompt.is_some_and(|prompt| {
+        prompt.len() > MAX_PROMPT_BYTES || prompt.encode_utf16().count() > MAX_PROMPT_UNITS
+            || prompt.as_bytes().contains(&0)
+    }) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let label = provider_label(provider);
     let preferred_model = preferred_model
         .filter(|name| name.len() <= MAX_MODEL_UNITS)
-        .and_then(|name| ModelSelection::openai(name.to_owned()).ok());
+        .and_then(|name| select_model(provider, name.to_owned()).ok());
     let input = DialogState::new(Stage::Input {
+        provider,
         preferred_model: preferred_model.as_ref().map(ModelSelection::name),
         stored_key_available,
         initial_prompt,
     });
-    if !run_dialog(owner, &input, "OpenAI 요청", 226, &INPUT_CONTROLS)? {
+    if !run_dialog(owner, &input, &format!("{label} 요청"), 226, &INPUT_CONTROLS)? {
         return Ok(None);
     }
     let draft = input.request.into_inner().ok_or(ModelDialogError::TextUnavailable)?;
     let review = DialogState::new(Stage::Review(&draft));
-    if !run_dialog(owner, &review, "OpenAI 외부 전송 확인", 246, &REVIEW_CONTROLS)? {
+    if !run_dialog(owner, &review, &format!("{label} 외부 전송 확인"), 246, &REVIEW_CONTROLS)? {
         return Ok(None);
     }
     let consent = NetworkConsent::from_user_approval(&draft.selection);
@@ -144,14 +129,12 @@ pub(crate) fn confirm_agent_edit(
 
 /// Displays returned text in a read-only window on the editor UI thread.
 pub(crate) fn show_model_response(
-    owner: HWND, model: &str, text: &str,
+    owner: HWND, selection: &ModelSelection, text: &str,
 ) -> Result<(), ModelDialogError> {
-    if model.len() > MAX_MODEL_UNITS || ModelSelection::openai(model.to_owned()).is_err() {
-        return Err(ModelDialogError::TextUnavailable);
-    }
     let text = response_lines(text)?;
-    let state = DialogState::new(Stage::Response { model, text: &text });
-    run_dialog(owner, &state, "OpenAI 응답", 246, &RESPONSE_CONTROLS)?;
+    let state = DialogState::new(Stage::Response { model: selection.name(), text: &text });
+    let title = format!("{} 응답", provider_label(selection.provider()));
+    run_dialog(owner, &state, &title, 246, &RESPONSE_CONTROLS)?;
     Ok(())
 }
 
@@ -183,6 +166,7 @@ struct Draft {
 #[derive(Clone, Copy)]
 enum Stage<'a> {
     Input {
+        provider: ProviderId,
         preferred_model: Option<&'a str>,
         stored_key_available: bool,
         initial_prompt: Option<&'a str>,
@@ -260,7 +244,7 @@ unsafe extern "system" fn dialog_proc(
     let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
     let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     match state.stage {
-        Stage::Input { stored_key_available, .. } => match read_draft(window, stored_key_available) {
+        Stage::Input { provider, stored_key_available, .. } => match read_draft(window, provider, stored_key_available) {
             Ok(draft) => *state.request.borrow_mut() = Some(draft),
             Err(InputFailure::Field(field, hint)) => {
                 if let Err(error) = set_text(window, INPUT_ERROR, hint).and_then(|()| focus(window, field)) {
@@ -293,7 +277,7 @@ unsafe extern "system" fn dialog_proc(
 
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
     match stage {
-        Stage::Input { preferred_model, stored_key_available, initial_prompt } => {
+        Stage::Input { preferred_model, stored_key_available, initial_prompt, .. } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
             limit(window, KEY, MAX_KEY_UNITS);
             limit(window, PROMPT, MAX_PROMPT_UNITS);
@@ -312,6 +296,9 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             set_text(window, KEY_HINT, hint)?;
         }
         Stage::Review(draft) => {
+            let destination = draft.selection.destination();
+            limit(window, REVIEW_DESTINATION, destination.len());
+            set_text(window, REVIEW_DESTINATION, &destination)?;
             display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
             verify_review(window, draft)?;
         }
@@ -346,8 +333,9 @@ fn display_text(
 }
 
 fn verify_review(window: HWND, draft: &Draft) -> Result<(), ModelDialogError> {
+    let destination = draft.selection.destination();
     for (field, limit, expected) in [
-        (REVIEW_DESTINATION, DESTINATION.len(), DESTINATION),
+        (REVIEW_DESTINATION, destination.len(), destination.as_str()),
         (DISPLAY_MODEL, MAX_MODEL_UNITS, draft.selection.name()),
         (DISPLAY_TEXT, MAX_PROMPT_UNITS, draft.prompt.as_str()),
     ] {
@@ -368,12 +356,12 @@ enum InputFailure {
     Native(ModelDialogError),
 }
 
-fn read_draft(window: HWND, stored_key_available: bool) -> Result<Draft, InputFailure> {
+fn read_draft(window: HWND, provider: ProviderId, stored_key_available: bool) -> Result<Draft, InputFailure> {
     let model = read_text(window, MODEL, MAX_MODEL_UNITS).map_err(|error| {
-        error.for_field(MODEL, "OpenAI에 등록된 정확한 모델 ID를 입력하세요.")
+        error.for_field(MODEL, "선택한 공급자에 등록된 정확한 모델 ID를 입력하세요.")
     })?;
-    let selection = ModelSelection::openai(model)
-        .map_err(|_| InputFailure::Field(MODEL, "OpenAI에 등록된 정확한 모델 ID를 입력하세요."))?;
+    let selection = select_model(provider, model)
+        .map_err(|_| InputFailure::Field(MODEL, "선택한 공급자에 등록된 정확한 모델 ID를 입력하세요."))?;
     let prompt = read_text(window, PROMPT, MAX_PROMPT_UNITS).map_err(|error| {
         error.for_field(PROMPT, "보낼 내용의 크기와 문자를 확인하세요.")
     })?;
@@ -501,7 +489,7 @@ const INPUT_CONTROLS: [Control; 10] = [
     control(CANCEL, BUTTON, [296, 203, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 12, 354, 11], 0, "모델 ID"),
     control(MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE, ""),
-    control(LABEL, STATIC, [12, 46, 354, 11], 0, "OpenAI API 키"),
+    control(LABEL, STATIC, [12, 46, 354, 11], 0, "API 키"),
     control(KEY, EDIT, [12, 59, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
     control(KEY_HINT, STATIC, [12, 75, 354, 20], 0, ""),
     control(LABEL, STATIC, [12, 98, 354, 11], 0, "보낼 내용"),
@@ -513,12 +501,13 @@ const INPUT_CONTROLS: [Control; 10] = [
 const REVIEW_CONTROLS: [Control; 8] = [
     control(CANCEL, BUTTON, [296, 223, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
     control(LABEL, STATIC, [12, 12, 354, 11], 0, "외부 전송 주소"),
-    control(REVIEW_DESTINATION, STATIC, [12, 25, 354, 12], 0, DESTINATION),
+    control(REVIEW_DESTINATION, EDIT, [12, 25, 354, 13], WS_TABSTOP.0 | WS_BORDER.0
+        | ES_READONLY as u32 | ES_AUTOHSCROLL as u32, ""),
     control(LABEL, STATIC, [12, 44, 354, 11], 0, "모델 ID"),
     control(DISPLAY_MODEL, EDIT, [12, 57, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
     control(LABEL, STATIC, [12, 78, 354, 11], 0, "전송할 프롬프트"),
     control(DISPLAY_TEXT, EDIT, [12, 91, 354, 111], MULTILINE | ES_READONLY as u32, ""),
-    control(ACTION, BUTTON, [222, 223, 70, 15], WS_TABSTOP.0, "OpenAI로 보내기"),
+    control(ACTION, BUTTON, [222, 223, 70, 15], WS_TABSTOP.0, "외부 전송"),
 ];
 
 const RESPONSE_CONTROLS: [Control; 5] = [

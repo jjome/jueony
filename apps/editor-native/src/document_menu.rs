@@ -32,6 +32,10 @@ pub(crate) enum MenuCommand {
     ActualSize,
     Workspaces,
     ModelPrompt,
+    ModelOpenAi,
+    ModelClaude,
+    ModelGemini,
+    ModelHyperClova,
     ModelRewrite,
 }
 
@@ -69,7 +73,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
     ]),
     (w!("AI(&A)"), &[
-        (MenuCommand::ModelPrompt, w!("OpenAI 요청 열기\tCtrl+Shift+M")),
+        (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),
+        (MenuCommand::ModelOpenAi, w!("OpenAI 요청")),
+        (MenuCommand::ModelClaude, w!("Claude 요청")),
+        (MenuCommand::ModelGemini, w!("Gemini 요청")),
+        (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
     ]),
 ];

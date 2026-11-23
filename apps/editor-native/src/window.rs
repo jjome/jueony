@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, FileError};
-use jueony_editor_native::model_runtime::ApiKey;
+use jueony_editor_native::model_runtime::{ApiKey, ProviderId};
 use jueony_editor_native::workspaces::WorkspaceStore;
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -48,10 +48,10 @@ use crate::{
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     model_dialog::{
-        ApprovedModelRequest, confirm_agent_edit, confirm_model_request, confirm_model_request_with_prompt,
+        ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
         show_model_response,
     },
-    model_job::{ModelJob, load_saved_key, remember_key},
+    model_job::{ModelJob, load_saved_key, provider_label, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
     preview::{BodyDrag, CharacterCommand, Preview},
@@ -158,10 +158,10 @@ fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> 
     }
 }
 
-#[derive(Default)]
 struct ModelPreferences {
-    model: Option<String>,
-    key: Option<Arc<ApiKey>>,
+    provider: ProviderId,
+    model: String,
+    key: Arc<ApiKey>,
 }
 
 struct PendingModelRequest {
@@ -188,7 +188,8 @@ struct WindowState {
     find_inputs: RefCell<FindInputs>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
-    model_preferences: RefCell<ModelPreferences>,
+    model_preferences: RefCell<Vec<ModelPreferences>>,
+    last_provider: Cell<ProviderId>,
     model_job: RefCell<Option<PendingModelRequest>>,
 }
 
@@ -247,7 +248,8 @@ impl Window {
             find_inputs: RefCell::new(FindInputs::default()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
-            model_preferences: RefCell::new(ModelPreferences::default()),
+            model_preferences: RefCell::new(Vec::new()),
+            last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_job: RefCell::new(None),
         });
         unsafe {
@@ -426,8 +428,12 @@ impl WindowState {
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
-            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt),
-            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
+            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
+            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
+            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::GeminiGenerateContent),
+            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::HyperClovaChatCompletions),
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, self.last_provider.get()),
         }
         true
     }
@@ -461,7 +467,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn run_model_command(&self, hwnd: HWND, command: ModelCommand) {
+    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
         if self.file_prompt.replace(true) {
             return;
         }
@@ -470,17 +476,17 @@ impl WindowState {
             let busy = self.model_job.borrow().is_some();
             if busy {
                 let answer = unsafe {
-                    MessageBoxW(Some(hwnd), w!("진행 중인 OpenAI 요청을 취소할까요?"),
+                    MessageBoxW(Some(hwnd), w!("진행 중인 AI 요청을 취소할까요?"),
                         w!("AI 요청 취소"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
                 };
                 if answer == IDYES {
                     if let Some(job) = self.model_job.borrow().as_ref() {
                         job.worker.cancel();
-                        self.set_notice(hwnd, "OpenAI 요청을 취소하는 중입니다.");
+                        self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
                     }
                 }
             } else {
-                self.start_model_request(hwnd, command);
+                self.start_model_request(hwnd, command, provider);
             }
         } else {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
@@ -489,7 +495,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn start_model_request(&self, hwnd: HWND, command: ModelCommand) {
+    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
         let edit = match command {
             ModelCommand::Prompt => None,
             ModelCommand::Rewrite => {
@@ -502,9 +508,11 @@ impl WindowState {
         };
         let (preferred, key) = {
             let preferences = self.model_preferences.borrow();
-            (preferences.model.clone(), preferences.key.clone())
+            preferences.iter().find(|saved| saved.provider == provider).map_or(
+                (None, None), |saved| (Some(saved.model.clone()), Some(Arc::clone(&saved.key))),
+            )
         };
-        let key = key.or_else(|| match load_saved_key() {
+        let key = key.or_else(|| match load_saved_key(provider) {
             Ok(key) => key.map(Arc::new),
             Err(error) => {
                 self.set_notice(hwnd, error.to_string());
@@ -517,9 +525,9 @@ impl WindowState {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
                     edit.selected_text(),
                 );
-                confirm_model_request_with_prompt(hwnd, preferred.as_deref(), key.is_some(), &prompt)
+                confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), Some(&prompt))
             }
-            None => confirm_model_request(hwnd, preferred.as_deref(), key.is_some()),
+            None => confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), None),
         };
         let approved = match request {
             Ok(Some(request)) => request,
@@ -527,14 +535,17 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        let label = provider_label(provider);
         let key = match replacement_key {
             Some(replacement) => {
+                let question: Vec<_> = format!("입력한 {label} 키를 이 Windows 계정에 암호화해 저장할까요?")
+                    .encode_utf16().chain(std::iter::once(0)).collect();
                 let answer = unsafe {
-                    MessageBoxW(Some(hwnd), w!("입력한 OpenAI 키를 이 Windows 계정에 암호화해 저장할까요?"),
-                        w!("OpenAI 키 저장"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+                    MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()),
+                        w!("모델 키 저장"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
                 };
                 if answer == IDYES {
-                    if let Err(error) = remember_key(&replacement) {
+                    if let Err(error) = remember_key(provider, &replacement) {
                         show_file_error(hwnd, &error.to_string());
                     }
                 }
@@ -542,7 +553,7 @@ impl WindowState {
             }
             None => match key {
                 Some(key) => key,
-                None => return self.set_notice(hwnd, "OpenAI API 키를 입력하세요."),
+                None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
         if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
@@ -552,8 +563,11 @@ impl WindowState {
         match ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)) {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit }));
-                self.model_preferences.replace(ModelPreferences { model: Some(preferred), key: Some(key) });
-                self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
+                self.last_provider.set(provider);
+                let mut preferences = self.model_preferences.borrow_mut();
+                preferences.retain(|saved| saved.provider != provider);
+                preferences.push(ModelPreferences { provider, model: preferred, key });
+                self.set_notice(hwnd, format!("{label} 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."));
             }
             Err(_) => {
                 let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
@@ -576,8 +590,8 @@ impl WindowState {
         match worker.finish() {
             Ok(Ok(result)) => match edit {
                 Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
-                None => match show_model_response(hwnd, result.selection.name(), &result.text) {
-                    Ok(()) => self.set_notice(hwnd, "OpenAI 응답을 확인했습니다."),
+                None => match show_model_response(hwnd, &result.selection, &result.text) {
+                    Ok(()) => self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(result.selection.provider()))),
                     Err(error) => self.set_notice(hwnd, error.to_string()),
                 },
             },
@@ -1068,7 +1082,7 @@ impl WindowState {
         }
         if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_model_command(hwnd, command);
+                self.run_model_command(hwnd, command, self.last_provider.get());
             }
             return true;
         }

@@ -1,6 +1,7 @@
 use jueony_editor_native::model_runtime::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
-    OpenAiResponses, ProviderId, ProviderPort, model_credentials::CredentialStore,
+    AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationOutcome, GenerationRequest,
+    HyperClovaChatCompletions, ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId,
+    ProviderPort, model_credentials::CredentialStore,
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
 use std::io;
@@ -12,17 +13,35 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 type ModelResult = Result<GenerationOutcome, ModelFailure>;
 
-pub(crate) fn load_saved_key() -> Result<Option<ApiKey>, Box<dyn std::error::Error>> {
+pub(crate) fn provider_label(provider: ProviderId) -> &'static str {
+    match provider {
+        ProviderId::OpenAiResponses => "OpenAI",
+        ProviderId::AnthropicMessages => "Claude",
+        ProviderId::GeminiGenerateContent => "Gemini",
+        ProviderId::HyperClovaChatCompletions => "HyperCLOVA X",
+    }
+}
+
+pub(crate) fn select_model(provider: ProviderId, name: String) -> Result<ModelSelection, ModelFailure> {
+    match provider {
+        ProviderId::OpenAiResponses => ModelSelection::openai(name),
+        ProviderId::AnthropicMessages => ModelSelection::anthropic(name),
+        ProviderId::GeminiGenerateContent => ModelSelection::gemini(name),
+        ProviderId::HyperClovaChatCompletions => ModelSelection::hyperclova(name),
+    }
+}
+
+pub(crate) fn load_saved_key(provider: ProviderId) -> Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let Some(directory) = location.existing()? else { return Ok(None) };
-    let key = CredentialStore::open(&directory)?.get(ProviderId::OpenAiResponses)?;
+    let key = CredentialStore::open(&directory)?.get(provider)?;
     Ok(key)
 }
 
-pub(crate) fn remember_key(key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn remember_key(provider: ProviderId, key: &ApiKey) -> Result<(), Box<dyn std::error::Error>> {
     let location = ProfileDirectory::for_current_user(ProfileArea::ModelCredentials)?;
     let directory = location.ensure()?;
-    CredentialStore::open(&directory)?.set(ProviderId::OpenAiResponses, key)?;
+    CredentialStore::open(&directory)?.set(provider, key)?;
     Ok(())
 }
 
@@ -38,7 +57,14 @@ impl ModelJob {
         consent: NetworkConsent,
         key: Arc<ApiKey>,
     ) -> io::Result<Self> {
-        Self::spawn_with(OpenAiResponses::new(), selection, prompt, consent, key)
+        match selection.provider() {
+            ProviderId::OpenAiResponses => Self::spawn_with(OpenAiResponses::new(), selection, prompt, consent, key),
+            ProviderId::AnthropicMessages => Self::spawn_with(AnthropicMessages::new(), selection, prompt, consent, key),
+            ProviderId::GeminiGenerateContent => Self::spawn_with(GeminiGenerateContent::new(), selection, prompt, consent, key),
+            ProviderId::HyperClovaChatCompletions => {
+                Self::spawn_with(HyperClovaChatCompletions::new(), selection, prompt, consent, key)
+            }
+        }
     }
 
     fn spawn_with(
@@ -102,5 +128,20 @@ mod tests {
             SyntheticProvider(thread::current().id()), model, "사용자가 입력한 문장".into(), consent, key,
         ).unwrap().finish().unwrap().unwrap();
         assert_eq!(result.text, "합성 결과");
+    }
+
+    #[test]
+    fn each_model_choice_reports_the_exact_official_destination_for_review() {
+        for (provider, name, destination) in [
+            (ProviderId::OpenAiResponses, "synthetic-openai", "https://api.openai.com/v1/responses"),
+            (ProviderId::AnthropicMessages, "synthetic-claude", "https://api.anthropic.com/v1/messages"),
+            (ProviderId::GeminiGenerateContent, "gemini-2.5-flash", "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"),
+            (ProviderId::HyperClovaChatCompletions, "HCX-007", "https://clovastudio.stream.ntruss.com/v3/chat-completions/HCX-007"),
+        ] {
+            let selected = select_model(provider, name.to_owned()).unwrap();
+            assert_eq!(selected.provider(), provider);
+            assert_eq!(selected.name(), name);
+            assert_eq!(selected.destination(), destination);
+        }
     }
 }

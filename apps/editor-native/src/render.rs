@@ -37,7 +37,7 @@ pub struct Frame<'a> {
     pub view: View,
     pub sheet: Sheet,
     pub document_page: Option<&'a DocumentPage>,
-    pub notice: Option<&'static str>,
+    pub notice: Option<&'a str>,
     pub focused: bool,
     pub caret: Option<TextCaret>,
     pub anchor: Option<TextCaret>,

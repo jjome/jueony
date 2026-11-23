@@ -7,6 +7,8 @@ mod clipboard;
 #[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]
+mod find_dialog;
+#[cfg(windows)]
 mod page;
 #[cfg(windows)]
 mod pointer;

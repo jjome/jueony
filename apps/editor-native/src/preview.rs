@@ -8,6 +8,7 @@ use jueony_editor_native::{
 
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
+use crate::find_dialog::FindDirection;
 use crate::page::Sheet;
 use crate::selection::{BodySelection, Direction};
 use crate::text_store::{ParagraphSnapshot, PendingEdit};
@@ -24,7 +25,7 @@ pub struct Preview {
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
     page: Option<DocumentPage>,
-    notice: Option<&'static str>,
+    notice: Option<String>,
     pending_high_surrogate: Option<u16>,
 }
 
@@ -64,8 +65,8 @@ impl Preview {
         })
     }
 
-    pub fn notice(&self) -> Option<&'static str> {
-        self.notice
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     pub fn paragraph_snapshot(&self) -> Result<ParagraphSnapshot<'_>, DocumentError> {
@@ -91,7 +92,7 @@ impl Preview {
                 self.caret = position;
                 self.notice = None;
             }
-            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+            Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
     }
 
@@ -133,13 +134,138 @@ impl Preview {
             .map_err(|_| DocumentError::InvalidRange)
     }
 
+    pub fn find_body(&mut self, query: &str, direction: FindDirection) -> Option<[BodyCaretRect; 2]> {
+        let found = match self.editor.find_body_text(self.version, query) {
+            Ok(found) => found,
+            Err(_) => {
+                self.show_notice("본문을 검색하지 못했습니다.");
+                return None;
+            }
+        };
+        let count = found.ranges.len();
+        if count == 0 {
+            self.show_notice("본문에 일치하는 문구가 없습니다.");
+            return None;
+        }
+
+        let forward = direction == FindDirection::Forward;
+        let caret = body_order(self.caret);
+        let anchor = self.selection.anchor().map_or(caret, body_order);
+        let cursor = if forward { caret.max(anchor) } else { caret.min(anchor) };
+        let split = found.ranges.partition_point(|range| {
+            let byte = if forward { range.bytes.start } else { range.bytes.end };
+            let boundary = body_order(TextPosition { paragraph: range.paragraph, byte });
+            if forward { boundary < cursor } else { boundary <= cursor }
+        });
+        let available = if !found.has_more {
+            count
+        } else if forward {
+            count - split
+        } else {
+            split
+        };
+
+        for offset in 0..available {
+            let index = if forward {
+                (split + offset) % count
+            } else {
+                (split + count - 1 - offset) % count
+            };
+            if let Ok(bounds) = self.select_search_range(&found.ranges[index], forward) {
+                let [start, end] = bounds;
+                let message = if start.page_index != end.page_index {
+                    "검색 결과가 여러 쪽에 걸쳐 있습니다.".to_owned()
+                } else if (end.y - start.y).abs() >= start.height.min(end.height) {
+                    "검색 결과가 여러 줄에 걸쳐 있습니다.".to_owned()
+                } else if found.has_more {
+                    format!("검색 결과 {}번째입니다. 결과 앞부분만 표시합니다.", index + 1)
+                } else {
+                    format!("검색 결과 {count}개 중 {}번째입니다.", index + 1)
+                };
+                self.show_notice(message);
+                return Some(bounds);
+            }
+        }
+        self.show_notice(if found.has_more && available == 0 {
+            "검색 결과 한도에 도달했습니다. 문구를 더 구체적으로 입력하세요."
+        } else {
+            "이동할 수 있는 본문 검색 결과가 없습니다."
+        });
+        None
+    }
+
+    fn select_search_range(
+        &mut self, range: &TextRange, forward: bool,
+    ) -> Result<[BodyCaretRect; 2], DocumentError> {
+        let start = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+        let end = TextPosition { byte: range.bytes.end, ..start };
+        let start_rect = self.editor.caret_rect(self.version, start)?;
+        let end_rect = self.editor.caret_rect(self.version, end)?;
+        let (caret, anchor, page_index) = if forward {
+            (end, start, end_rect.page_index)
+        } else {
+            (start, end, start_rect.page_index)
+        };
+        let text = self.editor.paragraph(self.version, range.paragraph)?;
+        let selection = BodySelection::between(caret, anchor, text).map_err(|_| DocumentError::InvalidRange)?;
+        if !self.page().is_some_and(|page| page.index == page_index) {
+            self.page = Some(document_page(&self.editor, self.version, page_index)?);
+        }
+        self.selection = selection;
+        self.caret = caret;
+        self.cancel_pending_input();
+        Ok([start_rect, end_rect])
+    }
+
+    pub fn replace_search_match(&mut self, query: &str, replacement: &str) -> Option<[BodyCaretRect; 2]> {
+        let selected = self.selected_bytes().ok().flatten().filter(|range| {
+            self.editor.paragraph(self.version, self.caret.paragraph).ok()
+                .and_then(|text| text.get(range.clone())) == Some(query)
+        });
+        let Some(selected) = selected else { return self.find_body(query, FindDirection::Forward) };
+        if query == replacement {
+            self.show_notice("바꿀 문구가 찾는 문구와 같습니다.");
+            return None;
+        }
+        let previous = self.version;
+        self.cancel_pending_input();
+        self.replace(selected, replacement);
+        if self.version != previous {
+            self.show_replace_count(1);
+        }
+        None
+    }
+
+    pub fn replace_all_search_matches(&mut self, query: &str, replacement: &str) {
+        if query == replacement {
+            self.show_notice("바꿀 문구가 찾는 문구와 같습니다.");
+            return;
+        }
+        match self.editor.replace_all_body_text(self.version, query, replacement) {
+            Ok(receipt) if receipt.replaced == 0 => self.show_notice("바꿀 본문 문구가 없습니다."),
+            Ok(receipt) => {
+                let caret = self.adjusted_caret(receipt.version);
+                self.cancel_pending_input();
+                self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+                self.show_replace_count(receipt.replaced);
+            }
+            Err(DocumentError::TooManyMatches) => self.show_notice("일치 항목이 너무 많습니다. 문구를 더 구체적으로 입력하세요."),
+            Err(_) => self.show_notice("본문 문구를 바꾸지 못했습니다."),
+        }
+    }
+
+    fn show_replace_count(&mut self, count: usize) {
+        let suffix = if self.page.is_none() { " 쪽 표시를 갱신하지 못했습니다." } else { "" };
+        self.show_notice(format!("본문 문구 {count}개를 바꿨습니다.{suffix}"));
+    }
+
     pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
         let result = match command {
             ClipboardCommand::Copy | ClipboardCommand::Cut => self.copy_or_cut(clipboard, command == ClipboardCommand::Cut),
             ClipboardCommand::Paste => self.paste(clipboard),
         };
         if let Err(error) = result {
-            self.notice = Some(match error {
+            self.show_notice(match error {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
@@ -191,7 +317,7 @@ impl Preview {
     }
 
     pub fn notice_tsf_error(&mut self) {
-        self.notice = Some("한글 조합 입력을 처리하지 못했습니다.");
+        self.show_notice("한글 조합 입력을 처리하지 못했습니다.");
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
@@ -221,7 +347,7 @@ impl Preview {
         self.saved_version = Some(version);
         self.file = Some(path);
         self.recovered_format = None;
-        self.notice = Some("문서를 열었습니다.");
+        self.show_notice("문서를 열었습니다.");
         Ok(())
     }
 
@@ -231,7 +357,7 @@ impl Preview {
         self.saved_version = None;
         self.file = None;
         self.recovered_format = Some(snapshot.format());
-        self.notice = Some("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");
+        self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");
         Ok(())
     }
 
@@ -269,7 +395,7 @@ impl Preview {
     pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
         let pages = self.page_count().map_err(FileError::Document)?;
         self.editor.export_new_pdf(self.version, 0..pages, path)?;
-        self.notice = Some("PDF를 내보냈습니다.");
+        self.show_notice("PDF를 내보냈습니다.");
         Ok(())
     }
 
@@ -281,15 +407,15 @@ impl Preview {
         self.editor.pdf_bytes(self.version, pages)
     }
 
-    pub fn show_notice(&mut self, message: &'static str) {
-        self.notice = Some(message);
+    pub fn show_notice(&mut self, message: impl Into<String>) {
+        self.notice = Some(message.into());
     }
 
     fn mark_saved(&mut self, receipt: SaveReceipt) {
         self.saved_version = Some(receipt.version);
         self.file = Some(receipt.path);
         self.recovered_format = None;
-        self.notice = Some("문서를 저장했습니다.");
+        self.show_notice("문서를 저장했습니다.");
     }
 
     pub fn cancel_pending_input(&mut self) {
@@ -314,7 +440,7 @@ impl Preview {
         };
         match self.selected_bytes() {
             Ok(range) => self.replace(range.unwrap_or(self.caret.byte..self.caret.byte), character.encode_utf8(&mut [0; 4])),
-            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+            Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         true
     }
@@ -336,7 +462,7 @@ impl Preview {
     fn backspace(&mut self) -> bool {
         match self.selected_bytes() {
             Ok(Some(range)) => { self.replace(range, ""); return true; }
-            Err(_) => { self.notice = Some("선택 위치를 확인할 수 없습니다."); return true; }
+            Err(_) => { self.show_notice("선택 위치를 확인할 수 없습니다."); return true; }
             Ok(None) => {}
         }
         let TextPosition { paragraph, byte } = self.caret;
@@ -350,7 +476,7 @@ impl Preview {
         {
             self.replace(last..byte, "");
         } else {
-            self.notice = Some("입력 위치를 읽을 수 없습니다.");
+            self.show_notice("입력 위치를 읽을 수 없습니다.");
         }
         true
     }
@@ -368,7 +494,7 @@ impl Preview {
         match range {
             Ok(Some(range)) => self.replace(range, ""),
             Ok(None) => {}
-            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+            Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
     }
 
@@ -392,40 +518,57 @@ impl Preview {
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
         match result {
             Ok(version) => {
-                let caret = self.editor.paragraph(version, self.caret.paragraph)
-                    .ok()
-                    .map_or(START, |text| TextPosition {
-                        byte: (0..=self.caret.byte.min(text.len())).rev()
-                            .find(|&position| text.is_char_boundary(position)).unwrap_or(0),
-                        ..self.caret
-                    });
+                let caret = self.adjusted_caret(version);
                 self.apply_edit(Ok(EditReceipt { version, caret }));
             }
-            Err(DocumentError::HistoryUnavailable) => self.notice = Some("이동할 편집 이력이 없습니다."),
-            Err(_) => self.notice = Some("편집 이력을 적용할 수 없습니다."),
+            Err(DocumentError::HistoryUnavailable) => self.show_notice("이동할 편집 이력이 없습니다."),
+            Err(_) => self.show_notice("편집 이력을 적용할 수 없습니다."),
         }
+    }
+
+    fn adjusted_caret(&self, version: DocumentVersion) -> TextPosition {
+        self.editor.paragraph(version, self.caret.paragraph).ok().map_or(START, |text| TextPosition {
+            byte: text.floor_char_boundary(self.caret.byte.min(text.len())),
+            ..self.caret
+        })
     }
 
     fn apply_edit(&mut self, result: Result<EditReceipt, DocumentError>) {
         match result {
             Ok(EditReceipt { version, caret }) => {
+                let displayed = self.page().map_or(0, |page| page.index);
+                let page = if displayed == 0 {
+                    first_page(&self.editor, version)
+                } else {
+                    let page_index = self.editor.caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
+                    document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version))
+                };
                 self.version = version;
                 self.caret = caret;
                 self.selection.clear();
-                self.page = first_page(&self.editor, version).ok();
-                self.notice = self.page.is_none().then_some("쪽 표시를 갱신하지 못했습니다.");
+                self.page = page.ok();
+                self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
             }
-            Err(_) => self.notice = Some("입력 변경을 적용할 수 없습니다."),
+            Err(_) => self.show_notice("입력 변경을 적용할 수 없습니다."),
         }
     }
 }
 
+fn body_order(position: TextPosition) -> (usize, usize, usize) {
+    (position.paragraph.section, position.paragraph.index, position.byte)
+}
+
 fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage, DocumentError> {
-    let page = editor.page_layout(version, 0..1)?.pages.into_iter().next()
+    document_page(editor, version, 0)
+}
+
+fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Result<DocumentPage, DocumentError> {
+    let end = index.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
+    let page = editor.page_layout(version, index..end)?.pages.into_iter().next()
         .ok_or(DocumentError::EngineFailure)?;
     let width = page.size.width as f32;
     let height = page.size.height as f32;
-    if width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
+    if page.index == index && width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 {
         Ok(page)
     } else {
         Err(DocumentError::EngineFailure)
@@ -530,6 +673,62 @@ mod tests {
         assert!(preview.begin_body_drag(cell.x + cell.width / 2.0, cell.y + cell.height / 2.0).is_none());
         assert_eq!(preview.caret, START);
         assert!(preview.selection.anchor().is_none());
+    }
+
+    #[test]
+    fn find_wraps_body_order_and_replaces_only_an_exact_match() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한📝 둘\r다른 한📝".encode_utf16() {
+            let _ = preview.committed_unit(unit);
+        }
+        let version = preview.version;
+        assert!(preview.find_body("한📝", FindDirection::Forward).is_some());
+        assert_eq!(preview.caret, TextPosition { byte: 7, ..START });
+        assert_eq!(preview.selected_bytes().unwrap(), Some(0..7));
+        assert_eq!(preview.version, version);
+        assert!(preview.find_body("한📝", FindDirection::Backward).is_some());
+        assert_eq!(preview.caret.paragraph.index, 1);
+        assert_eq!(preview.selected_bytes().unwrap(), Some(7..14));
+        assert!(preview.replace_search_match("둘", "셋").is_some());
+        assert_eq!(preview.version, version);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝 둘");
+        assert!(preview.replace_search_match("둘", "셋").is_none());
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝 셋");
+        assert_eq!(preview.notice(), Some("본문 문구 1개를 바꿨습니다."));
+
+        preview.replace_all_search_matches("한📝", "");
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, " 셋");
+        assert_eq!(preview.notice(), Some("본문 문구 2개를 바꿨습니다."));
+        let replaced = preview.version;
+        preview.replace_all_search_matches("없는 말", "새 말");
+        assert_eq!(preview.version, replaced);
+        assert_eq!(preview.notice(), Some("바꿀 본문 문구가 없습니다."));
+        preview.restore_history(false);
+        assert_eq!(preview.editor.find_body_text(preview.version, "한📝").unwrap().ranges.len(), 2);
+    }
+
+    #[test]
+    fn finding_a_later_page_updates_the_effective_page_and_keeps_it_after_edit() {
+        let mut preview = Preview::new().unwrap();
+        let long_body = format!("목표 {} 끝 목표", "이어지는 본문 ".repeat(420));
+        let version = preview.editor.replace_text(ReplaceText {
+            version: preview.version,
+            range: TextRange { paragraph: START.paragraph, bytes: 0..0 },
+            replacement: &long_body,
+        }).unwrap();
+        preview.apply_edit(Ok(EditReceipt { version, caret: START }));
+        assert!(preview.page_count().unwrap() > 1);
+        assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+        assert_eq!(preview.page().unwrap().index, 0);
+        let later = preview.find_body("목표", FindDirection::Forward).unwrap();
+        assert!(later[1].page_index > 0);
+        assert_eq!(preview.page().unwrap().index, later[1].page_index);
+        assert_eq!(preview.selected_bytes().unwrap(), Some(long_body.len() - "목표".len()..long_body.len()));
+        preview.replace_search_match("목표", "완료");
+        assert!(preview.paragraph_snapshot().unwrap().text.ends_with("완료"));
+        assert_eq!(preview.page().unwrap().index, later[1].page_index);
+        assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+        assert_eq!(preview.page().unwrap().index, 0);
     }
 
     #[test]

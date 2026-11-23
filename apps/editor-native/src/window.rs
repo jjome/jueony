@@ -4,7 +4,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::FileError;
+use jueony_editor_native::{BodyCaretRect, FileError};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -17,15 +17,16 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
-    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT,
+    GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
+    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-    IDC_ARROW, IDNO, IDYES, IsWindow, KillTimer, LoadCursorW, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
+    IDC_ARROW, IDNO, IDYES, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
+    MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
     MB_OK, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
@@ -40,6 +41,7 @@ use crate::{
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
+    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     page::{STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
     preview::{BodyDrag, Preview},
@@ -86,6 +88,23 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
     }
 }
 
+fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode> {
+    if !control || shift {
+        return None;
+    }
+    match key {
+        key if key == VK_F.0 => Some(FindDialogMode::Find),
+        key if key == VK_H.0 => Some(FindDialogMode::Replace),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Default)]
+struct FindInputs {
+    query: String,
+    replacement: String,
+}
+
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
@@ -95,6 +114,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
     body_drag: Cell<Option<BodyDrag>>,
+    find_dialog: RefCell<Option<FindDialog>>,
+    find_inputs: RefCell<FindInputs>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
 }
@@ -118,7 +139,7 @@ pub fn run() -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_tsf_key(&message) {
+                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message) {
                         continue;
                     }
                     let _ = TranslateMessage(&message);
@@ -150,6 +171,8 @@ impl Window {
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
             body_drag: Cell::new(None),
+            find_dialog: RefCell::new(None),
+            find_inputs: RefCell::new(FindInputs::default()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
         });
@@ -277,10 +300,12 @@ unsafe extern "system" fn window_proc(
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
+            state.close_find_dialog();
             state.detach_tsf();
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
+        _ if state.find_notification(hwnd, message, lparam) => (),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
     LRESULT(0)
@@ -355,16 +380,125 @@ impl WindowState {
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
-        if message.message == WM_KEYDOWN && file_shortcut(
-            message.wParam.0 as u16,
-            pressed(VK_CONTROL.0),
-            pressed(VK_SHIFT.0),
-        ).is_some() {
-            return false;
+        if message.message == WM_KEYDOWN {
+            let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
+            if file_shortcut(key, control, shift).is_some() || find_shortcut(key, control, shift).is_some() {
+                return false;
+            }
         }
         !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
             tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
         })
+    }
+
+    fn route_find_dialog(&self, message: &MSG) -> bool {
+        let window = self.find_dialog.try_borrow().ok().and_then(|slot| slot.as_ref()?.window());
+        // The native dialog may synchronously send the owner an action or close notification.
+        window.is_some_and(|window| unsafe { IsDialogMessageW(window, message) }.as_bool())
+    }
+
+    fn open_find_dialog(&self, hwnd: HWND, mode: FindDialogMode) {
+        if self.file_prompt.get() || !self.find_input_ready(hwnd) {
+            return;
+        }
+        let same_dialog = self.find_dialog.try_borrow().ok().and_then(|slot| {
+            slot.as_ref().filter(|dialog| dialog.mode() == mode)?.window()
+        });
+        if let Some(window) = same_dialog {
+            let _ = unsafe { SetActiveWindow(window) };
+            return;
+        }
+        if !self.close_find_dialog() {
+            self.find_notice(hwnd, "이전 찾기 대화상자를 닫지 못했습니다.");
+            return;
+        }
+        self.cancel_body_drag(hwnd);
+        let inputs = self.find_inputs.borrow().clone();
+        match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
+            Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
+            Err(error) => self.find_notice(hwnd, error.to_string()),
+        }
+    }
+
+    fn close_find_dialog(&self) -> bool {
+        self.find_dialog.try_borrow().is_ok_and(|slot| {
+            slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())
+        })
+    }
+
+    fn find_input_ready(&self, hwnd: HWND) -> bool {
+        if self.tsf_is_composing() {
+            self.find_notice(hwnd, "한글 조합을 마친 뒤 찾기나 바꾸기를 실행하세요.");
+            return false;
+        }
+        self.drain_tsf(hwnd, false) && !self.tsf_is_composing()
+    }
+
+    fn find_notice(&self, hwnd: HWND, message: impl Into<String>) {
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            preview.show_notice(message);
+            invalidate(hwnd);
+        }
+    }
+
+    fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
+        let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
+            slot.as_ref()?.notification(message, lparam)
+        });
+        let Some(event) = event else { return false };
+        if matches!(event, FindDialogEvent::Closed) || self.file_prompt.get() {
+            return true;
+        }
+        if !self.find_input_ready(hwnd) {
+            return true;
+        }
+        self.cancel_body_drag(hwnd);
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
+        let mut inputs = self.find_inputs.borrow_mut();
+        let bounds = match event {
+            FindDialogEvent::Find { query, direction } => {
+                inputs.query = query;
+                preview.find_body(&inputs.query, direction)
+            }
+            FindDialogEvent::Replace { query, replacement } => {
+                *inputs = FindInputs { query, replacement };
+                preview.replace_search_match(&inputs.query, &inputs.replacement)
+            }
+            FindDialogEvent::ReplaceAll { query, replacement } => {
+                *inputs = FindInputs { query, replacement };
+                preview.replace_all_search_matches(&inputs.query, &inputs.replacement);
+                None
+            }
+            FindDialogEvent::InvalidText => {
+                preview.show_notice("찾거나 바꿀 문구를 확인하세요.");
+                None
+            }
+            FindDialogEvent::Closed => None,
+        };
+        drop(inputs);
+        self.sync_active_tsf(&mut preview);
+        let page_index = preview.page().map(|page| page.index);
+        drop(preview);
+        if let (Some(bounds), Some(page_index)) = (bounds, page_index) {
+            self.reveal_search_match(hwnd, page_index, bounds);
+        }
+        invalidate(hwnd);
+        true
+    }
+
+    fn reveal_search_match(&self, hwnd: HWND, page_index: u32, bounds: [BodyCaretRect; 2]) {
+        self.change_view(hwnd, |view, width, height, sheet| {
+            let page = view.page(width, height, sheet);
+            let clipped = bounds.iter().filter(|bound| bound.page_index == page_index).any(|bound| {
+                let x = page.left + bound.x as f32 * page.zoom;
+                let top = page.top + bound.y as f32 * page.zoom;
+                let bottom = top + bound.height as f32 * page.zoom;
+                x < 0.0 || x >= width || top < 0.0 || bottom > height - STATUS_HEIGHT
+            });
+            if clipped {
+                *view = View::fit();
+            }
+        });
     }
 
     fn tsf_is_composing(&self) -> bool {
@@ -610,6 +744,12 @@ impl WindowState {
             }
             return true;
         }
+        if let Some(mode) = find_shortcut(key, control, shift) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.open_find_dialog(hwnd, mode);
+            }
+            return true;
+        }
         if control && (key == VK_Z.0 || key == VK_Y.0) {
             if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
@@ -683,6 +823,11 @@ impl WindowState {
             return;
         }
         self.cancel_body_drag(hwnd);
+        if !self.close_find_dialog() {
+            self.file_prompt.set(false);
+            self.find_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+            return;
+        }
         if !self.drain_tsf(hwnd, true) {
             self.file_prompt.set(false);
             return;
@@ -958,13 +1103,17 @@ mod tests {
     use super::*;
     use std::thread;
     use std::time::{Duration, Instant};
-    use jueony_editor_native::BodyCaretRect;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
-    use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW};
+    use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetDlgItem, IDOK, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        SetDlgItemTextW, WM_COMMAND,
+    };
 
     use crate::text_store::{ActiveEnd, Selection};
 
@@ -1057,6 +1206,7 @@ mod tests {
         assert_eq!(zoomed_carets.len(), 1);
         assert_eq!(zoomed_carets[0].position, 1);
         assert_ne!(zoomed_carets[0].screen, first_carets[0].screen);
+        verify_find_dialog_workflow(&window);
 
         // UI Automation queries are routed from an MTA thread while the window thread pumps RPC.
         let hwnd = window.hwnd.0.addr();
@@ -1077,6 +1227,62 @@ mod tests {
         assert_eq!(name, "Jueony");
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
+    }
+
+    fn verify_find_dialog_workflow(window: &Window) {
+        let shortcut = |key: u16| {
+            let mut saved = [0; 256];
+            unsafe { GetKeyboardState(&mut saved).unwrap() };
+            let mut control = saved;
+            control[VK_SHIFT.0 as usize] = 0;
+            control[VK_CONTROL.0 as usize] = 0x80;
+            unsafe {
+                SetKeyboardState(&control).unwrap();
+                SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(key.into())), Some(LPARAM(1)));
+                SetKeyboardState(&saved).unwrap();
+            }
+            window.state.find_dialog.borrow().as_ref().unwrap().window().unwrap()
+        };
+        let command = |dialog: HWND, control: u32| {
+            let button = unsafe { GetDlgItem(Some(dialog), control as i32) }.unwrap();
+            unsafe {
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(control as usize)), Some(LPARAM(button.0 as isize)))
+            };
+        };
+        let find = shortcut(VK_F.0);
+        unsafe { SetDlgItemTextW(find, edt1 as i32, w!("한📝글")).unwrap() };
+        let version = window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        command(find, IDOK.0 as u32);
+        let selection = window.state.tsf.borrow().as_ref().unwrap().staging_view().1;
+        assert_eq!(selection, Selection { start: 0, end: 4, active: ActiveEnd::End, interim: false });
+        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().version, version);
+
+        let replace = shortcut(VK_H.0);
+        assert!(!unsafe { IsWindow(Some(find)) }.as_bool());
+        unsafe { SetDlgItemTextW(replace, edt2 as i32, w!("바꾼📝")).unwrap() };
+        window.state.file_prompt.set(true);
+        command(replace, psh1);
+        window.state.file_prompt.set(false);
+        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().version, version);
+        command(replace, psh1);
+        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, "바꾼📝");
+
+        unsafe {
+            SetDlgItemTextW(replace, edt1 as i32, w!("둘")).unwrap();
+            SetDlgItemTextW(replace, edt2 as i32, w!("")).unwrap();
+        };
+        command(replace, psh2);
+        let preview = window.state.preview.borrow();
+        assert_eq!(preview.paragraph_snapshot().unwrap().version.revision, version.revision + 2);
+        assert_eq!(preview.notice(), Some("본문 문구 1개를 바꿨습니다."));
+        let visible: String = preview.page().unwrap().text.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(visible, "바꾼📝");
+        drop(preview);
+
+        let edit = unsafe { GetDlgItem(Some(replace), edt1 as i32) }.unwrap();
+        let escape = MSG { hwnd: edit, message: WM_KEYDOWN, wParam: WPARAM(VK_ESCAPE.0.into()), ..Default::default() };
+        assert!(window.state.route_find_dialog(&escape));
+        assert!(!unsafe { IsWindow(Some(replace)) }.as_bool());
     }
 
     fn verify_body_mouse_selection(window: &Window) {

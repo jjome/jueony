@@ -1,0 +1,15 @@
+# Win32 창 수명과 메시지
+
+## 자기 계약과 사용 계약
+
+독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대, 휠과 화살표 이동을 사용한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md)
+
+## 로컬 IPR
+
+| 의도 | 의사 코드 | 구현 |
+| --- | --- | --- |
+| 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | `run`, `Window::create`, `draw_initial_frame` |
+| 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. `WM_CHAR`는 첫 문단의 입력으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
+| 메시지 수명에 맞게 자원을 정리한다 | 창이 해제될 때 Win32 슬롯을 비운다. 소유자는 마지막 메시지까지 상태를 유지하고 창과 클래스를 정리한다. | `WM_NCDESTROY`, `Drop for Window` |
+
+표시, 확정 문자 메시지, 창 크기 변경, UI Automation의 최상위 창 탐색은 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. TSF 조합과 선택, 접근성의 문서 본문 요소, 실제 다중 모니터 DPI 이동 검증은 후속 작업이다. [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)

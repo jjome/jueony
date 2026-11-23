@@ -1,0 +1,55 @@
+use crate::model::{PageLayout, Paragraph, TextRange};
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentFormat {
+    Hwp,
+    Hwpx,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentError {
+    DocumentNotFound,
+    StaleVersion,
+    InvalidRange,
+    InvalidPageRange,
+    Unsupported,
+    InvalidDocument,
+    ProtectedDocument,
+    EngineFailure,
+    DocumentIdExhausted,
+    RevisionExhausted,
+}
+
+pub(crate) trait DocumentEngine {
+    type Document;
+
+    fn create(&self) -> Result<Self::Document, DocumentError>;
+    fn open(&self, bytes: &[u8]) -> Result<Self::Document, DocumentError>;
+
+    fn paragraph<'a>(
+        &self,
+        document: &'a Self::Document,
+        paragraph: Paragraph,
+    ) -> Result<&'a str, DocumentError>;
+
+    // On failure the open document retains its original contents.
+    fn replace(
+        &self,
+        document: &mut Self::Document,
+        range: TextRange,
+        replacement: &str,
+    ) -> Result<(), DocumentError>;
+
+    fn encode(
+        &self,
+        document: &Self::Document,
+        format: DocumentFormat,
+    ) -> Result<Vec<u8>, DocumentError>;
+
+    fn layout(
+        &self,
+        document: &Self::Document,
+        pages: Range<u32>,
+    ) -> Result<PageLayout, DocumentError>;
+}

@@ -1,0 +1,395 @@
+use std::cell::{Cell, RefCell};
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{
+    E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
+use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, UpdateWindow};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::HiDpi::{
+    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN, VK_LEFT, VK_NEXT, VK_OEM_MINUS,
+    VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SUBTRACT, VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
+    DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
+    IDC_ARROW, IsWindow, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+    UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
+    WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+};
+use windows::core::{Error, HRESULT, PCWSTR, Result, w};
+
+use crate::{
+    page::{Sheet, View},
+    preview::Preview,
+    render::{Frame, Renderer},
+};
+
+const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
+// Modifier flags in the low word of WM_MOUSEWHEEL.
+const MK_SHIFT: usize = 0x0004;
+const MK_CONTROL: usize = 0x0008;
+
+struct WindowState {
+    renderer: RefCell<Renderer>,
+    preview: RefCell<Preview>,
+    view: Cell<View>,
+    first_frame: Cell<bool>,
+    paint_error: Cell<Option<HRESULT>>,
+}
+
+struct Window {
+    hwnd: HWND,
+    instance: HINSTANCE,
+    state: Box<WindowState>,
+}
+
+pub fn run() -> Result<()> {
+    configure_dpi()?;
+    let window = Window::create()?;
+    unsafe {
+        let _ = ShowWindow(window.hwnd, SW_SHOW);
+        window.draw_initial_frame()?;
+        let mut message = MSG::default();
+        loop {
+            match GetMessageW(&mut message, None, 0, 0).0 {
+                -1 => return Err(Error::from_thread()),
+                0 => return Ok(()),
+                _ => {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+        }
+    }
+}
+
+fn configure_dpi() -> Result<()> {
+    match unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
+        // An executable manifest or an earlier call can configure process DPI first.
+        Err(error) if error.code() == ERROR_ACCESS_DENIED.to_hresult() => Ok(()),
+        result => result,
+    }
+}
+
+impl Window {
+    fn create() -> Result<Self> {
+        let preview = Preview::new()
+            .map_err(|error| Error::new(E_FAIL, format!("빈 문서를 준비할 수 없습니다. {error:?}")))?;
+        let state = Box::new(WindowState {
+            renderer: RefCell::new(Renderer::new()?),
+            preview: RefCell::new(preview),
+            view: Cell::new(View::fit()),
+            first_frame: Cell::new(false),
+            paint_error: Cell::new(None),
+        });
+        unsafe {
+            let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+            let class = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
+                lpfnWndProc: Some(window_proc),
+                hInstance: instance,
+                hCursor: LoadCursorW(None, IDC_ARROW)?,
+                lpszClassName: WINDOW_CLASS,
+                ..Default::default()
+            };
+            if RegisterClassW(&class) == 0 {
+                return Err(Error::from_thread());
+            }
+            let hwnd = CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                WINDOW_CLASS,
+                w!("Jueony"),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                1050,
+                820,
+                None,
+                None,
+                Some(instance),
+                Some((&raw const *state).cast::<c_void>()),
+            );
+            match hwnd {
+                Ok(hwnd) => Ok(Self { hwnd, instance, state }),
+                Err(error) => {
+                    let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    fn draw_initial_frame(&self) -> Result<()> {
+        unsafe {
+            let _ = InvalidateRect(Some(self.hwnd), None, false);
+            let _ = UpdateWindow(self.hwnd);
+        }
+        if self.state.first_frame.get() {
+            Ok(())
+        } else {
+            let code = self.state.paint_error.get().unwrap_or(E_FAIL);
+            Err(Error::new(code, "Direct2D did not draw the initial page."))
+        }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.hwnd)).as_bool() {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            let _ = UnregisterClassW(WINDOW_CLASS, Some(self.instance));
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_NCCREATE {
+        // The owning Window retains this allocation through WM_NCDESTROY.
+        let creation = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, creation.lpCreateParams as isize) };
+    }
+    let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() };
+    let Some(state) = state else {
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+
+    match message {
+        WM_PAINT => state.paint(hwnd),
+        WM_SIZE | WM_SETFOCUS => invalidate(hwnd),
+        WM_KILLFOCUS => {
+            if let Ok(mut preview) = state.preview.try_borrow_mut() {
+                preview.cancel_pending_input();
+            }
+            invalidate(hwnd);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_LBUTTONDOWN => {
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+        }
+        WM_DPICHANGED => {
+            let rect = unsafe { &*(lparam.0 as *const RECT) };
+            let _ = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    None,
+                    rect.left,
+                    rect.top,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                )
+            };
+            invalidate(hwnd);
+        }
+        WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        WM_KEYDOWN if state.key(hwnd, wparam) => (),
+        WM_CHAR => state.character(hwnd, wparam),
+        WM_DESTROY => unsafe { PostQuitMessage(0) },
+        WM_NCDESTROY => {
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+    LRESULT(0)
+}
+
+impl WindowState {
+    fn paint(&self, hwnd: HWND) {
+        let mut paint = PAINTSTRUCT::default();
+        unsafe { BeginPaint(hwnd, &mut paint) };
+        if let Some(size) = client_size(hwnd) {
+            let dpi = dpi(hwnd);
+            let focused = unsafe { GetFocus() } == hwnd;
+            if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
+                let frame = Frame {
+                    view: self.view.get(),
+                    sheet: preview.sheet(),
+                    document_page: preview.page(),
+                    notice: preview.notice(),
+                    focused,
+                };
+                match renderer.draw(hwnd, size, dpi, &frame) {
+                    Ok(()) => {
+                        self.first_frame.set(true);
+                        self.paint_error.set(None);
+                    }
+                    Err(error) => self.paint_error.set(Some(error.code())),
+                }
+            }
+        }
+        let _ = unsafe { EndPaint(hwnd, &paint) };
+    }
+
+    fn wheel(&self, hwnd: HWND, input: WPARAM) {
+        let steps = ((input.0 >> 16) as i16) as f32 / 120.0;
+        self.change_view(hwnd, |view, width, height, sheet| {
+            if input.0 & MK_CONTROL != 0 {
+                view.change_zoom(steps, width, height, sheet);
+            } else if input.0 & MK_SHIFT != 0 {
+                view.scroll(-steps, 0.0, width, height, sheet);
+            } else {
+                view.scroll(0.0, -steps, width, height, sheet);
+            }
+        });
+    }
+
+    fn character(&self, hwnd: HWND, input: WPARAM) {
+        if let Ok(mut preview) = self.preview.try_borrow_mut() {
+            if preview.committed_unit(input.0 as u16) {
+                invalidate(hwnd);
+            }
+        }
+    }
+
+    fn key(&self, hwnd: HWND, input: WPARAM) -> bool {
+        let key = input.0 as u16;
+        let control = pressed(VK_CONTROL.0);
+        let change: fn(&mut View, f32, f32, Sheet) = match key {
+            0x30 if control => |view, _, _, _| *view = View::fit(),
+            0x31 if control => |view, _, _, _| view.actual_size(),
+            key if control && (key == VK_OEM_PLUS.0 || key == VK_ADD.0) => {
+                |view, width, height, sheet| view.change_zoom(1.0, width, height, sheet)
+            }
+            key if control && (key == VK_OEM_MINUS.0 || key == VK_SUBTRACT.0) => {
+                |view, width, height, sheet| view.change_zoom(-1.0, width, height, sheet)
+            }
+            key if key == VK_LEFT.0 => |view, w, h, sheet| view.scroll(-1.0, 0.0, w, h, sheet),
+            key if key == VK_RIGHT.0 => |view, w, h, sheet| view.scroll(1.0, 0.0, w, h, sheet),
+            key if key == VK_UP.0 => |view, w, h, sheet| view.scroll(0.0, -1.0, w, h, sheet),
+            key if key == VK_DOWN.0 => |view, w, h, sheet| view.scroll(0.0, 1.0, w, h, sheet),
+            key if key == VK_PRIOR.0 => |view, w, h, sheet| view.scroll(0.0, -8.0, w, h, sheet),
+            key if key == VK_NEXT.0 => |view, w, h, sheet| view.scroll(0.0, 8.0, w, h, sheet),
+            _ => return false,
+        };
+        self.change_view(hwnd, change);
+        true
+    }
+
+    fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {
+        if let (Some(size), Ok(preview)) = (client_size(hwnd), self.preview.try_borrow()) {
+            let scale = 96.0 / dpi(hwnd) as f32;
+            let mut view = self.view.get();
+            change(
+                &mut view,
+                size.width as f32 * scale,
+                size.height as f32 * scale,
+                preview.sheet(),
+            );
+            self.view.set(view);
+            invalidate(hwnd);
+        }
+    }
+}
+
+fn invalidate(hwnd: HWND) {
+    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+}
+
+fn client_size(hwnd: HWND) -> Option<D2D_SIZE_U> {
+    let mut rect = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rect) }.ok()?;
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    (width > 0 && height > 0).then_some(D2D_SIZE_U {
+        width: width as u32,
+        height: height as u32,
+    })
+}
+
+fn dpi(hwnd: HWND) -> u32 {
+    let dpi = unsafe { GetDpiForWindow(hwnd) };
+    if dpi == 0 { 96 } else { dpi }
+}
+
+fn pressed(key: u16) -> bool {
+    (unsafe { GetKeyState(i32::from(key)) }) < 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::thread;
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    };
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
+    use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW};
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn direct2d_draws_and_ui_automation_finds_the_native_window() {
+        configure_dpi().unwrap();
+        let window = Window::create().unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+
+        for unit in "한📝글".encode_utf16() {
+            unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+        }
+        let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
+            .map(|run| run.text.as_str()).collect();
+        assert_eq!(visible, "한📝글");
+
+        let before = client_size(window.hwnd).unwrap();
+        unsafe {
+            SetWindowPos(window.hwnd, None, 0, 0, 620, 540, SWP_NOACTIVATE | SWP_NOZORDER)
+        }
+        .unwrap();
+        assert_ne!(client_size(window.hwnd).unwrap(), before);
+        window.state.first_frame.set(false);
+        window.draw_initial_frame().unwrap();
+
+        // UI Automation queries are routed from an MTA thread while the window thread pumps RPC.
+        let hwnd = window.hwnd.0.addr();
+        let automation = thread::spawn(move || query_automation(hwnd));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut message = MSG::default();
+        while !automation.is_finished() {
+            assert!(Instant::now() < deadline, "UI Automation query timed out");
+            unsafe {
+                while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                }
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let (name, is_window, native_handle) = automation.join().unwrap().unwrap();
+        assert_eq!(name, "Jueony");
+        assert!(is_window);
+        assert_eq!(native_handle, hwnd);
+    }
+
+    fn query_automation(hwnd: usize) -> Result<(String, bool, usize)> {
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+            let properties = (|| {
+                let client: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+                let element = client.ElementFromHandle(HWND(std::ptr::without_provenance_mut(hwnd)))?;
+                Ok((
+                    element.CurrentName()?.to_string(),
+                    element.CurrentControlType()? == UIA_WindowControlTypeId,
+                    element.CurrentNativeWindowHandle()?.0.addr(),
+                ))
+            })();
+            CoUninitialize();
+            properties
+        }
+    }
+}

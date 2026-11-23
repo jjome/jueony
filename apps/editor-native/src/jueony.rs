@@ -1,0 +1,56 @@
+use crate::contracts::{DocumentError, DocumentFormat};
+use crate::file_storage::{FileError, SaveReceipt};
+use crate::host::Host;
+use crate::model::{DocumentVersion, PageLayout, Paragraph, ReplaceText};
+use std::ops::Range;
+use std::path::PathBuf;
+
+pub struct Jueony {
+    host: Host,
+}
+
+pub fn open() -> Jueony {
+    Jueony { host: Host::open() }
+}
+
+impl Jueony {
+    pub fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_document()
+    }
+
+    pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.host.open_document(bytes)
+    }
+
+    pub fn open_file(&mut self, path: PathBuf) -> Result<DocumentVersion, FileError> {
+        self.host.open_file(path)
+    }
+
+    pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
+        self.host.paragraph(version, paragraph)
+    }
+
+    pub fn replace_text(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace(request)
+    }
+
+    pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        self.host.encode(version, format)
+    }
+
+    pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
+        self.host.layout(version, pages)
+    }
+
+    pub fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
+        self.host.save_document(version)
+    }
+
+    pub fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
+        self.host.save_new_file(version, path)
+    }
+
+    pub fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
+        self.host.close_document(version)
+    }
+}

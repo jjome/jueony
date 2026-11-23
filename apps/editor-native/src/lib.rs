@@ -1,0 +1,23 @@
+#[path = "adapters/rhwp_wrap.rs"]
+mod adapters;
+mod contracts;
+#[path = "domain/services/editing.rs"]
+mod editing;
+mod factory;
+#[path = "adapters/file_storage.rs"]
+mod file_storage;
+mod host;
+mod jueony;
+#[path = "domain/model.rs"]
+mod model;
+#[allow(dead_code)]
+#[path = "../../editor/src-tauri/src/storage.rs"]
+mod native_storage;
+
+pub use contracts::{DocumentError, DocumentFormat};
+pub use file_storage::{FileError, SaveReceipt};
+pub use jueony::{Jueony, open};
+pub use model::{
+    DocumentId, DocumentPage, DocumentVersion, PageLayout, PageRect, PageTextRun, Paragraph,
+    ReplaceText, TextRange,
+};

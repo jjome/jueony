@@ -4,6 +4,13 @@
 
 새 편집기는 Rust 라이브러리 `rhwp-wrap`을 통해 문서 엔진을 사용한다. 첫 이정표는 새 문서의 한글 입력·편집·쪽 배치와 HWP/HWPX·PDF·인쇄 검증이다. [네이티브 체크리스트](docs/native-rust-progress.md) · [설계](docs/148-native-rust-architecture.md) · [래퍼 공개 계약](engine/rhwp-wrap/.dosa/lib.md) · [구현·검증 계획](docs/149-native-rust-work-plan.md) · [이관 작업표](docs/native-rust-migration.csv)
 
+Windows 검수 환경에서 앱을 빌드하고 실행한다. 기존 환경과 같은 로컬 Cargo 캐시를 사용한다. [엔진 준비](engine/README.md)
+
+```powershell
+pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
+& ./build/rhwp-wrap/target/x86_64-pc-windows-gnu/debug/jueony-editor-native.exe
+```
+
 ## 레거시 편집기
 
 이전 WebView/Tauri 편집기, Node 실행기와 전체 검수 자료는 `codex/legacy-webview`에 보존되어 있다. 아래 표의 완료 기록은 기존 편집기의 이관 근거다. [레거시 보존 및 조회](docs/legacy-webview-archive.md)

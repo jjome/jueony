@@ -1,0 +1,125 @@
+const DIP_PER_MM: f32 = 96.0 / 25.4;
+const GUTTER: f32 = 24.0;
+const SCROLL_STEP: f32 = 52.0;
+pub const STATUS_HEIGHT: f32 = 30.0;
+
+#[derive(Clone, Copy)]
+pub struct Sheet {
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Sheet {
+    pub const A4: Self = Self {
+        width: 210.0 * DIP_PER_MM,
+        height: 297.0 * DIP_PER_MM,
+    };
+}
+
+#[derive(Clone, Copy)]
+pub struct View {
+    zoom: Option<f32>,
+    scroll_x: f32,
+    scroll_y: f32,
+}
+
+pub struct Page {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+    pub zoom: f32,
+    pub fit: bool,
+}
+
+impl View {
+    pub const fn fit() -> Self {
+        Self {
+            zoom: None,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+        }
+    }
+
+    pub fn actual_size(&mut self) {
+        *self = Self {
+            zoom: Some(1.0),
+            ..Self::fit()
+        };
+    }
+
+    pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {
+        let content_height = (height - STATUS_HEIGHT).max(1.0);
+        let zoom = self.zoom.unwrap_or_else(|| {
+            (((width - 2.0 * GUTTER).max(1.0) / sheet.width)
+                .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height))
+            .min(1.0)
+        });
+        let page_width = sheet.width * zoom;
+        let page_height = sheet.height * zoom;
+        let (left, _) = position(width, page_width, self.scroll_x);
+        let (top, _) = position(content_height, page_height, self.scroll_y);
+        Page {
+            left,
+            top,
+            right: left + page_width,
+            bottom: top + page_height,
+            zoom,
+            fit: self.zoom.is_none(),
+        }
+    }
+
+    pub fn change_zoom(&mut self, wheel_steps: f32, width: f32, height: f32, sheet: Sheet) {
+        let current = self.page(width, height, sheet).zoom;
+        self.zoom = Some((current * 1.15_f32.powf(wheel_steps)).clamp(0.15, 3.0));
+        self.scroll(0.0, 0.0, width, height, sheet);
+    }
+
+    pub fn scroll(&mut self, steps_x: f32, steps_y: f32, width: f32, height: f32, sheet: Sheet) {
+        let page = self.page(width, height, sheet);
+        let content_height = (height - STATUS_HEIGHT).max(1.0);
+        let (_, max_x) = position(width, page.right - page.left, 0.0);
+        let (_, max_y) = position(content_height, page.bottom - page.top, 0.0);
+        self.scroll_x = (self.scroll_x + steps_x * SCROLL_STEP).clamp(0.0, max_x);
+        self.scroll_y = (self.scroll_y + steps_y * SCROLL_STEP).clamp(0.0, max_y);
+    }
+}
+
+fn position(viewport: f32, page: f32, scroll: f32) -> (f32, f32) {
+    let gutter = GUTTER.min((viewport - 1.0).max(0.0) / 2.0);
+    let limit = (page + 2.0 * gutter - viewport).max(0.0);
+    if limit == 0.0 {
+        ((viewport - page) / 2.0, limit)
+    } else {
+        (gutter - scroll.clamp(0.0, limit), limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_page_preserves_a4_ratio_and_stays_above_the_status_bar() {
+        for (width, height) in [(484.0, 360.0), (1080.0, 800.0), (3200.0, 2100.0)] {
+            let page = View::fit().page(width, height, Sheet::A4);
+            assert!((page.left + page.right - width).abs() < 0.01);
+            assert!(page.top >= 0.0 && page.bottom <= height - STATUS_HEIGHT);
+            let ratio = (page.right - page.left) / (page.bottom - page.top);
+            assert!((ratio - 210.0 / 297.0).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn explicit_zoom_and_scroll_are_bounded() {
+        let mut view = View::fit();
+        view.actual_size();
+        assert_eq!(view.page(850.0, 500.0, Sheet::A4).zoom, 1.0);
+        view.change_zoom(100.0, 850.0, 500.0, Sheet::A4);
+        assert_eq!(view.page(850.0, 500.0, Sheet::A4).zoom, 3.0);
+        view.scroll(100.0, 100.0, 850.0, 500.0, Sheet::A4);
+        let page = view.page(850.0, 500.0, Sheet::A4);
+        assert!((page.right + GUTTER - 850.0).abs() < 0.01);
+        assert!((page.bottom + GUTTER - 470.0).abs() < 0.01);
+    }
+}

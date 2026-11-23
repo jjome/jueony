@@ -1,0 +1,36 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod page;
+#[cfg(windows)]
+mod preview;
+#[cfg(windows)]
+mod render;
+#[cfg(windows)]
+mod window;
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    use windows::core::{PCWSTR, w};
+
+    match window::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            let message: Vec<_> = format!("Jueony 창을 열 수 없습니다.\n{error}")
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            unsafe {
+                MessageBoxW(None, PCWSTR(message.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR);
+            }
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn main() -> std::process::ExitCode {
+    eprintln!("Jueony native editor requires Windows.");
+    std::process::ExitCode::FAILURE
+}

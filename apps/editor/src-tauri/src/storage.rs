@@ -54,7 +54,7 @@ fn entry_identity(file: &fs::File) -> io::Result<EntryIdentity> {
     use std::{mem::{size_of, MaybeUninit}, os::windows::io::{AsRawHandle, RawHandle}};
     const FILE_ID_INFO_CLASS: i32 = 18;
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         fn GetFileInformationByHandleEx(handle: RawHandle, class: i32, out: *mut EntryIdentity, len: u32) -> i32;
     }
     let mut info = MaybeUninit::uninit();
@@ -112,6 +112,10 @@ fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
 impl DocumentFile {
     pub fn open(path: PathBuf) -> io::Result<Self> {
         Self::open_selected(path, false)
+    }
+
+    pub fn has_existing_target(&self) -> bool {
+        self.fingerprint.is_some()
     }
 
     /// HWT bytes are owned and validated by the separate template workspace.
@@ -191,7 +195,7 @@ impl DocumentFile {
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty() || bytes.len() as u64 > MAX_BYTES { return Err(invalid("저장 데이터 크기가 올바르지 않습니다.")); }
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
-        if actual != self.fingerprint { return Err(invalid("다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.")); }
+        if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
         let parent = self.path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
         let mut staged = tempfile::NamedTempFile::new_in(parent)?;
         staged.write_all(bytes)?;
@@ -202,7 +206,7 @@ impl DocumentFile {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
         } else {
             if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
-                return Err(invalid("저장 중 원본 파일이 변경됐습니다."));
+                return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
             }
             staged.persist(&self.path).map_err(|e| e.error)?;
         }

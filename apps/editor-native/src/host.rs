@@ -1,0 +1,109 @@
+use crate::adapters::RhwpWrap;
+use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
+use crate::editing::{Editing, OpenDocument};
+use crate::factory;
+use crate::file_storage::{FileBinding, FileError, SaveReceipt};
+use crate::model::{DocumentId, DocumentVersion, PageLayout, Paragraph, ReplaceText};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
+
+type EngineDocument = <RhwpWrap as DocumentEngine>::Document;
+
+pub(crate) struct Host {
+    editing: Editing<RhwpWrap>,
+    documents: HashMap<DocumentId, OpenDocument<EngineDocument>>,
+    files: HashMap<DocumentId, FileBinding>,
+    next_id: u64,
+}
+
+impl Host {
+    pub(crate) fn open() -> Self {
+        Self {
+            editing: Editing::new(factory::give()),
+            documents: HashMap::new(),
+            files: HashMap::new(),
+            next_id: 1,
+        }
+    }
+
+    fn register(
+        &mut self,
+        prepare: impl FnOnce(&Editing<RhwpWrap>, DocumentId) -> Result<OpenDocument<EngineDocument>, DocumentError>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let next = self.next_id.checked_add(1).ok_or(DocumentError::DocumentIdExhausted)?;
+        let id = DocumentId(self.next_id);
+        let document = prepare(&self.editing, id)?;
+        let version = document.version();
+        self.documents.insert(id, document);
+        self.next_id = next;
+        Ok(version)
+    }
+
+    pub(crate) fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
+        self.register(Editing::create)
+    }
+
+    pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| editing.open(id, bytes))
+    }
+
+    pub(crate) fn open_file(&mut self, path: PathBuf) -> Result<DocumentVersion, FileError> {
+        let (file, bytes) = FileBinding::open_existing(path)?;
+        let version = self.open_document(&bytes).map_err(FileError::Document)?;
+        self.files.insert(version.document, file);
+        Ok(version)
+    }
+
+    fn current_document(&self, version: DocumentVersion) -> Result<&OpenDocument<EngineDocument>, DocumentError> {
+        let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        Ok(doc)
+    }
+
+    pub(crate) fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
+        let doc = self.current_document(version)?;
+        self.editing.paragraph(doc, paragraph)
+    }
+
+    pub(crate) fn replace(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace(doc, request)
+    }
+
+    pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
+        let doc = self.current_document(version)?;
+        self.editing.encode(doc, format)
+    }
+
+    pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
+        let doc = self.current_document(version)?;
+        self.editing.layout(doc, pages)
+    }
+
+    pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
+        let document = self.current_document(version).map_err(FileError::Document)?;
+        let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();
+        let bytes = self.editing.encode(document, format).map_err(FileError::Document)?;
+        let file = self.files.get_mut(&version.document).ok_or(FileError::NoFileBinding)?;
+        file.save(version, &bytes)
+    }
+
+    pub(crate) fn save_new_file(&mut self, version: DocumentVersion, path: PathBuf) -> Result<SaveReceipt, FileError> {
+        let document = self.current_document(version).map_err(FileError::Document)?;
+        let mut target = FileBinding::new_target(path)?;
+        let bytes = self.editing.encode(document, target.format()).map_err(FileError::Document)?;
+        let receipt = target.save(version, &bytes)?;
+        self.files.insert(version.document, target);
+        Ok(receipt)
+    }
+
+    pub(crate) fn close_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
+        self.current_document(version)?;
+        self.documents.remove(&version.document);
+        self.files.remove(&version.document);
+        Ok(())
+    }
+}

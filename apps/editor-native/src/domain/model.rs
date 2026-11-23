@@ -1,0 +1,116 @@
+use std::ops::Range;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DocumentId(pub(crate) u64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DocumentVersion {
+    pub document: DocumentId,
+    pub revision: u64,
+}
+
+impl DocumentVersion {
+    pub(crate) fn initial(document: DocumentId) -> Self {
+        Self {
+            document,
+            revision: 0,
+        }
+    }
+
+    pub(crate) fn next(self) -> Option<Self> {
+        Some(Self {
+            revision: self.revision.checked_add(1)?,
+            ..self
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Paragraph {
+    pub section: usize,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TextRange {
+    pub paragraph: Paragraph,
+    pub bytes: Range<usize>,
+}
+
+impl TextRange {
+    pub(crate) fn is_valid_in(&self, text: &str) -> bool {
+        self.bytes.start <= self.bytes.end
+            && text.is_char_boundary(self.bytes.start)
+            && text.is_char_boundary(self.bytes.end)
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct ReplaceText<'a> {
+    pub version: DocumentVersion,
+    pub range: TextRange,
+    pub replacement: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageTextRun {
+    pub text: String,
+    pub bounds: PageRect,
+    pub baseline_y: f64,
+    pub font_family: String,
+    pub font_size: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DocumentPage {
+    pub index: u32,
+    /// Coordinates in device-independent pixels, measured from the upper left of the page.
+    pub size: PageRect,
+    pub text: Vec<PageTextRun>,
+    pub tables: Vec<PageRect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageLayout {
+    pub total_pages: u32,
+    pub pages: Vec<DocumentPage>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_stays_with_its_document() {
+        let first = DocumentVersion::initial(DocumentId(2));
+        let changed = first.next().unwrap();
+
+        assert_eq!(changed.document, first.document);
+        assert_eq!(changed.revision, 1);
+        assert_ne!(first, DocumentVersion::initial(DocumentId(3)));
+    }
+
+    #[test]
+    fn replacement_ranges_respect_unicode_boundaries() {
+        let paragraph = Paragraph {
+            section: 0,
+            index: 0,
+        };
+        let text = "한📝글";
+        let can_replace = |bytes| TextRange { paragraph, bytes }.is_valid_in(text);
+
+        assert!(can_replace(3..7));
+        assert!(can_replace(text.len()..text.len()));
+        assert!(!can_replace(4..7));
+        assert!(!can_replace(Range { start: 7, end: 3 }));
+        assert!(!can_replace(7..11));
+    }
+}

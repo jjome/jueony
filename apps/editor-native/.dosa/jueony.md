@@ -14,6 +14,8 @@
 
 이름은 첫 구현의 후보안이다. 파일 대화상자, TSF, 요청 wire 형식은 호출 앱의 경계에서 해석한다. 공개 계약에 Win32 핸들, `rhwp-wrap` 문서, 저장소 객체, provider getter를 노출하지 않는다. UI 이벤트 루프는 시간이 걸리는 요청을 비동기로 실행할 수 있다. 파사드 결과에 기록한 단계에서 완료를 판단한다. 작업 접수나 화면 상태 갱신만으로 저장·출력 완료를 표시하지 않는다.
 
+현재 Rust 파사드는 기본 `open()`과 빈 문서 생성, 바이트 열기, 문단 조회·교체, 쪽 배치 조회, 바이트 인코딩, 문서 닫기를 제공한다. `encode_document`는 메모리의 형식 바이트를 반환한다. `open_file`, `save_document`, `save_new_file`은 선택 경로 및 현재 바인딩을 사용하고 실제 파일 검증에서 성공한 저장만 반환한다. 파일 대화상자와 출력은 후속 작업이다. [파사드 구현](../src/jueony.rs) · [실제 문서 왕복 테스트](../tests/native_document_flow.rs) · [파일 흐름 테스트](../tests/native_file_flow.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

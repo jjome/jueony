@@ -95,6 +95,12 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn replace_cell_ranges(
+        &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paste_body(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
         _paragraphs: &[&str],

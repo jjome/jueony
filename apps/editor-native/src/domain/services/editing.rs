@@ -13,6 +13,8 @@ use std::ops::Range;
 
 #[path = "body_paste.rs"]
 mod body_paste;
+#[path = "cell_find.rs"]
+pub(crate) mod cell_find;
 
 const MAX_BODY_MATCHES: usize = 4096;
 

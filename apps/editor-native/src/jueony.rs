@@ -211,6 +211,28 @@ impl Jueony {
         self.host.hit_test_cell(version, page_index, x, y)
     }
 
+    /// Find case-sensitive literal matches within editable direct table-cell paragraphs.
+    /// Results do not cross paragraph boundaries. Nested tables have no editable address here.
+    pub fn find_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::CellTextMatches, DocumentError> {
+        self.host.find_cell_text(version, needle)
+    }
+
+    /// Verify the revision, source address, and literal before replacing a result.
+    pub fn replace_cell_match(
+        &mut self, found: crate::CellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible cell matches in one undoable transaction.
+    pub fn replace_all_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_cell_text(version, needle, replacement)
+    }
+
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
     }

@@ -35,6 +35,7 @@ pub mod workspaces;
 mod native_storage;
 
 pub use contracts::{DocumentError, DocumentFormat};
+pub use editing::cell_find::{CellReplacementReceipt, CellTextMatch, CellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};

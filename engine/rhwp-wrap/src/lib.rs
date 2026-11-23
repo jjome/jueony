@@ -833,6 +833,12 @@ impl Document {
         self.inner.replace_body_text_ranges(ranges, replacement)
     }
 
+    pub fn replace_cell_ranges(
+        &mut self, ranges: &[CellTextRange], replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.replace_cell_ranges(ranges, replacement)
+    }
+
     pub fn paste_body(
         &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {

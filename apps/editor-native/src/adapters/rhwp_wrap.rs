@@ -389,6 +389,15 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn replace_cell_ranges(
+        &self, document: &mut Document, ranges: &[CellTextRange], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = ranges.iter().map(|range| rhwp_wrap::CellTextRange {
+            paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+        }).collect();
+        document.replace_cell_ranges(&ranges, replacement).map_err(edit_error)
+    }
+
     fn paste_body(
         &self, document: &mut Document, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<(TextPosition, bool), DocumentError> {

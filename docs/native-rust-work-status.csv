@@ -18,7 +18,7 @@ NR-16,메뉴·문서 탭·단축키·접근성,PARTIAL,PARTIAL,NA,[Windows 네�
 NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),복구 시작 안내와 조용한 편집 뒤 파일 게시 연결. 복구본 관리와 실제 창 강제 종료·재시작 검증 진행 중.
 NR-18,업무·채팅·폴더와 설정 복원,PARTIAL,PARTIAL,NA,[Windows 업무·채팅 저장·관리](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md),업무·채팅 관리와 읽기 전용 폴더 계약·Windows 폴더 선택/취소 확인. 폴더 관리 창과 모델 대화 연동 진행 중.
 NR-19,모아찍기·문서 검사·CLI·MCP,PARTIAL,PARTIAL,NA,[Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md),"HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중."
-NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md),Ctrl+Shift+M 요청·전송 확인·취소·응답 창 및 선택한 키 보관과 합성 연결 검증. 실계정·다른 제공자·업무별 설정 진행 중.
+NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md) · [Windows Claude 제공자](evidence/native-rust/nr-20-claude-runtime.md),"OpenAI 요청 창과 Claude Messages 제공자, 서로 분리된 DPAPI 키와 합성 연결 검증. Claude 창·실계정·나머지 제공자 진행 중."
 NR-21,Agent 도구 실행·승인·되돌리기,PARTIAL,PARTIAL,PARTIAL,[Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md),"본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중."
 NR-22,자료 첨부·검색·인용·RAG,PARTIAL,PARTIAL,PLANNED,[Windows 참고 자료의 본문·표 주소](evidence/native-rust/nr-22-source-address.md),"두 형식에서 실제 본문·표 셀 주소와 선택 조회, 읽기 원본 보호 검증. 업무 자료 저장·검색·인용·Agent 진행 중."
 NR-23,반복 작업·매크로·기관 양식,PLANNED,NOT_RUN,PLANNED,,

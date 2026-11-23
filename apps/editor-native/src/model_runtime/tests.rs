@@ -9,8 +9,8 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection, NetworkConsent,
-    OpenAiResponses, ProviderPort, winhttp::active_test_requests,
+    AnthropicMessages, ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection,
+    NetworkConsent, OpenAiResponses, ProviderId, ProviderPort, winhttp::active_test_requests,
 };
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
@@ -31,6 +31,8 @@ fn selected_model_bearer_and_korean_prompt_cross_real_winhttp() {
     let (port, server) = mock(move |request, mut stream| {
         assert_eq!(request.line, "POST /v1/responses HTTP/1.1");
         assert_eq!(request.authorization.as_deref(), Some("Bearer synthetic-local-test-secret"));
+        assert_eq!(request.anthropic_key, None);
+        assert_eq!(request.anthropic_version, None);
         assert_eq!(request.content_type.as_deref(), Some("application/json"));
         assert_eq!(request.body, json!({
             "model": "synthetic-model-v2", "input": "보낼 문장 \"검토\"\n둘째 줄",
@@ -45,6 +47,42 @@ fn selected_model_bearer_and_korean_prompt_cross_real_winhttp() {
     assert_eq!(result.selection, model);
     assert_eq!(result.text, "한글 응답");
     assert!(!format!("{result:?}").contains("한글 응답"));
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn claude_messages_sends_exact_model_prompt_version_and_key_over_winhttp() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = json!({
+        "type": "message", "role": "assistant", "stop_reason": "end_turn",
+        "content": [
+            {"type":"text","text":"한글 "},
+            {"type":"text","text":"Claude 응답"},
+        ],
+    }).to_string();
+    let prompt = "보낼 문장 \"한글\"\n둘째 줄 🧭";
+    let model_id = "claude-synthetic-exact-model";
+    let (port, server) = mock(move |request, mut stream| {
+        assert_eq!(request.line, "POST /v1/messages HTTP/1.1");
+        assert!(request.authorization.is_none());
+        assert_eq!(request.anthropic_key.as_deref(), Some(FAKE_KEY));
+        assert_eq!(request.anthropic_version.as_deref(), Some("2026-10-21"));
+        assert_eq!(request.content_type.as_deref(), Some("application/json"));
+        assert_eq!(request.body, json!({
+            "model": model_id,
+            "messages": [{"role":"user","content":prompt}],
+            "stream": false,
+            "max_tokens": 2048,
+        }));
+        reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+    });
+    let model = ModelSelection::anthropic(model_id.to_owned()).unwrap();
+    let outcome = generate(port, &model, prompt, &Cancellation::default(), TIMEOUT).unwrap();
+    server.join().unwrap();
+    assert_eq!(outcome.selection, model);
+    assert_eq!(outcome.text, "한글 Claude 응답");
+    assert!(!format!("{outcome:?}").contains("한글 Claude 응답"));
     assert_released();
 }
 
@@ -89,32 +127,33 @@ fn consent_and_cancellation_preflight_never_open_a_connection() {
 #[ignore = "requires Windows loopback access"]
 fn redirects_are_blocked_and_http_failures_do_not_expose_body_text() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let destination = listener();
-    destination.set_nonblocking(true).unwrap();
-    let destination_port = destination.local_addr().unwrap().port();
-    let (port, server) = mock(move |_, mut stream| {
-        let header = format!("Location: http://127.0.0.1:{destination_port}/unexpected\r\n");
-        reply(&mut stream, "302 Found", &header, b"").unwrap();
-    });
-    let model = selected("model-c");
-    assert_eq!(generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err(),
-        ModelFailure::HttpStatus(302));
-    server.join().unwrap();
-    assert!(matches!(destination.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
-
-    for (status, failure) in [
-        ("401 Unauthorized", ModelFailure::Authentication),
-        ("403 Forbidden", ModelFailure::Authentication),
-        ("429 Too Many Requests", ModelFailure::RateLimited),
-        ("503 Unavailable", ModelFailure::HttpStatus(503)),
-    ] {
+    for model in test_models() {
+        let destination = listener();
+        destination.set_nonblocking(true).unwrap();
+        let destination_port = destination.local_addr().unwrap().port();
         let (port, server) = mock(move |_, mut stream| {
-            reply(&mut stream, status, "", b"unsanitized-provider-echo-do-not-return").unwrap();
+            let header = format!("Location: http://127.0.0.1:{destination_port}/unexpected\r\n");
+            reply(&mut stream, "302 Found", &header, b"").unwrap();
         });
-        let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err();
+        assert_eq!(generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err(),
+            ModelFailure::HttpStatus(302));
         server.join().unwrap();
-        assert_eq!(result, failure);
-        assert!(!format!("{result} {result:?}").contains("unsanitized-provider-echo"));
+        assert!(matches!(destination.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+
+        for (status, failure) in [
+            ("401 Unauthorized", ModelFailure::Authentication),
+            ("403 Forbidden", ModelFailure::Authentication),
+            ("429 Too Many Requests", ModelFailure::RateLimited),
+            ("503 Unavailable", ModelFailure::HttpStatus(503)),
+        ] {
+            let (port, server) = mock(move |_, mut stream| {
+                reply(&mut stream, status, "", b"unsanitized-provider-echo-do-not-return").unwrap();
+            });
+            let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err();
+            server.join().unwrap();
+            assert_eq!(result, failure);
+            assert!(!format!("{result} {result:?}").contains("unsanitized-provider-echo"));
+        }
     }
     assert_released();
 }
@@ -150,30 +189,31 @@ fn response_refusal_incompleteness_and_invalid_protocol_are_typed() {
 #[ignore = "requires Windows loopback access"]
 fn an_inflight_cancel_and_deadline_close_the_mock_socket() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let model = selected("model-e");
-    for operation in [ModelFailure::Cancelled, ModelFailure::TimedOut] {
-        let (started, ready) = mpsc::channel();
-        let (port, server) = mock(move |_, mut stream| {
-            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{").unwrap();
-            started.send(()).unwrap();
-            assert_disconnected(&mut stream);
-        });
-        let cancellation = Cancellation::default();
-        let cancel = cancellation.clone();
-        let interrupter = thread::spawn(move || {
-            ready.recv_timeout(TIMEOUT).unwrap();
-            if operation == ModelFailure::Cancelled {
-                thread::sleep(Duration::from_millis(100));
-                cancel.cancel();
-            }
-        });
-        let whole = if operation == ModelFailure::TimedOut { Duration::from_millis(600) } else { TIMEOUT };
-        let time = Instant::now();
-        let error = generate(port, &model, "prompt", &cancellation, whole).unwrap_err();
-        interrupter.join().unwrap();
-        server.join().unwrap();
-        assert_eq!(error, operation);
-        assert!(time.elapsed() < Duration::from_secs(2));
+    for model in test_models() {
+        for operation in [ModelFailure::Cancelled, ModelFailure::TimedOut] {
+            let (started, ready) = mpsc::channel();
+            let (port, server) = mock(move |_, mut stream| {
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n{").unwrap();
+                started.send(()).unwrap();
+                assert_disconnected(&mut stream);
+            });
+            let cancellation = Cancellation::default();
+            let cancel = cancellation.clone();
+            let interrupter = thread::spawn(move || {
+                ready.recv_timeout(TIMEOUT).unwrap();
+                if operation == ModelFailure::Cancelled {
+                    thread::sleep(Duration::from_millis(100));
+                    cancel.cancel();
+                }
+            });
+            let whole = if operation == ModelFailure::TimedOut { Duration::from_millis(600) } else { TIMEOUT };
+            let time = Instant::now();
+            let error = generate(port, &model, "prompt", &cancellation, whole).unwrap_err();
+            interrupter.join().unwrap();
+            server.join().unwrap();
+            assert_eq!(error, operation);
+            assert!(time.elapsed() < Duration::from_secs(2));
+        }
     }
     assert_released();
 }
@@ -196,6 +236,10 @@ fn selected(name: &str) -> ModelSelection {
     ModelSelection::openai(name.to_owned()).unwrap()
 }
 
+fn test_models() -> [ModelSelection; 2] {
+    [selected("openai-synthetic"), ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap()]
+}
+
 fn key() -> ApiKey {
     ApiKey::new(FAKE_KEY.to_owned()).unwrap()
 }
@@ -209,7 +253,10 @@ fn generate(
 ) -> Result<super::GenerationOutcome, ModelFailure> {
     let approval = NetworkConsent::from_user_approval(selection);
     let request = GenerationRequest { selection, prompt, consent: Some(&approval) };
-    OpenAiResponses::loopback(port).generate(request, &key(), cancellation, timeout)
+    match selection.provider() {
+        ProviderId::OpenAiResponses => OpenAiResponses::loopback(port).generate(request, &key(), cancellation, timeout),
+        ProviderId::AnthropicMessages => AnthropicMessages::loopback(port).generate(request, &key(), cancellation, timeout),
+    }
 }
 
 fn completion(output: Value) -> String {
@@ -223,6 +270,8 @@ fn listener() -> TcpListener {
 struct ObservedRequest {
     line: String,
     authorization: Option<String>,
+    anthropic_key: Option<String>,
+    anthropic_version: Option<String>,
     content_type: Option<String>,
     body: Value,
 }
@@ -259,6 +308,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
     let mut line = String::new();
     assert_ne!(incoming.read_line(&mut line).unwrap(), 0);
     let mut authorization = None;
+    let mut anthropic_key = None;
+    let mut anthropic_version = None;
     let mut content_type = None;
     let mut length = 0_usize;
     loop {
@@ -271,6 +322,10 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
         let value = value.trim();
         if name.eq_ignore_ascii_case("authorization") {
             authorization = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("x-api-key") {
+            anthropic_key = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("anthropic-version") {
+            anthropic_version = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-type") {
             content_type = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-length") {
@@ -283,6 +338,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
     ObservedRequest {
         line: line.trim_end().to_owned(),
         authorization,
+        anthropic_key,
+        anthropic_version,
         content_type,
         body: serde_json::from_slice(&body).unwrap(),
     }

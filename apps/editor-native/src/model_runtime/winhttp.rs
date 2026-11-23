@@ -34,7 +34,7 @@ use windows::{
 };
 use zeroize::Zeroizing;
 
-use super::{ApiKey, ModelFailure, RequestBudget};
+use super::{ApiKey, ModelFailure, ProviderId, RequestBudget};
 
 const READ_CHUNK: usize = 8192;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -43,31 +43,44 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 #[derive(Clone, Copy)]
 pub(super) enum Endpoint {
     OpenAi,
+    Anthropic,
     #[cfg(all(test, feature = "model-loopback-tests"))]
-    Loopback(u16),
+    Loopback(ProviderId, u16),
 }
 
 impl Endpoint {
     fn connection(self) -> (PCWSTR, u16, WINHTTP_OPEN_REQUEST_FLAGS) {
         match self {
             Self::OpenAi => (w!("api.openai.com"), 443, WINHTTP_FLAG_SECURE),
+            Self::Anthropic => (w!("api.anthropic.com"), 443, WINHTTP_FLAG_SECURE),
             #[cfg(all(test, feature = "model-loopback-tests"))]
-            Self::Loopback(port) => (w!("127.0.0.1"), port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
+            Self::Loopback(_, port) => (w!("127.0.0.1"), port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
+        }
+    }
+
+    fn provider(self) -> ProviderId {
+        match self {
+            Self::OpenAi => ProviderId::OpenAiResponses,
+            Self::Anthropic => ProviderId::AnthropicMessages,
+            #[cfg(all(test, feature = "model-loopback-tests"))]
+            Self::Loopback(provider, _) => provider,
+        }
+    }
+
+    fn path(self) -> PCWSTR {
+        match self.provider() {
+            ProviderId::OpenAiResponses => w!("/v1/responses"),
+            ProviderId::AnthropicMessages => w!("/v1/messages"),
         }
     }
 }
 
-pub(super) struct HttpResponse {
-    pub(super) status: u16,
-    pub(super) body: Vec<u8>,
-}
-
-pub(super) fn post_responses(
+pub(super) fn post_json(
     endpoint: Endpoint,
     key: &ApiKey,
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
-) -> Result<HttpResponse, ModelFailure> {
+) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
     let session = Handle::new(unsafe {
         WinHttpOpen(w!("Jueony Native"), WINHTTP_ACCESS_TYPE_NO_PROXY,
@@ -79,13 +92,13 @@ pub(super) fn post_responses(
     let (host, port, flags) = endpoint.connection();
     let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), host, port, 0) })?;
     let request = Handle::new(unsafe {
-        WinHttpOpenRequest(connection.raw(), w!("POST"), w!("/v1/responses"), PCWSTR::null(),
+        WinHttpOpenRequest(connection.raw(), w!("POST"), endpoint.path(), PCWSTR::null(),
             PCWSTR::null(), ptr::null(), flags)
     })?;
     request.set_option(WINHTTP_OPTION_REDIRECT_POLICY, &WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())?;
     let disabled = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES;
     request.set_option(WINHTTP_OPTION_DISABLE_FEATURE, &disabled.to_ne_bytes())?;
-    add_headers(&request, key)?;
+    add_headers(&request, endpoint.provider(), key)?;
 
     let (events, callbacks) = mpsc::channel();
     let state = Arc::new(Buffers {
@@ -110,19 +123,29 @@ pub(super) fn post_responses(
         return Err(invalid_data());
     }
     let status = response_status(&request)?;
-    let body = if (200..300).contains(&status) {
-        read_body(&request, &state, &callbacks, budget)?
-    } else {
-        Vec::new()
+    budget.remaining()?;
+    // Failure bodies can echo request data. Return only the typed HTTP status.
+    let body = match status {
+        200..=299 => read_body(&request, &state, &callbacks, budget)?,
+        401 | 403 => return Err(ModelFailure::Authentication),
+        429 => return Err(ModelFailure::RateLimited),
+        status => return Err(ModelFailure::HttpStatus(status)),
     };
     budget.remaining()?;
-    Ok(HttpResponse { status, body })
+    Ok(body)
 }
 
-fn add_headers(request: &Handle, key: &ApiKey) -> Result<(), ModelFailure> {
-    let mut headers = Zeroizing::new(Vec::with_capacity(key.expose().len() + 96));
-    headers.extend("Authorization: Bearer ".encode_utf16());
+fn add_headers(request: &Handle, provider: ProviderId, key: &ApiKey) -> Result<(), ModelFailure> {
+    let mut headers = Zeroizing::new(Vec::with_capacity(key.expose().len() + 128));
+    let authentication = match provider {
+        ProviderId::OpenAiResponses => "Authorization: Bearer ",
+        ProviderId::AnthropicMessages => "x-api-key: ",
+    };
+    headers.extend(authentication.encode_utf16());
     headers.extend(key.expose().encode_utf16());
+    if provider == ProviderId::AnthropicMessages {
+        headers.extend("\r\nanthropic-version: 2026-10-21".encode_utf16());
+    }
     headers.extend("\r\nContent-Type: application/json\r\nAccept: application/json\r\n".encode_utf16());
     unsafe { WinHttpAddRequestHeaders(request.raw(), &headers, WINHTTP_ADDREQ_FLAG_ADD) }
         .map_err(window_failure)

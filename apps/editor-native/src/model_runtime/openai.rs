@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use super::{
     ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
     ProviderPort, RequestBudget,
-    winhttp::{Endpoint, post_responses},
+    winhttp::{Endpoint, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
@@ -21,7 +21,7 @@ impl OpenAiResponses {
 
     #[cfg(all(test, feature = "model-loopback-tests"))]
     pub(super) fn loopback(port: u16) -> Self {
-        Self { endpoint: Endpoint::Loopback(port) }
+        Self { endpoint: Endpoint::Loopback(ProviderId::OpenAiResponses, port) }
     }
 }
 
@@ -41,10 +41,7 @@ impl ProviderPort for OpenAiResponses {
     ) -> Result<GenerationOutcome, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
-        request.validate()?;
-        if request.selection.provider != ProviderId::OpenAiResponses {
-            return Err(ModelFailure::InvalidModel);
-        }
+        request.validate(ProviderId::OpenAiResponses)?;
         let payload = serde_json::to_vec(&json!({
             "model": request.selection.name(),
             "input": request.prompt,
@@ -52,14 +49,8 @@ impl ProviderPort for OpenAiResponses {
             "stream": false,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
         })).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_responses(self.endpoint, key, payload, &budget)?;
-        match response.status {
-            200..=299 => {}
-            401 | 403 => return Err(ModelFailure::Authentication),
-            429 => return Err(ModelFailure::RateLimited),
-            status => return Err(ModelFailure::HttpStatus(status)),
-        }
-        let text = decode_text(&response.body)?;
+        let response = post_json(self.endpoint, key, payload, &budget)?;
+        let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }

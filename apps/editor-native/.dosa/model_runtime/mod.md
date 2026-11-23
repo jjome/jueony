@@ -14,4 +14,4 @@
 2. 제공자 어댑터로 요청을 인코딩하고 시간 제한 및 취소를 전달한다.
 3. 제공자가 완료한 텍스트와 선택한 모델을 반환한다. 연결 계정 보관, 문서 문맥 승인과 편집 명령 실행은 호출 서비스의 계약이다.
 
-[OpenAI Responses 어댑터](openai.md) · [WinHTTP 연결](winhttp.md) · [Windows 검증](tests.md)
+[OpenAI Responses 어댑터](openai.md) · [Claude Messages 어댑터](anthropic.md) · [WinHTTP 연결](winhttp.md) · [Windows 검증](tests.md)

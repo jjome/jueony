@@ -7,12 +7,16 @@ use std::{
 use zeroize::Zeroizing;
 
 #[cfg(windows)]
+mod anthropic;
+#[cfg(windows)]
 mod openai;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
 pub mod model_credentials;
 #[cfg(windows)]
 mod winhttp;
+#[cfg(windows)]
+pub use anthropic::AnthropicMessages;
 #[cfg(windows)]
 pub use openai::OpenAiResponses;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -24,6 +28,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProviderId {
     OpenAiResponses,
+    AnthropicMessages,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,12 +39,24 @@ pub struct ModelSelection {
 
 impl ModelSelection {
     pub fn openai(name: String) -> Result<Self, ModelFailure> {
+        Self::for_provider(ProviderId::OpenAiResponses, name)
+    }
+
+    pub fn anthropic(name: String) -> Result<Self, ModelFailure> {
+        Self::for_provider(ProviderId::AnthropicMessages, name)
+    }
+
+    fn for_provider(provider: ProviderId, name: String) -> Result<Self, ModelFailure> {
         if name.is_empty() || name.len() > 200
             || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
         {
             return Err(ModelFailure::InvalidModel);
         }
-        Ok(Self { provider: ProviderId::OpenAiResponses, name })
+        Ok(Self { provider, name })
+    }
+
+    pub fn provider(&self) -> ProviderId {
+        self.provider
     }
 
     pub fn name(&self) -> &str {
@@ -87,12 +104,15 @@ pub struct GenerationRequest<'a> {
 }
 
 impl GenerationRequest<'_> {
-    fn validate(&self) -> Result<(), ModelFailure> {
+    fn validate(&self, provider: ProviderId) -> Result<(), ModelFailure> {
         if !self.consent.is_some_and(|approval| approval.0 == *self.selection) {
             return Err(ModelFailure::ConsentRequired);
         }
         if self.prompt.len() > MAX_PROMPT_BYTES || self.prompt.trim().is_empty() {
             return Err(ModelFailure::InvalidPrompt);
+        }
+        if self.selection.provider != provider {
+            return Err(ModelFailure::InvalidModel);
         }
         Ok(())
     }

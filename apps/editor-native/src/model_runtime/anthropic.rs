@@ -1,0 +1,151 @@
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::{
+    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
+    ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
+};
+
+const MAX_OUTPUT_TOKENS: u32 = 2048;
+
+/// Uses the first-party Claude Messages API with a workspace-scoped Console key.
+pub struct AnthropicMessages {
+    endpoint: Endpoint,
+}
+
+impl AnthropicMessages {
+    pub fn new() -> Self {
+        Self { endpoint: Endpoint::Anthropic }
+    }
+
+    #[cfg(all(test, feature = "model-loopback-tests"))]
+    pub(super) fn loopback(port: u16) -> Self {
+        Self { endpoint: Endpoint::Loopback(ProviderId::AnthropicMessages, port) }
+    }
+}
+
+impl Default for AnthropicMessages {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProviderPort for AnthropicMessages {
+    fn generate(
+        &self,
+        request: GenerationRequest<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::AnthropicMessages)?;
+        let payload = serde_json::to_vec(&json!({
+            "model": request.selection.name(),
+            "messages": [{ "role": "user", "content": request.prompt }],
+            "max_tokens": MAX_OUTPUT_TOKENS,
+            "stream": false,
+        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = post_json(self.endpoint, key, payload, &budget)?;
+        let text = decode_text(&response)?;
+        budget.remaining()?;
+        Ok(GenerationOutcome { selection: request.selection.clone(), text })
+    }
+}
+
+fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
+    let response: Value = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+    if response["type"] != "message" || response["role"] != "assistant" {
+        return Err(ModelFailure::InvalidResponse);
+    }
+    match response["stop_reason"].as_str() {
+        Some("end_turn") => {}
+        Some("max_tokens" | "pause_turn" | "model_context_window_exceeded") => {
+            return Err(ModelFailure::Incomplete);
+        }
+        Some("refusal") => return Err(ModelFailure::Refused),
+        _ => return Err(ModelFailure::InvalidResponse),
+    }
+    let content = response["content"].as_array().ok_or(ModelFailure::InvalidResponse)?;
+    let mut text = String::new();
+    for block in content {
+        match block["type"].as_str() {
+            Some("text") => text.push_str(block["text"].as_str().ok_or(ModelFailure::InvalidResponse)?),
+            Some("thinking" | "redacted_thinking") => {}
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+    }
+    if text.trim().is_empty() {
+        return Err(ModelFailure::InvalidResponse);
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    use crate::model_runtime::{ModelSelection, NetworkConsent};
+
+    #[test]
+    fn grants_are_bound_to_the_exact_claude_model_and_provider() {
+        let runtime = AnthropicMessages::new();
+        let model = ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap();
+        assert_eq!(model.provider(), ProviderId::AnthropicMessages);
+        let different = ModelSelection::anthropic("claude-other-synthetic".to_owned()).unwrap();
+        let openai = ModelSelection::openai("claude-synthetic".to_owned()).unwrap();
+        let key = ApiKey::new("synthetic-claude-key".to_owned()).unwrap();
+        let timeout = Duration::from_secs(1);
+        let cancellation = Cancellation::default();
+
+        for wrong in [different, openai.clone()] {
+            let approval = NetworkConsent::from_user_approval(&wrong);
+            let request = GenerationRequest { selection: &model, prompt: "한글", consent: Some(&approval) };
+            assert_eq!(
+                runtime.generate(request, &key, &cancellation, timeout).unwrap_err(),
+                ModelFailure::ConsentRequired
+            );
+        }
+        let approval = NetworkConsent::from_user_approval(&openai);
+        let wrong_provider = GenerationRequest { selection: &openai, prompt: "한글", consent: Some(&approval) };
+        assert_eq!(
+            runtime.generate(wrong_provider, &key, &cancellation, timeout).unwrap_err(),
+            ModelFailure::InvalidModel
+        );
+        cancellation.cancel();
+        let approval = NetworkConsent::from_user_approval(&model);
+        let request = GenerationRequest { selection: &model, prompt: "한글", consent: Some(&approval) };
+        assert_eq!(
+            runtime.generate(request, &key, &cancellation, timeout).unwrap_err(),
+            ModelFailure::Cancelled
+        );
+    }
+
+    #[test]
+    fn rejects_tools_and_surfaces_typed_refusal_and_incomplete_turns() {
+        let response = |reason: &str, content: Value| json!({
+            "type": "message", "role": "assistant", "stop_reason": reason, "content": content,
+        }).to_string();
+        let plaintext = response("end_turn", json!([
+            {"type": "thinking", "thinking": "hidden"},
+            {"type": "redacted_thinking", "data": "opaque"},
+            {"type": "text", "text": "한글 "},
+            {"type": "text", "text": "응답"},
+        ]));
+        assert_eq!(decode_text(plaintext.as_bytes()), Ok("한글 응답".to_owned()));
+        for (reason, failure) in [
+            ("max_tokens", ModelFailure::Incomplete),
+            ("pause_turn", ModelFailure::Incomplete),
+            ("model_context_window_exceeded", ModelFailure::Incomplete),
+            ("refusal", ModelFailure::Refused),
+            ("tool_use", ModelFailure::InvalidResponse),
+            ("stop_sequence", ModelFailure::InvalidResponse),
+        ] {
+            assert_eq!(decode_text(response(reason, json!([])).as_bytes()), Err(failure));
+        }
+        let tool = response("end_turn", json!([{"type": "tool_use", "name": "edit_document"}]));
+        assert_eq!(decode_text(tool.as_bytes()), Err(ModelFailure::InvalidResponse));
+        assert_eq!(decode_text(b"not a response"), Err(ModelFailure::InvalidResponse));
+    }
+}

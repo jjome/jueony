@@ -146,6 +146,10 @@ impl Slot {
                 filename: "openai-responses.dpapi",
                 entropy: b"Jueony.Native.ModelCredential.OpenAiResponses.v1",
             },
+            ProviderId::AnthropicMessages => Self {
+                filename: "anthropic-messages.dpapi",
+                entropy: b"Jueony.Native.ModelCredential.AnthropicMessages.v1",
+            },
         }
     }
 }
@@ -301,6 +305,34 @@ mod tests {
         assert!(store.get(PROVIDER).unwrap().is_none());
         assert!(!store.delete(PROVIDER).unwrap());
         assert_eq!(fs::read(unrelated).unwrap(), b"synthetic other entry");
+    }
+
+    #[test]
+    fn openai_and_claude_slots_are_independent_under_current_user_dpapi() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let claude = ProviderId::AnthropicMessages;
+        let claude_key = "synthetic-claude-key-for-dpapi-test";
+        let openai_slot = Slot::for_provider(PROVIDER);
+        let claude_slot = Slot::for_provider(claude);
+        assert_eq!(openai_slot.filename, "openai-responses.dpapi");
+        assert_eq!(openai_slot.entropy, b"Jueony.Native.ModelCredential.OpenAiResponses.v1");
+        assert_ne!(claude_slot.filename, openai_slot.filename);
+
+        store.set(PROVIDER, &key(ORIGINAL)).unwrap();
+        let openai_file = scratch.path().join(openai_slot.filename);
+        let original_bytes = fs::read(&openai_file).unwrap();
+        store.set(claude, &key(claude_key)).unwrap();
+        assert_eq!(fs::read(&openai_file).unwrap(), original_bytes);
+        assert_eq!(store.get(PROVIDER).unwrap().unwrap().expose(), ORIGINAL);
+        assert_eq!(store.get(claude).unwrap().unwrap().expose(), claude_key);
+
+        let mut other_slot = File::open(scratch.path().join(claude_slot.filename)).unwrap();
+        assert!(matches!(read_key(&mut other_slot, openai_slot), Err(CredentialError::DecryptFailed(_))));
+        drop(other_slot);
+        assert!(store.delete(claude).unwrap());
+        assert!(store.get(claude).unwrap().is_none());
+        assert_eq!(fs::read(openai_file).unwrap(), original_bytes);
     }
 
     #[test]

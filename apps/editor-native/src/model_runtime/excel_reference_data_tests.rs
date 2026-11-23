@@ -1,4 +1,4 @@
-use std::{fs, io::{Cursor, Write}};
+use std::fs;
 use sha2::Digest;
 
 use super::*;
@@ -8,47 +8,9 @@ use crate::{
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
 };
 
-const NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const PACKAGE_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
-
-fn fixture(target: &str, second_name: &str, amount: &str) -> Vec<u8> {
-    let workbook = format!(r#"<workbook xmlns="{NS}" xmlns:r="{REL}"><sheets>
-      <sheet name="현행" sheetId="1" r:id="rId1"/><sheet name="{second_name}" sheetId="2" r:id="rId2"/>
-    </sheets></workbook>"#);
-    let relationships = format!(r#"<Relationships xmlns="{PACKAGE_REL}">
-      <Relationship Id="rId1" Type="{REL}/worksheet" Target="{target}"/>
-      <Relationship Id="rId2" Type="{REL}/worksheet" Target="/xl/worksheets/older.xml"/>
-      <Relationship Id="rId3" Type="{REL}/sharedStrings" Target="sharedStrings.xml"/>
-    </Relationships>"#);
-    let shared = format!(r#"<sst xmlns="{NS}"><si><r><t xml:space="preserve">근거 </t></r><r><t>&amp; 😀</t></r></si></sst>"#);
-    let current = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1">
-      <c r="A1" t="s"><v>0</v></c><c r="B1"><v>{amount}</v></c><c r="C1" t="inlineStr"><is><t>미선택</t></is></c>
-      <c r="D1"><f>B1*3</f><v>144000</v></c><c r="E1"/><c r="F1" t="b"><v>1</v></c>
-    </row></sheetData></worksheet>"#);
-    let older = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1"><c r="B1"><v>36000</v></c></row></sheetData></worksheet>"#);
-    let root = format!(r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="root" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#);
-    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-      <Default Extension="xml" ContentType="application/xml"/>
-      <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-      <Override PartName="/xl/worksheets/current.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-      <Override PartName="/xl/worksheets/older.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-      <Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
-    </Types>"#;
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let option = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-    for (path, text) in [
-        ("[Content_Types].xml", types), ("_rels/.rels", root.as_str()),
-        ("xl/workbook.xml", workbook.as_str()), ("xl/_rels/workbook.xml.rels", relationships.as_str()),
-        ("xl/sharedStrings.xml", shared.as_str()), ("xl/worksheets/current.xml", current.as_str()),
-        ("xl/worksheets/older.xml", older.as_str()),
-    ] {
-        zip.start_file(path, option).unwrap();
-        zip.write_all(text.as_bytes()).unwrap();
-    }
-    zip.finish().unwrap().into_inner()
-}
+#[path = "../../tests/support/excel_fixture.rs"]
+mod workbook_fixture;
+use workbook_fixture::fixture;
 
 #[test]
 fn excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value() {
@@ -65,6 +27,10 @@ fn excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value() 
     let thread = store.state().workspace(workspace).unwrap().active_thread();
     let mut book = ExcelReference::attach(&mut store, &path).unwrap();
     assert_eq!(book.sheet_names(&mut store).unwrap(), ["이전", "현행"]);
+    for hidden in ["숨김", "매우 숨김"] {
+        assert!(matches!(book.cite_cell(&mut store, hidden, "B1"), Err(TemporaryReferenceError::UnknownExcelSheet)));
+    }
+    assert!(book.find(&mut store, "HIDDEN-ONLY").unwrap().0.is_empty());
     let current = book.cite_cell(&mut store, "현행", "b1").unwrap().unwrap();
     let prior = book.cite_cell(&mut store, "이전", "B1").unwrap().unwrap();
     let shared = book.cite_cell(&mut store, "현행", "A1").unwrap().unwrap();
@@ -81,6 +47,18 @@ fn excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value() 
     assert_eq!(book.load_citation(&mut store, &current).unwrap(), original);
 
     let model = ModelSelection::gemini("gemini-excel-synthetic".into()).unwrap();
+    let (hits, more) = book.find(&mut store, "48000").unwrap();
+    assert!(!more);
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].sheet(), hits[0].cell(), hits[0].bytes()), ("현행", "B1", 0..5));
+    let selected = book.capture_review(&mut store, &model, &hits[0]).unwrap().approve();
+    let payload = book.consume_approval(&mut store, &model, selected).unwrap().encode(&model).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap(), json!({
+        "type": "jueony_reference_data", "citations": [{
+            "label": "예산.xlsx", "location": {"kind": "excel_cell", "sheet": "현행", "cell": "B1"},
+            "bytes": {"start": 0, "end": 5}, "excerpt": "48000",
+        }]
+    }));
     let review = book.capture_review(&mut store, &model, &current).unwrap();
     assert_eq!((review.model(), review.destination(), review.label(), review.excerpt()),
         (&model, model.destination().as_str(), "예산.xlsx", "48000.00"));

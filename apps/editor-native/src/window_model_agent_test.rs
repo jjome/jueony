@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "reference_pdf_win32_driver.rs"]
 mod pdf_driver;
+#[path = "window_excel_reference_test.rs"]
+mod excel_reference_test;
 
 struct Fixture {
     directory: PathBuf,
@@ -39,10 +41,10 @@ pub(super) fn fixture_directory() -> Option<PathBuf> {
     FIXTURE.with_borrow(|fixture| fixture.as_ref().map(|fixture| fixture.directory.clone()))
 }
 
-pub(super) fn fixture_pdf_source() -> Option<(PathBuf, PathBuf)> {
+pub(super) fn fixture_reference_source() -> Option<(PathBuf, Option<PathBuf>)> {
     FIXTURE.with_borrow(|fixture| {
         let fixture = fixture.as_ref()?;
-        Some((fixture.directory.clone(), fixture.pdf_tool.clone()?))
+        Some((fixture.directory.clone(), fixture.pdf_tool.clone()))
     })
 }
 

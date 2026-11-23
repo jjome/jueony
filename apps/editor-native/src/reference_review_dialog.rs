@@ -3,7 +3,7 @@ use std::{cell::Cell, fmt};
 use jueony_editor_native::{
     DocumentSourceLocation,
     reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
-    temporary_references::{ApprovedPdfReferences, PdfReferenceReview},
+    temporary_references::{ApprovedExcelReference, ApprovedPdfReferences, ExcelReferenceReview, PdfReferenceReview},
 };
 use windows::{
     Win32::{
@@ -74,6 +74,22 @@ pub(crate) fn confirm_pdf_reference_transfer(
             entry.page, entry.bytes.start, entry.bytes.end);
         append_quote(&mut text, &entry.excerpt)?;
     }
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+pub(crate) fn confirm_excel_reference_transfer(
+    owner: HWND, review: ExcelReferenceReview,
+) -> Result<Option<ApprovedExcelReference>, ReferenceReviewDialogError> {
+    use fmt::Write;
+    let citation = review.citation();
+    let mut text = "인용문 1\r\n자료 이름\r\n".to_owned();
+    append_quote(&mut text, review.label())?;
+    let _ = write!(text, "셀 위치\r\n");
+    append_quote(&mut text, &format!("{}!{}", citation.sheet(), citation.cell()))?;
+    let range = citation.bytes();
+    let _ = write!(text, "UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n", range.start, range.end);
+    append_quote(&mut text, review.excerpt())?;
     let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
     Ok(approved.then(|| review.approve()))
 }

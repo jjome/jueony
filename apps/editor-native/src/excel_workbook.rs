@@ -93,8 +93,13 @@ pub(super) fn extract(bytes: &[u8]) -> ExcelResult<BTreeMap<String, Sheet>> {
         let relationship = relationships.get(id).filter(|rel| relation_is(rel.kind, "worksheet"))
             .ok_or(InvalidExcelDocument)?;
         let target = internal_part(relationship)?;
-        if output.len() == MAX_SHEETS || !names.insert(name.to_lowercase()) || !targets.insert(target.clone()) {
+        if names.len() == MAX_SHEETS || !names.insert(name.to_lowercase()) || !targets.insert(target.clone()) {
             return Err(InvalidExcelDocument);
+        }
+        match sheet.attribute("state") {
+            Some("hidden" | "veryHidden") => continue,
+            None | Some("visible") => {}
+            _ => return Err(InvalidExcelDocument),
         }
         let xml = read_part(&mut zip, &target, &mut budget.xml)?;
         let document = parse(&xml)?;

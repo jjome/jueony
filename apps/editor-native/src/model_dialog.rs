@@ -31,6 +31,8 @@ const INPUT_ERROR: u16 = 104;
 const DISPLAY_MODEL: u16 = 105;
 const DISPLAY_TEXT: u16 = 106;
 const REVIEW_DESTINATION: u16 = 107;
+const EDIT_BEFORE: u16 = 108;
+const EDIT_AFTER: u16 = 109;
 const ACTION: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 
@@ -77,12 +79,38 @@ pub(crate) fn confirm_model_request(
     preferred_model: Option<&str>,
     stored_key_available: bool,
 ) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
+    confirm_request(owner, preferred_model, stored_key_available, None)
+}
+
+/// Prepares a selection-based request after the user explicitly chose that operation.
+pub(crate) fn confirm_model_request_with_prompt(
+    owner: HWND,
+    preferred_model: Option<&str>,
+    stored_key_available: bool,
+    initial_prompt: &str,
+) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
+    if initial_prompt.len() > MAX_PROMPT_BYTES
+        || initial_prompt.encode_utf16().count() > MAX_PROMPT_UNITS
+        || initial_prompt.as_bytes().contains(&0)
+    {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    confirm_request(owner, preferred_model, stored_key_available, Some(initial_prompt))
+}
+
+fn confirm_request(
+    owner: HWND,
+    preferred_model: Option<&str>,
+    stored_key_available: bool,
+    initial_prompt: Option<&str>,
+) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
     let preferred_model = preferred_model
         .filter(|name| name.len() <= MAX_MODEL_UNITS)
         .and_then(|name| ModelSelection::openai(name.to_owned()).ok());
     let input = DialogState::new(Stage::Input {
         preferred_model: preferred_model.as_ref().map(ModelSelection::name),
         stored_key_available,
+        initial_prompt,
     });
     if !run_dialog(owner, &input, "OpenAI 요청", 226, &INPUT_CONTROLS)? {
         return Ok(None);
@@ -99,6 +127,19 @@ pub(crate) fn confirm_model_request(
         prompt: draft.prompt,
         consent,
     }))
+}
+
+/// Requests local approval of the exact before/after text on the editor UI thread.
+pub(crate) fn confirm_agent_edit(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    if [before, after].into_iter().any(|text| {
+        text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)
+    }) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let state = DialogState::new(Stage::AgentEdit { before, after });
+    run_dialog(owner, &state, "AI 본문 변경 확인", 272, &AGENT_EDIT_CONTROLS)
 }
 
 /// Displays returned text in a read-only window on the editor UI thread.
@@ -141,8 +182,13 @@ struct Draft {
 
 #[derive(Clone, Copy)]
 enum Stage<'a> {
-    Input { preferred_model: Option<&'a str>, stored_key_available: bool },
+    Input {
+        preferred_model: Option<&'a str>,
+        stored_key_available: bool,
+        initial_prompt: Option<&'a str>,
+    },
     Review(&'a Draft),
+    AgentEdit { before: &'a str, after: &'a str },
     Response { model: &'a str, text: &'a str },
 }
 
@@ -233,6 +279,12 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
+        Stage::AgentEdit { before, after } => {
+            if let Err(error) = verify_agent_edit(window, before, after) {
+                fail_dialog(window, state, error);
+                return 1;
+            }
+        }
         Stage::Response { .. } => return 0,
     }
     finish_dialog(window, ACTION as isize);
@@ -241,12 +293,16 @@ unsafe extern "system" fn dialog_proc(
 
 fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
     match stage {
-        Stage::Input { preferred_model, stored_key_available } => {
+        Stage::Input { preferred_model, stored_key_available, initial_prompt } => {
             limit(window, MODEL, MAX_MODEL_UNITS);
             limit(window, KEY, MAX_KEY_UNITS);
             limit(window, PROMPT, MAX_PROMPT_UNITS);
             if let Some(model) = preferred_model {
                 set_text(window, MODEL, model)?;
+            }
+            if let Some(prompt) = initial_prompt {
+                set_text(window, PROMPT, prompt)?;
+                verify_display(window, PROMPT, MAX_PROMPT_UNITS, prompt)?;
             }
             let hint = if stored_key_available {
                 "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요."
@@ -259,6 +315,13 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
             verify_review(window, draft)?;
         }
+        Stage::AgentEdit { before, after } => {
+            limit(window, EDIT_BEFORE, MAX_RESPONSE_UNITS);
+            limit(window, EDIT_AFTER, MAX_RESPONSE_UNITS);
+            set_text(window, EDIT_BEFORE, before)?;
+            set_text(window, EDIT_AFTER, after)?;
+            verify_agent_edit(window, before, after)?;
+        }
         Stage::Response { model, text } => {
             display_text(window, model, text, MAX_RESPONSE_UNITS)?;
             verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
@@ -266,6 +329,11 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
         }
     }
     Ok(())
+}
+
+fn verify_agent_edit(window: HWND, before: &str, after: &str) -> Result<(), ModelDialogError> {
+    verify_display(window, EDIT_BEFORE, MAX_RESPONSE_UNITS, before)?;
+    verify_display(window, EDIT_AFTER, MAX_RESPONSE_UNITS, after)
 }
 
 fn display_text(
@@ -459,6 +527,15 @@ const RESPONSE_CONTROLS: [Control; 5] = [
     control(DISPLAY_MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
     control(LABEL, STATIC, [12, 47, 354, 11], 0, "응답"),
     control(DISPLAY_TEXT, EDIT, [12, 60, 354, 152], MULTILINE | ES_READONLY as u32, ""),
+];
+
+const AGENT_EDIT_CONTROLS: [Control; 6] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "현재 선택 내용"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 126, 354, 11], 0, "바꿀 내용"),
+    control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "변경 적용"),
 ];
 
 fn native_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {

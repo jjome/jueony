@@ -21,7 +21,7 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
     VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M,
-    VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
+    VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -40,11 +40,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
+    agent_review::AgentEditCapture,
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
-    model_dialog::{ApprovedModelRequest, confirm_model_request, show_model_response},
+    model_dialog::{
+        ApprovedModelRequest, confirm_agent_edit, confirm_model_request, confirm_model_request_with_prompt,
+        show_model_response,
+    },
     model_job::{ModelJob, load_saved_key, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
@@ -105,8 +109,21 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
     }
 }
 
-fn model_shortcut(key: u16, control: bool, shift: bool) -> bool {
-    key == VK_M.0 && control && shift
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ModelCommand {
+    Prompt,
+    Rewrite,
+}
+
+fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
+    if !control || !shift {
+        return None;
+    }
+    match key {
+        key if key == VK_M.0 => Some(ModelCommand::Prompt),
+        key if key == VK_R.0 => Some(ModelCommand::Rewrite),
+        _ => None,
+    }
 }
 
 fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
@@ -124,6 +141,11 @@ fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> 
 struct ModelPreferences {
     model: Option<String>,
     key: Option<Arc<ApiKey>>,
+}
+
+struct PendingModelRequest {
+    worker: ModelJob,
+    edit: Option<AgentEditCapture>,
 }
 
 #[derive(Clone, Default)]
@@ -146,7 +168,7 @@ struct WindowState {
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
     model_preferences: RefCell<ModelPreferences>,
-    model_job: RefCell<Option<ModelJob>>,
+    model_job: RefCell<Option<PendingModelRequest>>,
 }
 
 struct Window {
@@ -334,7 +356,7 @@ unsafe extern "system" fn window_proc(
         WM_NCDESTROY => {
             if let Ok(job) = state.model_job.try_borrow() {
                 if let Some(job) = job.as_ref() {
-                    job.cancel();
+                    job.worker.cancel();
                 }
             }
             state.close_find_dialog();
@@ -349,7 +371,7 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
-    fn run_model_command(&self, hwnd: HWND) {
+    fn run_model_command(&self, hwnd: HWND, command: ModelCommand) {
         if self.file_prompt.replace(true) {
             return;
         }
@@ -363,12 +385,12 @@ impl WindowState {
                 };
                 if answer == IDYES {
                     if let Some(job) = self.model_job.borrow().as_ref() {
-                        job.cancel();
+                        job.worker.cancel();
                         self.set_notice(hwnd, "OpenAI 요청을 취소하는 중입니다.");
                     }
                 }
             } else {
-                self.start_model_request(hwnd);
+                self.start_model_request(hwnd, command);
             }
         } else {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
@@ -377,7 +399,17 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn start_model_request(&self, hwnd: HWND) {
+    fn start_model_request(&self, hwnd: HWND, command: ModelCommand) {
+        let edit = match command {
+            ModelCommand::Prompt => None,
+            ModelCommand::Rewrite => {
+                let captured = self.preview.borrow().capture_agent_edit();
+                match captured {
+                    Ok(edit) => Some(edit),
+                    Err(error) => return self.set_notice(hwnd, error.to_string()),
+                }
+            }
+        };
         let (preferred, key) = {
             let preferences = self.model_preferences.borrow();
             (preferences.model.clone(), preferences.key.clone())
@@ -389,7 +421,17 @@ impl WindowState {
                 None
             }
         });
-        let approved = match confirm_model_request(hwnd, preferred.as_deref(), key.is_some()) {
+        let request = match edit.as_ref() {
+            Some(edit) => {
+                let prompt = format!(
+                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
+                    edit.selected_text(),
+                );
+                confirm_model_request_with_prompt(hwnd, preferred.as_deref(), key.is_some(), &prompt)
+            }
+            None => confirm_model_request(hwnd, preferred.as_deref(), key.is_some()),
+        };
+        let approved = match request {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
@@ -418,8 +460,8 @@ impl WindowState {
         }
         let preferred = selection.name().to_owned();
         match ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)) {
-            Ok(job) => {
-                self.model_job.replace(Some(job));
+            Ok(worker) => {
+                self.model_job.replace(Some(PendingModelRequest { worker, edit }));
                 self.model_preferences.replace(ModelPreferences { model: Some(preferred), key: Some(key) });
                 self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
             }
@@ -433,24 +475,60 @@ impl WindowState {
     fn finish_model_if_ready(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
-            || !self.model_job.borrow().as_ref().is_some_and(ModelJob::is_finished)
+            || !self.model_job.borrow().as_ref().is_some_and(|job| job.worker.is_finished())
         {
             return;
         }
-        let Some(job) = self.model_job.borrow_mut().take() else { return };
+        let Some(PendingModelRequest { worker, edit }) = self.model_job.borrow_mut().take() else { return };
         let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
         self.file_prompt.set(true);
         self.cancel_body_drag(hwnd);
-        match job.finish() {
-            Ok(Ok(result)) => match show_model_response(hwnd, result.selection.name(), &result.text) {
-                Ok(()) => self.set_notice(hwnd, "OpenAI 응답을 확인했습니다."),
-                Err(error) => self.set_notice(hwnd, error.to_string()),
+        match worker.finish() {
+            Ok(Ok(result)) => match edit {
+                Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
+                None => match show_model_response(hwnd, result.selection.name(), &result.text) {
+                    Ok(()) => self.set_notice(hwnd, "OpenAI 응답을 확인했습니다."),
+                    Err(error) => self.set_notice(hwnd, error.to_string()),
+                },
             },
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         self.file_prompt.set(false);
         self.tsf_update(hwnd);
+    }
+
+    fn review_agent_edit(&self, hwnd: HWND, capture: AgentEditCapture, replacement: String) {
+        let proposal = match capture.propose(replacement) {
+            Ok(proposal) => proposal,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let review = proposal.preview();
+        if !self.preview.borrow().is_current_version(review.version) {
+            return self.set_notice(hwnd, "응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.");
+        }
+        match confirm_agent_edit(hwnd, review.before, review.after) {
+            Ok(true) => {
+                let notice = {
+                    let mut preview = self.preview.borrow_mut();
+                    match preview.apply_agent_edit(proposal.approve()) {
+                        Ok(true) => {
+                            self.sync_active_tsf(&mut preview);
+                            preview.page().is_some().then(|| "AI 제안을 본문에 적용했습니다.".to_owned())
+                        }
+                        Ok(false) => Some("변경 전과 변경 후가 같습니다.".to_owned()),
+                        Err(error) => Some(error.to_string()),
+                    }
+                };
+                if let Some(notice) = notice {
+                    self.set_notice(hwnd, notice);
+                } else {
+                    invalidate(hwnd);
+                }
+            }
+            Ok(false) => self.set_notice(hwnd, "AI 제안 적용을 취소했습니다."),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
     }
 
     fn restore_on_startup(&self, hwnd: HWND) {
@@ -526,7 +604,7 @@ impl WindowState {
             let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
             if file_shortcut(key, control, shift).is_some()
                 || find_shortcut(key, control, shift).is_some()
-                || model_shortcut(key, control, shift)
+                || model_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
             {
                 return false;
@@ -896,9 +974,9 @@ impl WindowState {
             }
             return true;
         }
-        if model_shortcut(key, control, shift) {
+        if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_model_command(hwnd);
+                self.run_model_command(hwnd, command);
             }
             return true;
         }
@@ -1302,9 +1380,10 @@ mod tests {
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
         assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print));
         assert_eq!(file_shortcut(VK_P.0, false, false), None);
-        assert!(model_shortcut(VK_M.0, true, true));
-        assert!(!model_shortcut(VK_M.0, true, false));
-        assert!(!model_shortcut(VK_M.0, false, true));
+        assert_eq!(model_shortcut(VK_M.0, true, true), Some(ModelCommand::Prompt));
+        assert_eq!(model_shortcut(VK_R.0, true, true), Some(ModelCommand::Rewrite));
+        assert_eq!(model_shortcut(VK_M.0, true, false), None);
+        assert_eq!(model_shortcut(VK_M.0, false, true), None);
     }
 
     #[test]

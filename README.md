@@ -15,6 +15,8 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 
 `Ctrl+F`와 `Ctrl+H`는 본문 찾기와 바꾸기를 연다. `Ctrl+Shift+M`에서 OpenAI 모델과 보낼 문장을 직접 입력하고 전송 확인을 할 수 있다.
 
+본문 한 문단의 일부를 선택하고 `Ctrl+Shift+R`을 누르면 수정 제안을 요청할 수 있다. 전송 전에 문장을, 적용 전에 변경 전후를 확인한다.
+
 ## 레거시 편집기
 
 이전 WebView/Tauri 편집기, Node 실행기와 전체 검수 자료는 `codex/legacy-webview`에 보존되어 있다. 아래 표의 완료 기록은 기존 편집기의 이관 근거다. [레거시 보존 및 조회](docs/legacy-webview-archive.md)

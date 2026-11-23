@@ -6,6 +6,7 @@ use jueony_editor_native::{
     Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
+use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
@@ -322,6 +323,26 @@ impl Preview {
 
     pub fn has_unsaved_changes(&self) -> bool {
         self.saved_version != Some(self.version)
+    }
+
+    pub fn capture_agent_edit(&self) -> Result<AgentEditCapture, AgentEditError> {
+        let bytes = self.selected_bytes().map_err(AgentEditError::Engine)?
+            .ok_or(AgentEditError::InvalidRange)?;
+        AgentEditCapture::capture(&self.editor, self.version, TextRange { paragraph: self.caret.paragraph, bytes })
+    }
+
+    pub fn is_current_version(&self, version: DocumentVersion) -> bool {
+        self.version == version
+    }
+
+    pub fn apply_agent_edit(&mut self, edit: ApprovedAgentEdit) -> Result<bool, AgentEditError> {
+        match edit.apply(&mut self.editor, self.version)? {
+            AgentEditOutcome::Applied(receipt) => {
+                self.apply_edit(Ok(receipt));
+                Ok(true)
+            }
+            AgentEditOutcome::Unchanged(_) => Ok(false),
+        }
     }
 
     pub fn dirty_version(&self) -> Option<DocumentVersion> {
@@ -767,6 +788,28 @@ mod tests {
         preview.committed_unit('한' as u16);
         assert_eq!(preview.page().unwrap().index, 0);
         assert!(preview.paragraph_snapshot().unwrap().text.starts_with('한'));
+    }
+
+    #[test]
+    fn approved_model_replacement_edits_the_selected_text_once() {
+        let mut preview = Preview::new().unwrap();
+        assert!(matches!(preview.capture_agent_edit(), Err(AgentEditError::InvalidRange)));
+        for unit in "한📝글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        let before = preview.version;
+        let capture = preview.capture_agent_edit().unwrap();
+        assert_eq!(capture.selected_text(), "📝");
+        let proposal = capture.propose("새".to_owned()).unwrap();
+        assert_eq!(proposal.preview().after, "새");
+        assert!(preview.is_current_version(before));
+        assert!(preview.apply_agent_edit(proposal.approve()).unwrap());
+        assert_eq!(preview.version.revision, before.revision + 1);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한새글");
+        preview.restore_history(false);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
     }
 
     #[test]

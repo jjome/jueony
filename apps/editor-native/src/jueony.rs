@@ -226,6 +226,14 @@ impl Jueony {
         self.host.fill_table_formulas(version, request)
     }
 
+    /// Preview the formatted value without changing the destination cell.
+    pub fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.host.preview_table_calculation(version, target, formula, precision, group_thousands)
+    }
+
     /// Read the destination dates for the specified selection and interval.
     pub fn preview_table_dates(
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,

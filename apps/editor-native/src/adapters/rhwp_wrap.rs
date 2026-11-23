@@ -389,6 +389,14 @@ impl DocumentEngine for RhwpWrap {
             .map(|_| ()).map_err(table_calculation_error)
     }
 
+    fn preview_table_calculation(
+        &self, document: &Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        let format = rhwp_wrap::TableNumberFormat { precision: engine_table_precision(precision), group_thousands };
+        document.preview_table_calculation(engine_cell(target), formula, format).map_err(table_calculation_error)
+    }
+
     fn preview_table_dates(
         &self, document: &Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {

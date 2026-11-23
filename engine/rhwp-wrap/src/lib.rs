@@ -953,6 +953,13 @@ impl Document {
         self.inner.fill_table_dates(seed, through, step)
     }
 
+    /// Read the formatted calculation result without changing the destination.
+    pub fn preview_table_calculation(
+        &self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+    ) -> Result<String, TableCalculationError> {
+        self.inner.preview_table_calculation(target, formula, format)
+    }
+
     /// Evaluate a formula at the cell's logical location and write the formatted result as text.
     pub fn calculate_table_cell(
         &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,

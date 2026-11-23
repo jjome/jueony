@@ -221,6 +221,11 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;
 
+    fn preview_table_calculation(
+        &self, document: &Self::Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError>;
+
     fn preview_table_dates(
         &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError>;

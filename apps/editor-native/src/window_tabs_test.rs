@@ -253,7 +253,7 @@ fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     state & MF_GRAYED.0 == 0
 }
 
-fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
+pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);

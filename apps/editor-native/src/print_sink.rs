@@ -90,6 +90,17 @@ impl GdiPrintJob {
         requested: Range<u32>,
         mode: NUpMode,
     ) -> Result<Self, PrintSinkError> {
+        unsafe { Self::begin_sequence(dc, name, scale, requested.collect(), mode) }
+    }
+
+    /// Uses PDF page indices in output order on an exclusive, live printer DC.
+    pub(crate) unsafe fn begin_sequence(
+        dc: HDC,
+        name: &str,
+        scale: PrintScale,
+        requested: Vec<u32>,
+        mode: NUpMode,
+    ) -> Result<Self, PrintSinkError> {
         if name.trim().is_empty() || name.contains('\0') || requested.is_empty() {
             return Err(PrintSinkError::InvalidRequest);
         }
@@ -187,23 +198,24 @@ struct SheetStep {
 }
 
 struct PageSequence {
-    requested: Range<u32>,
-    next: u32,
-    per_sheet: u32,
+    requested: Vec<u32>,
+    next: usize,
+    per_sheet: usize,
 }
 
 impl PageSequence {
-    fn new(requested: Range<u32>, mode: NUpMode) -> Self {
-        Self { next: requested.start, requested, per_sheet: mode.pages_per_sheet() }
+    fn new(requested: impl IntoIterator<Item = u32>, mode: NUpMode) -> Self {
+        Self { next: 0, requested: requested.into_iter().collect(), per_sheet: mode.pages_per_sheet() as usize }
     }
 
     fn position(&self, index: u32) -> Result<SheetStep, PrintSinkError> {
-        if index != self.next || self.is_complete() {
-            return Err(PrintSinkError::WrongPage { expected: self.next, actual: index });
+        let expected = *self.requested.get(self.next).ok_or(PrintSinkError::InvalidRequest)?;
+        if index != expected {
+            return Err(PrintSinkError::WrongPage { expected, actual: index });
         }
-        let slot = (index - self.requested.start) % self.per_sheet;
-        let ends_sheet = slot + 1 == self.per_sheet || index + 1 == self.requested.end;
-        Ok(SheetStep { slot: slot as usize, ends_sheet })
+        let slot = self.next % self.per_sheet;
+        let ends_sheet = slot + 1 == self.per_sheet || self.next + 1 == self.requested.len();
+        Ok(SheetStep { slot, ends_sheet })
     }
 
     fn advance(&mut self) {
@@ -211,7 +223,7 @@ impl PageSequence {
     }
 
     fn is_complete(&self) -> bool {
-        self.next == self.requested.end
+        self.next == self.requested.len()
     }
 }
 
@@ -457,7 +469,7 @@ fn draw_raster(dc: HDC, bitmap: &RasterView<'_>, placement: Placement, caps: Pri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::print_raster::render_pages;
+    use crate::print_raster::render_page_sequence;
     use std::{ffi::c_void, ops::ControlFlow, ptr};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, HBITMAP,
@@ -570,22 +582,32 @@ mod tests {
                 sequence.advance();
             }
             assert!(sequence.is_complete());
-            assert!(matches!(sequence.position(14), Err(PrintSinkError::WrongPage { expected: 14, actual: 14 })));
+            assert!(matches!(sequence.position(14), Err(PrintSinkError::InvalidRequest)));
         }
     }
 
     #[test]
-    fn winrt_color_pages_stream_through_two_and_four_up_memory_dc_without_spooling() {
+    fn winrt_color_pages_stream_in_selected_order_through_memory_dc_without_spooling() {
+        use crate::print_workflow::{PageOrder, PageParity, subset_pages};
+
         let pdf = imposition_fixture();
         let caps = LANDSCAPE;
         let colors = [[0, 0, 255], [0, 255, 0], [255, 0, 0], [0, 255, 255], [255, 0, 255]];
-        for (mode, count) in [(NUpMode::Two, 3), (NUpMode::Four, 2)] {
+        // The PDF fixture retains the first page, unlike the approved subset passed to the worker.
+        let reverse_even: Vec<_> = subset_pages(1..6, PageOrder { parity: PageParity::Even, reverse: true })
+            .unwrap().into_iter().map(|offset| offset + 1).collect();
+        for (mode, indices, count) in [
+            (NUpMode::Two, &[1, 2, 3, 4, 5][..], 3),
+            (NUpMode::Four, &[1, 2, 3, 4, 5][..], 2),
+            (NUpMode::Two, reverse_even.as_slice(), 2),
+            (NUpMode::Four, reverse_even.as_slice(), 1),
+        ] {
             let layout = SheetLayout::new(caps, PrintScale::ActualSize, mode).unwrap();
-            let mut sequence = PageSequence::new(1..6, mode);
+            let mut sequence = PageSequence::new(indices.iter().copied(), mode);
             let mut side = None;
             let mut drawn = Vec::new();
             let mut sheets = 0;
-            render_pages(&pdf, 1..6, 96, |page| {
+            render_page_sequence(&pdf, indices.iter().copied(), 96, |page| {
                 let step = sequence.position(page.index).unwrap();
                 if step.slot == 0 {
                     assert!(side.is_none());
@@ -617,6 +639,18 @@ mod tests {
             assert!(sequence.is_complete() && side.is_none());
             assert_eq!(sheets, count);
         }
+    }
+
+    #[test]
+    fn invalid_pdf_offset_stops_before_any_raster_reaches_the_sink() {
+        let pdf = imposition_fixture();
+        let mut consumed = 0;
+        let result = render_page_sequence(&pdf, [5, 1, 6].into_iter(), 96, |_| {
+            consumed += 1;
+            ControlFlow::Continue(())
+        });
+        assert!(matches!(result, Err(crate::print_raster::PrintRasterError::InvalidPageRange)));
+        assert_eq!(consumed, 0);
     }
 
     fn at_center(memory: &MemoryDc, rect: Placement) -> [u8; 3] {

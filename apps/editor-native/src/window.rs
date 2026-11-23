@@ -53,6 +53,8 @@ use window_document_view::DocumentViewBinding;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use window_tabs_test::on_test_desktop;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -81,10 +83,10 @@ use crate::{
     picture_input::{inline_dimensions, read_png},
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
-    print_dialog::select_printer,
+    print_dialog::{select_printer, select_printer_with_order},
     print_preview::show_print_preview,
     print_sink::QueuedPrintJob,
-    print_workflow::{PrintWorkflowError, start_print, start_print_with_layout},
+    print_workflow::{PageOrder, PrintWorkflowError, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory},
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
@@ -127,6 +129,7 @@ enum FileCommand {
     InsertTable,
     ExportPdf,
     Print(NUpMode),
+    PrintOrdered(NUpMode),
     PrintPreview,
     Recover,
     ChatHistory,
@@ -543,8 +546,9 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
-            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Two)),
-            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Four)),
+            MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
+            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Two)),
+            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
@@ -1568,7 +1572,8 @@ impl WindowState {
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
-            FileCommand::Print(mode) => self.print_document(hwnd, mode),
+            FileCommand::Print(mode) => self.print_document(hwnd, mode, false),
+            FileCommand::PrintOrdered(mode) => self.print_document(hwnd, mode, true),
             FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::CompareBody => self.compare_document(hwnd),
@@ -2039,7 +2044,7 @@ impl WindowState {
         }
     }
 
-    fn print_document(&self, hwnd: HWND, mode: NUpMode) {
+    fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool) {
         if self.print_job.borrow().is_some() {
             return;
         }
@@ -2048,8 +2053,13 @@ impl WindowState {
             Ok(count) => count,
             Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
         };
-        let settings = match select_printer(hwnd, page_count) {
-            Ok(Some(settings)) => settings,
+        let settings = if choose_order {
+            select_printer_with_order(hwnd, page_count)
+        } else {
+            select_printer(hwnd, page_count).map(|settings| settings.map(|settings| (settings, PageOrder::default())))
+        };
+        let (settings, order) = match settings {
+            Ok(Some(approved)) => approved,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
         };
@@ -2061,12 +2071,11 @@ impl WindowState {
         if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
             return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
         }
-        let job = match mode {
-            NUpMode::One => start_print(pdf, settings, "Jueony 문서".into()),
-            NUpMode::Two | NUpMode::Four => start_print_with_layout(
-                pdf, settings, format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()), mode,
-            ),
+        let title = match mode {
+            NUpMode::One => "Jueony 문서".into(),
+            NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
         };
+        let job = start_print_with_options(pdf, settings, title, mode, order);
         match job {
             Ok(job) => {
                 self.print_job.replace(Some(job));

@@ -88,3 +88,16 @@ cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path app
 | `approved_workspace_source_is_rechecked_for_external_changes` | 1 통과 | `a89303608f64065556444199639aa00ff0335ddce36cb6c115aa2af5091ffe32` |
 
 로그는 이 worktree의 `build/rhwp-wrap/nr22-candidate/<테스트 이름>.log`에 있다. 테스트 바이너리 `nr22-pdf-chat.exe`의 SHA-256은 `64c382544ccade20b0fc8cc2d572c39fab3c71f750e2d615cc756c9ea178b51c`이다.
+
+## G126 Word 읽기 전용 추출과 문단 인용
+
+`temporary_references::WordReference`는 사용자가 고른 DOCX 하나를 현재 프로필·업무·채팅에 등록한다. 기존 로컬 Rust 의존성 `zip 8.6.0`과 `roxmltree 0.21.1`을 사용해 `word/document.xml`만 읽는다. 문단 주소는 표 안의 문단과 빈 문단을 포함한 1 기반 XML 순번이다. 인용 바이트 범위는 해당 문단에서 추출한 UTF-8 문자열을 기준으로 한다. 테스트는 합성 DOCX를 ZIP으로 생성하며 외부 파일이나 모델을 사용하지 않는다.
+
+원문 열기와 승인 소비 전에 파일 SHA-256 및 활성 채팅을 다시 확인한다. 송신 DTO의 `word_paragraph` 위치에는 문단 번호와 UTF-8 범위가 들어가며, 명시 승인한 발췌만 직렬화한다. 적용 범위는 UTF-8 본문 파트의 텍스트 런, 탭, 줄바꿈과 표 안 문단이다. 머리말·각주·텍스트 상자, 임의 위치의 본문 파트, 시각적 페이지 위치와 Word UI 연결은 별도 범위다.
+
+```powershell
+cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --lib word_reference
+```
+
+오프라인 잠금 메타데이터 검사가 통과했다. Windows GNU Rust 1.93.1에서 현재 라이브러리를 캐시된 의존성과 연결해 `nr22-word-tests.exe reference --include-ignored --test-threads=1`을 실행했고 26개가 통과했다. 신규 Word 2개는 표 안 3번째 문단의 한글·이모지 발췌, XML 엔티티, 탭·줄바꿈, 미선택 문단 제외, 타 업무·채팅·첨부 세션, 원문 교체·종료와 비 Word XML·DTD 거절을 확인했다. 기존 PDF·HWP·HWPX 참고 자료 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-word/reference-regression.log`에 있다.

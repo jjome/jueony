@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use jueony_editor_native::{DocumentVersion, Paragraph};
+use jueony_editor_native::{DocumentSourceLocation, DocumentVersion, Paragraph};
 use windows::Win32::Foundation::{
     E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER, HWND, LPARAM, POINT, RECT, WPARAM,
 };
@@ -18,7 +18,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
-use crate::text_store::{ActiveEnd, Access, LockAction, Locks, ParagraphSnapshot, PendingEdit, Preedit, Selection, StoreError, TextChange, TextStore};
+use crate::text_store::{
+    ActiveEnd, Access, LocatedPendingEdit, LocatedPreedit, LockAction, Locks, PendingEdit, Preedit,
+    Selection, StoreError, TextChange, TextSnapshot, TextStore,
+};
+
+#[cfg(test)]
+use crate::text_store::ParagraphSnapshot;
 
 pub const TSF_UPDATE_MESSAGE: u32 = WM_APP + 31;
 const VIEW_COOKIE: u32 = 1;
@@ -47,7 +53,7 @@ pub struct TsfSession {
 }
 
 impl TsfSession {
-    pub fn new(hwnd: HWND, snapshot: ParagraphSnapshot<'_>) -> Result<Self> {
+    pub fn new<'a>(hwnd: HWND, snapshot: impl Into<TextSnapshot<'a>>) -> Result<Self> {
         let projection = TextStore::new(snapshot).map_err(store_error)?;
         let apartment = Apartment::initialize()?;
         let manager: ITfThreadMgr = unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)? };
@@ -102,6 +108,10 @@ impl TsfSession {
         self.state.projection.borrow().appended_preedit()
     }
 
+    pub fn appended_preedit_at(&self, version: DocumentVersion, location: DocumentSourceLocation) -> Option<LocatedPreedit> {
+        self.state.projection.borrow().appended_preedit_at(version, location)
+    }
+
     pub fn take_redraw(&self) -> bool {
         self.state.redraw.replace(false)
     }
@@ -114,6 +124,18 @@ impl TsfSession {
 
     /// Call when TSF_UPDATE_MESSAGE arrives. Commit the edit, then synchronize or reject it.
     pub fn take_pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>> {
+        self.take_checked_edit(|projection| projection.pending_edit(current, paragraph))
+    }
+
+    pub fn take_pending_edit_at(
+        &self, current: DocumentVersion, location: DocumentSourceLocation,
+    ) -> Result<Option<LocatedPendingEdit>> {
+        self.take_checked_edit(|projection| projection.pending_edit_at(current, location))
+    }
+
+    fn take_checked_edit<T>(
+        &self, resolve: impl FnOnce(&TextStore) -> std::result::Result<Option<T>, StoreError>,
+    ) -> Result<Option<T>> {
         self.state.posted.set(false);
         if self.state.holds(Access::Read) {
             self.state.wake()?;
@@ -122,7 +144,7 @@ impl TsfSession {
         if !self.state.await_commit.get() {
             return Ok(None);
         }
-        let pending = self.state.projection.borrow().pending_edit(current, paragraph).map_err(store_error)?;
+        let pending = resolve(&self.state.projection.borrow()).map_err(store_error)?;
         if pending.is_none() {
             self.state.await_commit.set(false);
         }
@@ -131,20 +153,21 @@ impl TsfSession {
 
     /// Acknowledge an edit using the current canonical text. A rejected or stale edit must call
     /// this with the unchanged text and current version so that the session discards its staging.
-    pub fn synchronize(&self, snapshot: ParagraphSnapshot<'_>) -> Result<()> {
+    pub fn synchronize<'a>(&self, snapshot: impl Into<TextSnapshot<'a>>) -> Result<()> {
         if self.state.holds(Access::Read) {
             return Err(Error::from_hresult(TS_E_SYNCHRONOUS));
         }
         self.finish_composition()?;
-        let (change, selection_changed, paragraph_changed) = {
+        let snapshot = snapshot.into();
+        let (change, selection_changed, target_changed) = {
             let mut projection = self.state.projection.borrow_mut();
             let old_selection = projection.selection();
-            let paragraph_changed = projection.paragraph() != snapshot.paragraph;
+            let target_changed = !projection.matches_target(snapshot.version, snapshot.paragraph);
             let change = projection.synchronize(snapshot).map_err(store_error)?;
-            (change, projection.selection() != old_selection, paragraph_changed)
+            (change, projection.selection() != old_selection, target_changed)
         };
         self.state.await_commit.set(false);
-        if change.is_some() || paragraph_changed || selection_changed {
+        if change.is_some() || target_changed || selection_changed {
             self.state.geometry.borrow_mut().carets.clear();
             self.state.geometry_changed.set(true);
         }
@@ -704,7 +727,7 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jueony_editor_native::open;
+    use jueony_editor_native::{CellParagraph, TableAddress, open};
     use windows::Win32::Foundation::S_OK;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WS_CHILD,
@@ -745,6 +768,56 @@ mod tests {
         assert!(!session.is_composing());
         assert_eq!(session.staging_view().0, vec![0xd55c]);
         assert_eq!(session.take_pending_edit(version, FIRST).unwrap(), None);
+    }
+
+    #[test]
+    fn the_tsf_session_rejects_other_cells_and_retires_old_geometry() {
+        let window = TestWindow::new().unwrap();
+        let version = open().create_document().unwrap();
+        let cell = CellParagraph {
+            table: TableAddress { anchor: FIRST, control: 0 }, row: 0, column: 0, paragraph: 0,
+        };
+        let location = DocumentSourceLocation::Cell(cell);
+        let other = DocumentSourceLocation::Cell(CellParagraph { row: 1, ..cell });
+        let snapshot = TextSnapshot { version, paragraph: location, text: "한", caret: 3, anchor: None };
+        let session = TsfSession::new(window.0, snapshot).unwrap();
+        let viewport = RECT { left: 10, top: 20, right: 300, bottom: 400 };
+        let caret = CaretRect {
+            position: 1, screen: RECT { left: 28, top: 37, right: 29, bottom: 53 }, clipped: false,
+        };
+        session.update_geometry(viewport, vec![caret]).unwrap();
+        let store: ITextStoreACP = ComStore { state: Rc::clone(&session.state) }.into();
+        let composition = store.cast::<ITfContextOwnerCompositionSink>().unwrap();
+        unsafe {
+            assert!(composition.OnStartComposition(None::<&ITfCompositionView>).unwrap().as_bool());
+        }
+        session.state.projection.borrow_mut().replace(1, 1, &[0xac00]).unwrap();
+        assert_eq!(session.appended_preedit_at(version, location).unwrap().text, "가");
+        assert!(session.appended_preedit_at(version, other).is_none());
+        assert!(session.appended_preedit().is_none());
+        assert!(session.take_pending_edit_at(version, location).unwrap().is_none());
+        unsafe { composition.OnEndComposition(None::<&ITfCompositionView>).unwrap() };
+        assert!(session.take_pending_edit_at(version, other).is_err());
+        assert!(session.take_pending_edit(version, FIRST).is_err());
+        assert_eq!(session.take_pending_edit_at(version, location).unwrap(), Some(LocatedPendingEdit {
+            expected: version, paragraph: location, bytes: 3..3, replacement: "가".into(), caret: 6,
+        }));
+
+        // Same visible UTF-16 and selection still have a different geometry owner.
+        let next = TextSnapshot { paragraph: other, text: "한가", caret: 6, ..snapshot };
+        session.synchronize(next).unwrap();
+        assert!(session.geometry_snapshot().1.is_empty());
+        assert_eq!(session.take_pending_edit_at(version, other).unwrap(), None);
+        assert!(session.appended_preedit_at(version, other).is_none());
+        session.update_geometry(viewport, vec![caret]).unwrap();
+        let new_version = DocumentVersion { revision: version.revision + 1, ..version };
+        session.synchronize(TextSnapshot { version: new_version, ..next }).unwrap();
+        assert!(session.geometry_snapshot().1.is_empty());
+
+        // Switching back to the legacy body snapshot keeps its existing behavior.
+        session.synchronize(korean_snapshot(new_version)).unwrap();
+        assert_eq!(session.staging_view().0, vec![0xd55c]);
+        assert_eq!(session.take_pending_edit(new_version, FIRST).unwrap(), None);
     }
 
     #[implement(ITextStoreACPSink)]

@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use jueony_editor_native::{DocumentVersion, Paragraph};
+use jueony_editor_native::{DocumentSourceLocation, DocumentVersion, Paragraph};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StoreError {
@@ -38,17 +38,17 @@ pub struct TextChange {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub struct PendingEdit {
+pub struct PendingEdit<T = Paragraph> {
     pub expected: DocumentVersion,
-    pub paragraph: Paragraph,
+    pub paragraph: T,
     pub bytes: Range<usize>,
     pub replacement: String,
     pub caret: usize,
 }
 
-pub struct Preedit {
+pub struct Preedit<T = Paragraph> {
     pub expected: DocumentVersion,
-    pub paragraph: Paragraph,
+    pub paragraph: T,
     pub anchor: usize,
     pub acp_start: i32,
     pub caret: i32,
@@ -56,15 +56,31 @@ pub struct Preedit {
 }
 
 #[derive(Clone, Copy)]
-pub struct ParagraphSnapshot<'a> {
+pub struct ParagraphSnapshot<'a, T = Paragraph> {
     pub version: DocumentVersion,
-    pub paragraph: Paragraph,
+    pub paragraph: T,
     pub text: &'a str,
     pub caret: usize,
     pub anchor: Option<usize>,
 }
 
-impl ParagraphSnapshot<'_> {
+pub type TextSnapshot<'a> = ParagraphSnapshot<'a, DocumentSourceLocation>;
+pub type LocatedPendingEdit = PendingEdit<DocumentSourceLocation>;
+pub type LocatedPreedit = Preedit<DocumentSourceLocation>;
+
+impl<'a> From<ParagraphSnapshot<'a>> for TextSnapshot<'a> {
+    fn from(snapshot: ParagraphSnapshot<'a>) -> Self {
+        Self {
+            version: snapshot.version,
+            paragraph: DocumentSourceLocation::Body(snapshot.paragraph),
+            text: snapshot.text,
+            caret: snapshot.caret,
+            anchor: snapshot.anchor,
+        }
+    }
+}
+
+impl<T> ParagraphSnapshot<'_, T> {
     fn selection_acp(self) -> Result<Selection, StoreError> {
         let map = |byte| {
             let prefix = self.text.get(..byte).ok_or(StoreError::InvalidPosition)?;
@@ -84,7 +100,7 @@ impl ParagraphSnapshot<'_> {
 
 pub struct TextStore {
     version: DocumentVersion,
-    paragraph: Paragraph,
+    location: DocumentSourceLocation,
     committed: String,
     units: Vec<u16>,
     selection: Selection,
@@ -92,12 +108,13 @@ pub struct TextStore {
 }
 
 impl TextStore {
-    pub fn new(snapshot: ParagraphSnapshot<'_>) -> Result<Self, StoreError> {
+    pub fn new<'a>(snapshot: impl Into<TextSnapshot<'a>>) -> Result<Self, StoreError> {
+        let snapshot = snapshot.into();
         let units = project(snapshot.text)?;
         let selection = snapshot.selection_acp()?;
         Ok(Self {
             version: snapshot.version,
-            paragraph: snapshot.paragraph,
+            location: snapshot.paragraph,
             committed: snapshot.text.to_owned(),
             units,
             selection,
@@ -113,8 +130,8 @@ impl TextStore {
         self.selection
     }
 
-    pub fn paragraph(&self) -> Paragraph {
-        self.paragraph
+    pub fn matches_target(&self, version: DocumentVersion, location: DocumentSourceLocation) -> bool {
+        self.version == version && self.location == location
     }
 
     pub fn set_selection(&mut self, selection: Selection) -> Result<(), StoreError> {
@@ -158,6 +175,18 @@ impl TextStore {
     }
 
     pub fn appended_preedit(&self) -> Option<Preedit> {
+        let DocumentSourceLocation::Body(paragraph) = self.location else { return None };
+        self.project_preedit(paragraph)
+    }
+
+    pub fn appended_preedit_at(&self, version: DocumentVersion, location: DocumentSourceLocation) -> Option<LocatedPreedit> {
+        if !self.matches_target(version, location) {
+            return None;
+        }
+        self.project_preedit(location)
+    }
+
+    fn project_preedit<T>(&self, paragraph: T) -> Option<Preedit<T>> {
         if !self.is_composing() {
             return None;
         }
@@ -168,7 +197,7 @@ impl TextStore {
         }
         Some(Preedit {
             expected: self.version,
-            paragraph: self.paragraph,
+            paragraph,
             anchor: self.committed.len(),
             acp_start: self.committed.encode_utf16().count() as i32,
             caret: self.caret(),
@@ -181,7 +210,19 @@ impl TextStore {
     }
 
     pub fn pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>, StoreError> {
-        if self.version != current || self.paragraph != paragraph {
+        self.edit_after_composition(current, DocumentSourceLocation::Body(paragraph), paragraph)
+    }
+
+    pub fn pending_edit_at(
+        &self, current: DocumentVersion, location: DocumentSourceLocation,
+    ) -> Result<Option<LocatedPendingEdit>, StoreError> {
+        self.edit_after_composition(current, location, location)
+    }
+
+    fn edit_after_composition<T>(
+        &self, current: DocumentVersion, location: DocumentSourceLocation, paragraph: T,
+    ) -> Result<Option<PendingEdit<T>>, StoreError> {
+        if !self.matches_target(current, location) {
             return Err(StoreError::StaleVersion);
         }
         if self.is_composing() {
@@ -206,7 +247,8 @@ impl TextStore {
         if self.selection.active == ActiveEnd::Start { self.selection.start } else { self.selection.end }
     }
 
-    pub fn synchronize(&mut self, snapshot: ParagraphSnapshot<'_>) -> Result<Option<TextChange>, StoreError> {
+    pub fn synchronize<'a>(&mut self, snapshot: impl Into<TextSnapshot<'a>>) -> Result<Option<TextChange>, StoreError> {
+        let snapshot = snapshot.into();
         let selection = snapshot.selection_acp()?;
         let change = if self.units.iter().copied().eq(snapshot.text.encode_utf16()) {
             None
@@ -221,7 +263,7 @@ impl TextStore {
             self.committed.push_str(snapshot.text);
         }
         self.version = snapshot.version;
-        self.paragraph = snapshot.paragraph;
+        self.location = snapshot.paragraph;
         self.end_composition();
         self.selection = selection;
         Ok(change)
@@ -330,7 +372,7 @@ impl Locks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jueony_editor_native::{ReplaceText, TextRange, open};
+    use jueony_editor_native::{CellParagraph, ReplaceText, TableAddress, TextRange, open};
 
     const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
 
@@ -383,6 +425,51 @@ mod tests {
         assert_eq!(text.synchronize(snapshot(version, "한")).unwrap(), Some(TextChange { start: 0, old_end: 2, new_end: 1 }));
         assert_eq!(text.selection(), Selection::caret(1));
         assert!(text.pending_edit(version, FIRST).unwrap().is_none());
+    }
+
+    #[test]
+    fn cell_preedit_and_final_edit_require_the_exact_typed_location_and_version() {
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let other_document = editor.create_document().unwrap();
+        let table = TableAddress { anchor: FIRST, control: 0 };
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let target = DocumentSourceLocation::Cell(cell);
+        let next_cell = DocumentSourceLocation::Cell(CellParagraph { column: 1, ..cell });
+        let next_paragraph = DocumentSourceLocation::Cell(CellParagraph { paragraph: 1, ..cell });
+        let next_table = DocumentSourceLocation::Cell(CellParagraph {
+            table: TableAddress { control: 1, ..table }, ..cell
+        });
+        let initial = TextSnapshot { version, paragraph: target, text: "한📝", caret: 7, anchor: None };
+        let mut store = TextStore::new(initial).unwrap();
+        assert!(store.begin_composition());
+        store.replace(3, 3, &[0xac00]).unwrap();
+        let staged = store.appended_preedit_at(version, target).unwrap();
+        assert_eq!((staged.expected, staged.paragraph), (version, target));
+        assert_eq!((staged.anchor, staged.acp_start, staged.caret, staged.text.as_str()), (7, 3, 4, "가"));
+        assert!(store.appended_preedit().is_none());
+        assert!(store.pending_edit_at(version, target).unwrap().is_none());
+        for other in [DocumentSourceLocation::Body(FIRST), next_cell, next_paragraph, next_table] {
+            assert!(store.appended_preedit_at(version, other).is_none());
+            assert_eq!(store.pending_edit_at(version, other), Err(StoreError::StaleVersion));
+        }
+        for changed in [other_document, DocumentVersion { revision: version.revision + 1, ..version }] {
+            assert!(store.appended_preedit_at(changed, target).is_none());
+            assert_eq!(store.pending_edit_at(changed, target), Err(StoreError::StaleVersion));
+        }
+
+        store.end_composition();
+        assert!(store.appended_preedit_at(version, target).is_none());
+        assert_eq!(store.pending_edit_at(version, next_cell), Err(StoreError::StaleVersion));
+        assert_eq!(store.pending_edit(version, FIRST), Err(StoreError::StaleVersion));
+        assert_eq!(store.pending_edit_at(version, target).unwrap(), Some(LocatedPendingEdit {
+            expected: version, paragraph: target, bytes: 7..7, replacement: "가".into(), caret: 10,
+        }));
+
+        let next = TextSnapshot { paragraph: next_cell, text: "한📝가", caret: 10, ..initial };
+        assert!(store.synchronize(next).unwrap().is_none());
+        assert_eq!(store.pending_edit_at(version, target), Err(StoreError::StaleVersion));
+        assert!(store.pending_edit_at(version, next_cell).unwrap().is_none());
     }
 
     #[test]

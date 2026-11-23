@@ -8,13 +8,14 @@ param(
     [switch]$GeminiExcel,
     [switch]$LayoutObjects,
     [switch]$FourProviders,
+    [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -47,7 +48,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
@@ -87,10 +88,16 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects) {
+if (!$LayoutObjects -and !$MacroStyle) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($LayoutObjects) {
+if ($MacroStyle) {
+    $results += Invoke-Scenario 'body-macro' 'window::independent_macro_test::native_body_macro_cancel_approve_reopen_and_undo' -Unignored -Marker 'hwpx: Win32 cancel, approval, reopen, Undo and original bytes'
+    $results += Invoke-Scenario 'one-column' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: one column reopened and original preserved'
+    foreach ($extension in 'hwp', 'hwpx') {
+        $results += Invoke-Scenario "create-style-$extension" 'window::window_body_style::tests::body_style_creation_dialog_preserves_formatting_and_history' -Unignored -Scenario $extension -Marker "${extension}: style creation, cancel, Undo/Redo and original bytes"
+    }
+} elseif ($LayoutObjects) {
     $results += Invoke-Scenario 'section-columns' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: two columns reopened and original preserved'
     $results += Invoke-Scenario 'body-spacing' 'window::window_body_spacing_test::body_spacing_moves_next_paragraph_and_roundtrips' -Unignored -Marker 'hwpx: spacing, Undo/Redo, reopen and original preserved'
     $results += Invoke-Scenario 'inherited-story' 'window::window_inherited_story_test::inherited_story_edits_restore_win32_body_focus_in_both_formats' -Unignored -Marker 'hwpx Footer: inherited edit, focus, reopen, Undo and original preserved'

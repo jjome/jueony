@@ -145,6 +145,16 @@ pub struct Page {
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
     pub tables: Vec<Rect>,
+    /// Visible regions of unmerged cells in top-level body tables.
+    pub table_cells: Vec<TableCellRegion>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TableCellRegion {
+    pub table: TableAddress,
+    pub row: u16,
+    pub column: u16,
+    pub bounds: Rect,
 }
 
 #[derive(Debug, Clone, PartialEq)]

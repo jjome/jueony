@@ -1,10 +1,10 @@
 use ::rhwp::model::{
     control::Control,
     paragraph::{ColumnBreakType, Paragraph},
-    table::Cell,
+    table::{Cell, Table},
 };
 use ::rhwp::parser::{detect_format, parse_document_with_metadata, FileFormat, ParseError};
-use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
+use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType, TableNode};
 use ::rhwp::DocumentCore;
 use std::ops::Range;
 use std::sync::{Arc, Weak};
@@ -14,8 +14,8 @@ use crate::{
     CellTextPosition, CellTextRange, CheckpointError, CreateDocumentError, DocumentEdit,
     DocumentFormat, EditDocumentError, EncodeDocumentError, LayoutDocumentError, NewDocument,
     OpenDocumentError, Page, PageLayout,
-    PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress, TextPosition,
-    TextRange,
+    PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress,
+    TableCellRegion, TextPosition, TextRange,
 };
 
 pub(super) struct EngineDocument {
@@ -374,8 +374,10 @@ impl EngineDocument {
                 size: page_rect(tree.root.bbox),
                 text: Vec::new(),
                 tables: Vec::new(),
+                table_cells: Vec::new(),
             };
-            collect_preview(&tree.root, &mut page);
+            let page_bounds = page.size;
+            collect_preview(&tree.root, &self.core, &mut page, Some(page_bounds));
             pages.push(page);
         }
         Ok(PageLayout { total_pages, pages })
@@ -500,24 +502,39 @@ struct ResolvedCellParagraph<'a> {
     index: usize,
 }
 
+fn body_table(core: &DocumentCore, address: TableAddress) -> Option<&Table> {
+    let anchor = body_paragraph(core, address.anchor)?;
+    match anchor.controls.get(address.control)? {
+        Control::Table(table) => Some(table),
+        _ => None,
+    }
+}
+
+fn unmerged_cell(
+    table: &Table,
+    row: u16,
+    column: u16,
+) -> Result<(usize, &Cell), EditDocumentError> {
+    let missing = EditDocumentError::ParagraphNotFound;
+    // An out-of-bounds column would otherwise alias a cell on the next row.
+    if row >= table.row_count || column >= table.col_count {
+        return Err(missing);
+    }
+    let index = table.cell_index_at(row, column).ok_or(missing)?;
+    let cell = table.cells.get(index).ok_or(missing)?;
+    if cell.row != row || cell.col != column || cell.row_span != 1 || cell.col_span != 1 {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((index, cell))
+}
+
 fn resolve_cell_paragraph(
     core: &DocumentCore,
     target: CellParagraph,
 ) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
     let missing = EditDocumentError::ParagraphNotFound;
-    let anchor = body_paragraph(core, target.table.anchor).ok_or(missing)?;
-    let Some(Control::Table(table)) = anchor.controls.get(target.table.control) else {
-        return Err(missing);
-    };
-    // An out-of-bounds column would otherwise alias a cell on the next row.
-    if target.row >= table.row_count || target.column >= table.col_count {
-        return Err(missing);
-    }
-    let index = table.cell_index_at(target.row, target.column).ok_or(missing)?;
-    let cell = table.cells.get(index).ok_or(missing)?;
-    if cell.row != target.row || cell.col != target.column || cell.row_span != 1 || cell.col_span != 1 {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
+    let table = body_table(core, target.table).ok_or(missing)?;
+    let (index, cell) = unmerged_cell(table, target.row, target.column)?;
     let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
     if !paragraph.controls.is_empty() {
         return Err(EditDocumentError::UnsupportedContent);
@@ -585,7 +602,69 @@ fn page_rect(bounds: BoundingBox) -> Rect {
     }
 }
 
-fn collect_preview(node: &RenderNode, page: &mut Page) {
+fn intersect_rects(a: Rect, b: Rect) -> Option<Rect> {
+    let (a_right, a_bottom) = (a.x + a.width, a.y + a.height);
+    let (b_right, b_bottom) = (b.x + b.width, b.y + b.height);
+    if ![a.x, a.y, a_right, a_bottom, b.x, b.y, b_right, b_bottom]
+        .into_iter()
+        .all(f64::is_finite)
+    {
+        return None;
+    }
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let width = a_right.min(b_right) - x;
+    let height = a_bottom.min(b_bottom) - y;
+    (width > 0.0 && height > 0.0).then_some(Rect { x, y, width, height })
+}
+
+fn collect_table_cells(
+    core: &DocumentCore,
+    node: &RenderNode,
+    table_node: &TableNode,
+    page: &mut Page,
+    clip: Rect,
+) {
+    let (Some(section), Some(paragraph), Some(control), None) = (
+        table_node.section_index,
+        table_node.para_index,
+        table_node.control_index,
+        &table_node.cell_context,
+    ) else {
+        return;
+    };
+    let table = TableAddress {
+        anchor: BodyParagraph { section, paragraph },
+        control,
+    };
+    let Some(model) = body_table(core, table) else {
+        return;
+    };
+    for child in &node.children {
+        let RenderNodeType::TableCell(cell) = &child.node_type else {
+            continue;
+        };
+        if !child.visible || child.editor_only || cell.row_span != 1 || cell.col_span != 1 {
+            continue;
+        }
+        let Ok((model_index, _)) = unmerged_cell(model, cell.row, cell.col) else {
+            continue;
+        };
+        if cell.model_cell_index.is_some_and(|index| index as usize != model_index) {
+            continue;
+        }
+        if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {
+            page.table_cells.push(TableCellRegion {
+                table,
+                row: cell.row,
+                column: cell.col,
+                bounds,
+            });
+        }
+    }
+}
+
+fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut hit_clip: Option<Rect>) {
     if !node.visible || node.editor_only {
         return;
     }
@@ -602,11 +681,26 @@ fn collect_preview(node: &RenderNode, page: &mut Page) {
                 });
             }
         }
-        RenderNodeType::Table(_) => page.tables.push(page_rect(node.bbox)),
+        RenderNodeType::Table(table) => {
+            page.tables.push(page_rect(node.bbox));
+            if let Some(clip) = hit_clip.take() {
+                collect_table_cells(core, node, table, page, clip);
+            }
+        }
+        RenderNodeType::Body { clip_rect: Some(clip) } => {
+            hit_clip = hit_clip.and_then(|bounds| intersect_rects(bounds, page_rect(*clip)));
+        }
+        RenderNodeType::MasterPage
+        | RenderNodeType::Header
+        | RenderNodeType::Footer
+        | RenderNodeType::FootnoteArea
+        | RenderNodeType::TextBox
+        | RenderNodeType::Group(_)
+        | RenderNodeType::TableCell(_) => hit_clip = None,
         _ => {}
     }
     for child in &node.children {
-        collect_preview(child, page);
+        collect_preview(child, core, page, hit_clip);
     }
 }
 
@@ -723,5 +817,14 @@ mod tests {
             );
         }
         assert_eq!(formats.map(|format| document.encode(format).unwrap()), original);
+        for bytes in original {
+            let reopened = EngineDocument::open(&bytes).unwrap();
+            let page = &reopened.layout(PageRange(0..1)).unwrap().pages[0];
+            let table = reopened.tables_in_paragraph(FIRST).unwrap()[0];
+            assert_eq!(page.table_cells.len(), 2);
+            assert!(page.table_cells.iter().all(|cell| cell.table == table && cell.row == 1));
+            assert!(page.table_cells.iter().any(|cell| cell.column == 0));
+            assert!(page.table_cells.iter().any(|cell| cell.column == 1));
+        }
     }
 }

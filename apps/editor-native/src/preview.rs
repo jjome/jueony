@@ -46,7 +46,11 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+    cell_search: Option<cell_search::CellSearch>,
 }
+
+#[path = "preview_cell_search.rs"]
+mod cell_search;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
@@ -133,6 +137,7 @@ impl Preview {
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
+            cell_search: None,
         })
     }
 
@@ -155,6 +160,27 @@ impl Preview {
         let section = self.active_section();
         let setup = self.editor.section_page_setup(self.version, section)?;
         Ok((self.version, section, setup))
+    }
+
+    pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let section = self.active_section();
+        Ok((self.version, section, self.editor.section_default_tab_spacing(self.version, section)?))
+    }
+
+    pub(crate) fn apply_section_tabs(
+        &mut self, captured: (DocumentVersion, usize, PageLength), spacing: PageLength,
+    ) -> Result<(), DocumentError> {
+        if self.current_section_tabs()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_default_tab_spacing(captured.0, captured.1, spacing)?;
+        if version != self.version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_page_setup(
@@ -833,6 +859,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn current_paragraph_tabs(
+        &self,
+    ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((self.version, paragraph, self.editor.paragraph_tabs(self.version, paragraph)?))
+    }
+
+    pub(crate) fn apply_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: jueony_editor_native::ParagraphTabs,
+    ) -> Result<(), DocumentError> {
+        if self.version != version || self.caret.paragraph != paragraph
+            || self.cell_focus.is_some() || self.cell_view_active()
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_tabs(version, paragraph, tabs)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     fn refresh_formatted_body(&mut self, version: DocumentVersion) {
         self.version = version;
         let current = self.page().map_or(0, |page| page.index);
@@ -921,6 +972,7 @@ impl Preview {
         self.selection = selection;
         self.caret = caret;
         self.cell_focus = None;
+        self.cell_view = None;
         self.cancel_pending_input();
         Ok([start_rect, end_rect])
     }

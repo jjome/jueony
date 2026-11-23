@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
@@ -64,6 +65,16 @@ pub(crate) trait DocumentEngine {
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
 
+    fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_tabs(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 
     fn set_paragraph_alignment(
@@ -96,6 +107,36 @@ pub(crate) trait DocumentEngine {
         ranges: &[TextRange],
         replacement: &str,
     ) -> Result<usize, DocumentError>;
+
+    fn cell_search_fragments(
+        &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, _document: &'a Self::Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        std::iter::empty()
+    }
+
+    fn nested_cell_text<'a>(
+        &self, _document: &'a Self::Document, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_ranges(
+        &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paste_body(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
@@ -247,6 +288,12 @@ pub(crate) trait DocumentEngine {
     ) -> Result<PageLayout, DocumentError>;
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
+
+    fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 

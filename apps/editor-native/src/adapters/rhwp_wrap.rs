@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabStop, ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
@@ -23,6 +24,13 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
 
 fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
+}
+
+fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
+    let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
+        control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+    }).collect();
+    rhwp_wrap::NestedCellAddress { anchor: body_paragraph(address.anchor), path }
 }
 
 fn app_paragraph_alignment(alignment: rhwp_wrap::ParagraphAlignment) -> ParagraphAlignment {
@@ -292,6 +300,31 @@ impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
 
+    fn paragraph_tabs(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        let tabs = document.body_paragraph_tabs(body_paragraph(paragraph)).map_err(edit_error)?;
+        Ok(ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        })
+    }
+
+    fn set_paragraph_tabs(
+        &self, document: &mut Document, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        let tabs = rhwp_wrap::ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| rhwp_wrap::ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        };
+        document.set_body_paragraph_tabs(body_paragraph(paragraph), tabs)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_alignment(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         document.body_paragraph_alignment(body_paragraph(paragraph)).map(app_paragraph_alignment).map_err(edit_error)
     }
@@ -447,6 +480,16 @@ impl DocumentEngine for RhwpWrap {
         Ok((inserted.inserted_column, dimensions))
     }
 
+    fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {
+        document.section_default_tab_spacing(section).map(|spacing| crate::PageLength(spacing.0)).map_err(page_setup_error)
+    }
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_default_tab_spacing(section, rhwp_wrap::PageLength(spacing.0)).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }
@@ -503,6 +546,60 @@ impl DocumentEngine for RhwpWrap {
             .apply(DocumentEdit::ReplaceText { range, replacement })
             .map(|_| ())
             .map_err(edit_error)
+    }
+
+    fn cell_search_fragments(
+        &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        let fragments = match location {
+            crate::CellSearchLocation::Direct(cell) => document.cell_search_fragments(&rhwp_wrap::CellTextRange {
+                paragraph: engine_cell(cell), bytes,
+            }),
+            crate::CellSearchLocation::Nested(cell) => document.nested_cell_search_fragments(&rhwp_wrap::NestedCellRange {
+                address: engine_nested_cell(cell), bytes,
+            }),
+        }.map_err(edit_error)?;
+        Ok(fragments.into_iter().map(|fragment| crate::CellSearchFragment {
+            page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
+            bounds: crate::PageRect {
+                x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
+            },
+        }).collect())
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, document: &'a Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        document.nested_cell_sources().map(|(address, text)| {
+            let path = address.path.into_iter().map(|step| crate::CellPathStep {
+                control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+            }).collect();
+            (crate::NestedCellAddress { anchor: app_paragraph(address.anchor), path }, text)
+        })
+    }
+
+    fn nested_cell_text<'a>(
+        &self, document: &'a Document, address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, document: &mut Document, matches: &[crate::NestedCellTextMatch], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = matches.iter().map(|found| rhwp_wrap::NestedCellRange {
+            address: engine_nested_cell(found.address()), bytes: found.bytes(),
+        }).collect();
+        document.replace_nested_cell_ranges(&ranges, replacement).map_err(edit_error)
+    }
+
+    fn replace_cell_ranges(
+        &self, document: &mut Document, ranges: &[CellTextRange], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = ranges.iter().map(|range| rhwp_wrap::CellTextRange {
+            paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+        }).collect();
+        document.replace_cell_ranges(&ranges, replacement).map_err(edit_error)
     }
 
     fn paste_body(

@@ -55,6 +55,7 @@ pub struct Frame<'a> {
     pub caret: Option<TextCaret>,
     pub anchor: Option<TextCaret>,
     pub preedit: Option<&'a LocatedPreedit>,
+    pub search: &'a [jueony_editor_native::CellSearchFragment],
     pub cell_block: &'a [jueony_editor_native::PageRect],
 }
 
@@ -68,6 +69,11 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn search_highlight_count(&self) -> usize {
+        self.surface.as_ref().map_or(0, |surface| surface.search_highlights)
+    }
+
     pub fn new() -> Result<Self> {
         // These factories are created and used on the window thread.
         unsafe {
@@ -148,6 +154,8 @@ struct Surface {
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
     dpi: u32,
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    search_highlights: usize,
 }
 
 impl Surface {
@@ -181,6 +189,8 @@ impl Surface {
                 target,
                 size,
                 dpi,
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                search_highlights: 0,
             })
         }
     }
@@ -284,6 +294,8 @@ impl Surface {
                 Some(notice) => notice.encode_utf16().collect(),
                 None => format!("A4  ·  {mode}{:.0}%", page.zoom * 100.0).encode_utf16().collect(),
             };
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            { self.search_highlights = 0; }
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(227, 233, 240)));
             if draw_body {
@@ -307,6 +319,17 @@ impl Surface {
                 }
                 for &bounds in frame.cell_block {
                     self.target.FillRectangle(&document_rect(bounds, &page), &self.selection);
+                }
+                if let Some(document) = document_page {
+                    for fragment in frame.search.iter().filter(|fragment| fragment.page_index == document.index) {
+                        if let Some(span) = spans.get(fragment.run) {
+                            for bounds in span.highlight(fragment.utf16.clone()) {
+                                self.target.FillRectangle(&bounds, &self.selection);
+                                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                                { self.search_highlights += 1; }
+                            }
+                        }
+                    }
                 }
                 for span in spans {
                     self.target.DrawTextLayout(
@@ -460,6 +483,24 @@ struct TextSpan {
 }
 
 impl TextSpan {
+    fn highlight(&self, utf16: std::ops::Range<u32>) -> Vec<D2D_RECT_F> {
+        let length = utf16.end - utf16.start;
+        let mut metrics = vec![DWRITE_HIT_TEST_METRICS::default(); length as usize];
+        let mut count = 0;
+        let hit = unsafe {
+            self.layout.HitTestTextRange(
+                utf16.start, length, self.origin.X, self.origin.Y, Some(&mut metrics), &mut count,
+            )
+        };
+        if hit.is_err() || count as usize > metrics.len() {
+            return Vec::new();
+        }
+        metrics.truncate(count as usize);
+        metrics.into_iter().map(|hit| D2D_RECT_F {
+            left: hit.left, top: hit.top, right: hit.left + hit.width, bottom: hit.top + hit.height,
+        }).collect()
+    }
+
     #[cfg(test)]
     fn new(write: &IDWriteFactory, run: &PageTextRun, page: &Page) -> Result<Self> {
         Self::with_formats(&mut TextFormats::new(write.clone()), run, page)

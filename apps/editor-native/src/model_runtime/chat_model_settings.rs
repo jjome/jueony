@@ -9,11 +9,18 @@ const FORMAT_VERSION: u8 = 1;
 const MAX_SETTINGS_BYTES: usize = 4096;
 
 /// The preference for one chat. Credentials and network destinations are not persisted here.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "StoredSettings", into = "StoredSettings")]
 pub struct ChatModelSettings {
     workspace: WorkspaceId,
     thread: ThreadId,
     selection: ModelSelection,
+}
+
+impl fmt::Debug for ChatModelSettings {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_struct("ChatModelSettings").finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,6 +70,10 @@ impl ChatModelSettings {
         &self.selection
     }
 
+    pub(crate) fn belongs_to(&self, workspace: WorkspaceId, thread: ThreadId) -> bool {
+        (self.workspace, self.thread) == (workspace, thread)
+    }
+
     pub fn load(
         bytes: &[u8],
         workspace: WorkspaceId,
@@ -73,11 +84,24 @@ impl ChatModelSettings {
         }
         let stored: StoredSettings = serde_json::from_slice(bytes)
             .map_err(|_| ChatModelSettingsError::InvalidData)?;
+        let settings = Self::try_from(stored)?;
+        if !settings.belongs_to(workspace, thread) {
+            return Err(ChatModelSettingsError::WrongChat);
+        }
+        Ok(settings)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, ChatModelSettingsError> {
+        serde_json::to_vec(self).map_err(|_| ChatModelSettingsError::InvalidData)
+    }
+}
+
+impl TryFrom<StoredSettings> for ChatModelSettings {
+    type Error = ChatModelSettingsError;
+
+    fn try_from(stored: StoredSettings) -> Result<Self, Self::Error> {
         if stored.version != FORMAT_VERSION {
             return Err(ChatModelSettingsError::UnsupportedVersion);
-        }
-        if (stored.workspace, stored.thread) != (workspace, thread) {
-            return Err(ChatModelSettingsError::WrongChat);
         }
         let provider = match stored.provider {
             StoredProvider::OpenAi => ProviderId::OpenAiResponses,
@@ -87,23 +111,25 @@ impl ChatModelSettings {
         };
         let selection = ModelSelection::for_provider(provider, stored.model)
             .map_err(|_| ChatModelSettingsError::InvalidData)?;
-        Ok(Self::new(workspace, thread, selection))
+        Ok(Self::new(stored.workspace, stored.thread, selection))
     }
+}
 
-    pub fn encode(&self) -> Result<Vec<u8>, ChatModelSettingsError> {
-        let provider = match self.selection.provider() {
+impl From<ChatModelSettings> for StoredSettings {
+    fn from(settings: ChatModelSettings) -> Self {
+        let provider = match settings.selection.provider() {
             ProviderId::OpenAiResponses => StoredProvider::OpenAi,
             ProviderId::AnthropicMessages => StoredProvider::Claude,
             ProviderId::GeminiGenerateContent => StoredProvider::Gemini,
             ProviderId::HyperClovaChatCompletions => StoredProvider::Hyperclova,
         };
-        serde_json::to_vec(&StoredSettings {
+        Self {
             version: FORMAT_VERSION,
-            workspace: self.workspace,
-            thread: self.thread,
+            workspace: settings.workspace,
+            thread: settings.thread,
             provider,
-            model: self.selection.name().to_owned(),
-        }).map_err(|_| ChatModelSettingsError::InvalidData)
+            model: settings.selection.name,
+        }
     }
 }
 

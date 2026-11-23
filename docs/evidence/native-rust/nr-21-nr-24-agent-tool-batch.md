@@ -128,3 +128,11 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 구현 커밋 `7694b24e832021d536ba46f5e9e793c082eb3167`에서 비활성 데스크톱과 WinHTTP 루프백 검사 1개가 통과했다. 7개 시나리오는 확인 거절, 슬롯 범위 밖, 같은 슬롯에 서로 다른 ID, 중복 ID, 승인 후 취소, 승인 후 수동 입력으로 인한 오래된 승인, 정상 적용과 앱 Undo를 다뤘다. 첫 실행에서 테스트 창의 기본 제공자가 OpenAI로 남아 있어 Claude까지 도달하지 못했고, 테스트에 Claude 활성 선택을 지정해 다시 실행했다.
 
 실행 경로는 `build/rhwp-wrap/agent-review-batch-probe`의 `build-claude-rewrite.ps1`과 `run-claude-rewrite.ps1`이다. `claude-test.log`의 SHA-256은 `6a7d0ad063e827e780d0b3af0db748b148883d2bb141e587880b3a981d4a3a45`다. 동일 바이너리의 `agent_review::tests:: model_job::tests::` 회귀 검사 19개도 통과했으며 `claude-regression.log`의 SHA-256은 `4f22b1bc8e6dd49ce636a8443ee20f748f2671ee67d4a3044affd720a0a23331`이다.
+
+## 06:09 Gemini GenerateContent 단일 슬롯 응답 후보
+
+`AgentToolPort::receive_gemini_response`는 기존 GenerateContent 계약으로 후보 하나의 완료 상태 `STOP`, `model` 역할, `parts`의 `functionCall`과 객체형 `args`를 읽는다. Gemini에서 호출 ID는 선택 필드다. ID가 없으면 실제 로컬 회차에 대응하는 식별자를 사용하며, 제공자가 보낸 ID가 있으면 기존 포트의 중복 검사에 넘긴다. Claude의 `tool_use`·`input`과 OpenAI의 `function_call`·JSON 문자열 `arguments`는 각 디코더를 유지한다. [Google GenerateContent](https://ai.google.dev/api/generate-content) · [Google FunctionCall](https://ai.google.dev/api/caching#FunctionCall)
+
+합성 후보의 권한은 한 응답의 `replace_body_text` 호출 하나와 사용자 선택 슬롯 `0`이다. 일반 텍스트와 서명 메타데이터는 편집 입력으로 쓰이지 않는다. 미완료·차단·중복 호출·잘못된 슬롯·다른 회차의 응답·취소는 승인이나 적용으로 이어지지 않는다. 실제 Gemini 서비스, 키, 도구 등록 요청, 메뉴 연결은 이 응답 포트 검증 범위에 포함되지 않는다.
+
+고정 Windows GNU 캐시에서 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-gemini-wire.ps1`을 실행해 19개 검사가 통과했다. 새 Gemini 검사 2개는 ID가 없는 연속 회차, 지연·중복·차단·미완료, 승인 전 무변경, 승인 후 취소 및 한 단계 Undo를 검증했다. 같은 폴더의 `gemini-wire-test.log` SHA-256은 `569aed498f7eec5c4ef045554899cc7950da239feba9da0a50badf5dda29c5f9`이다. Cargo 재현에는 `agent_review::tests::` 필터를 사용한다.

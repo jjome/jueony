@@ -12,6 +12,9 @@ mod history;
 mod jueony;
 #[path = "domain/model.rs"]
 mod model;
+#[cfg(test)]
+#[path = "adapters/recovery_store.rs"]
+mod recovery_store;
 #[allow(dead_code)]
 #[path = "../../editor/src-tauri/src/storage.rs"]
 mod native_storage;

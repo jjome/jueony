@@ -1,0 +1,554 @@
+use std::{
+    fmt, fs,
+    fs::{File, OpenOptions},
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
+};
+
+use sha2::{Digest, Sha256};
+use tempfile::{Builder, NamedTempFile};
+
+use crate::contracts::DocumentFormat;
+use crate::model::{DocumentId, DocumentVersion};
+
+const ENTRY_PREFIX: &str = "draft-";
+const ENTRY_SUFFIX: &str = ".snapshot";
+const STAGE_PREFIX: &str = ".stage-";
+const KEY_LENGTH: usize = 24;
+const MAX_PAYLOAD: u64 = 256 * 1024 * 1024;
+const SIGNATURE: &[u8; 8] = b"JUEONYRC";
+const SCHEMA: u16 = 1;
+const DIGEST_LENGTH: usize = 32;
+const KEY_OFFSET: usize = 12;
+const DOCUMENT_OFFSET: usize = KEY_OFFSET + KEY_LENGTH;
+const REVISION_OFFSET: usize = DOCUMENT_OFFSET + 8;
+const LENGTH_OFFSET: usize = REVISION_OFFSET + 8;
+const HEADER_LENGTH: usize = LENGTH_OFFSET + 8;
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct RecoveryId(String);
+
+impl RecoveryId {
+    fn parse(value: &str) -> Option<Self> {
+        (value.len() == KEY_LENGTH && value.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .then(|| Self(value.to_owned()))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RecoverySnapshot {
+    pub(crate) version: DocumentVersion,
+    pub(crate) format: DocumentFormat,
+    pub(crate) bytes: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RecoveryErrorKind {
+    InvalidDirectory,
+    InvalidSnapshot,
+    MissingEntry,
+    StaleRevision,
+    VersionConflict,
+    DifferentDocument,
+    Corrupt,
+    UnsupportedSchema,
+    File,
+}
+
+pub(crate) struct RecoveryError {
+    kind: RecoveryErrorKind,
+    path: PathBuf,
+    source: Option<io::Error>,
+}
+
+impl fmt::Debug for RecoveryError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_struct("RecoveryError")
+            .field("kind", &self.kind).field("path", &self.path).field("source", &self.source)
+            .finish()
+    }
+}
+
+impl RecoveryError {
+    pub(crate) fn kind(&self) -> RecoveryErrorKind {
+        self.kind
+    }
+}
+
+impl fmt::Display for RecoveryError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use RecoveryErrorKind::*;
+        output.write_str(match self.kind {
+            InvalidDirectory => "자동 복구 저장 폴더를 사용할 수 없습니다.",
+            InvalidSnapshot => "자동 복구에 저장할 한글 문서 데이터가 올바르지 않습니다.",
+            MissingEntry => "선택한 자동 복구본을 찾을 수 없습니다.",
+            StaleRevision => "선택한 자동 복구본에 더 새 문서 상태가 저장되어 있습니다.",
+            VersionConflict => "같은 문서 버전으로 서로 다른 자동 복구 데이터가 만들어졌습니다.",
+            DifferentDocument => "이 자동 복구본은 다른 초안에 해당합니다.",
+            Corrupt => "자동 복구본의 무결성을 확인할 수 없습니다.",
+            UnsupportedSchema => "이 버전의 자동 복구본을 읽을 수 없습니다.",
+            File => "자동 복구본에 접근할 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for RecoveryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_ref().map(|error| error as &(dyn std::error::Error + 'static))
+    }
+}
+
+pub(crate) struct RecoveryStore {
+    directory: PathBuf,
+}
+
+impl RecoveryStore {
+    /// The caller supplies an existing directory dedicated to Jueony recovery entries.
+    pub(crate) fn open(directory: &Path) -> Result<Self, RecoveryError> {
+        if !directory.is_absolute() {
+            return Err(failure(RecoveryErrorKind::InvalidDirectory, directory));
+        }
+        let directory = directory.canonicalize().map_err(|error| RecoveryError {
+            kind: RecoveryErrorKind::InvalidDirectory,
+            path: directory.to_owned(),
+            source: Some(error),
+        })?;
+        if !directory.is_dir() {
+            return Err(failure(RecoveryErrorKind::InvalidDirectory, &directory));
+        }
+        Ok(Self { directory })
+    }
+
+    /// Publishes a new recovery entry under a durable key unique to this draft.
+    pub(crate) fn create(&self, snapshot: &RecoverySnapshot) -> Result<RecoveryId, RecoveryError> {
+        let mut stage = self.new_stage()?;
+        let id = stage.path().file_name().and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(STAGE_PREFIX)).and_then(RecoveryId::parse)
+            .ok_or_else(|| failure(RecoveryErrorKind::InvalidSnapshot, stage.path()))?;
+        verify_stage(&mut stage, &id, snapshot)?;
+        let destination = self.entry_path(&id);
+        stage.persist_noclobber(&destination)
+            .map_err(|error| file_failure(&destination, error.error))?;
+        Ok(id)
+    }
+
+    /// Only existing entries for this draft can advance. Identical retries are idempotent.
+    pub(crate) fn publish(
+        &self,
+        id: &RecoveryId,
+        snapshot: &RecoverySnapshot,
+    ) -> Result<(), RecoveryError> {
+        let mut stage = self.new_stage()?;
+        let written = verify_stage(&mut stage, id, snapshot)?;
+        let _gate = self.lock_writers()?;
+        let destination = self.entry_path(id);
+        let previous = {
+            let mut file = open_entry(&destination)?
+                .ok_or_else(|| failure(RecoveryErrorKind::MissingEntry, &destination))?;
+            read_verified(&mut file, &destination, id, &mut io::sink())?
+        };
+        if written.version.document != previous.version.document {
+            return Err(failure(RecoveryErrorKind::DifferentDocument, &destination));
+        }
+        match written.version.revision.cmp(&previous.version.revision) {
+            std::cmp::Ordering::Less => {
+                Err(failure(RecoveryErrorKind::StaleRevision, &destination))
+            }
+            std::cmp::Ordering::Equal if written.digest == previous.digest => Ok(()),
+            std::cmp::Ordering::Equal => {
+                Err(failure(RecoveryErrorKind::VersionConflict, &destination))
+            }
+            std::cmp::Ordering::Greater => stage.persist(&destination)
+                .map(|_| ())
+                .map_err(|error| file_failure(&destination, error.error)),
+        }
+    }
+
+    pub(crate) fn entries(&self) -> Result<Vec<RecoveryId>, RecoveryError> {
+        let mut ids = Vec::new();
+        let entries = fs::read_dir(&self.directory).map_err(|error| file_failure(&self.directory, error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| file_failure(&self.directory, error))?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|name| name.strip_prefix(ENTRY_PREFIX))
+                .and_then(|name| name.strip_suffix(ENTRY_SUFFIX)).and_then(RecoveryId::parse)
+            else { continue };
+            if entry.file_type().map_err(|error| file_failure(&entry.path(), error))?.is_file() {
+                ids.push(id);
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// Returns verified bytes as an unbound draft.
+    pub(crate) fn read(&self, id: &RecoveryId) -> Result<Option<RecoverySnapshot>, RecoveryError> {
+        let path = self.entry_path(id);
+        let Some(mut file) = open_entry(&path)? else { return Ok(None) };
+        let mut bytes = Vec::new();
+        let record = read_verified(&mut file, &path, id, &mut bytes)?;
+        Ok(Some(RecoverySnapshot { version: record.version, format: record.format, bytes }))
+    }
+
+    /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
+    pub(crate) fn discard(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
+        let _gate = self.lock_writers()?;
+        let path = self.entry_path(id);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(file_failure(&path, error)),
+        }
+    }
+
+    fn entry_path(&self, id: &RecoveryId) -> PathBuf {
+        self.directory.join(format!("{ENTRY_PREFIX}{}{ENTRY_SUFFIX}", id.0))
+    }
+
+    fn new_stage(&self) -> Result<NamedTempFile, RecoveryError> {
+        Builder::new().prefix(STAGE_PREFIX).rand_bytes(KEY_LENGTH).tempfile_in(&self.directory)
+            .map_err(|error| file_failure(&self.directory, error))
+    }
+
+    fn lock_writers(&self) -> Result<File, RecoveryError> {
+        let path = self.directory.join(".jueony-recovery.lock");
+        let gate = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+            .open(&path).map_err(|error| file_failure(&path, error))?;
+        gate.lock().map_err(|error| file_failure(&path, error))?;
+        Ok(gate)
+    }
+}
+
+fn open_entry(path: &Path) -> Result<Option<File>, RecoveryError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(file_failure(path, error)),
+    };
+    if !metadata.is_file() {
+        return Err(failure(RecoveryErrorKind::Corrupt, path));
+    }
+    match File::open(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(file_failure(path, error)),
+    }
+}
+
+struct VerifiedRecord {
+    version: DocumentVersion,
+    format: DocumentFormat,
+    digest: [u8; DIGEST_LENGTH],
+}
+
+fn verify_stage(
+    stage: &mut NamedTempFile,
+    id: &RecoveryId,
+    snapshot: &RecoverySnapshot,
+) -> Result<VerifiedRecord, RecoveryError> {
+    let path = stage.path().to_owned();
+    let length = snapshot.bytes.len() as u64;
+    if length > MAX_PAYLOAD || !has_signature(snapshot.format, &snapshot.bytes) {
+        return Err(failure(RecoveryErrorKind::InvalidSnapshot, &path));
+    }
+    let mut header = [0; HEADER_LENGTH];
+    header[..8].copy_from_slice(SIGNATURE);
+    header[8..10].copy_from_slice(&SCHEMA.to_le_bytes());
+    header[10] = match snapshot.format { DocumentFormat::Hwp => 1, DocumentFormat::Hwpx => 2 };
+    header[KEY_OFFSET..DOCUMENT_OFFSET].copy_from_slice(id.0.as_bytes());
+    header[DOCUMENT_OFFSET..REVISION_OFFSET].copy_from_slice(&snapshot.version.document.0.to_le_bytes());
+    header[REVISION_OFFSET..LENGTH_OFFSET].copy_from_slice(&snapshot.version.revision.to_le_bytes());
+    header[LENGTH_OFFSET..].copy_from_slice(&length.to_le_bytes());
+    let mut hash = Sha256::new();
+    hash.update(header);
+    hash.update(&snapshot.bytes);
+    let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
+
+    let file = stage.as_file_mut();
+    file.write_all(&header).and_then(|()| file.write_all(&digest))
+        .and_then(|()| file.write_all(&snapshot.bytes)).and_then(|()| file.sync_all())
+        .and_then(|()| file.rewind()).map_err(|error| file_failure(&path, error))?;
+    let verified = read_verified(file, &path, id, &mut io::sink())?;
+    if verified.digest != digest {
+        return Err(failure(RecoveryErrorKind::Corrupt, &path));
+    }
+    Ok(verified)
+}
+
+fn read_verified(
+    file: &mut File,
+    path: &Path,
+    id: &RecoveryId,
+    output: &mut impl Write,
+) -> Result<VerifiedRecord, RecoveryError> {
+    let corrupt = || failure(RecoveryErrorKind::Corrupt, path);
+    let mut header = [0; HEADER_LENGTH];
+    let mut stored_digest = [0; DIGEST_LENGTH];
+    file.read_exact(&mut header).and_then(|()| file.read_exact(&mut stored_digest))
+        .map_err(|error| read_failure(path, error))?;
+    if &header[..8] != SIGNATURE {
+        return Err(corrupt());
+    }
+    if u16::from_le_bytes([header[8], header[9]]) != SCHEMA {
+        return Err(failure(RecoveryErrorKind::UnsupportedSchema, path));
+    }
+    if header[11] != 0 || &header[KEY_OFFSET..DOCUMENT_OFFSET] != id.0.as_bytes() {
+        return Err(corrupt());
+    }
+    let format = match header[10] {
+        1 => DocumentFormat::Hwp,
+        2 => DocumentFormat::Hwpx,
+        _ => return Err(corrupt()),
+    };
+    let version = DocumentVersion {
+        document: DocumentId(read_number(&header, DOCUMENT_OFFSET)),
+        revision: read_number(&header, REVISION_OFFSET),
+    };
+    let length = read_number(&header, LENGTH_OFFSET);
+    let file_size = file.metadata().map_err(|error| file_failure(path, error))?.len();
+    if length == 0 || length > MAX_PAYLOAD
+        || file_size != (HEADER_LENGTH + DIGEST_LENGTH) as u64 + length
+    {
+        return Err(corrupt());
+    }
+
+    let mut hash = Sha256::new();
+    hash.update(header);
+    let mut remaining = length;
+    let mut buffer = [0; 64 * 1024];
+    while remaining != 0 {
+        let count = remaining.min(buffer.len() as u64) as usize;
+        let chunk = &mut buffer[..count];
+        file.read_exact(chunk).map_err(|error| read_failure(path, error))?;
+        if remaining == length && !has_signature(format, chunk) {
+            return Err(corrupt());
+        }
+        hash.update(&*chunk);
+        output.write_all(chunk).map_err(|error| file_failure(path, error))?;
+        remaining -= count as u64;
+    }
+    let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
+    if stored_digest != digest || file.read(&mut buffer[..1]).map_err(|error| file_failure(path, error))? != 0 {
+        return Err(corrupt());
+    }
+    Ok(VerifiedRecord { version, format, digest })
+}
+
+fn has_signature(format: DocumentFormat, bytes: &[u8]) -> bool {
+    bytes.starts_with(match format {
+        DocumentFormat::Hwp => b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
+        DocumentFormat::Hwpx => b"PK\x03\x04",
+    })
+}
+
+fn read_number(header: &[u8; HEADER_LENGTH], offset: usize) -> u64 {
+    u64::from_le_bytes(header[offset..offset + 8].try_into().expect("fixed recovery header field"))
+}
+
+fn failure(kind: RecoveryErrorKind, path: &Path) -> RecoveryError {
+    RecoveryError { kind, path: path.to_owned(), source: None }
+}
+
+fn file_failure(path: &Path, error: io::Error) -> RecoveryError {
+    RecoveryError { kind: RecoveryErrorKind::File, path: path.to_owned(), source: Some(error) }
+}
+
+fn read_failure(path: &Path, error: io::Error) -> RecoveryError {
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        failure(RecoveryErrorKind::Corrupt, path)
+    } else {
+        file_failure(path, error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, process::{Child, Command}, thread, time::{Duration, Instant}};
+
+    const PROCESS_TEST: &str = "recovery_survives_new_processes_and_abandoned_stage";
+    const TEST_PHASE: &str = "JUEONY_RECOVERY_STORE_TEST_PHASE";
+    const TEST_DIRECTORY: &str = "JUEONY_RECOVERY_STORE_TEST_DIRECTORY";
+    const TEST_PREFIX: &str = "jueony-recovery-store-test-";
+
+    fn snapshot(document: u64, revision: u64, format: DocumentFormat, value: &str) -> RecoverySnapshot {
+        let mut bytes = match format {
+            DocumentFormat::Hwp => b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".to_vec(),
+            DocumentFormat::Hwpx => b"PK\x03\x04".to_vec(),
+        };
+        bytes.extend_from_slice(value.as_bytes());
+        RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format, bytes }
+    }
+
+    #[test]
+    fn publishes_exact_versions_and_discards_only_the_requested_entry() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let original = snapshot(1, 3, DocumentFormat::Hwp, "문서 초안");
+        let id = store.create(&original).unwrap();
+        // A new process can issue the same in-memory DocumentId.
+        let other = store.create(&original).unwrap();
+        assert_ne!(id, other);
+        assert_eq!(store.read(&id).unwrap(), Some(original.clone()));
+        store.publish(&id, &original).unwrap();
+
+        let conflict = snapshot(1, 3, DocumentFormat::Hwp, "다른 내용");
+        assert_eq!(store.publish(&id, &conflict).unwrap_err().kind(), RecoveryErrorKind::VersionConflict);
+        let foreign = snapshot(2, 99, DocumentFormat::Hwp, "다른 문서");
+        assert_eq!(store.publish(&id, &foreign).unwrap_err().kind(), RecoveryErrorKind::DifferentDocument);
+        assert_eq!(store.read(&id).unwrap(), Some(original.clone()));
+
+        let updated = snapshot(1, 4, DocumentFormat::Hwpx, "그 다음 초안");
+        store.publish(&id, &updated).unwrap();
+        assert_eq!(store.publish(&id, &original).unwrap_err().kind(), RecoveryErrorKind::StaleRevision);
+        assert_eq!(store.read(&id).unwrap(), Some(updated.clone()));
+        assert!(store.discard(&id).unwrap());
+        assert!(!store.discard(&id).unwrap());
+        assert_eq!(store.publish(&id, &updated).unwrap_err().kind(), RecoveryErrorKind::MissingEntry);
+        assert_eq!(store.entries().unwrap(), vec![other.clone()]);
+        assert_eq!(store.read(&other).unwrap(), Some(original));
+    }
+
+    #[test]
+    fn rejected_input_and_corruption_preserve_recoverable_evidence() {
+        use RecoveryErrorKind::*;
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let original = snapshot(1, 2, DocumentFormat::Hwpx, "복구될 내용");
+        let id = store.create(&original).unwrap();
+        let mut invalid = original.clone();
+        invalid.version.revision += 1;
+        invalid.format = DocumentFormat::Hwp;
+        assert_eq!(store.publish(&id, &invalid).unwrap_err().kind(), InvalidSnapshot);
+        assert_eq!(store.read(&id).unwrap(), Some(original));
+
+        let location = store.entry_path(&id);
+        let clean = fs::read(&location).unwrap();
+        let mut tampered = clean.clone();
+        tampered[REVISION_OFFSET] ^= 1;
+        fs::write(&location, &tampered).unwrap();
+        let damage = store.read(&id).unwrap_err();
+        assert_eq!(damage.kind(), Corrupt);
+        assert_eq!(damage.path, location);
+        assert!(!damage.to_string().contains(&location.to_string_lossy().to_string()));
+
+        let mut tampered_payload = clean.clone();
+        *tampered_payload.last_mut().unwrap() ^= 1;
+        fs::write(&location, &tampered_payload).unwrap();
+        assert_eq!(store.read(&id).unwrap_err().kind(), Corrupt);
+        fs::write(&location, &clean[..clean.len() - 1]).unwrap();
+        assert_eq!(store.read(&id).unwrap_err().kind(), Corrupt);
+        let update = snapshot(1, 5, DocumentFormat::Hwpx, "후속 작성");
+        assert_eq!(store.publish(&id, &update).unwrap_err().kind(), Corrupt);
+        assert_eq!(fs::read(&location).unwrap(), clean[..clean.len() - 1]);
+        assert!(store.discard(&id).unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn blocked_windows_rename_retains_previous_snapshot_until_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        const SHARE_READ: u32 = 1;
+        const SHARE_WRITE: u32 = 2;
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let original = snapshot(3, 4, DocumentFormat::Hwp, "지금 복구 상태");
+        let id = store.create(&original).unwrap();
+        let newer = snapshot(3, 5, DocumentFormat::Hwp, "새로 쓴 복구 상태");
+
+        let blocker = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE)
+            .open(store.entry_path(&id)).unwrap();
+        assert_eq!(store.publish(&id, &newer).unwrap_err().kind(), RecoveryErrorKind::File);
+        assert_eq!(store.read(&id).unwrap(), Some(original));
+        drop(blocker);
+
+        store.publish(&id, &newer).unwrap();
+        assert_eq!(store.read(&id).unwrap(), Some(newer));
+    }
+
+    #[test]
+    fn recovery_survives_new_processes_and_abandoned_stage() {
+        if let Ok(phase) = env::var(TEST_PHASE) {
+            let directory = env::var_os(TEST_DIRECTORY).unwrap();
+            let directory = Path::new(&directory);
+            assert!(directory.is_absolute());
+            assert!(directory.file_name().unwrap().to_str().unwrap().starts_with(TEST_PREFIX));
+            let store = RecoveryStore::open(directory).unwrap();
+            let hwp = snapshot(7, 2, DocumentFormat::Hwp, "저장하지 않은 초안");
+            let hwpx = snapshot(7, 5, DocumentFormat::Hwpx, "두 번째 한글 초안");
+            match phase.as_str() {
+                "publish" => {
+                    store.create(&hwp).unwrap();
+                    store.create(&hwpx).unwrap();
+                }
+                "torn" => {
+                    let mut stage = store.new_stage().unwrap();
+                    stage.write_all(b"JUEONYRC\x01").unwrap();
+                    stage.as_file().sync_all().unwrap();
+                    fs::write(directory.join("torn.ready"), std::process::id().to_le_bytes()).unwrap();
+                    loop { thread::park(); }
+                }
+                "read" => {
+                    let ids = store.entries().unwrap();
+                    let recovered: Vec<_> = ids.iter().map(|id| store.read(id).unwrap().unwrap()).collect();
+                    assert_eq!(recovered.len(), 2);
+                    assert!(recovered.contains(&hwp));
+                    assert!(recovered.contains(&hwpx));
+                }
+                _ => panic!("unexpected recovery test phase {phase}"),
+            }
+            fs::write(directory.join(format!("{phase}.done")), std::process::id().to_le_bytes()).unwrap();
+            return;
+        }
+
+        let scratch = Builder::new().prefix(TEST_PREFIX).tempdir().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        complete_child(scratch.path(), "publish", deadline);
+
+        let mut torn = start_child(scratch.path(), "torn");
+        let marker = scratch.path().join("torn.ready");
+        while fs::read(&marker).ok().as_deref() != Some(&torn.id().to_le_bytes()) {
+            assert!(torn.try_wait().unwrap().is_none(), "torn write child exited before interruption");
+            if Instant::now() >= deadline {
+                terminate(&mut torn);
+                panic!("torn write child timed out");
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        terminate(&mut torn);
+        assert!(fs::read_dir(scratch.path()).unwrap().any(|entry| {
+            entry.unwrap().file_name().to_string_lossy().starts_with(STAGE_PREFIX)
+        }));
+        complete_child(scratch.path(), "read", deadline);
+    }
+
+    fn start_child(directory: &Path, phase: &str) -> Child {
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let test = format!("{module}::{PROCESS_TEST}");
+        Command::new(env::current_exe().unwrap()).args(["--exact", &test])
+            .env(TEST_DIRECTORY, directory).env(TEST_PHASE, phase).spawn().unwrap()
+    }
+
+    fn complete_child(directory: &Path, phase: &str, deadline: Instant) {
+        let mut child = start_child(directory, phase);
+        let pid = child.id();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "recovery {phase} child failed {status}");
+                assert_eq!(fs::read(directory.join(format!("{phase}.done"))).unwrap(), pid.to_le_bytes());
+                return;
+            }
+            if Instant::now() >= deadline {
+                terminate(&mut child);
+                panic!("recovery {phase} child timed out");
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn terminate(child: &mut Child) {
+        child.kill().expect("terminate only the owned recovery probe process");
+        child.wait().expect("wait for the owned recovery probe process");
+    }
+}

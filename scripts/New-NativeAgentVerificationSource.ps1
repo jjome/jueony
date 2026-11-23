@@ -7,7 +7,8 @@ param(
     [switch]$ClaudeWord,
     [switch]$EditingCheckpoint,
     [switch]$GeminiExcel,
-    [switch]$LayoutObjects
+    [switch]$LayoutObjects,
+    [switch]$FourProviders
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +40,7 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
 }
 
@@ -159,7 +160,7 @@ fn exercise_merge() {
     }
 }
 
-if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel) {
+if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel -or $FourProviders) {
     Update-Source 'reference_pdf_win32_driver.rs' {
         param($text)
         $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
@@ -190,6 +191,8 @@ if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel) {
         $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
     }
 }
+
+if ($FourProviders) { return }
 
 if ($GeminiExcel) {
     Update-Source 'window_gemini_agent_test.rs' {

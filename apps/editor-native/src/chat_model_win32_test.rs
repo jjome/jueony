@@ -19,6 +19,7 @@ struct Driver {
     titles: [Vec<u16>; 2],
     observed: Option<String>,
     reviewed: bool,
+    accept: bool,
     deadline: Instant,
 }
 
@@ -49,6 +50,7 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
             return;
         }
         let Some(popup) = popup else { return };
+        let mut command = IDOK;
         if let Ok(model) = unsafe { GetDlgItem(Some(popup), i32::from(MODEL)) } {
             let mut text = [0u16; MAX_MODEL_UNITS + 1];
             let len = unsafe { GetWindowTextW(model, &mut text) } as usize;
@@ -69,10 +71,13 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
                 edit();
             }
             driver.reviewed = true;
+            if !driver.accept {
+                command = IDCANCEL;
+            }
         } else {
             return;
         }
-        unsafe { let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), Some(LPARAM(0))); }
+        unsafe { let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command.0 as usize)), Some(LPARAM(0))); }
     });
 }
 
@@ -89,12 +94,26 @@ pub(crate) fn with_review_driver<T>(
     owner: HWND, provider: ProviderId, preferred: Option<&str>, chosen: Option<&str>,
     review_edit: Option<ReviewEdit>, invoke: impl FnOnce() -> T,
 ) -> T {
+    drive_review(owner, provider, preferred, chosen, review_edit, true, invoke)
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(crate) fn decline_network_review<T>(
+    owner: HWND, provider: ProviderId, preferred: &str, invoke: impl FnOnce() -> T,
+) -> T {
+    drive_review(owner, provider, Some(preferred), None, None, false, invoke)
+}
+
+fn drive_review<T>(
+    owner: HWND, provider: ProviderId, preferred: Option<&str>, chosen: Option<&str>,
+    review_edit: Option<ReviewEdit>, accept: bool, invoke: impl FnOnce() -> T,
+) -> T {
     let label = provider_label(provider);
     let titles = [format!("{label} 요청"), format!("{label} 외부 전송 확인")]
         .map(|title| title.encode_utf16().chain([0]).collect());
     DRIVER.set(Some(Driver {
         expected: preferred.map(str::to_owned), selected: chosen.map(str::to_owned),
-        review_edit, titles, observed: None, reviewed: false, deadline: Instant::now() + Duration::from_secs(15),
+        review_edit, titles, observed: None, reviewed: false, accept, deadline: Instant::now() + Duration::from_secs(15),
     }));
     let timer = unsafe { SetTimer(Some(owner), 129, 20, Some(drive_modal)) };
     assert_ne!(timer, 0);

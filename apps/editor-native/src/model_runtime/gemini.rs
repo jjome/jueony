@@ -85,7 +85,7 @@ impl GeminiGenerateContent {
             "mode":"ANY","allowedFunctionNames":[REPLACE_BODY_TOOL],
         }});
         let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
+        let response = super::winhttp::post_tool_json(self.endpoint, request.selection, key, body, &budget)?;
         budget.remaining()?;
         Ok(response)
     }

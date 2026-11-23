@@ -44,7 +44,7 @@ impl OpenAiResponses {
         budget.remaining()?;
         let selection = request.selection;
         self.generate_body_tools_with(request, cancellation, |payload| {
-            let response = post_json(self.endpoint, selection, key, payload, &budget)?;
+            let response = super::winhttp::post_tool_json(self.endpoint, selection, key, payload, &budget)?;
             budget.remaining()?;
             Ok(response)
         })

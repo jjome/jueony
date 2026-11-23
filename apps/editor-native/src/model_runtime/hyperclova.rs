@@ -79,7 +79,7 @@ impl HyperClovaChatCompletions {
             }}],
             "toolChoice":{"type":"function","function":{"name":REPLACE_BODY_TOOL}}
         })).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
+        let response = super::winhttp::post_tool_json(self.endpoint, request.selection, key, body, &budget)?;
         budget.remaining()?;
         Ok(response)
     }

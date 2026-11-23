@@ -14,7 +14,19 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 
 ## G093 · G094 · N002
 
-2×2 표와 인라인 PNG가 있는 합성 문서를 각각 HWP와 HWPX로 저장한다. 원본을 다시 열고 표 셀을 편집한 후 복구본으로 게시한다. 복원한 초안은 같은 형식과 반대 형식에 각각 새 이름으로 저장한다. 변환한 문서에서 일반 저장을 한 다음 두 결과를 새 편집기에서 열어 표와 셀 수, 한글과 이모지가 포함된 셀, 인접한 빈 셀, PNG 바이트와 그림 크기를 비교한다. 원본 바이트도 다시 비교한다. N002의 개별 변환 필드와 독립 한글에서 여는 복합 코퍼스는 별도 검증 항목이다.
+2×2 표와 인라인 PNG가 있는 합성 문서를 각각 HWP와 HWPX로 저장한다. 원본을 다시 열고 표 셀을 편집한 후 복구본으로 게시한다. 복원한 초안은 같은 형식과 반대 형식에 각각 새 이름으로 저장한다. 변환한 문서에서 일반 저장을 한 다음 두 결과를 새 편집기에서 열어 표와 셀 수, 한글과 이모지가 포함된 셀, 인접한 빈 셀, PNG 바이트와 그림 크기를 비교한다. 원본 바이트도 다시 비교한다.
+
+## N001 · N002 합성 병합 표와 변환 손실
+
+세 HWPX는 저장소의 합성 `narrow-table.hwpx`에서 만들었다. `Contents/section0.xml`의 2×2 부동 표에 겹침 허용을 설정하고 첫 행 두 셀을 병합했다. 첫 셀의 폭은 두 셀 폭의 합으로 설정했다. `Contents/header.xml`에서 문단 속성 0에 `textDir`을 추가했다. LTR·AUTO 사례는 원본의 번호 매기기 정의를 제거하고, 번호 매기기 사례는 LTR과 기존 확장 번호 정의를 함께 둔다.
+
+| 사례 | HWPX 저장·복구 | HWP 직렬화 보고 |
+| --- | --- | --- |
+| 명시 LTR | 손실 없음 | 손실 없음 |
+| 명시 AUTO | 손실 없음 | `MetadataReduced` · `docInfo/paraShape/0/textDir` |
+| 확장 번호 매기기 8~10단계 | 손실 없음 | `MetadataReduced` · `docInfo/numbering/0/extendedLevels8To10` |
+
+회귀는 `rhwp-wrap`에서 `ContentLoss`를 확인한다. 현재 편집기 API는 같은 실패를 `DocumentError::EngineFailure`로 반환한다. 회귀는 출력 파일 부재, 원본 바이트 일치, 기존 HWPX 저장 경로 유지도 확인한다. 캐시 의존성에 링크한 Windows 회귀에서 세 사례가 모두 통과했다. 실행 로그는 `build/nr-17/conversion-loss-final.log`, 세부 직렬화 보고는 `build/nr-17/serializer-report.log`에 있다. 여러 겹침 개체의 페이지 간 배치와 독립 한글 검수는 별도 범위다.
 
 ## 재현
 
@@ -23,6 +35,7 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 ```powershell
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_recovery_flow
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --bin jueony-editor-native -- window::recovery_process_test::forced_editor_exit_restores_both_native_formats --exact --ignored --nocapture
+cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_conversion_loss
 ```
 
 두 번째 명령은 비표시 데스크톱을 생성할 수 있는 Windows 창 스테이션이 필요하다. `TEMP`와 `TMP`를 이 worktree의 `build/nr-17/test-profiles`의 절대 경로로 설정한다.

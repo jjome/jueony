@@ -50,6 +50,8 @@ use window_tabs::WindowTabs;
 #[path = "window_document_view.rs"]
 mod window_document_view;
 use window_document_view::DocumentViewBinding;
+#[path = "window_paragraph_tabs.rs"]
+mod window_paragraph_tabs;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
@@ -125,6 +127,7 @@ enum FileCommand {
     SaveNew,
     PageSetup,
     SectionDefaultTabs,
+    ParagraphTabs,
     InsertPng,
     InsertSymbol,
     InsertTable,
@@ -531,6 +534,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
@@ -1571,6 +1575,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
+            FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),

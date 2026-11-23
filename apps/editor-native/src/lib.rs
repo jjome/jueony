@@ -1,3 +1,4 @@
+pub use model::{ParagraphTabStop, ParagraphTabs};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
 mod contracts;

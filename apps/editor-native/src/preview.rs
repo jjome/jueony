@@ -761,6 +761,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn current_paragraph_tabs(
+        &self,
+    ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((self.version, paragraph, self.editor.paragraph_tabs(self.version, paragraph)?))
+    }
+
+    pub(crate) fn apply_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: jueony_editor_native::ParagraphTabs,
+    ) -> Result<(), DocumentError> {
+        if self.version != version || self.caret.paragraph != paragraph
+            || self.cell_focus.is_some() || self.cell_view_active()
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_tabs(version, paragraph, tabs)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     fn refresh_formatted_body(&mut self, version: DocumentVersion) {
         self.version = version;
         let current = self.page().map_or(0, |page| page.index);

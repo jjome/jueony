@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
@@ -47,6 +48,16 @@ impl Jueony {
 
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
+    }
+
+    pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.host.paragraph_tabs(version, paragraph)
+    }
+
+    pub fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {

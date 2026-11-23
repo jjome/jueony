@@ -66,6 +66,64 @@ fn native_section_default_tab_dialog_preserves_selection_and_neighbor() {
     });
 }
 
+#[test]
+fn native_paragraph_tab_dialog_preserves_caret_and_neighbor_in_both_formats() {
+    on_test_desktop("ParagraphTabs", |_| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphTabStop, TextPosition};
+
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let fixture = editor.paste_body(blank, at, at, "앞🙂뒤\n이웃 문단").unwrap().version;
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("paragraph-tabs.{extension}"));
+            let original = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            let source = editor.open_document(&original).unwrap();
+            let adjacent_tabs = editor.paragraph_tabs(source, neighbor).unwrap();
+            state.open_document_path(window.hwnd, input.clone());
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, window.hwnd, VK_LEFT.0, false, true);
+            let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            assert_ne!(selection.start, selection.end);
+            let snapshot = state.preview.borrow().current_paragraph_tabs().unwrap();
+            let caret = state.preview.borrow().active_caret_at("앞".len()).unwrap();
+            submit_tab_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                "자동왼쪽:0; 자동오른쪽:1; 14400:오른쪽:1; 7200:왼쪽:0");
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap(), snapshot);
+            submit_tab_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                "자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0; 14400:오른쪽:1");
+            let updated = state.preview.borrow().current_paragraph_tabs().unwrap();
+            assert_eq!(updated.0.revision, snapshot.0.revision + 1);
+            assert_eq!(updated.2.stops, [
+                ParagraphTabStop { position: 7200, alignment: 0, leader: 0 },
+                ParagraphTabStop { position: 14400, alignment: 1, leader: 1 },
+            ]);
+            assert!(updated.2.auto_right);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+            assert_eq!(state.preview.borrow().active_caret_at("앞".len()).unwrap(), caret);
+            command(window.hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap().2, snapshot.2);
+            command(window.hwnd, MenuCommand::Redo);
+            let output = scratch.path().join(format!("paragraph-edited.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_tabs(reopened, paragraph), Ok(updated.2));
+            assert_eq!(editor.paragraph_tabs(reopened, neighbor), Ok(adjacent_tabs));
+            assert_eq!(editor.paragraph(reopened, neighbor), Ok("이웃 문단"));
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
 fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, input: &'static str) {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 

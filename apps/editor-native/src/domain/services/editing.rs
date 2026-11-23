@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
@@ -42,6 +43,24 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    pub(crate) fn paragraph_tabs(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphTabs, DocumentError> {
+        self.engine.paragraph_tabs(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_tabs(doc, paragraph, tabs).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_alignment(

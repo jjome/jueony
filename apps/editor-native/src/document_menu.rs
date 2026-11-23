@@ -76,6 +76,7 @@ pub(crate) enum MenuCommand {
     SplitTableCell,
     PrintOrdered,
     SectionDefaultTabs,
+    ParagraphTabs,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -121,6 +122,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),

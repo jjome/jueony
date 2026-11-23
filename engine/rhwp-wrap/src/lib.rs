@@ -1,5 +1,19 @@
 //! The native document boundary for Jueony.
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 mod rhwp;
 
 use std::fmt;
@@ -764,6 +778,16 @@ impl Document {
             .get(range.bytes)
             .map(str::to_owned)
             .ok_or(ReadDocumentError::InvalidRange)
+    }
+
+    pub fn body_paragraph_tabs(&self, paragraph: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
+        self.inner.body_paragraph_tabs(paragraph)
+    }
+
+    pub fn set_body_paragraph_tabs(
+        &mut self, paragraph: BodyParagraph, tabs: ParagraphTabs,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {

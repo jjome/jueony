@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
@@ -51,6 +52,17 @@ impl Host {
 
     pub(crate) fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.register(Editing::create)
+    }
+
+    pub(crate) fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.editing.paragraph_tabs(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_tabs(doc, version, paragraph, tabs)
     }
 
     pub(crate) fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {

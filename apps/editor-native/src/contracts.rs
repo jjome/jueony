@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
@@ -61,6 +62,16 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
+
+    fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_tabs(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 

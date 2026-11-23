@@ -100,7 +100,7 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -2327,8 +2327,8 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_pdf_source() {
-        return select_reference_from_directory(hwnd, &directory, Some(pdf_tool));
+    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
+        return select_reference_from_directory(hwnd, &directory, pdf_tool);
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
@@ -2430,6 +2430,11 @@ fn approve_reference_request(
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
+        }
+        SelectedReference::Word { reference, citation } => {
+            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };
     let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;

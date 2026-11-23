@@ -1,0 +1,44 @@
+# Windows 네이티브 릴리스 자동 검수
+
+[NR-26 작업 계획](149-native-rust-work-plan.md) · [검수 스크립트](../scripts/Verify-NativeRelease.ps1) · [휴대 패키지 만들기](native-editor-portable-package.md)
+
+Windows x64와 PowerShell 7에서 휴대 패키지를 검증하고 패키지의 실제 `jueony-doc.exe`로 HWP·HWPX를 검사한다. 두 원본은 쪽 수를 미리 아는 검수용 문서로 지정한다. 선택한 쪽의 PDF를 새 파일로 만들고 로컬 Poppler `pdfinfo.exe`로 열어 쪽 수를 확인한다. `pdfinfo.exe`는 검수 PC의 도구이며 패키지는 자체 구성 그대로 사용한다. [CLI 계약](../apps/editor-native/.dosa/bin/jueony-doc.md)
+
+## 실행
+
+별도로 보관한 패키지 매니페스트 SHA-256을 준비한다. 아래 예시에서 `$packageDirectory`, `$trustedManifestSha256`, `$hwpFixture`, `$hwpxFixture`는 검수하는 릴리스와 문서에 맞게 지정한다. `-ProbePage`는 두 문서에 모두 존재하는 1부터 시작하는 쪽 번호다. `-OutputDirectory`에는 기존 로컬 부모 폴더 아래의 새 이름을 사용한다.
+
+```powershell
+$pdfInfo = (Get-Command pdfinfo.exe -CommandType Application).Source
+
+& ./scripts/Verify-NativeRelease.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -HwpFile $hwpFixture -HwpExpectedPages 2 `
+  -HwpxFile $hwpxFixture -HwpxExpectedPages 2 `
+  -ProbePage 2 `
+  -PdfInfoExecutable $pdfInfo `
+  -EditorTestReceipt build/rhwp-wrap/verification-editor-test.json `
+  -OutputDirectory build/rhwp-wrap/native-release-check-0.1.0
+```
+
+`-EditorTestReceipt`는 선택 항목이다. 검증 실행기가 성공한 `Editor` 테스트 뒤에 작성한 JSON을 사용한다. 대상, 엔진 커밋, 소스 ID, 패치 수, 엔진 매니페스트 및 `Cargo.lock` 지문이 패키지와 일치하면 `MATCHED_INPUTS`로 기록한다. 테스트의 `dev`·`release` 프로필과 ignored 테스트 포함 여부를 함께 남긴다. 이 영수증은 기록된 테스트 입력의 대조에 사용한다. 패키지 EXE 자체는 별도의 아래 실행 단계에서 검증한다. [빌드 및 테스트 실행기](../scripts/Build-RhwpWrap.ps1)
+
+## 사용 계약과 로컬 IPR
+
+| 검사 | 확인 내용 |
+| --- | --- |
+| 패키지와 환경 | 기존 패키지 검증 스크립트로 파일 구성이 보관한 SHA-256과 일치하는지 확인하고 CLI 포함 여부를 검사한다. Windows 버전·아키텍처와 PowerShell 버전, PDF 검사 도구의 지문을 기록한다. |
+| 두 원본 `inspect` | 형식, 알려진 전체 쪽 수, 선택 쪽 번호, 유효한 DIP 치수와 표·셀 개수를 확인한다. |
+| 두 원본 `export-pdf` | 범위 밖 요청이 출력 없이 끝나는지 확인한다. 선택한 한 쪽을 새 파일로 내보내고 PDF 시그니처, 내보내기 JSON과 독립 도구가 읽은 쪽 수, PDF 바이트 수와 SHA-256을 기록한다. |
+| 기존 출력 및 원본 보존 | 같은 경로로 내보내기를 요청해 기존 파일 오류와 동일한 PDF 지문을 확인한다. 작업 뒤 두 원본 지문과 휴대 패키지 전체를 다시 검증한다. |
+
+각 프로세스는 셸 없이 실행하고 Windows와 System32만 실행 검색 경로에 둔다. 개별 실행 제한은 기본 60초이며 `-TimeoutSeconds`로 바꿀 수 있다. 제한을 넘기면 그 검증 프로세스 트리만 종료한다. 보고서에는 해당 항목에 `TIMEOUT`, 이후 수행하지 않은 검사에 `NOT_RUN`을 기록한다. 이미 있던 대상 폴더와 재분석 지점을 거절한다. 출력 폴더를 만들기 전에 입력 검증에서 실패하면 파일을 생성하지 않는다. 시작 뒤 실패하면 그 실행의 새 폴더에 실패 시점까지의 결과를 남긴다.
+
+## 결과와 수동 검수
+
+`release-check.json`에는 검사별 상태, 해당되는 프로세스 종료 코드, 원본과 PDF 지문이 들어간다. 렌더러가 단일폭 대체 글꼴을 찾지 못했다고 보고하면 `fontFallbackWarning`을 기록한다. 본문 또는 원본의 절대 경로는 보고서의 검사 데이터에 넣지 않는다. 성공은 `AUTOMATED_PASS`, 실행 중 실패는 `AUTOMATED_FAIL`이다.
+
+한글 2024 실물 비교, 외부망·네트워크 차단 환경, 물리 프린터, 편집기 GUI 및 깨끗한 Windows 설치는 `manualChecks`에서 `NOT_RUN`으로 남긴다. 해당 환경의 근거는 별도로 남기고 릴리스 검수 기록에서 함께 검토한다. [비교용 문서](evidence/native-rust/nr-08-authoring-case.md) · [설치 및 업데이트 검수](native-editor-portable-package.md#설치-및-업데이트-검수)
+
+검증한 실제 보고서 `build/rhwp-wrap/native-release-check-qa-98d7b1ba/release-check.json`의 SHA-256은 `33a28127c3507c18ac71cabd3793a37992fd40d6e41f2910413b1ae0c2c8f56c`다. 동작 오류 검사는 기존 출력, 잘못된 지문과 잠금 영수증, 독립 PDF 검사기의 제한 시간을 확인했다.

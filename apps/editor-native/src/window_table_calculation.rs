@@ -4,6 +4,40 @@ use super::*;
 mod dialog;
 
 impl WindowState {
+    pub(super) fn run_table_formula_fill(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let target = self.preview.borrow().formula_fill_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "같은 행이나 열의 셀 블록을 선택하세요.");
+        };
+        let approval = dialog::approve_formula_fill(hwnd, &|template| {
+            self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
+                .preview_formula_fill(target, template).map_err(|error| match error {
+                    DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 선택하세요.",
+                    DocumentError::InvalidTableFormula => "수식 또는 표 범위 밖의 참조를 확인하세요.",
+                    _ => "선택한 셀을 채울 수 없습니다.",
+                })
+        });
+        let approval = match approval {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "수식 채우기 창을 열 수 없습니다."),
+        };
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_formula_fill(target, &approval.formula, &approval.value) {
+                Ok(()) => preview.show_notice("수식 채우기를 적용했습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                Err(_) => preview.show_notice("선택한 셀에 수식을 저장할 수 없습니다."),
+            }
+        });
+    }
+
     pub(super) fn run_table_calculation(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 표 계산을 실행할 수 없습니다.");

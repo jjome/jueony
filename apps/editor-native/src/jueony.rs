@@ -242,6 +242,13 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Preview the resolved expressions without writing any formula fields.
+    pub fn preview_table_formulas(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_formulas(version, request)
+    }
+
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
     pub fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

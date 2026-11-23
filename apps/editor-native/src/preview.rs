@@ -38,6 +38,9 @@ use crate::text_store::ParagraphSnapshot;
 mod table_calculation;
 
 
+#[path = "preview_table_formula_fill.rs"]
+mod table_formula_fill;
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
@@ -655,13 +658,13 @@ impl Preview {
         }
     }
 
-    fn table_fill_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+    fn table_fill_selection(&self, minimum_distance: u16) -> Option<TableFillSelection> {
         let selected = self.active_cell_view()?;
         let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
         let rows = anchor.row.abs_diff(focus.row);
         let columns = anchor.column.abs_diff(focus.column);
         if !selected.path.owners().is_empty() || (rows == 0) == (columns == 0)
-            || !(kind.minimum_distance()..1000).contains(&rows.max(columns))
+            || !(minimum_distance..1000).contains(&rows.max(columns))
         {
             return None;
         }
@@ -674,11 +677,11 @@ impl Preview {
     }
 
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
-        self.table_fill_selection(kind).is_some()
+        self.table_fill_selection(kind.minimum_distance()).is_some()
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
-        let selection = self.table_fill_selection(kind).ok_or(DocumentError::InvalidRange)?;
+        let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(DocumentError::InvalidRange)?;
         let TableFillSelection { version, first, through, .. } = selection;
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
@@ -688,7 +691,7 @@ impl Preview {
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
-        if self.table_fill_selection(proposal.kind) != Some(proposal.selection) {
+        if self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection) {
             return Err(DocumentError::StaleVersion);
         }
         let TableFillSelection { version, first, through, .. } = proposal.selection;

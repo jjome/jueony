@@ -172,3 +172,99 @@ fn merged_header_copy_cannot_select_its_source_or_consume_undo() {
         }
     });
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn nested_header_copy_rejects_focus_and_rolls_back_continuation_formula() {
+    on_test_desktop("SplitNestedHeading", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/split-nested-heading.hwpx");
+        let fixture = editor.open_document(&std::fs::read(fixture_path).unwrap()).unwrap();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("nested.{extension}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let original = editor.open_document(&bytes).unwrap();
+            let normalized = editor.encode_document(original, format).unwrap();
+            let resolver = editor.cell_view_resolver(original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let (before, nested_offset) = {
+                let mut preview = state.preview.borrow_mut();
+                assert_eq!(preview.page_count().unwrap(), 2);
+                let page = preview.page().unwrap();
+                let outer = page.text.iter().find(|run| run.text == "상위제목").unwrap().bounds;
+                let inner = page.text.iter().find(|run| run.text == "중첩제목").unwrap().bounds;
+                let nested_offset = (inner.x + inner.width / 2.0 - outer.x, inner.y + inner.height / 2.0 - outer.y);
+                assert!(click_run(&mut preview, "중첩제목"), "original nested cell must accept focus");
+                assert!(preview.cell_view_active());
+                drop(preview);
+                unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_F5.0 as usize)), None) };
+                assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 1);
+                unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_F5.0 as usize)), None) };
+                let mut preview = state.preview.borrow_mut();
+                state.sync_active_tsf(&mut preview);
+                (preview.page_with_version().unwrap().0, nested_offset)
+            };
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('Z' as usize)), None) };
+
+            let result = scratch.path().join(format!("nested-formula.{extension}"));
+            {
+                let mut preview = state.preview.borrow_mut();
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+                assert!(preview.browse_page(PageDirection::Next).unwrap());
+                let page = preview.page().unwrap();
+                let repeated = page.text.iter().find(|run| run.text == "상위제목").unwrap().bounds;
+                // The engine repeats the outer text and omits embedded controls.
+                // Probe the nested cell's corresponding point in that header.
+                assert!(!page.text.iter().any(|run| run.text == "중첩제목"));
+                let (x, y) = (repeated.x + nested_offset.0, repeated.y + nested_offset.1);
+                assert!(resolver.hit(1, x, y).is_none());
+                assert!(preview.begin_text_drag(x, y).is_none());
+                assert!(!preview.toggle_cell_block());
+                assert!(preview.formula_fill_target().is_none());
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+
+                let bounds = preview.page().unwrap().table_cells.iter()
+                    .find(|cell| (cell.row, cell.column) == (10, 1)).unwrap().bounds;
+                preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+                assert!(preview.toggle_cell_block());
+                preview.move_cell_view(0, 1);
+                assert_eq!(preview.cell_view_overlay().1.len(), 2);
+                let target = preview.formula_fill_target().unwrap();
+                let template = "=A11+$A$11";
+                let approved = preview.preview_formula_fill(target, template).unwrap();
+                assert_eq!(approved, "2셀  =A11+A11 → =A12+A11");
+                assert_eq!(preview.apply_formula_fill(target, template, &approved),
+                    Err(jueony_editor_native::DocumentError::EngineFailure));
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+                preview.restore_history(false);
+                preview.restore_history(true);
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+                preview.save_new_file(result.clone()).unwrap();
+            }
+            let saved = std::fs::read(result).unwrap();
+            assert_eq!(saved, normalized);
+            let reopened = editor.open_document(&saved).unwrap();
+            let layout = editor.page_layout(reopened, 0..2).unwrap();
+            assert_eq!(layout.pages.len(), 2);
+            for page in &layout.pages {
+                assert!(page.text.iter().any(|run| run.text == "상위제목"));
+            }
+            assert!(layout.pages[0].text.iter().any(|run| run.text == "중첩제목"));
+            assert!(!layout.pages[1].text.iter().any(|run| run.text == "중첩제목"));
+            for value in ["4.00", "6.00"] {
+                assert!(!layout.pages[1].text.iter().any(|run| run.text == value));
+            }
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}

@@ -9,14 +9,18 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
-    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
     DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
+    DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
     IDWriteTextFormat, IDWriteTextLayout,
 };
-use windows::core::{PCWSTR, Result, w};
+#[cfg(test)]
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT};
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+use windows::core::PCWSTR;
+use windows::core::{Result, w};
 use windows_numerics::Vector2;
 
 use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
@@ -24,6 +28,9 @@ use crate::text_store::LocatedPreedit;
 
 mod picture;
 use self::picture::PictureCache;
+
+mod text_formats;
+use self::text_formats::TextFormats;
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod target_loss_test;
@@ -52,7 +59,7 @@ pub struct Frame<'a> {
 
 pub struct Renderer {
     factory: ID2D1Factory,
-    write: IDWriteFactory,
+    text_formats: TextFormats,
     status_format: IDWriteTextFormat,
     surface: Option<Surface>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -77,7 +84,7 @@ impl Renderer {
             status_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             Ok(Self {
                 factory,
-                write,
+                text_formats: TextFormats::new(write),
                 status_format,
                 surface: None,
                 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -107,7 +114,7 @@ impl Renderer {
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
         let carets = surface.paint(
-            &self.write, &self.status_format, frame,
+            &mut self.text_formats, &self.status_format, frame,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
         )?;
@@ -184,7 +191,7 @@ impl Surface {
 
     fn paint(
         &mut self,
-        write: &IDWriteFactory,
+        formats: &mut TextFormats,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -194,6 +201,9 @@ impl Surface {
             let size = self.target.GetSize();
             let page = frame.view.page(size.width, size.height, frame.sheet);
             let paper = page_rect(&page);
+            if frame.preedit.is_some() || frame.document_page.is_some_and(|page| !page.text.is_empty()) {
+                formats.refresh_system_fonts();
+            }
             let body_caret = frame.caret.as_ref().and_then(|caret| {
                 let shown_page = frame.document_page?.index;
                 page_body_caret(&page, shown_page, caret)
@@ -208,7 +218,7 @@ impl Surface {
                 None
             };
             let composition = if let (Some(preedit), Some(anchor)) = (frame.preedit, body_caret) {
-                CompositionLayout::new(write, &paper, preedit, anchor.bounds)?
+                CompositionLayout::new(formats, &paper, preedit, anchor.bounds)?
             } else {
                 None
             };
@@ -219,7 +229,7 @@ impl Surface {
             let spans = frame.document_page.map_or_else(
                 || Ok(Vec::new()),
                 |document| document.text.iter().filter(|run| !run.text.is_empty())
-                    .map(|run| TextSpan::new(write, run, &page)).collect::<Result<Vec<_>>>(),
+                    .map(|run| TextSpan::with_formats(formats, run, &page)).collect::<Result<Vec<_>>>(),
             )?;
             let shadow = D2D_RECT_F {
                 left: paper.left + 3.0,
@@ -354,16 +364,15 @@ struct CompositionLayout {
 }
 
 impl CompositionLayout {
-    fn new(write: &IDWriteFactory, paper: &D2D_RECT_F, preedit: &LocatedPreedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
+    fn new(formats: &mut TextFormats, paper: &D2D_RECT_F, preedit: &LocatedPreedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
         let text: Vec<_> = preedit.text.encode_utf16().collect();
         let origin = Vector2::new(anchor.left, anchor.top);
         let width = paper.right - origin.X;
         let height = paper.bottom - origin.Y;
         let font_size = ((anchor.bottom - anchor.top) * 0.8).max(1.0);
-        let layout = native_text_layout(
-            write,
+        let layout = formats.layout(
             &text,
-            w!("Segoe UI"),
+            "Segoe UI",
             font_size,
             (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL),
             (width, height),
@@ -410,9 +419,13 @@ struct TextSpan {
 }
 
 impl TextSpan {
+    #[cfg(test)]
     fn new(write: &IDWriteFactory, run: &PageTextRun, page: &Page) -> Result<Self> {
+        Self::with_formats(&mut TextFormats::new(write.clone()), run, page)
+    }
+
+    fn with_formats(formats: &mut TextFormats, run: &PageTextRun, page: &Page) -> Result<Self> {
         let family = if run.font_family.is_empty() { "Segoe UI" } else { &run.font_family };
-        let family: Vec<_> = family.encode_utf16().chain(std::iter::once(0)).collect();
         let text: Vec<_> = run.text.encode_utf16().collect();
         let size = (run.font_size as f32 * page.zoom).max(1.0);
         let weight = match run.font_weight {
@@ -424,10 +437,9 @@ impl TextSpan {
             FontSlant::Italic => DWRITE_FONT_STYLE_ITALIC,
         };
         unsafe {
-            let layout = native_text_layout(
-                write,
+            let layout = formats.layout(
                 &text,
-                PCWSTR(family.as_ptr()),
+                family,
                 size,
                 (weight, style),
                 (
@@ -447,24 +459,6 @@ impl TextSpan {
             );
             Ok(Self { layout, origin })
         }
-    }
-}
-
-fn native_text_layout(
-    write: &IDWriteFactory,
-    text: &[u16],
-    family: PCWSTR,
-    size: f32,
-    (weight, style): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE),
-    (width, height): (f32, f32),
-) -> Result<IDWriteTextLayout> {
-    unsafe {
-        let format = write.CreateTextFormat(
-            family, None::<&IDWriteFontCollection>, weight, style,
-            DWRITE_FONT_STRETCH_NORMAL, size, w!("ko-KR"),
-        )?;
-        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        write.CreateTextLayout(text, &format, width, height)
     }
 }
 

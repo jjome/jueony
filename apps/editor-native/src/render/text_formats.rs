@@ -1,0 +1,311 @@
+use std::collections::VecDeque;
+
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_WEIGHT, DWRITE_WORD_WRAPPING_NO_WRAP,
+    IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat, IDWriteTextLayout,
+};
+use windows::core::{PCWSTR, Result, w};
+
+const MAX_FORMATS: usize = 64;
+const MAX_CACHED_FAMILY_BYTES: usize = 512;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct FontStyle {
+    size_bits: u32,
+    weight: DWRITE_FONT_WEIGHT,
+    slant: DWRITE_FONT_STYLE,
+}
+
+struct CachedFormat {
+    family: String,
+    style: FontStyle,
+    format: IDWriteTextFormat,
+}
+
+/// Holds immutable DirectWrite formats on the same UI thread and factory as their layouts.
+pub(super) struct TextFormats {
+    entries: VecDeque<CachedFormat>,
+    system_fonts: Option<IDWriteFontCollection>,
+    factory: IDWriteFactory,
+    #[cfg(test)]
+    layouts: usize,
+    #[cfg(test)]
+    formats_created: usize,
+}
+
+impl TextFormats {
+    pub(super) fn new(factory: IDWriteFactory) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            system_fonts: None,
+            factory,
+            #[cfg(test)]
+            layouts: 0,
+            #[cfg(test)]
+            formats_created: 0,
+        }
+    }
+
+    pub(super) fn refresh_system_fonts(&mut self) {
+        let mut current = None;
+        if unsafe { self.factory.GetSystemFontCollection(&mut current, false) }.is_err() {
+            // The normal CreateTextFormat path still has its system-collection fallback.
+            current = None;
+        }
+        if current != self.system_fonts {
+            self.entries.clear();
+            self.system_fonts = current;
+        }
+    }
+
+    pub(super) fn layout(
+        &mut self, text: &[u16], family: &str, size: f32,
+        (weight, slant): (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE), (width, height): (f32, f32),
+    ) -> Result<IDWriteTextLayout> {
+        let style = FontStyle { size_bits: size.to_bits(), weight, slant };
+        let format = self.format(family, style)?;
+        let layout = unsafe { self.factory.CreateTextLayout(text, &format, width, height)? };
+        #[cfg(test)]
+        { self.layouts += 1; }
+        Ok(layout)
+    }
+
+    fn format(&mut self, family: &str, style: FontStyle) -> Result<IDWriteTextFormat> {
+        let cacheable = family.len() <= MAX_CACHED_FAMILY_BYTES;
+        if cacheable && let Some(index) = self.entries.iter().position(|entry| {
+            entry.style == style && entry.family == family
+        }) {
+            if index != 0 {
+                let entry = self.entries.remove(index).expect("matched entry");
+                self.entries.push_front(entry);
+            }
+            return Ok(self.entries[0].format.clone());
+        }
+
+        let wide_family: Vec<_> = family.encode_utf16().chain([0]).collect();
+        let format = unsafe {
+            let format = self.factory.CreateTextFormat(
+                PCWSTR(wide_family.as_ptr()), self.system_fonts.as_ref(), style.weight, style.slant,
+                DWRITE_FONT_STRETCH_NORMAL, f32::from_bits(style.size_bits), w!("ko-KR"),
+            )?;
+            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            format
+        };
+        #[cfg(test)]
+        { self.formats_created += 1; }
+        if cacheable {
+            if self.entries.len() == MAX_FORMATS {
+                self.entries.pop_back();
+            }
+            self.entries.push_front(CachedFormat { family: family.to_owned(), style, format: format.clone() });
+        }
+        Ok(format)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::{Sheet, View};
+    use crate::render::{Frame, Renderer, TextCaret};
+    use jueony_editor_native::{
+        BodyCaretRect, BodyUnderline, DocumentPage, FontSlant, FontWeight, PageRect, PageTextRun,
+    };
+    use windows::Win32::Foundation::{HINSTANCE, HWND};
+    use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
+        DWriteCreateFactory,
+    };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+    };
+    use windows::core::BOOL;
+
+    const NORMAL: (DWRITE_FONT_WEIGHT, DWRITE_FONT_STYLE) =
+        (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
+
+    fn text_formats() -> Result<TextFormats> {
+        unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.map(TextFormats::new)
+    }
+
+    #[test]
+    fn directwrite_formats_distinguish_family_weight_slant_and_exact_size() -> Result<()> {
+        let mut formats = text_formats()?;
+        let close_size = f32::from_bits(14.0_f32.to_bits() + 1);
+        let variants = [
+            ("Segoe UI", 14.0, NORMAL),
+            ("Tahoma", 14.0, NORMAL),
+            ("Segoe UI", close_size, NORMAL),
+            ("Segoe UI", 14.0, (DWRITE_FONT_WEIGHT_BOLD, NORMAL.1)),
+            ("Segoe UI", 14.0, (NORMAL.0, DWRITE_FONT_STYLE_ITALIC)),
+        ];
+        let ordinary: Vec<_> = "첫 줄의 바뀌기 전 문서".encode_utf16().collect();
+        let changed: Vec<_> = "한🙂".encode_utf16().collect();
+        let first = formats.layout(&ordinary, "Segoe UI", 14.0, NORMAL, (210.0, 120.0))?;
+        unsafe { first.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: ordinary.len() as u32 })? };
+        let fresh = formats.layout(&changed, "Segoe UI", 14.0, NORMAL, (83.0, 45.0))?;
+        let mut first_metrics = DWRITE_TEXT_METRICS::default();
+        let mut fresh_metrics = DWRITE_TEXT_METRICS::default();
+        let mut fresh_underline = BOOL::default();
+        unsafe {
+            first.GetMetrics(&mut first_metrics)?;
+            fresh.GetMetrics(&mut fresh_metrics)?;
+            fresh.GetUnderline(0, &mut fresh_underline, None)?;
+            assert_eq!((fresh.GetMaxWidth(), fresh.GetMaxHeight()), (83.0, 45.0));
+        }
+        assert!(!fresh_underline.as_bool());
+        assert!(fresh_metrics.width < first_metrics.width, "the new text has its own measures");
+        assert_eq!(formats.formats_created, 1);
+
+        for _ in 0..2 {
+            for (family, size, (weight, slant)) in variants {
+                let layout = formats.layout(&changed, family, size, (weight, slant), (200.0, 80.0))?;
+                let mut actual_size = 0.0_f32;
+                let mut actual_weight = DWRITE_FONT_WEIGHT::default();
+                let mut actual_slant = DWRITE_FONT_STYLE::default();
+                let mut length = 0;
+                unsafe { layout.GetFontFamilyNameLength(0, &mut length, None)? };
+                let mut actual_family = vec![0; length as usize + 1];
+                unsafe {
+                    layout.GetFontFamilyName(0, &mut actual_family, None)?;
+                    layout.GetFontSize(0, &mut actual_size, None)?;
+                    layout.GetFontWeight(0, &mut actual_weight, None)?;
+                    layout.GetFontStyle(0, &mut actual_slant, None)?;
+                    assert_eq!(layout.GetWordWrapping(), DWRITE_WORD_WRAPPING_NO_WRAP);
+                }
+                assert_eq!(actual_family, family.encode_utf16().chain([0]).collect::<Vec<_>>());
+                assert_eq!(actual_size.to_bits(), size.to_bits());
+                assert_eq!((actual_weight, actual_slant), (weight, slant));
+            }
+        }
+        assert_eq!((formats.layouts, formats.formats_created), (12, 5));
+        Ok(())
+    }
+
+    #[test]
+    fn directwrite_cache_evicts_old_formats_and_keeps_long_input_on_native_path() -> Result<()> {
+        let mut formats = text_formats()?;
+        let family = "Segoe UI";
+        let text = [b'a' as u16];
+        let layout = |formats: &mut TextFormats, family: &str, size| formats.layout(&text, family, size, NORMAL, (120.0, 100.0));
+        for offset in 0..MAX_FORMATS {
+            layout(&mut formats, family, (offset + 1) as f32)?;
+        }
+        layout(&mut formats, family, 1.0)?;
+        layout(&mut formats, family, (MAX_FORMATS + 1) as f32)?;
+        layout(&mut formats, family, 1.0)?;
+        assert_eq!(formats.formats_created, MAX_FORMATS + 1);
+        layout(&mut formats, family, 2.0)?;
+        assert_eq!(formats.formats_created, MAX_FORMATS + 2);
+        assert_eq!(formats.entries.len(), MAX_FORMATS);
+
+        // The NUL matches what the existing PCWSTR path used to pass to DirectWrite.
+        let oversized = format!("{family}\0{}", "x".repeat(MAX_CACHED_FAMILY_BYTES));
+        layout(&mut formats, &oversized, 14.0)?;
+        layout(&mut formats, &oversized, 14.0)?;
+        assert_eq!(formats.formats_created, MAX_FORMATS + 4);
+        assert_eq!(formats.entries.len(), MAX_FORMATS);
+        Ok(())
+    }
+
+    #[test]
+    fn native_window_scrolling_reuses_formats_across_frames_and_refreshes_zoom_and_carets() -> Result<()> {
+        let size = D2D_SIZE_U { width: 820, height: 620 };
+        let window = TestWindow::create(size)?;
+        let mut renderer = Renderer::new()?;
+        let sheet = Sheet::A4;
+        let mut view = View::fit();
+        view.actual_size();
+        let page = example_page(sheet);
+        let caret = BodyCaretRect { page_index: 0, x: 91.0, y: 190.0, height: 15.0 };
+        let frame = |view| Frame {
+            view, sheet, document_page: Some(&page), notice: None, focused: true,
+            caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None,
+        };
+        for index in 0..8 {
+            let dpi = if index < 4 { 96 } else { 144 };
+            let (width, height) = dip_size(size, dpi);
+            view.scroll(0.0, 0.25, width, height, sheet);
+            let drawn = renderer.draw(window.0, size, dpi, &frame(view))?;
+            assert_eq!(drawn.len(), 1);
+            let logical = view.page(width, height, sheet);
+            assert_eq!(drawn[0].bounds.top, logical.top + caret.y as f32);
+        }
+        let formats = &renderer.text_formats;
+        assert!(formats.system_fonts.is_some());
+        assert_eq!((formats.layouts, formats.formats_created), (64, 4));
+        let avoided = formats.layouts - formats.formats_created;
+        let mut dpi = (0.0, 0.0);
+        unsafe { renderer.surface.as_ref().unwrap().target.GetDpi(&mut dpi.0, &mut dpi.1) };
+        assert_eq!(dpi, (144.0, 144.0));
+
+        let (width, height) = dip_size(size, 144);
+        view.change_zoom(1.0, width, height, sheet);
+        let logical = view.page(width, height, sheet);
+        let zoomed = renderer.draw(window.0, size, 144, &frame(view))?;
+        assert_eq!(zoomed[0].bounds.top, logical.top + caret.y as f32 * logical.zoom);
+        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (72, 8));
+
+        renderer.surface = None;
+        let new_target = renderer.draw(window.0, size, 144, &frame(view))?;
+        assert_eq!(new_target[0].bounds, zoomed[0].bounds);
+        assert_eq!((renderer.text_formats.layouts, renderer.text_formats.formats_created), (80, 8));
+        println!("8 real HWND scroll paints: 64 layouts, 4 native formats, {avoided} format creations avoided; zoom created 4 formats and a new target reused them");
+        Ok(())
+    }
+
+    fn dip_size(size: D2D_SIZE_U, dpi: u32) -> (f32, f32) {
+        let scale = dpi as f32 / 96.0;
+        (size.width as f32 / scale, size.height as f32 / scale)
+    }
+
+    fn example_page(sheet: Sheet) -> DocumentPage {
+        let text = [
+            ("Segoe UI", FontWeight::Regular, FontSlant::Upright),
+            ("Segoe UI", FontWeight::Bold, FontSlant::Upright),
+            ("Segoe UI", FontWeight::Regular, FontSlant::Italic),
+            ("Tahoma", FontWeight::Regular, FontSlant::Upright),
+        ].into_iter().cycle().take(8).enumerate().map(|(index, (family, weight, slant))| {
+            let y = 64.0 + index as f64 * 23.0;
+            PageTextRun {
+                text: format!("스크롤 DirectWrite {index}"),
+                bounds: PageRect { x: 82.0, y, width: 300.0, height: 20.0 },
+                baseline_y: y + 16.0,
+                font_family: family.into(),
+                font_size: 14.0,
+                font_weight: weight,
+                font_slant: slant,
+                underline: BodyUnderline::Off,
+            }
+        }).collect();
+        DocumentPage {
+            index: 0,
+            size: PageRect { x: 0.0, y: 0.0, width: f64::from(sheet.width), height: f64::from(sheet.height) },
+            text, tables: Vec::new(), table_cells: Vec::new(), pictures: Vec::new(),
+        }
+    }
+
+    struct TestWindow(HWND);
+
+    impl TestWindow {
+        fn create(size: D2D_SIZE_U) -> Result<Self> {
+            unsafe {
+                let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+                let hwnd = CreateWindowExW(
+                    WINDOW_EX_STYLE::default(), w!("STATIC"), w!("DirectWrite scroll fixture"),
+                    WS_POPUP, 0, 0, size.width as i32, size.height as i32, None, None, Some(instance), None,
+                )?;
+                Ok(Self(hwnd))
+            }
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+}

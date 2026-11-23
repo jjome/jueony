@@ -246,6 +246,12 @@ fn native_openai_rewrite_wire_integration() {
             for _ in 0..4 {
                 window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
             }
+            {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.text, "ABCD", "{scenario}");
+                assert_eq!((snapshot.anchor, snapshot.caret), (Some(0), 4), "{scenario}: selection before send");
+            }
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));
@@ -254,7 +260,8 @@ fn native_openai_rewrite_wire_integration() {
             });
             let request: Value = serde_json::from_slice(&observed.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
             assert_eq!(request["model"], "synthetic-openai");
-            assert!(request["input"].as_str().unwrap().ends_with("ABCD"));
+            let sent_prompt = request["input"].as_str().unwrap();
+            assert!(sent_prompt.ends_with("ABCD"), "{scenario}: transmitted prompt {sent_prompt:?}");
             assert_eq!(request["tools"].as_array().unwrap().len(), 1);
             let tool = &request["tools"][0];
             assert_eq!(tool["type"], "function");
@@ -592,7 +599,7 @@ fn exercise_menu() {
         });
         let (model, prompt) = observed.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!((model.provider(), model.name()), (gemini, "gemini-later"));
-        assert!(prompt.ends_with("ABCD"));
+        assert!(prompt.ends_with("ABCD"), "transmitted Gemini prompt {prompt:?}");
         wait_for_worker(state);
         REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
         let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };

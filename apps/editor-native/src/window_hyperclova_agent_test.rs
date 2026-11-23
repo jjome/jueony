@@ -13,7 +13,7 @@ fn native_hyperclova_rewrite_winhttp_integration() {
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
-        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback) }));
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
         let provider = ProviderId::HyperClovaChatCompletions;
         let model = "HCX-005";
         for other in ["HCX-007", "HCX-DASH-002"] {
@@ -39,22 +39,32 @@ fn native_hyperclova_rewrite_winhttp_integration() {
             window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
         }
 
-        let (port, observed, server) = serve_wire(PATH, json!({
-            "status":{"code":"20000"},"result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 일반 응답"}},
-        }));
-        HYPERCLOVA_PORT.set(Some(port));
-        with_review_driver(owner, provider, Some(model), None, None, || menu(owner, MenuCommand::ModelPrompt));
-        let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
-        server.join().unwrap();
-        assert_eq!(payload, json!({
-            "messages":[{"role":"user","content":"합성 질문"}],
-            "maxTokens":2048,"includeAiFilters":true,
-        }));
-        let pending = state.model_job.borrow_mut().take().unwrap();
-        unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-        let ModelOutput::Text(output) = pending.worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
-        assert_eq!(output.text, "합성 일반 응답");
-        assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+        for (plain_model, path, options) in [
+            ("HCX-007", "POST /v3/chat-completions/HCX-007 HTTP/1.1",
+                json!({"maxCompletionTokens":2048,"thinking":{"effort":"none"}})),
+            ("HCX-DASH-002", "POST /v3/chat-completions/HCX-DASH-002 HTTP/1.1", json!({"maxTokens":2048})),
+            (model, PATH, json!({"maxTokens":2048})),
+        ] {
+            state.model_preferences.borrow_mut()[0].model = plain_model.to_owned();
+            let (port, observed, server) = serve_wire(path, json!({
+                "status":{"code":"20000"},"result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 일반 응답"}},
+            }));
+            HYPERCLOVA_PORT.set(Some(port));
+            with_review_driver(owner, provider, Some(plain_model), None, None, || menu(owner, MenuCommand::ModelPrompt));
+            let payload = observed.recv_timeout(Duration::from_secs(3)).unwrap();
+            server.join().unwrap();
+            let mut expected = json!({
+                "messages":[{"role":"user","content":"합성 질문"}],"includeAiFilters":true,
+            });
+            expected.as_object_mut().unwrap().extend(options.as_object().unwrap().clone());
+            assert_eq!(payload, expected, "{plain_model}");
+            let pending = state.model_job.borrow_mut().take().unwrap();
+            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+            let ModelOutput::Text(output) = pending.worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
+            assert_eq!(output.selection.name(), plain_model);
+            assert_eq!(output.text, "합성 일반 응답");
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+        }
 
         for (scenario, finish, slot, review) in [
             ("decline", "tool_calls", 0, Some(false)),

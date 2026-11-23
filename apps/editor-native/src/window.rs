@@ -642,8 +642,12 @@ impl WindowState {
     }
 
     fn restore_on_startup(&self, hwnd: HWND) {
-        self.file_prompt.set(true);
         let location = ProfileDirectory::for_current_user(ProfileArea::Recovery).map_err(RecoveryPromptError::Profile);
+        self.restore_on_startup_with(hwnd, location);
+    }
+
+    fn restore_on_startup_with(&self, hwnd: HWND, location: std::result::Result<ProfileDirectory, RecoveryPromptError>) {
+        self.file_prompt.set(true);
         let selected = location.and_then(|path| {
             let selected = startup_draft(hwnd, &path);
             if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
@@ -1552,6 +1556,10 @@ fn dpi(hwnd: HWND) -> u32 {
 fn pressed(key: u16) -> bool {
     (unsafe { GetKeyState(i32::from(key)) }) < 0
 }
+
+#[cfg(test)]
+#[path = "recovery_process_test.rs"]
+mod recovery_process_test;
 
 #[cfg(test)]
 mod tests {

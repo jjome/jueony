@@ -69,7 +69,7 @@
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문의 정지 PNG, 물리 크기·자산과 주변 서식, 조판 실패 복원을 두 형식에서 검증. 앱·JPEG·기타 개체 진행 중. · [Windows 본문 PNG 삽입](evidence/native-rust/nr-15-inline-png.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
-| <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 시작 안내, 자동 게시, 파일 메뉴에서 선택 복원·폐기 검증. 실제 편집기 강제 종료·재시작 및 복잡 문서 회귀 진행 중. · [Windows 복구 저장소·관리·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md) |
+| <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 자동 게시, 파일 메뉴 선택 복원·폐기, 실제 편집기 자식 강제 종료 후 HWP/HWPX 시작 복원과 원본 보존 검증. 최근 목록과 복잡 문서 회귀 진행 중. · [Windows 복구 저장소·관리·강제 종료](evidence/native-rust/nr-17-recovery-store.md) |
 | <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅과 읽기 전용 연결 폴더 추가·탐색·해제를 Windows 창에서 검증. 모델 대화 기록·보기 설정 및 이전 데이터 이관 진행 중. · [Windows 업무·채팅 저장·관리](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md) |
 | <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) |
 
@@ -186,7 +186,7 @@
 | [G092](<features/05-files-storage-recovery.md#g092>) HWP 글상자 알려진 세로 정렬과 raw list 비트 동기화 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G096](<features/05-files-storage-recovery.md#g096>) HWP 겹침 표 뒤 단일 본문 글줄의 저장 원점 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G097](<features/05-files-storage-recovery.md#g097>) 알려진 HWP 겹침 배치 손상의 원본 쓰기 차단 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G101](<features/05-files-storage-recovery.md#g101>) 복구본 내용·업무 지문 검증과 강제 종료 복원 | [NR-17](#nr-17) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 복구 저장소·관리](evidence/native-rust/nr-17-recovery-store.md) |
+| [G101](<features/05-files-storage-recovery.md#g101>) 복구본 내용·업무 지문 검증과 강제 종료 복원 | [NR-17](#nr-17) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 복구·별도 편집기 프로세스](evidence/native-rust/nr-17-recovery-store.md) |
 | [G103](<features/05-files-storage-recovery.md#g103>) 다운로드 최종 승인·출력 형식·원본 연결 수명 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | [G104](<features/05-files-storage-recovery.md#g104>) 복구본 폐기 실패 시 열린 문서 상태 보존 | [NR-17](#nr-17) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G105](<features/05-files-storage-recovery.md#g105>) 겹침 표 후속 여러 줄 본문·캡션 원점 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |

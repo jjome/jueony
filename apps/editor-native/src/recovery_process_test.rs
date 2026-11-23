@@ -1,0 +1,300 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus},
+    thread,
+    time::{Duration, Instant},
+};
+
+use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, Paragraph, ReplaceText, TextRange, open};
+use windows::{
+    Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
+        GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+    },
+    core::BOOL,
+};
+
+use super::{
+    DispatchMessageW, GetMessageW, HWND, IDYES, LPARAM, MSG, ProfileArea, ProfileDirectory,
+    RECOVERY_TIMER, ShowWindow, TranslateMessage, WM_CHAR, WM_COMMAND, WM_TIMER, WPARAM, Window,
+    configure_dpi,
+};
+
+const TEST_NAME: &str = "window::recovery_process_test::forced_editor_exit_restores_both_native_formats";
+const ROOT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROOT";
+const ROLE_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROLE";
+const FORMAT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_FORMAT";
+const SCRATCH_PREFIX: &str = "jueony-recovery-process-";
+const FIXTURE_MARKER: &str = "synthetic-recovery-profile";
+const PUBLISHED_MARKER: &str = "verified-publication";
+const OWNER_MARKER: &str = "recovery-window-owner";
+const ORIGINAL: &str = "기존 원문";
+const INSERTED: &str = "자동 복구 한글🙂 ";
+const RECOVERED: &str = "자동 복구 한글🙂 기존 원문";
+const BODY: Paragraph = Paragraph { section: 0, index: 0 };
+const WAIT_LIMIT: Duration = Duration::from_secs(25);
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+#[test]
+#[ignore = "requires an interactive Windows desktop"]
+fn forced_editor_exit_restores_both_native_formats() {
+    if let Some(root) = env::var_os(ROOT_ENV) {
+        let root = isolated_child_profile(Path::new(&root));
+        let format = match env::var(FORMAT_ENV).as_deref() {
+            Ok("hwp") => DocumentFormat::Hwp,
+            Ok("hwpx") => DocumentFormat::Hwpx,
+            _ => panic!("test child needs a synthetic document format"),
+        };
+        match env::var(ROLE_ENV).as_deref() {
+            Ok("writer") => run_writer(&root, format),
+            Ok("restore") => run_restore(&root, format),
+            _ => panic!("test child needs an explicit recovery role"),
+        }
+        return;
+    }
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
+        let root = scratch.path().canonicalize().unwrap();
+        fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+        let source = source_path(&root, format);
+        let original = write_fixture(&source, format);
+        let location = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
+        assert!(location.existing().unwrap().is_none());
+
+        let mut writer = TestChild::start(&root, format, "writer");
+        wait_until(WAIT_LIMIT, || {
+            if let Some(status) = writer.0.try_wait().unwrap() {
+                panic!("{format:?} editor exited before it published a draft: {status}");
+            }
+            root.join(PUBLISHED_MARKER).is_file().then_some(())
+        }).expect("editor did not publish the draft using the real Windows timer");
+        writer.0.kill().expect("force exit of the exact editor child");
+        let killed = writer.wait_for_exit(Duration::from_secs(5)).expect("terminated editor did not exit");
+        assert!(!killed.success(), "writing editor exited normally instead of being terminated");
+
+        let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+        let draft = verify_published_snapshot(&store, format);
+        assert_eq!(fs::read(&source).unwrap(), original, "the interrupted editor changed its source");
+
+        let mut reopened = TestChild::start(&root, format, "restore");
+        wait_until(WAIT_LIMIT, || {
+            if let Some(status) = reopened.0.try_wait().unwrap() {
+                panic!("{format:?} editor exited before showing its recovery dialog: {status}");
+            }
+            let (dialog, button) = find_recovery_yes(&root, reopened.0.id())?;
+            // Send the actual command to this child editor's owned recovery dialog.
+            unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDYES.0 as usize), LPARAM(button.0 as isize)) }.unwrap();
+            Some(())
+        }).expect("the test editor did not show its own startup recovery dialog");
+        let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
+        assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
+        assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
+        assert_eq!(fs::read(&source).unwrap(), original, "startup recovery changed the original file");
+        eprintln!("{format:?}: verified timer publication, forced exit, startup dialog restore and preserved source");
+    }
+}
+
+fn isolated_child_profile(path: &Path) -> PathBuf {
+    let root = path.canonicalize().unwrap();
+    let temp = env::temp_dir().canonicalize().unwrap();
+    let name = root.file_name().and_then(|name| name.to_str()).unwrap();
+    assert_eq!(root.parent(), Some(temp.as_path()), "child rejects a non-temporary profile");
+    assert!(name.starts_with(SCRATCH_PREFIX));
+    assert_eq!(fs::read_to_string(root.join(FIXTURE_MARKER)).unwrap(), name);
+    root
+}
+
+fn extension(format: DocumentFormat) -> &'static str {
+    match format { DocumentFormat::Hwp => "hwp", DocumentFormat::Hwpx => "hwpx" }
+}
+
+fn source_path(root: &Path, format: DocumentFormat) -> PathBuf {
+    root.join(format!("합성 원본.{}", extension(format)))
+}
+
+fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
+    let mut editor = open();
+    let empty = editor.create_document().unwrap();
+    let original = editor.replace_text(ReplaceText {
+        version: empty,
+        range: TextRange { paragraph: BODY, bytes: 0..0 },
+        replacement: ORIGINAL,
+    }).unwrap();
+    let bytes = editor.encode_document(original, format).unwrap();
+    fs::write(path, &bytes).unwrap();
+    bytes
+}
+
+fn run_writer(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
+    window.state.restore_on_startup_with(window.hwnd, Ok(location.clone()));
+    assert!(window.state.recovery.borrow().is_some(), "startup did not start the timer");
+    {
+        let mut preview = window.state.preview.borrow_mut();
+        preview.open_file(source_path(root, format)).unwrap();
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, ORIGINAL);
+        assert!(!preview.has_unsaved_changes());
+        window.state.sync_active_tsf(&mut preview);
+    }
+    window.state.refresh_file_view(window.hwnd);
+    for unit in INSERTED.encode_utf16() {
+        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+    }
+    {
+        let preview = window.state.preview.borrow();
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+        assert!(preview.has_unsaved_changes());
+        assert_eq!(preview.preferred_format(), format);
+    }
+    let mut recovery_ticks = 0;
+    let mut published = false;
+    let mut message = MSG::default();
+    loop {
+        let received = unsafe { GetMessageW(&mut message, None, 0, 0) }.0;
+        assert!(received > 0, "writing editor left its message loop before force exit");
+        let recovery_tick = message.hwnd == window.hwnd && message.message == WM_TIMER
+            && message.wParam.0 == RECOVERY_TIMER;
+        if !window.state.route_find_dialog(&message) && !window.state.route_tsf_key(&message) {
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        if recovery_tick && !published {
+            recovery_ticks += 1;
+            if let Some(directory) = location.existing().unwrap() {
+                let store = DraftRecovery::open(&directory).unwrap();
+                if !store.drafts().unwrap().is_empty() {
+                    verify_published_snapshot(&store, format);
+                    assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
+                    write_signal(root, PUBLISHED_MARKER, b"validated WM_TIMER draft");
+                    published = true;
+                }
+            }
+        }
+    }
+}
+
+fn run_restore(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
+    write_signal(root, OWNER_MARKER, (window.hwnd.0 as usize).to_string().as_bytes());
+    window.state.restore_on_startup_with(window.hwnd, Ok(location));
+    let preview = window.state.preview.borrow();
+    assert!(preview.file_path().is_none(), "startup must restore a separate untitled document");
+    assert!(preview.has_unsaved_changes());
+    assert_eq!(preview.preferred_format(), format);
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+    let visible_text: String = preview.page().unwrap().text.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(visible_text, RECOVERED);
+}
+
+fn show_test_window() -> Window {
+    configure_dpi().unwrap();
+    let window = Window::create().unwrap();
+    let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    window
+}
+
+fn verify_published_snapshot(store: &DraftRecovery, format: DocumentFormat) -> DraftId {
+    let mut items = store.drafts().unwrap();
+    assert_eq!(items.len(), 1, "each isolated profile should receive exactly one draft");
+    let item = items.pop().unwrap();
+    let snapshot = store.read(&item).unwrap().unwrap();
+    assert_eq!(snapshot.format(), format);
+    let mut verify = open();
+    let document = snapshot.restore(&mut verify).unwrap();
+    assert_eq!(verify.paragraph(document, BODY).unwrap(), RECOVERED);
+    item
+}
+
+fn write_signal(root: &Path, filename: &str, bytes: &[u8]) {
+    let temporary = root.join(format!("{filename}.tmp"));
+    fs::write(&temporary, bytes).unwrap();
+    fs::rename(temporary, root.join(filename)).unwrap();
+}
+
+fn find_recovery_yes(root: &Path, process: u32) -> Option<(HWND, HWND)> {
+    let owner_value = fs::read_to_string(root.join(OWNER_MARKER)).ok()?.parse::<usize>().ok()?;
+    let owner = HWND(owner_value as _);
+    let mut actual_process = 0;
+    let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut actual_process)) };
+    if thread == 0 || actual_process != process || !class_is(owner, "JueonyNativeWindow") {
+        return None;
+    }
+    let mut probe = ModalProbe { owner, process, dialog: None };
+    // Enumeration and the callback complete synchronously while this local record is alive.
+    let _ = unsafe { EnumThreadWindows(thread, Some(recovery_dialog), LPARAM((&raw mut probe) as isize)) };
+    let dialog = probe.dialog?;
+    let button = unsafe { GetDlgItem(Some(dialog), IDYES.0) }.ok()?;
+    Some((dialog, button))
+}
+
+struct ModalProbe {
+    owner: HWND,
+    process: u32,
+    dialog: Option<HWND>,
+}
+
+unsafe extern "system" fn recovery_dialog(hwnd: HWND, state: LPARAM) -> BOOL {
+    let probe = unsafe { &mut *(state.0 as *mut ModalProbe) };
+    let mut process = 0;
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
+    if thread != 0 && process == probe.process && unsafe { GetWindow(hwnd, GW_OWNER) }.ok() == Some(probe.owner)
+        && unsafe { IsWindowVisible(hwnd) }.as_bool() && class_is(hwnd, "#32770")
+    {
+        let mut title = [0; 80];
+        let count = unsafe { GetWindowTextW(hwnd, &mut title) };
+        if title.get(..count as usize).is_some_and(|text| text.iter().copied().eq("Jueony 자동 복구".encode_utf16())) {
+            probe.dialog = Some(hwnd);
+            return BOOL(0);
+        }
+    }
+    BOOL(1)
+}
+
+fn class_is(hwnd: HWND, expected: &str) -> bool {
+    let mut name = [0; 80];
+    let count = unsafe { GetClassNameW(hwnd, &mut name) };
+    name.get(..count as usize).is_some_and(|text| text.iter().copied().eq(expected.encode_utf16()))
+}
+
+fn wait_until<T>(duration: Duration, mut poll: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = Instant::now() + duration;
+    loop {
+        if let Some(result) = poll() { return Some(result); }
+        if Instant::now() >= deadline { return None; }
+        thread::sleep(POLL_INTERVAL);
+    }
+}
+
+struct TestChild(Child);
+
+impl TestChild {
+    fn start(root: &Path, format: DocumentFormat, role: &str) -> Self {
+        Self(Command::new(env::current_exe().unwrap())
+            .args(["--exact", TEST_NAME, "--ignored", "--nocapture"])
+            .env(ROOT_ENV, root)
+            .env(FORMAT_ENV, extension(format))
+            .env(ROLE_ENV, role)
+            .spawn().unwrap())
+    }
+
+    fn wait_for_exit(&mut self, limit: Duration) -> Option<ExitStatus> {
+        wait_until(limit, || self.0.try_wait().unwrap())
+    }
+}
+
+impl Drop for TestChild {
+    fn drop(&mut self) {
+        if !matches!(self.0.try_wait(), Ok(Some(_))) {
+            // This retained handle belongs to the phase executable just spawned above.
+            let _ = self.0.kill();
+            let _ = wait_until(Duration::from_secs(5), || self.0.try_wait().ok().flatten());
+        }
+    }
+}

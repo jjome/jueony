@@ -193,3 +193,15 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 프록시나 기관 전용 origin이 필수인 환경에서는 현재 앱의 직접 전송 조건을 충족하지 못한다. 실제 계정의 모델 가용성·자격 증명·과금, 기관 DNS·방화벽·TLS 및 DLP는 별도 확인 항목이다. 합성 테스트는 루프백과 메모리상의 합성 키만 사용한다.
 
 `pwsh -File build/rhwp-wrap/institutional-policy-build.ps1 -TestOnly`로 동일 고정 라이브러리에 Win32 테스트를 다시 연결한 뒤 `pwsh -File build/rhwp-wrap/institutional-policy-run.ps1`을 실행했다. 확장한 HCX-005 앱 테스트 1개가 통과했다. 거절 경로의 원본 파일, 편집 버전, Undo 이력이 보존됐고, 허용된 단일 제안은 기존 메뉴 Undo 한 번으로 돌아왔다. `institutional-policy-win32.log` SHA-256은 `d85dbc9c10ffbde57462825b6c668be356a56a3d086a1cb549385ee6168fad0f`이다. `institutional-policy-tests.exe agent_review::tests:: model_job::tests::`의 회귀 검사 21개도 통과했으며 `institutional-policy-regression.log` SHA-256은 `6973c37fc5c035b04c04ef9c8690fc24b1f793eaec2f7d65816448527b9094f6`이다. Cargo 재현은 위 HCX-005 Win32 표적과 동일하다.
+
+## 07:49 구조화 응답 오류의 문서·채팅 보존
+
+네 구조화 경로는 성공 상태의 응답 본문을 읽기 전 WinHTTP의 `Content-Type`이 `application/json`인지 확인한다. 일반 텍스트 제공자 경로는 기존 동작을 사용한다. HTTP 실패는 본문을 검토에 넘기지 않고 상태 오류로 반환한다. 응답량 한도는 기존 2 MiB를 사용한다.
+
+비활성 Win32 앱은 실제 구조화 재작성 메뉴를 시작하고 로컬 서버에 요청한다. 네 제공자마다 유효한 교체 JSON이 들어 있는 잘못된 미디어, 동일 JSON을 담은 HTTP 503, 잘린 JSON을 각각 확인한다. Claude·Gemini·HCX-005에서 2 MiB를 1바이트 초과한 본문도 확인한다. OpenAI 응답량은 작업 10의 별도 범위다.
+
+전송 확인이 끝난 직후 저장소의 채팅 리비전을 기록한 뒤 응답을 처리한다. 오류가 나면 적용 큐, 디스크 원본, 미저장 본문과 문서 리비전, 캐럿·선택, Undo 이력, 활성 업무·채팅·모델과 메시지 기록을 확인한다. 실제 계정과 외부 요청은 사용하지 않는다.
+
+첫 묶음 실행에서는 오류 테스트의 2초 대기가 만료됐고 Gemini 정상 적용 시나리오에서 전송 직전 선택이 `0..4` 대신 `1..4`로 관측됐다. 처음부터 네 글자를 지정하도록 테스트 픽스처가 편집기 선택 명령을 직접 호출하게 했으며, 오류 테스트의 대기 상한을 늘렸다. 실제 메뉴 호출, 전송·편집 모달, WinHTTP, 적용 큐는 계속 사용한다. 최초 로그는 `provider-errors-first.log`와 `provider-errors-first-stderr.log`다. 이 관측은 합성 키보드 픽스처의 선택 편차에 대한 증거이며 실제 사용자 입력의 문제까지 확인한 결과는 아니다.
+
+`pwsh -File build/rhwp-wrap/provider-errors-build.ps1`과 `-TestOnly`로 테스트 바이너리를 빌드했다. `pwsh -File build/rhwp-wrap/provider-errors-run.ps1`로 비활성 Win32 테스트 7개가 통과했다. 새 오류 테스트는 네 제공자의 공통 실패 12건과 OpenAI를 제외한 과대 응답 3건을 확인했다. 같은 실행에서 네 제공자의 승인 경로와 XLSX, 오래된 채팅 모델 검사를 재검증했다. `build/rhwp-wrap/provider-errors-win32.log` SHA-256은 `ffaa073c50f35ada33da4b2e7f63c5727c879b2357a69550cd935bea3645c700`이다.

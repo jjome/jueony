@@ -31,9 +31,7 @@ fn native_gemini_rewrite_winhttp_integration() {
         let plain_input = scratch.path().join("gemini-plain.hwpx");
         std::fs::write(&plain_input, &original).unwrap();
         state.open_document_path(owner, plain_input);
-        for _ in 0..4 {
-            window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-        }
+        select_fixture_body(state);
 
         let (port, observed, server) = serve_wire(PATH, json!({
             "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"합성 일반 응답"}]}}],
@@ -63,9 +61,7 @@ fn native_gemini_rewrite_winhttp_integration() {
             let input = scratch.path().join(format!("gemini-{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_fixture_body(state);
             {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();

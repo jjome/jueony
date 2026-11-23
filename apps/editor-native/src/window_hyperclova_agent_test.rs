@@ -37,9 +37,7 @@ fn native_hyperclova_rewrite_winhttp_integration() {
         let plain_input = scratch.path().join("hyperclova-plain.hwpx");
         std::fs::write(&plain_input, &original).unwrap();
         state.open_document_path(owner, plain_input);
-        for _ in 0..4 {
-            window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-        }
+        select_fixture_body(state);
 
         for (plain_model, path, options) in [
             ("HCX-007", "POST /v3/chat-completions/HCX-007 HTTP/1.1",
@@ -100,9 +98,7 @@ fn native_hyperclova_rewrite_winhttp_integration() {
             let input = scratch.path().join(format!("hyperclova-{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_fixture_body(state);
             let original_version = {
                 let preview = state.preview.borrow();
                 let snapshot = preview.text_snapshot().unwrap();

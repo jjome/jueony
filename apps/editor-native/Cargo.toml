@@ -6,6 +6,7 @@ publish = false
 
 [features]
 model-loopback-tests = []
+workspace-reparse-tests = []
 
 [dependencies]
 rhwp-wrap = { path = "../../engine/rhwp-wrap" }

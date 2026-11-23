@@ -1,0 +1,7 @@
+# NR-18 Windows 업무별 연결 폴더 검증
+
+2026-11-23 · Windows x64 GNU
+
+업무별 로컬 폴더를 읽기 전용으로 연결하고, 한 단계씩 목록을 표시하며 업무 경계 안에서만 탐색한다. 기존 스키마를 읽을 때 없는 연결 목록을 복원할 수 있다. 기본 Windows 검사 8개에서 두 루트·업무 분리, 중복과 범위 이탈 거절, 이름 변경 중 경합, 연결 해제 뒤 원본 바이트 보존을 확인했다. 별도 Windows 검증에서는 실제 정션이 연결 대상이나 하위 폴더를 바꾸지 못하고 원본이 유지되는 것을 확인했다. 심볼릭 링크는 해당 Windows 프로세스의 생성 권한이 없어 실물 검사 범위에 포함되지 않았다. [연결 폴더 계약](../../../apps/editor-native/.dosa/workspaces/linked_folders.md) · [검증](../../../apps/editor-native/.dosa/workspaces/linked_folder_tests.md)
+
+`build/rhwp-wrap/test-editor-linked-folders.log` SHA-256은 `ef67ae3c8f423da205be046abc3f0f4db79518aa538d6e98bd1827efaa1aa076`이고 `test-editor-linked-folders-reparse.log` SHA-256은 `cfab0544750b90346168b591adc180ac6e514cfbe212e768b040fb0d40af90f8`다. 편집기 연결·목록 화면은 후속 작업이다.

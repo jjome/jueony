@@ -1,10 +1,14 @@
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use super::linked_folders::{FolderId, LinkedFolder};
 
 const MAX_WORKSPACES: usize = 128;
 const MAX_THREADS_PER_WORKSPACE: usize = 128;
 const MAX_MESSAGES_PER_THREAD: usize = 1024;
+const MAX_FOLDERS_PER_WORKSPACE: usize = 128;
 const MAX_LABEL_BYTES: usize = 512;
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -69,6 +73,8 @@ pub struct Workspace {
     name: String,
     active_thread: ThreadId,
     threads: Vec<ChatThread>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked_folders: Vec<LinkedFolder>,
 }
 
 impl Workspace {
@@ -86,6 +92,10 @@ impl Workspace {
 
     pub fn threads(&self) -> &[ChatThread] {
         &self.threads
+    }
+
+    pub fn linked_folders(&self) -> &[LinkedFolder] {
+        &self.linked_folders
     }
 }
 
@@ -129,6 +139,8 @@ pub enum WorkspaceError {
     InvalidMessage,
     UnknownWorkspace,
     ThreadNotInWorkspace,
+    FolderNotInWorkspace,
+    DuplicateFolder,
     LimitReached,
     IdExhausted,
     RevisionExhausted,
@@ -153,6 +165,10 @@ impl WorkspaceState {
 
     pub fn thread(&self, workspace: WorkspaceId, thread: ThreadId) -> Option<&ChatThread> {
         self.workspace(workspace)?.threads.iter().find(|item| item.id == thread)
+    }
+
+    pub fn linked_folder(&self, workspace: WorkspaceId, folder: FolderId) -> Option<&LinkedFolder> {
+        self.workspace(workspace)?.linked_folders.iter().find(|item| item.id() == folder)
     }
 
     pub(super) fn apply(&mut self, command: WorkspaceCommand<'_>) -> Result<WorkspaceChange, WorkspaceError> {
@@ -192,6 +208,26 @@ impl WorkspaceState {
         }
     }
 
+    pub(super) fn attach_folder(&mut self, workspace: WorkspaceId, directory: PathBuf) -> Result<FolderId, WorkspaceError> {
+        let roots = &self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?.linked_folders;
+        if roots.iter().any(|root| root.directory() == directory) {
+            return Err(WorkspaceError::DuplicateFolder);
+        }
+        if roots.len() >= MAX_FOLDERS_PER_WORKSPACE {
+            return Err(WorkspaceError::LimitReached);
+        }
+        let id = FolderId(self.reserve_ids(1)?);
+        self.workspace_mut(workspace)?.linked_folders.push(LinkedFolder { id, directory });
+        Ok(id)
+    }
+
+    pub(super) fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceError> {
+        let roots = &mut self.workspace_mut(workspace)?.linked_folders;
+        let index = roots.iter().position(|root| root.id() == folder).ok_or(WorkspaceError::FolderNotInWorkspace)?;
+        roots.remove(index);
+        Ok(())
+    }
+
     fn create_workspace(&mut self, name: &str) -> Result<WorkspaceChange, WorkspaceError> {
         let name = name.trim();
         let name = checked_name(if name.is_empty() { "새 업무" } else { name })?;
@@ -206,6 +242,7 @@ impl WorkspaceState {
             name: name.to_owned(),
             active_thread: thread,
             threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new() }],
+            linked_folders: Vec::new(),
         });
         self.active_workspace = Some(workspace);
         Ok(WorkspaceChange::WorkspaceCreated(workspace))
@@ -249,6 +286,7 @@ impl WorkspaceState {
         let mut ids = HashSet::new();
         let mut add_id = |id| id > 0 && id < self.next_id && ids.insert(id);
         self.workspaces.iter().all(|workspace| {
+            let mut paths = HashSet::new();
             add_id(workspace.id.0)
                 && checked_name(&workspace.name).is_ok()
                 && workspace.threads.len() <= MAX_THREADS_PER_WORKSPACE
@@ -258,6 +296,10 @@ impl WorkspaceState {
                         && checked_name(&thread.title).is_ok()
                         && thread.messages.len() <= MAX_MESSAGES_PER_THREAD
                         && thread.messages.iter().all(|message| valid_message(&message.text))
+                })
+                && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
+                && workspace.linked_folders.iter().all(|folder| {
+                    add_id(folder.id().0) && folder.is_valid() && paths.insert(folder.directory())
                 })
         })
     }

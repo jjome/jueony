@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::model::{WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceState};
+use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
+use super::model::{WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
 const SCHEMA_VERSION: u32 = 1;
 const SNAPSHOT_FILE: &str = "workspaces.json";
@@ -23,6 +24,7 @@ pub enum WorkspaceStoreError {
     Busy,
     StaleState,
     Command(WorkspaceError),
+    Folder(LinkedFolderError),
     Io(io::Error),
 }
 
@@ -43,6 +45,7 @@ impl fmt::Display for WorkspaceStoreError {
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
             StaleState => "다른 창에서 업무를 변경했습니다. 목록을 다시 읽으세요.",
             Command(_) => "업무 변경 요청을 적용할 수 없습니다.",
+            Folder(error) => return write!(output, "{error}"),
             Io(_) => "업무 저장 데이터를 읽거나 쓸 수 없습니다.",
         })
     }
@@ -92,14 +95,46 @@ impl WorkspaceStore {
     }
 
     pub fn apply(&mut self, command: WorkspaceCommand<'_>) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        self.update(|next| {
+            let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
+            Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+
+    pub fn attach_folder(&mut self, workspace: WorkspaceId, directory: &Path) -> Result<FolderId, WorkspaceStoreError> {
+        self.update(|next| {
+            next.workspace(workspace).ok_or(WorkspaceStoreError::Command(WorkspaceError::UnknownWorkspace))?;
+            let directory = CheckedDirectory::open(directory).map_err(WorkspaceStoreError::Folder)?
+                .canonical_path().map_err(WorkspaceStoreError::Folder)?;
+            let folder = next.attach_folder(workspace, directory).map_err(WorkspaceStoreError::Command)?;
+            Ok((folder, true))
+        })
+    }
+
+    pub fn detach_folder(&mut self, workspace: WorkspaceId, folder: FolderId) -> Result<(), WorkspaceStoreError> {
+        self.update(|next| {
+            next.detach_folder(workspace, folder).map_err(WorkspaceStoreError::Command)?;
+            Ok(((), true))
+        })
+    }
+
+    pub fn list_folder(
+        &self, workspace: WorkspaceId, folder: FolderId, relative: &FolderRelativePath,
+    ) -> Result<FolderListing, LinkedFolderError> {
+        self.state.linked_folder(workspace, folder).ok_or(LinkedFolderError::NotAttached)?.list(relative)
+    }
+
+    fn update<T>(
+        &mut self, edit: impl FnOnce(&mut WorkspaceState) -> Result<(T, bool), WorkspaceStoreError>,
+    ) -> Result<T, WorkspaceStoreError> {
         let _lock = self.lock_for_write()?;
         let destination = self.directory.join(SNAPSHOT_FILE);
         if load_snapshot(&destination)? != self.state {
             return Err(WorkspaceStoreError::StaleState);
         }
         let mut next = self.state.clone();
-        let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
-        if change != WorkspaceChange::Unchanged {
+        let (change, changed) = edit(&mut next)?;
+        if changed {
             next.advance_revision().map_err(WorkspaceStoreError::Command)?;
             self.publish(&destination, &next)?;
             self.state = next;

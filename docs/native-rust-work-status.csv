@@ -16,7 +16,7 @@ NR-14,머리말·각주·책갈피·필드·메모,PARTIAL,PARTIAL,NA,[Windows �
 NR-15,그림·도형·글상자·개체,PLANNED,NOT_RUN,NA,,
 NR-16,메뉴·문서 탭·단축키·접근성,PLANNED,NOT_RUN,NA,,
 NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),복구 시작 안내와 조용한 편집 뒤 파일 게시 연결. 복구본 관리와 실제 창 강제 종료·재시작 검증 진행 중.
-NR-18,업무·채팅·폴더와 설정 복원,PARTIAL,PARTIAL,NA,[Windows 업무·채팅 상태 저장](evidence/native-rust/nr-18-workspace-store.md),"업무·채팅 생성·전환·이름과 저장·복원, 다른 프로세스의 저장 경합과 실패 보존 검증. 창·폴더·이전 데이터 이관 진행 중."
+NR-18,업무·채팅·폴더와 설정 복원,PARTIAL,PARTIAL,NA,[Windows 업무·채팅 상태 저장](evidence/native-rust/nr-18-workspace-store.md) · [Windows 업무 폴더](evidence/native-rust/nr-18-linked-folders.md),"업무·채팅 복원과 업무별 읽기 전용 폴더 연결·해제, Windows 루트 보호 확인. 창과 이전 데이터 이관 진행 중."
 NR-19,모아찍기·문서 검사·CLI·MCP,PLANNED,NOT_RUN,NA,,
 NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md),Ctrl+Shift+M 요청·전송 확인·취소·응답 창 및 선택한 키 보관과 합성 연결 검증. 실계정·다른 제공자·업무별 설정 진행 중.
 NR-21,Agent 도구 실행·승인·되돌리기,PARTIAL,PARTIAL,PARTIAL,[Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md),"본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중."

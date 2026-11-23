@@ -142,6 +142,9 @@ fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
             focus(hwnd);
             assert_eq!(version(), deleted, "{name}");
             assert_caret(start);
+            state.paint(hwnd);
+            assert_eq!(state.paint_error.get(), None, "{name}");
+            assert!(fragments().is_empty(), "{name}");
             key(VK_V.0, true);
             assert_caret(at(2, 0));
             assert_eq!(version().revision, deleted.revision + 1, "{name}");

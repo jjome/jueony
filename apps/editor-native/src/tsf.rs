@@ -166,6 +166,7 @@ impl TsfSession {
             let change = projection.synchronize(snapshot).map_err(store_error)?;
             (change, projection.selection() != old_selection, target_changed)
         };
+        let selection_changed = self.state.selection_restored.replace(false) || selection_changed;
         self.state.await_commit.set(false);
         if change.is_some() || target_changed || selection_changed {
             self.state.geometry.borrow_mut().carets.clear();
@@ -241,6 +242,11 @@ impl TsfSession {
         if self.state.holds(Access::Read) || self.state.await_commit.get() {
             return Ok(());
         }
+        if self.state.selection_restored.replace(false) {
+            if let Some(advice) = self.state.advice().filter(|advice| advice.wants(TS_AS_SEL_CHANGE)) {
+                unsafe { advice.sink.OnSelectionChange()? };
+            }
+        }
         if self.state.geometry_changed.replace(false) {
             if let Some(advice) = self.state.advice().filter(|advice| advice.wants(TS_AS_LAYOUT_CHANGE)) {
                 unsafe { advice.sink.OnLayoutChange(TS_LC_CHANGE, VIEW_COOKIE)? };
@@ -251,6 +257,10 @@ impl TsfSession {
             let _ = self.state.grant(access_flags(access));
         }
         Ok(())
+    }
+
+    pub fn document_change_ready(&self) -> bool {
+        !self.state.await_commit.get() && !self.state.locks.borrow().has_pending() && !self.is_composing()
     }
 }
 
@@ -318,6 +328,7 @@ struct StoreState {
     await_commit: Cell<bool>,
     posted: Cell<bool>,
     geometry_changed: Cell<bool>,
+    selection_restored: Cell<bool>,
     redraw: Cell<bool>,
     geometry: RefCell<ViewGeometry>,
 }
@@ -332,6 +343,7 @@ impl StoreState {
             await_commit: Cell::new(false),
             posted: Cell::new(false),
             geometry_changed: Cell::new(false),
+            selection_restored: Cell::new(false),
             redraw: Cell::new(false),
             geometry: RefCell::new(ViewGeometry::default()),
         }
@@ -717,7 +729,9 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
 
     fn OnEndComposition(&self, _view: Ref<ITfCompositionView>) -> Result<()> {
         self.state.wake()?;
-        self.state.projection.borrow_mut().end_composition();
+        if self.state.projection.borrow_mut().end_composition() {
+            self.state.selection_restored.set(true);
+        }
         self.state.await_commit.set(true);
         self.state.redraw.set(true);
         Ok(())

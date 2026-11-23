@@ -95,6 +95,13 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn paste_body(
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
+        _paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,

@@ -75,6 +75,12 @@ impl Host {
         Ok(version)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        self.current_document(version).map_err(FileError::Document)?;
+        self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.view_source()
+    }
+
     fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {
@@ -129,6 +135,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.restore(doc, version, direction)
+    }
+
+    pub(crate) fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
     pub(crate) fn split_paragraph(

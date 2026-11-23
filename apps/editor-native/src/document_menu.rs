@@ -67,6 +67,9 @@ pub(crate) enum MenuCommand {
     InsertColumnRight,
     PrintTwoUp,
     PrintFourUp,
+    NewTab,
+    OpenInNewTab,
+    CloseTab,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -86,6 +89,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
         (MenuCommand::New, w!("새 문서\tCtrl+N")),
         (MenuCommand::Open, w!("열기\tCtrl+O")),
+        (MenuCommand::NewTab, w!("새 문서 탭\tCtrl+T")),
+        (MenuCommand::OpenInNewTab, w!("새 탭에서 열기")),
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
@@ -96,6 +101,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),
+        (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
         (MenuCommand::Close, w!("창 닫기")),
     ]),
     (w!("편집(&E)"), &[

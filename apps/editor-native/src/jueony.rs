@@ -40,6 +40,11 @@ impl Jueony {
         self.host.open_file(path)
     }
 
+    #[cfg(windows)]
+    pub fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        self.host.view_source(version)
+    }
+
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
     }
@@ -97,6 +102,13 @@ impl Jueony {
 
     pub fn redo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Redo)
+    }
+
+    /// Replace a contiguous body selection with plain clipboard text as one edit.
+    pub fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_body(version, anchor, caret, clipboard)
     }
 
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {

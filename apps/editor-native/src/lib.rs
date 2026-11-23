@@ -27,6 +27,8 @@ mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[cfg(windows)]
+pub mod view_preferences;
+#[cfg(windows)]
 pub mod workspaces;
 #[allow(dead_code)]
 #[path = "../../editor/src-tauri/src/storage.rs"]

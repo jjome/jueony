@@ -18,6 +18,7 @@ pub(crate) enum ProfileArea {
     Workspaces,
     RecentDocuments,
     MacroDefinitions,
+    ViewPreferences,
 }
 
 impl ProfileArea {
@@ -28,6 +29,7 @@ impl ProfileArea {
             Self::Workspaces => "Workspaces",
             Self::RecentDocuments => "RecentDocuments",
             Self::MacroDefinitions => "MacroDefinitions",
+            Self::ViewPreferences => "ViewPreferences",
         }
     }
 }

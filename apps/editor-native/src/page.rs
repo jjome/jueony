@@ -1,3 +1,5 @@
+use jueony_editor_native::view_preferences::{ViewPreferences, ZoomPercent};
+
 const DIP_PER_MM: f32 = 96.0 / 25.4;
 const GUTTER: f32 = 24.0;
 const SCROLL_STEP: f32 = 52.0;
@@ -24,9 +26,16 @@ impl Sheet {
 
 #[derive(Clone, Copy)]
 pub struct View {
-    zoom: Option<f32>,
+    zoom: Zoom,
     scroll_x: f32,
     scroll_y: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Zoom {
+    Fit,
+    ActualSize,
+    Manual(f32),
 }
 
 pub struct Page {
@@ -41,7 +50,7 @@ pub struct Page {
 impl View {
     pub const fn fit() -> Self {
         Self {
-            zoom: None,
+            zoom: Zoom::Fit,
             scroll_x: 0.0,
             scroll_y: 0.0,
         }
@@ -49,9 +58,28 @@ impl View {
 
     pub fn actual_size(&mut self) {
         *self = Self {
-            zoom: Some(1.0),
+            zoom: Zoom::ActualSize,
             ..Self::fit()
         };
+    }
+
+    pub fn from_preference(preference: ViewPreferences) -> Self {
+        let zoom = match preference {
+            ViewPreferences::FitPage => Zoom::Fit,
+            ViewPreferences::ActualSize => Zoom::ActualSize,
+            ViewPreferences::Percent(percent) => Zoom::Manual(f32::from(percent.get()) / 100.0),
+        };
+        Self { zoom, ..Self::fit() }
+    }
+
+    pub fn preference(self) -> ViewPreferences {
+        match self.zoom {
+            Zoom::Fit => ViewPreferences::FitPage,
+            Zoom::ActualSize => ViewPreferences::ActualSize,
+            Zoom::Manual(zoom) => ViewPreferences::Percent(
+                ZoomPercent::new((zoom * 100.0).round() as u16).expect("manual view zoom is within 15% to 300%"),
+            ),
+        }
     }
 
     pub fn reset_scroll(&mut self) {
@@ -61,11 +89,13 @@ impl View {
 
     pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {
         let content_height = (height - STATUS_HEIGHT).max(1.0);
-        let zoom = self.zoom.unwrap_or_else(|| {
-            (((width - 2.0 * GUTTER).max(1.0) / sheet.width)
-                .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height))
-            .min(1.0)
-        });
+        let zoom = match self.zoom {
+            Zoom::Fit => ((width - 2.0 * GUTTER).max(1.0) / sheet.width)
+                .min((content_height - 2.0 * GUTTER).max(1.0) / sheet.height)
+                .min(1.0),
+            Zoom::ActualSize => 1.0,
+            Zoom::Manual(scale) => scale,
+        };
         let page_width = sheet.width * zoom;
         let page_height = sheet.height * zoom;
         let (left, _) = position(width, page_width, self.scroll_x);
@@ -76,13 +106,13 @@ impl View {
             right: left + page_width,
             bottom: top + page_height,
             zoom,
-            fit: self.zoom.is_none(),
+            fit: matches!(self.zoom, Zoom::Fit),
         }
     }
 
     pub fn change_zoom(&mut self, wheel_steps: f32, width: f32, height: f32, sheet: Sheet) {
         let current = self.page(width, height, sheet).zoom;
-        self.zoom = Some((current * 1.15_f32.powf(wheel_steps)).clamp(0.15, 3.0));
+        self.zoom = Zoom::Manual((current * 1.15_f32.powf(wheel_steps)).clamp(0.15, 3.0));
         self.scroll(0.0, 0.0, width, height, sheet);
     }
 

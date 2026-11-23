@@ -10,6 +10,7 @@ use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileEr
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
+use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
 use jueony_editor_native::workspaces::{WorkspaceId, WorkspaceStore};
 use sha2::{Digest, Sha256};
 use windows::Win32::Foundation::{
@@ -216,6 +217,8 @@ struct WindowState {
     preview: RefCell<Preview>,
     tsf: RefCell<Option<TsfSession>>,
     view: Cell<View>,
+    startup_view: Cell<View>,
+    view_profile: RefCell<Option<ProfileDirectory>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
@@ -242,6 +245,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     let window = Window::create()?;
     window.state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
+    if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences) {
+        window.state.load_view_profile(profile);
+    }
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
@@ -292,6 +298,8 @@ impl Window {
             preview: RefCell::new(preview),
             tsf: RefCell::new(None),
             view: Cell::new(View::fit()),
+            startup_view: Cell::new(View::fit()),
+            view_profile: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
@@ -510,6 +518,7 @@ impl WindowState {
             MenuCommand::NextPage => self.navigate_document_page(hwnd, PageDirection::Next),
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
+            MenuCommand::SaveStartupView => self.save_startup_view(hwnd),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
@@ -1638,7 +1647,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(View::fit());
+                self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
             }
@@ -1654,10 +1663,40 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(View::fit());
+                self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
+        }
+    }
+
+    fn load_view_profile(&self, profile: ProfileDirectory) {
+        let preference = profile.existing().ok().flatten()
+            .and_then(|directory| ViewPreferencesStore::open(&directory).ok())
+            .and_then(|store| store.load().ok())
+            .and_then(|snapshot| snapshot.value())
+            .unwrap_or(ViewPreferences::FitPage);
+        let view = View::from_preference(preference);
+        self.view_profile.replace(Some(profile));
+        self.startup_view.set(view);
+        self.view.set(view);
+    }
+
+    fn save_startup_view(&self, hwnd: HWND) {
+        let preference = self.view.get().preference();
+        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let profile = self.view_profile.borrow();
+            let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
+            let store = ViewPreferencesStore::open(&profile.ensure()?)?;
+            store.save(&store.load()?, preference)?;
+            Ok(())
+        };
+        match save() {
+            Ok(()) => {
+                self.startup_view.set(View::from_preference(preference));
+                self.set_notice(hwnd, "현재 배율을 시작 보기로 저장했습니다.");
+            }
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
@@ -1765,7 +1804,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(View::fit());
+                self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
             }
             Err(_) => self.set_notice(hwnd, "선택한 자동 복구 초안을 열 수 없습니다."),
@@ -2277,6 +2316,43 @@ mod tests {
         verify_explicit_document_launch(&window);
         verify_recent_documents(&window);
         verify_story_edit(&window);
+        verify_startup_view(&window);
+    }
+
+    fn verify_startup_view(window: &Window) {
+        use jueony_editor_native::view_preferences::ZoomPercent;
+        let temporary = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(temporary.path(), ProfileArea::ViewPreferences).unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile.clone());
+        assert!(profile.existing().unwrap().is_none());
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+
+        let numeric = ViewPreferences::Percent(ZoomPercent::new(173).unwrap());
+        state.view.set(View::from_preference(numeric));
+        let before = state.preview.borrow().paragraph_snapshot().unwrap().version;
+        let command = |command: MenuCommand| unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
+        };
+        command(MenuCommand::SaveStartupView);
+        assert!(state.preview.borrow().is_current_version(before));
+        let store = ViewPreferencesStore::open(&profile.existing().unwrap().unwrap()).unwrap();
+        assert_eq!(store.load().unwrap().value(), Some(numeric));
+
+        command(MenuCommand::ActualSize);
+        assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+        state.load_view_profile(profile);
+        assert_eq!(state.view.get().preference(), numeric);
+        let opened = temporary.path().join("보기 설정 원본.hwpx");
+        let fixture = include_bytes!("../tests/fixtures/story.hwpx");
+        std::fs::write(&opened, fixture).unwrap();
+        state.open_document_path(window.hwnd, opened.clone());
+        assert_eq!(state.view.get().preference(), numeric);
+        command(MenuCommand::FitPage);
+        assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+        command(MenuCommand::New);
+        assert_eq!(state.view.get().preference(), numeric);
+        assert_eq!(std::fs::read(opened).unwrap(), fixture);
     }
 
     fn verify_story_edit(window: &Window) {

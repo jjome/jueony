@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 2/246 · 부분 43 · 검증 2/246 · 부분 42 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 2/246 · 부분 45 · 검증 2/246 · 부분 44 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -33,10 +33,10 @@
 | [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 · 부분 2 | 0/9 · 부분 2 | 0/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#native-feature-objects) | 18 | 0/1 | 0/1 | — | [NR-15](#nr-15) |
 | [화면·메뉴·작업 창·단축키](#native-feature-ui) | 30 | 0/11 · 부분 3 | 0/11 · 부분 3 | 0/1 | [NR-16](#nr-16) |
-| [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
+| [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 · 부분 1 | 0/21 · 부분 1 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#native-feature-security) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#native-feature-tools) | 23 | 0/3 | 0/3 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 10 | 1/25 · 부분 9 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 11 | 1/25 · 부분 10 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -70,7 +70,7 @@
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [실제 HWND와 그림 픽셀](../apps/editor-native/.dosa/render.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. · [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md) |
-| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅과 연결 폴더 재실행, 질문·응답 승인 저장, 활성 채팅 기록 읽기 전용 화면과 역할 분리 확인. 환경·예전 사용자 데이터 가져오기 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) |
+| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅·연결 폴더, 응답 저장 승인과 읽기 전용 채팅을 검증. Windows 보기 메뉴에서 저장한 쪽 맞춤·실제 크기·정수 배율을 첫 화면·새 문서·열기에 적용. 문서별 보기·이전 사용자 데이터 이전 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) · [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) |
 | <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | CLI에서 쪽 구조·선택 PDF·글줄/표 셀/그림의 표시 배치 검사. HWP·HWPX 원본 및 기존 PDF 바이트 보존. 다중 쪽 인쇄·기관 검사·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) · [쪽 배치 검사](../apps/editor-native/.dosa/layout_audit.md) |
 
 <a id="phase-3"></a>
@@ -388,7 +388,7 @@
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [G035](<features/13-state-and-preferences.md#g035>) 문서 bytes·dirty의 미저장 workspace 복원 | [NR-17](#nr-17) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G025](<features/13-state-and-preferences.md#g025>) 숫자 배율·쪽/폭 맞춤 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G025](<features/13-state-and-preferences.md#g025>) 숫자 배율·쪽/폭 맞춤 복원 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) |
 | [G026](<features/13-state-and-preferences.md#g026>) 활성 문서 스크롤 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G027](<features/13-state-and-preferences.md#g027>) 본문 커서·역방향 선택 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G028](<features/13-state-and-preferences.md#g028>) 표 셀 커서·F5 셀 블록 복원 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -451,7 +451,7 @@
 | [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R05](<features/16-architecture-and-validation.md#r05>) 파일 저장과 복구 유스케이스 분리 | [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R06](<features/16-architecture-and-validation.md#r06>) 업무와 채팅 모델 및 저장 Port 분리 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
-| [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
+| [R08](<features/16-architecture-and-validation.md#r08>) 환경과 보기 상태 모듈 분리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md) |
 | [R14](<features/16-architecture-and-validation.md#r14>) 기존 상태와 자격증명 호환 최종 검수 | [NR-18](#nr-18) · [NR-20](#nr-20) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R09](<features/16-architecture-and-validation.md#r09>) 모델 연결과 제공자 adapter 경계 분리 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R10](<features/16-architecture-and-validation.md#r10>) Agent 실행과 context 조립 분리 | [NR-21](#nr-21) | ☐ 계획 | ☐ 미검증 | — | — |

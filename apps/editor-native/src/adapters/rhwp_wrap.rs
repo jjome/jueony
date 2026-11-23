@@ -1,6 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, DocumentPage, PageLayout, PageRect,
+    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
+    FontSlant, FontWeight, PageLayout, PageRect,
     PageTextRun, Paragraph, TableAddress, TableCellRegion, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -66,6 +67,20 @@ fn returned_caret(edit: rhwp_wrap::AppliedEdit) -> Result<TextPosition, Document
 
 fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
     TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
+}
+
+fn app_weight(value: rhwp_wrap::FontWeight) -> FontWeight {
+    match value {
+        rhwp_wrap::FontWeight::Regular => FontWeight::Regular,
+        rhwp_wrap::FontWeight::Bold => FontWeight::Bold,
+    }
+}
+
+fn app_slant(value: rhwp_wrap::FontSlant) -> FontSlant {
+    match value {
+        rhwp_wrap::FontSlant::Upright => FontSlant::Upright,
+        rhwp_wrap::FontSlant::Italic => FontSlant::Italic,
+    }
 }
 
 impl DocumentEngine for RhwpWrap {
@@ -197,6 +212,8 @@ impl DocumentEngine for RhwpWrap {
                 baseline_y: run.baseline_y,
                 font_family: run.font_family,
                 font_size: run.font_size,
+                font_weight: app_weight(run.font_weight),
+                font_slant: app_slant(run.font_slant),
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(|cell| TableCellRegion {
@@ -239,5 +256,28 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::BodyHitTestError::GeometryUnavailable => DocumentError::EngineFailure,
         })?;
         Ok(hit.map(app_position))
+    }
+
+    fn set_body_character_format(
+        &self,
+        document: &mut Document,
+        range: TextRange,
+        format: CharacterFormat,
+    ) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange {
+            paragraph: body_paragraph(range.paragraph),
+            bytes: range.bytes,
+        };
+        let format = rhwp_wrap::CharacterFormat {
+            weight: format.weight.map(|value| match value {
+                FontWeight::Regular => rhwp_wrap::FontWeight::Regular,
+                FontWeight::Bold => rhwp_wrap::FontWeight::Bold,
+            }),
+            slant: format.slant.map(|value| match value {
+                FontSlant::Upright => rhwp_wrap::FontSlant::Upright,
+                FontSlant::Italic => rhwp_wrap::FontSlant::Italic,
+            }),
+        };
+        document.set_body_character_format(range, format).map(|result| result.changed).map_err(edit_error)
     }
 }

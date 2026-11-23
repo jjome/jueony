@@ -3,7 +3,7 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, PageLayout, Paragraph,
+    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -74,6 +74,10 @@ impl Jueony {
 
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
+    }
+
+    pub fn set_body_character_format(&mut self, request: FormatBodyText) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_character_format(request)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

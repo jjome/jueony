@@ -28,6 +28,8 @@
 
 `hit_test_body`는 반대 방향으로, 현재 문서 버전의 쪽 안 DIP 위치에서 본문 UTF-8 위치를 찾는다. 쪽 바깥과 본문에 속하지 않는 영역은 `None`이다. 오래된 버전, 잘못된 좌표와 없는 쪽은 각각 실패로 반환한다. [좌표 통합 테스트](../tests/native_caret_flow.rs)
 
+`set_body_character_format`은 현재 버전의 본문 UTF-8 범위에서 굵기와 기울임 가운데 지정된 속성을 반영한다. 실제 서식을 바꾼 경우만 이력과 버전을 추가한다. 조판 결과는 Windows에 글꼴의 두 속성을 전달한다. [글자 서식 통합 테스트](../tests/native_character_format.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

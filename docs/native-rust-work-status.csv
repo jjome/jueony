@@ -9,7 +9,7 @@ NR-07,PDF·미리보기·인쇄,PARTIAL,PARTIAL,NA,[Windows PDF 출력·저장 �
 NR-08,새 문서 한글 2024 비교,PARTIAL,PARTIAL,NA,[두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md),Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기.
 NR-09,네이티브 성능 실측,PLANNED,NOT_RUN,NA,,
 NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md),본문 문단 편집을 실제 Win32 문자 입력과 연결. 찾기·바꾸기·서식 클립보드 대기.
-NR-11,글자·문단 서식과 스타일,PARTIAL,PARTIAL,NA,[Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md),래퍼의 본문 굵게·기울임 설정/해제와 현재 서식 조회 검증. 앱 명령·상태 표시·다른 서식 진행 중.
+NR-11,글자·문단 서식과 스타일,PARTIAL,PARTIAL,NA,[Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md),래퍼 설정·조회와 앱 버전 검증·명령·Undo/Redo·두 형식 재열기 확인. 창 표시 및 토글·다른 서식 진행 중.
 NR-12,표 병합·분할·계산·쪽 나눔,PARTIAL,PARTIAL,NA,[Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md),직속 표 삽입·셀 주소·텍스트·이력의 공개 앱 경로 검증. 화면 셀 선택·복합 표 기능 대기.
 NR-13,구역·다단·용지·바탕쪽,PLANNED,NOT_RUN,NA,,
 NR-14,머리말·각주·책갈피·필드·메모,PLANNED,NOT_RUN,NA,,

@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
+    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
     Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -155,18 +155,29 @@ impl<E: DocumentEngine> Editing<E> {
             return Err(DocumentError::InvalidRange);
         }
 
-        let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
-        let previous = self.engine.checkpoint(&mut document.document)?;
-        let (caret, changed) = self.engine.replace_cell_text(
-            &mut document.document,
-            request.range,
-            request.replacement,
-        )?;
-        if changed {
-            document.history.record_edit(previous);
-            document.version = next;
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            engine.replace_cell_text(document, request.range, request.replacement)
+        })?;
+        Ok(CellEditReceipt { version, caret })
+    }
+
+    pub(crate) fn set_body_character_format(
+        &self,
+        document: &mut EngineDocument<E>,
+        request: FormatBodyText,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if request.version != document.version() {
+            return Err(DocumentError::StaleVersion);
         }
-        Ok(CellEditReceipt { version: document.version(), caret })
+        let text = self.paragraph(document, request.range.paragraph)?;
+        if !request.range.is_valid_in(text) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, ()) = self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_character_format(document, request.range, request.format)?;
+            Ok(((), changed))
+        })?;
+        Ok(version)
     }
 
     fn record_change<Outcome>(
@@ -174,12 +185,24 @@ impl<E: DocumentEngine> Editing<E> {
         document: &mut EngineDocument<E>,
         change: impl FnOnce(&E, &mut E::Document) -> Result<Outcome, DocumentError>,
     ) -> Result<(DocumentVersion, Outcome), DocumentError> {
+        self.record_optional_change(document, |engine, document| {
+            change(engine, document).map(|value| (value, true))
+        })
+    }
+
+    fn record_optional_change<Outcome>(
+        &self,
+        document: &mut EngineDocument<E>,
+        change: impl FnOnce(&E, &mut E::Document) -> Result<(Outcome, bool), DocumentError>,
+    ) -> Result<(DocumentVersion, Outcome), DocumentError> {
         let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
         let previous = self.engine.checkpoint(&mut document.document)?;
-        let result = change(&self.engine, &mut document.document)?;
-        document.history.record_edit(previous);
-        document.version = next;
-        Ok((next, result))
+        let (result, changed) = change(&self.engine, &mut document.document)?;
+        if changed {
+            document.history.record_edit(previous);
+            document.version = next;
+        }
+        Ok((document.version(), result))
     }
 
     pub(crate) fn restore(
@@ -242,7 +265,7 @@ impl<E: DocumentEngine> Editing<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{CellTextPosition, CellTextRange, TextRange};
+    use crate::model::{CellTextPosition, CellTextRange, CharacterFormat, TextRange};
 
     const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 
@@ -322,6 +345,10 @@ mod tests {
         }
 
         fn hit_test_body(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<TextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_body_character_format(&self, _: &mut String, _: TextRange, _: CharacterFormat) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
     }

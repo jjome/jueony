@@ -465,6 +465,24 @@ pub struct Page {
     pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
+    /// Visible body rectangles that own a direct text-box story.
+    pub text_boxes: Vec<PageTextBox>,
+    /// Visible direct body equation regions from the engine render tree.
+    pub equations: Vec<PageEquation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageEquation {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    /// Original HWP equation script.
+    pub script: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageTextBox {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
 }
 
 #[derive(Debug, Clone, PartialEq)]

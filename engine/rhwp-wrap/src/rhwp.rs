@@ -574,6 +574,8 @@ impl EngineDocument {
         let mut page = Page {
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             pictures: Vec::new(),
+            text_boxes: Vec::new(),
+            equations: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -1203,6 +1205,16 @@ fn collect_preview(
                 pictures::preview_picture(core, node, image, clip, picture_budget)
             }) {
                 page.pictures.push(picture);
+            }
+        }
+        RenderNodeType::Equation(equation) if include_content => {
+            if let Some(equation) = hit_clip.and_then(|clip| objects::preview_equation(core, node, equation, clip)) {
+                page.equations.push(equation);
+            }
+        }
+        RenderNodeType::Rectangle(rectangle) if include_content => {
+            if let Some(text_box) = hit_clip.and_then(|clip| objects::preview_text_box(core, node, rectangle, clip)) {
+                page.text_boxes.push(text_box);
             }
         }
         RenderNodeType::Body { clip_rect: Some(clip) } => {

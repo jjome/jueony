@@ -2,15 +2,55 @@ use ::rhwp::model::{
     control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
     shape::ShapeObject,
 };
+use ::rhwp::renderer::render_tree::{EquationNode, RectangleNode, RenderNode, RenderNodeType};
+use ::rhwp::DocumentCore;
 use std::ops::Range;
 
 use super::preservation::{
     character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
-use super::{body_paragraph, has_unmapped_annotations, replacement_source, EngineDocument};
-use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageLength};
+use super::{body_paragraph, has_unmapped_annotations, intersect_rects, page_rect, replacement_source, EngineDocument};
+use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageEquation, PageLength, PageTextBox, Rect};
 
 const TABLE_CAPTION_CELL: usize = 65_534;
+
+pub(super) fn preview_equation(
+    core: &DocumentCore, node: &RenderNode, equation: &EquationNode, clip: Rect,
+) -> Option<PageEquation> {
+    if equation.cell_index.is_some() || equation.cell_para_index.is_some()
+        || equation.note_ref.is_some() || equation.svg_content.is_empty()
+    {
+        return None;
+    }
+    let anchor = BodyParagraph { section: equation.section_index?, paragraph: equation.para_index? };
+    let control = equation.control_index?;
+    let host = body_paragraph(core, anchor)?;
+    let Control::Equation(source) = host.controls.get(control)? else { return None };
+    if source.script.is_empty() || source.script != equation.script {
+        return None;
+    }
+    let bounds = intersect_rects(page_rect(node.bbox), clip)?;
+    Some(PageEquation { owner: BodyObjectAddress { anchor, control }, bounds, script: source.script.clone() })
+}
+
+pub(super) fn preview_text_box(
+    core: &DocumentCore, node: &RenderNode, rectangle: &RectangleNode, clip: Rect,
+) -> Option<PageTextBox> {
+    if rectangle.transform.has_transform() || rectangle.cell_index.is_some()
+        || rectangle.cell_para_index.is_some() || rectangle.outer_table_control_index.is_some()
+        || !node.children.iter().any(|child| child.visible && matches!(child.node_type, RenderNodeType::TextBox))
+    {
+        return None;
+    }
+    let anchor = BodyParagraph { section: rectangle.section_index?, paragraph: rectangle.para_index? };
+    let control = rectangle.control_index?;
+    let host = body_paragraph(core, anchor)?;
+    let Control::Shape(shape) = host.controls.get(control)? else { return None };
+    let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { return None };
+    rectangle.drawing.text_box.as_ref()?;
+    let bounds = intersect_rects(page_rect(node.bbox), clip)?;
+    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds })
+}
 
 #[derive(Clone, Copy)]
 enum ObjectStory {

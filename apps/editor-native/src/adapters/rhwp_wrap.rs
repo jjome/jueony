@@ -1016,6 +1016,21 @@ impl DocumentEngine for RhwpWrap {
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: equation.owner.anchor.section, index: equation.owner.anchor.paragraph },
+                    control: equation.owner.control,
+                },
+                bounds: page_rect(equation.bounds),
+                script: equation.script,
+            }).collect(),
+            text_boxes: page.text_boxes.into_iter().map(|text_box| crate::model::PageTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: text_box.owner.anchor.section, index: text_box.owner.anchor.paragraph },
+                    control: text_box.owner.control,
+                },
+                bounds: page_rect(text_box.bounds),
+            }).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
                 inline: picture.inline,
                 owner: Some(BodyObjectAddress {

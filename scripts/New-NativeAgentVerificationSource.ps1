@@ -8,7 +8,8 @@ param(
     [switch]$EditingCheckpoint,
     [switch]$GeminiExcel,
     [switch]$LayoutObjects,
-    [switch]$FourProviders
+    [switch]$FourProviders,
+    [switch]$MacroStyle
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,8 +41,56 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($MacroStyle) {
+    Copy-Item -LiteralPath "$PSScriptRoot/native-verification/macro_win32.rs" -Destination "$output/apps/editor-native/src"
+    Update-Source 'window.rs' {
+        param($text)
+        $text + @'
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "macro_win32.rs"]
+mod independent_macro_test;
+'@
+    }
+    Update-Source 'window_body_style.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $text.Replace('            let input = scratch.path().join("source.hwp");' + "`n" +
+            '            std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();' + "`n" +
+            '            state.open_document_path(hwnd, input);', @'
+            let extension = std::env::var("JUEONY_VERIFY_SCENARIO").unwrap();
+            let format = match extension.as_str() {
+                "hwp" => DocumentFormat::Hwp,
+                "hwpx" => DocumentFormat::Hwpx,
+                _ => panic!("invalid fixture format"),
+            };
+            let input = scratch.path().join(format!("source.{extension}"));
+            let bytes = editor.encode_document(version, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+'@).Replace('                .any(|(id, name)| *id == created && name == NAME));', @'
+                .any(|(id, name)| *id == created && name == NAME));
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            println!("{extension}: style creation, cancel, Undo/Redo and original bytes");
+'@)
+    }
+    Update-Source 'window_section_columns_test.rs' {
+        param($text)
+        $text.Replace('        assert_eq!(std::fs::read(path).unwrap(), bytes);', @'
+        let output = scratch.path().join(format!("one-column.{suffix}"));
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let saved = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_columns(saved, 0), Ok((1, PageLength(0))));
+        assert_eq!(editor.page_layout(saved, 0..reset_pages).unwrap(), reset_layout);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{suffix}: one column reopened and original preserved");
+'@)
+    }
+    return
 }
 
 if ($LayoutObjects) {

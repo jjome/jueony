@@ -1,3 +1,4 @@
+mod fields;
 mod cell_geometry;
 mod cell_view;
 mod body_paste;
@@ -1079,14 +1080,17 @@ fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat 
 }
 
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
+    !paragraph.field_ranges.is_empty() || has_unmapped_paragraph_metadata(paragraph)
+}
+
+fn has_unmapped_paragraph_metadata(paragraph: &Paragraph) -> bool {
     // The ten standard header bytes contain counters and the paragraph instance ID.
     // Nonzero trailing bytes can describe revision metadata that a join would discard.
     let extended_revision = paragraph
         .raw_header_extra
         .get(10..)
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
-    !paragraph.field_ranges.is_empty()
-        || !paragraph.orphan_field_ends.is_empty()
+    !paragraph.orphan_field_ends.is_empty()
         || !paragraph.range_tags.is_empty()
         || !paragraph.title_marks.is_empty()
         || !paragraph.markpen_marks.is_empty()

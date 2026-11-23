@@ -1,0 +1,197 @@
+use std::ops::Range;
+
+use ::rhwp::model::{
+    control::{Control, FieldType, CTRL_CHAR_CODE_UNITS},
+    paragraph::FieldRange,
+    raw_provenance::section_model_digest,
+};
+
+use super::{
+    has_unmapped_paragraph_metadata,
+    preservation::{character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild},
+    EngineDocument,
+};
+use crate::{BodyField, BodyFieldAddress, BodyFieldError, BodyParagraph, EditDocumentError, TextRange};
+
+impl EngineDocument {
+    pub(crate) fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
+        let mut fields = Vec::new();
+        for (section, value) in self.core.document().sections.iter().enumerate() {
+            for (paragraph, owner) in value.paragraphs.iter().enumerate() {
+                let anchor = BodyParagraph { section, paragraph };
+                for range in &owner.field_ranges {
+                    let Some(Control::Field(field)) = owner.controls.get(range.control_idx) else { continue };
+                    if field.field_type != FieldType::ClickHere || range.inner_slot_count != 0 {
+                        continue;
+                    }
+                    let bytes = range_bytes(&owner.text, range).ok_or(BodyFieldError::UnsupportedContent)?;
+                    fields.push(BodyField {
+                        address: BodyFieldAddress { anchor, control: range.control_idx, field_id: field.field_id },
+                        range: TextRange { paragraph: anchor, bytes: bytes.clone() },
+                        name: field.field_name().map(str::to_owned),
+                        value: owner.text[bytes].to_owned(),
+                    });
+                }
+            }
+        }
+        Ok(fields)
+    }
+
+    pub(crate) fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
+        if value.chars().any(char::is_control) || value.contains('\u{fffc}') {
+            return Err(BodyFieldError::InvalidText);
+        }
+        let anchor = address.anchor;
+        let owner = super::body_paragraph(&self.core, anchor).ok_or(BodyFieldError::NotFound)?;
+        let Some(Control::Field(field)) = owner.controls.get(address.control) else { return Err(BodyFieldError::NotFound) };
+        if field.field_type != FieldType::ClickHere || field.field_id != address.field_id || field.ctrl_id == 0 {
+            return Err(BodyFieldError::NotFound);
+        }
+        let [range] = owner.field_ranges.as_slice() else { return Err(BodyFieldError::UnsupportedContent) };
+        if range.control_idx != address.control || range.inner_slot_count != 0 || has_unmapped_paragraph_metadata(owner)
+            || owner.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
+            || owner.controls.len() != address.control + 1
+            || !owner.controls[..address.control].iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
+        {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        let bytes = range_bytes(&owner.text, range).ok_or(BodyFieldError::UnsupportedContent)?;
+        let mut fields = self.core.collect_all_fields().into_iter().filter(|info| info.field.field_id == address.field_id);
+        let info = fields.next().ok_or(BodyFieldError::UnsupportedContent)?;
+        if fields.next().is_some() || info.location.section_index != anchor.section || info.location.para_index != anchor.paragraph
+            || !info.location.nested_path.is_empty() || info.field_range_index != 0 || info.value != owner.text[bytes.clone()]
+        {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        if info.value == value {
+            return Ok(false);
+        }
+        let start = range.start_char_idx;
+        let old_end = range.end_char_idx;
+        let new_end = start + value.chars().count();
+        let (old_offsets, old_count) = field_stream_offsets(&owner.text, address.control, start, old_end)
+            .ok_or(BodyFieldError::UnsupportedContent)?;
+        if owner.char_offsets != old_offsets || owner.char_count != old_count {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        let mut styles = character_shapes(owner).ok_or(BodyFieldError::UnsupportedContent)?;
+        let style_id = styles.get(start).copied().or_else(|| styles.last().copied())
+            .or_else(|| owner.char_shapes.first().map(|shape| shape.char_shape_id))
+            .ok_or(BodyFieldError::UnsupportedContent)?;
+        if !value.is_empty() && styles[start..old_end].iter().any(|&style| style != style_id) {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        styles.splice(start..old_end, std::iter::repeat_n(style_id, new_end - start));
+
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        let target = &mut expected.paragraphs[anchor.paragraph];
+        target.text.replace_range(bytes, value);
+        let (offsets, count) = field_stream_offsets(&target.text, address.control, start, new_end)
+            .ok_or(BodyFieldError::UnsupportedContent)?;
+        target.char_offsets = offsets;
+        target.char_count = count;
+        target.field_ranges[0].end_char_idx = new_end;
+        if !value.is_empty() {
+            let Control::Field(field) = &mut target.controls[address.control] else { return Err(BodyFieldError::NotFound) };
+            field.properties |= 1 << 15;
+        }
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        self.atomic_edit(|core| {
+            core.set_field_value_by_id(address.field_id, value).map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let actual = &document.sections[anchor.section];
+            let owner = &actual.paragraphs[anchor.paragraph];
+            if character_shapes(owner).as_ref() != Some(&styles) {
+                return Err(EditDocumentError::EditFailed);
+            }
+            expected.paragraphs[anchor.paragraph].char_shapes.clone_from(&owner.char_shapes);
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.stored_text_partition_dirty = after.stored_text_partition_dirty;
+            }
+            if section_model_digest(actual) != section_model_digest(&expected)
+                || other_section_state(document, anchor.section) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => BodyFieldError::RecoveryFailed,
+            _ => BodyFieldError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+}
+
+fn range_bytes(text: &str, field: &FieldRange) -> Option<Range<usize>> {
+    let indices = || text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(text.len()));
+    let start = indices().nth(field.start_char_idx)?;
+    let end = indices().nth(field.end_char_idx)?;
+    text.get(start..end).map(|_| start..end)
+}
+
+fn field_stream_offsets(text: &str, leading_controls: usize, start: usize, end: usize) -> Option<(Vec<u32>, u32)> {
+    let prefix = u32::try_from(leading_controls).ok()?.checked_mul(CTRL_CHAR_CODE_UNITS)?;
+    let count = u32::try_from(text.encode_utf16().count()).ok()?.checked_add(prefix)?
+        .checked_add(2 * CTRL_CHAR_CODE_UNITS + 1)?;
+    let mut next = prefix;
+    let positions = text.chars().enumerate().map(|(index, ch)| {
+        let here = next + CTRL_CHAR_CODE_UNITS * (u32::from(index == start) + u32::from(index == end));
+        next = here + ch.len_utf16() as u32;
+        here
+    }).collect();
+    Some((positions, count))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn body_input_field_value_preserves_identity_and_surrounding_text() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let core = &mut fixture.inner.core;
+        core.insert_text_native(0, 0, 0, "가😀나다").unwrap();
+        core.insert_click_here_field_at(0, 0, 2, "입력", "", "신청자", true).unwrap();
+        let id = core.collect_all_fields()[0].field.field_id;
+        core.set_field_value_by_id(id, "기존").unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let start = "가😀".len();
+        for storage in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&fixture.encode(storage).unwrap()).unwrap();
+            let field = document.body_fields().unwrap().pop().unwrap();
+            assert_eq!(field.name.as_deref(), Some("신청자"));
+            assert_eq!(field.range, TextRange { paragraph: anchor, bytes: start..start + "기존".len() });
+            assert_eq!(field.value, "기존");
+            assert_eq!(document.replace_body_field_value(field.address, "줄\n바꿈"), Err(BodyFieldError::InvalidText));
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.replace_body_field_value(field.address, "새🙂").unwrap());
+            assert!(!document.replace_body_field_value(field.address, "새🙂").unwrap());
+            let mut reopened = open_document(&document.encode(storage).unwrap()).unwrap();
+            let changed = reopened.body_fields().unwrap().pop().unwrap();
+            assert_eq!(changed.address, field.address);
+            assert_eq!(changed.name, field.name);
+            assert_eq!(changed.range.bytes, start..start + "새🙂".len());
+            assert_eq!(changed.value, "새🙂");
+            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "가😀새🙂나다");
+            assert!(reopened.replace_body_field_value(changed.address, "").unwrap());
+            let emptied = open_document(&reopened.encode(storage).unwrap()).unwrap();
+            let empty = emptied.body_fields().unwrap().pop().unwrap();
+            assert_eq!(empty.range.bytes, start..start);
+            assert_eq!(empty.value, "");
+            assert_eq!(emptied.paragraph_text(anchor).unwrap(), "가😀나다");
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_fields().unwrap(), vec![field]);
+        }
+    }
+}

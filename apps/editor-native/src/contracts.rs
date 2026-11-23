@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
@@ -66,6 +67,16 @@ pub(crate) trait DocumentEngine {
     fn replace_body_note_text(
         &self, _document: &mut Self::Document, _address: BodyNoteAddress, _bytes: Range<usize>, _replacement: &str,
     ) -> Result<(usize, TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_fields(&self, _document: &Self::Document) -> Result<Vec<BodyField>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_body_field_value(
+        &self, _document: &mut Self::Document, _address: BodyFieldAddress, _value: &str,
+    ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

@@ -129,6 +129,12 @@ pub struct CharacterFormat {
     pub slant: Option<FontSlant>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyCharacterFormat {
+    pub weight: FontWeight,
+    pub slant: FontSlant,
+}
+
 pub struct FormatBodyText {
     pub version: DocumentVersion,
     pub range: TextRange,

@@ -1,6 +1,6 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
+    BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
     FontSlant, FontWeight, PageLayout, PageRect,
     PageTextRun, Paragraph, TableAddress, TableCellRegion, TextPosition, TextRange,
 };
@@ -279,5 +279,15 @@ impl DocumentEngine for RhwpWrap {
             }),
         };
         document.set_body_character_format(range, format).map(|result| result.changed).map_err(edit_error)
+    }
+
+    fn body_character_format_at(&self, document: &Document, at: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        let format = document.body_character_format_at(at).map_err(|error| match error {
+            rhwp_wrap::CharacterFormatQueryError::ParagraphNotFound
+            | rhwp_wrap::CharacterFormatQueryError::InvalidPosition => DocumentError::InvalidRange,
+            rhwp_wrap::CharacterFormatQueryError::UnsupportedContent => DocumentError::Unsupported,
+        })?;
+        Ok(BodyCharacterFormat { weight: app_weight(format.weight), slant: app_slant(format.slant) })
     }
 }

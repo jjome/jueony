@@ -3,7 +3,7 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
+    BodyCaretRect, BodyCharacterFormat, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -78,6 +78,15 @@ impl Jueony {
 
     pub fn set_body_character_format(&mut self, request: FormatBodyText) -> Result<DocumentVersion, DocumentError> {
         self.host.set_body_character_format(request)
+    }
+
+    /// Returns the effective style at a current body position, including paragraph-end inheritance.
+    pub fn body_character_format_at(
+        &self,
+        version: DocumentVersion,
+        at: TextPosition,
+    ) -> Result<BodyCharacterFormat, DocumentError> {
+        self.host.body_character_format_at(version, at)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
+    BodyCaretRect, BodyCharacterFormat, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
     Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -251,6 +251,14 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.caret_rect(&document.document, at)
     }
 
+    pub(crate) fn body_character_format_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<BodyCharacterFormat, DocumentError> {
+        self.engine.body_character_format_at(&document.document, at)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,
@@ -349,6 +357,10 @@ mod tests {
         }
 
         fn set_body_character_format(&self, _: &mut String, _: TextRange, _: CharacterFormat) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn body_character_format_at(&self, _: &String, _: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
             Err(DocumentError::Unsupported)
         }
     }

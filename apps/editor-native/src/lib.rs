@@ -20,7 +20,7 @@ pub use contracts::{DocumentError, DocumentFormat};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use model::{
-    BodyCaretRect, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage,
+    BodyCaretRect, BodyCharacterFormat, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, PageLayout, PageRect, PageTextRun, Paragraph, ReplaceCellText,
     ReplaceText, TableAddress, TableCellRegion, TextPosition, TextRange,
 };

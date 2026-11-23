@@ -30,6 +30,8 @@
 
 `set_body_character_format`은 현재 버전의 본문 UTF-8 범위에서 굵기와 기울임 가운데 지정된 속성을 반영한다. 실제 서식을 바꾼 경우만 이력과 버전을 추가한다. 조판 결과는 Windows에 글꼴의 두 속성을 전달한다. [글자 서식 통합 테스트](../tests/native_character_format.rs)
 
+`body_character_format_at`은 현재 버전의 본문 위치의 유효 굵기·기울임을 반환한다. 문단 끝에서는 마지막 글자, 빈 문단에서는 상속 서식을 읽는다. 잘못된 UTF-8 위치와 이전 버전은 각각 오류를 반환한다.
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

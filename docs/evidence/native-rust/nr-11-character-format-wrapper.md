@@ -11,3 +11,5 @@
 앱의 버전형 본문 서식 명령에서 오래된 문서 버전과 이미 적용된 요청을 구별하고, Undo 및 HWP·HWPX 재열기 후 실제 스타일을 검증했다. Windows 앱 라이브러리 통합 검사 1개가 통과했다. `build/native-main-migration/undo-probe/app-format-test.log`의 SHA-256은 `280a94badd21d868f1478a85e1c6464f07ef8539293c8c1d489edbc017510d7a`다. [앱 서식 통합 검사](../../../apps/editor-native/tests/native_character_format.rs)
 
 Windows DirectWrite 통합 검사 3개가 통과했다. 실제 레이아웃이 본문의 굵기·기울임 네 가지 조합을 모두 사용하고 확대 후 기준선이 엔진 좌표와 일치함을 확인했다. `build/rhwp-wrap/test-editor-render-style.log` SHA-256은 `be3a917adac3a45aeb81af90c8d14d13c1ac28ddda5b1cb5296590b10fec0269c`다. [DirectWrite 표시](../../../apps/editor-native/.dosa/render.md)
+
+앱에서 현재 버전의 문단 끝 서식을 조회한다. 이전 버전 및 UTF-8 중간 위치 거절, Undo·Redo로 복원한 서식과 HWP·HWPX 재열기 결과를 Windows 통합 검사 1개에서 확인했다. `build/native-main-migration/undo-probe/app-format-query-test.log`의 SHA-256은 `3c68efd854d4f035b55ce3386029603e5999a2485b1a59414afd6fd563360f90`다.

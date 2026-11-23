@@ -1,5 +1,5 @@
 use crate::model::{
-    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, PageLayout, Paragraph,
+    BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, PageLayout, Paragraph,
     TableAddress, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -125,4 +125,10 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         format: CharacterFormat,
     ) -> Result<bool, DocumentError>;
+
+    fn body_character_format_at(
+        &self,
+        document: &Self::Document,
+        at: TextPosition,
+    ) -> Result<BodyCharacterFormat, DocumentError>;
 }

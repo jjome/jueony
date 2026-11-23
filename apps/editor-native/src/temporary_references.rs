@@ -1,0 +1,260 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+};
+
+use sha2::{Digest, Sha256};
+
+use crate::{
+    model_runtime::ModelSelection,
+    open,
+    reference_index::{Citation, ReferenceError, ReferenceId, ReferenceIndex, ReferenceMatches},
+    reference_transfer::{
+        ApprovedReferenceTransfer, ReferenceTransferData, ReferenceTransferError,
+        ReferenceTransferReview,
+    },
+    workspaces::{ThreadId, WorkspaceId, WorkspaceStore, WorkspaceStoreError},
+};
+
+const MAX_SOURCE_BYTES: u64 = 32 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum TemporaryReferenceError {
+    NoActiveChat,
+    WrongChat,
+    Closed,
+    InvalidPath,
+    SourceChanged,
+    SourceTooLarge,
+    Read(io::Error),
+    Workspace(WorkspaceStoreError),
+    Index(ReferenceError),
+    Transfer(ReferenceTransferError),
+}
+
+impl fmt::Display for TemporaryReferenceError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoActiveChat => output.write_str("참고 자료를 첨부할 채팅을 선택하세요."),
+            Self::WrongChat => output.write_str("참고 자료를 첨부한 채팅으로 돌아가세요."),
+            Self::Closed => output.write_str("임시 참고 자료 세션이 종료되었습니다."),
+            Self::InvalidPath => output.write_str("첨부할 파일 경로를 확인하세요."),
+            Self::SourceChanged => output.write_str("참고 자료가 바뀌었습니다. 파일을 다시 첨부하세요."),
+            Self::SourceTooLarge => output.write_str("참고 자료가 32 MiB를 초과합니다."),
+            Self::Read(error) => write!(output, "참고 자료를 읽을 수 없습니다. {error}"),
+            Self::Workspace(error) => write!(output, "{error}"),
+            Self::Index(error) => write!(output, "{error}"),
+            Self::Transfer(error) => write!(output, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for TemporaryReferenceError {}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct TemporaryReferenceId {
+    index: u64,
+    reference: ReferenceId,
+}
+
+pub struct TemporaryReferences {
+    profile: PathBuf,
+    workspace: WorkspaceId,
+    thread: ThreadId,
+    index: Option<ReferenceIndex>,
+    sources: BTreeMap<ReferenceId, Source>,
+}
+
+struct Source {
+    path: PathBuf,
+    fingerprint: [u8; 32],
+}
+
+pub struct TemporaryReferenceReview {
+    review: ReferenceTransferReview,
+    citations: Vec<Citation>,
+}
+
+impl TemporaryReferenceReview {
+    pub fn review(&self) -> &ReferenceTransferReview {
+        &self.review
+    }
+
+    /// Call after explicit approval of the displayed excerpts and destination.
+    pub fn approve(self) -> ApprovedTemporaryReferences {
+        ApprovedTemporaryReferences {
+            review: self.review.approve(),
+            citations: self.citations,
+        }
+    }
+}
+
+pub struct ApprovedTemporaryReferences {
+    review: ApprovedReferenceTransfer,
+    citations: Vec<Citation>,
+}
+
+impl TemporaryReferences {
+    pub fn new(store: &mut WorkspaceStore) -> Result<Self, TemporaryReferenceError> {
+        let (workspace, thread) = active_chat(store)?.ok_or(TemporaryReferenceError::NoActiveChat)?;
+        Ok(Self {
+            profile: store.directory().to_owned(),
+            workspace,
+            thread,
+            index: Some(ReferenceIndex::new(workspace).map_err(TemporaryReferenceError::Index)?),
+            sources: BTreeMap::new(),
+        })
+    }
+
+    pub fn attachments(
+        &self, store: &mut WorkspaceStore,
+    ) -> Result<Vec<(TemporaryReferenceId, &Path)>, TemporaryReferenceError> {
+        let index = self.checked_index(store)?.identity();
+        Ok(self.sources.iter().map(|(&reference, source)| {
+            (TemporaryReferenceId { index, reference }, source.path.as_path())
+        }).collect())
+    }
+
+    /// Attach a file explicitly selected by the user for this chat.
+    pub fn attach(
+        &mut self, store: &mut WorkspaceStore, path: &Path,
+    ) -> Result<TemporaryReferenceId, TemporaryReferenceError> {
+        self.check_chat(store)?;
+        let label = path.file_name().and_then(|name| name.to_str())
+            .filter(|_| path.is_absolute()).ok_or(TemporaryReferenceError::InvalidPath)?;
+        let bytes = read_source(path)?;
+        let mut editor = open();
+        let version = editor.open_document(&bytes)
+            .map_err(|error| TemporaryReferenceError::Index(ReferenceError::Document(error)))?;
+        let index = self.index.as_mut().ok_or(TemporaryReferenceError::Closed)?;
+        let id = index.attach(self.workspace, label.to_owned(), &editor, version)
+            .map_err(TemporaryReferenceError::Index)?;
+        self.sources.insert(id, Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() });
+        Ok(TemporaryReferenceId { index: index.identity(), reference: id })
+    }
+
+    pub fn remove(
+        &mut self, store: &mut WorkspaceStore, id: TemporaryReferenceId,
+    ) -> Result<(), TemporaryReferenceError> {
+        self.check_chat(store)?;
+        let index = self.index.as_mut().ok_or(TemporaryReferenceError::Closed)?;
+        let reference = checked_reference(index, id)?;
+        index.remove(self.workspace, reference).map_err(TemporaryReferenceError::Index)?;
+        self.sources.remove(&reference);
+        Ok(())
+    }
+
+    /// Drop all indexed contents and invalidate outstanding citations and approvals.
+    pub fn close(&mut self) {
+        self.index = None;
+        self.sources.clear();
+    }
+
+    pub fn find(
+        &self, store: &mut WorkspaceStore, selected: &[TemporaryReferenceId], query: &str,
+    ) -> Result<ReferenceMatches, TemporaryReferenceError> {
+        let index = self.checked_index(store)?;
+        let selected = selected.iter().map(|id| checked_reference(index, *id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let matches = index.find(self.workspace, &selected, query).map_err(TemporaryReferenceError::Index)?;
+        self.verify_sources(selected.into_iter())?;
+        Ok(matches)
+    }
+
+    pub fn load_citation(
+        &self, store: &mut WorkspaceStore, citation: &Citation,
+    ) -> Result<Vec<u8>, TemporaryReferenceError> {
+        self.checked_index(store)?.read(self.workspace, citation)
+            .map_err(TemporaryReferenceError::Index)?;
+        self.verified_bytes(citation.reference())
+    }
+
+    pub fn capture_review(
+        &self, store: &mut WorkspaceStore, model: &ModelSelection, selected: &[Citation],
+    ) -> Result<TemporaryReferenceReview, TemporaryReferenceError> {
+        let index = self.checked_index(store)?;
+        let review = ReferenceTransferReview::capture(index, self.workspace, model, selected)
+            .map_err(TemporaryReferenceError::Transfer)?;
+        self.verify_sources(selected.iter().map(Citation::reference))?;
+        Ok(TemporaryReferenceReview { review, citations: selected.to_vec() })
+    }
+
+    pub fn consume_approval<'a>(
+        &'a self, store: &mut WorkspaceStore, model: &'a ModelSelection,
+        approved: ApprovedTemporaryReferences,
+    ) -> Result<ReferenceTransferData<'a>, TemporaryReferenceError> {
+        let index = self.checked_index(store)?;
+        let data = approved.review.into_data(index, Some(self.workspace), model)
+            .map_err(TemporaryReferenceError::Transfer)?;
+        self.verify_sources(approved.citations.iter().map(Citation::reference))?;
+        Ok(data)
+    }
+
+    fn check_chat(&self, store: &mut WorkspaceStore) -> Result<(), TemporaryReferenceError> {
+        if self.index.is_none() {
+            return Err(TemporaryReferenceError::Closed);
+        }
+        if store.directory() != self.profile || active_chat(store)? != Some((self.workspace, self.thread)) {
+            return Err(TemporaryReferenceError::WrongChat);
+        }
+        Ok(())
+    }
+
+    fn checked_index(&self, store: &mut WorkspaceStore) -> Result<&ReferenceIndex, TemporaryReferenceError> {
+        self.check_chat(store)?;
+        self.index.as_ref().ok_or(TemporaryReferenceError::Closed)
+    }
+
+    fn verify_sources(&self, selected: impl Iterator<Item = ReferenceId>) -> Result<(), TemporaryReferenceError> {
+        for id in selected.collect::<BTreeSet<_>>() {
+            self.verified_bytes(id)?;
+        }
+        Ok(())
+    }
+
+    fn verified_bytes(&self, id: ReferenceId) -> Result<Vec<u8>, TemporaryReferenceError> {
+        let source = self.sources.get(&id)
+            .ok_or(TemporaryReferenceError::Index(ReferenceError::UnknownReference))?;
+        let bytes = read_source(&source.path)?;
+        let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
+        if fingerprint != source.fingerprint {
+            return Err(TemporaryReferenceError::SourceChanged);
+        }
+        Ok(bytes)
+    }
+}
+
+fn checked_reference(index: &ReferenceIndex, id: TemporaryReferenceId) -> Result<ReferenceId, TemporaryReferenceError> {
+    if id.index != index.identity() {
+        return Err(TemporaryReferenceError::Index(ReferenceError::UnknownReference));
+    }
+    Ok(id.reference)
+}
+
+fn active_chat(store: &mut WorkspaceStore) -> Result<Option<(WorkspaceId, ThreadId)>, TemporaryReferenceError> {
+    store.refresh().map_err(TemporaryReferenceError::Workspace)?;
+    let state = store.state();
+    Ok(state.active_workspace().and_then(|id| {
+        state.workspace(id).map(|workspace| (id, workspace.active_thread()))
+    }))
+}
+
+fn read_source(path: &Path) -> Result<Vec<u8>, TemporaryReferenceError> {
+    let file = File::open(path).map_err(TemporaryReferenceError::Read)?;
+    if !file.metadata().map_err(TemporaryReferenceError::Read)?.is_file() {
+        return Err(TemporaryReferenceError::InvalidPath);
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes).map_err(TemporaryReferenceError::Read)?;
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(TemporaryReferenceError::SourceTooLarge);
+    }
+    Ok(bytes)
+}
+
+#[cfg(test)]
+#[path = "temporary_references_tests.rs"]
+mod tests;

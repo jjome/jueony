@@ -28,6 +28,9 @@ $common = @(
 & $cargo @common --lib reference_ -- --nocapture
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+& $cargo @common --lib temporary_references::tests
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 if ($Window) {
     & $cargo @common --bin jueony-editor-native approved_workspace_source_is_rechecked_for_external_changes
     exit $LASTEXITCODE

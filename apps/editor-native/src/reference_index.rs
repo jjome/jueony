@@ -92,6 +92,10 @@ struct TextBlock {
 }
 
 impl ReferenceIndex {
+    pub(crate) fn identity(&self) -> u64 {
+        self.id
+    }
+
     pub fn new(workspace: WorkspaceId) -> Result<Self, ReferenceError> {
         let id = NEXT_INDEX.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
             .map_err(|_| ReferenceError::LimitReached)?;

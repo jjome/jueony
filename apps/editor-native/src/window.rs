@@ -181,6 +181,7 @@ enum FileCommand {
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     ResizePicture,
+    InspectEquation,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -613,6 +614,7 @@ impl WindowState {
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
+            MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
@@ -1309,6 +1311,7 @@ impl WindowState {
                         preview.cell_search_fragments()
                     },
                     cell_block,
+                    selected_equation: preview.selected_equation().map(|equation| equation.owner),
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
@@ -1799,6 +1802,7 @@ impl WindowState {
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
+            FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1858,6 +1862,21 @@ impl WindowState {
         };
         let (before, after) = comparison_text(&compared);
         if let Err(error) = show_document_comparison(hwnd, &before, &after) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn inspect_selected_equation(&self, hwnd: HWND) {
+        let equation = self.preview.borrow().selected_equation().cloned();
+        let Some(equation) = equation else {
+            return self.set_notice(hwnd, "본문 직속 수식을 선택하세요.");
+        };
+        let bounds = equation.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(
+            hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
+        ) {
             self.set_notice(hwnd, error.to_string());
         }
     }

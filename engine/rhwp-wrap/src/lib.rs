@@ -465,6 +465,18 @@ pub struct Page {
     pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
+    /// Visible direct body equation regions from the engine render tree.
+    pub equations: Vec<PageEquation>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageEquation {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    /// Original HWP equation script.
+    pub script: String,
+    /// Engine-generated SVG fragment when the complete equation fits its clip.
+    pub svg_content: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

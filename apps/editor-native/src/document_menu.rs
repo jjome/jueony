@@ -104,6 +104,7 @@ pub(crate) enum MenuCommand {
     EditEndnote = 1551,
     PreviousEndnote = 1552,
     NextEndnote = 1553,
+    InspectEquation = 1517,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -174,6 +175,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
+        (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),

@@ -16,4 +16,10 @@ Windows GNU 테스트에서 단 수와 간격을 두 형식으로 저장·재열
 cargo test --offline --locked -j 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target-fast --bin jueony-editor-native hidden_win32_equal_columns_menu
 ```
 
-테스트는 파일 메뉴에 등록된 실제 ID로 숨김 창에 `WM_COMMAND`를 보낸다. 두 형식의 재열기에서 2단과 간격, 첫 쪽 오른쪽 단에 배치된 본문 및 인접 가로 용지 구역의 조판을 확인한다. 모달 상태에서 명령이 차단되고 적용 후 캐럿이 유지되는지, 메뉴 Undo/Redo와 같은 값 재적용 시 리비전도 검사한다. 합류 검증 로그는 `build/rhwp-wrap/nr-13-columns-join-hidden_win32_equal_columns_menu.log`에 있다. 1단 되돌리기 메뉴와 개별 단 폭·간격 입력은 별도 기능 범위다.
+테스트는 파일 메뉴에 등록된 실제 ID로 숨김 창에 `WM_COMMAND`를 보낸다. 두 형식의 재열기에서 2단과 간격, 첫 쪽 오른쪽 단에 배치된 본문 및 인접 가로 용지 구역의 조판을 확인한다. 모달 상태에서 명령이 차단되고 적용 후 캐럿이 유지되는지, 메뉴 Undo/Redo와 같은 값 재적용 시 리비전도 검사한다. 합류 검증 로그는 `build/rhwp-wrap/nr-13-columns-join-hidden_win32_equal_columns_menu.log`에 있다.
+
+## 1단으로 되돌리기
+
+파일 메뉴의 **1단으로 되돌리기**는 ID 1514를 사용한다. 기존 구역 단 설정 포트에 단 수 1과 간격 0을 전달한다. 같은 값에서는 현재 리비전과 캐럿을 유지한다. 변경 시 Undo는 이전 2단과 간격을 복원한다. `0a6e7e73`과 `f34a0f3a`를 통합한 대조 기준은 `4329bdca`다. HWP와 HWPX에서 2단 → 1단 → Undo → Redo, 구역 경계 명령과 재열기를 검사한다. 개별 단 폭·간격 입력은 별도 기능 범위다.
+
+합류 후보의 숨김 Win32에서 다단 1개, 구역 나누기·합치기 2개, 메뉴 ID 1개가 통과했다. 로그는 `build/rhwp-wrap/nr-13-one-column-join-hidden-*.log`에 있다. 격리 데스크톱 옵션은 `CreateDesktopW`의 접근 거부(0x80070005)로 테스트 본문에 진입하지 못했다.

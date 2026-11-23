@@ -212,16 +212,27 @@ fn native_paragraph_tab_dialog_preserves_caret_and_neighbor_in_both_formats() {
 }
 
 fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, input: &'static str) {
+    answer_single_line_dialog(window, menu, title, Some(input));
+}
+
+pub(super) fn answer_single_line_dialog(
+    window: &Window, menu: MenuCommand, title: &'static str, input: Option<&'static str>,
+) {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
-    thread_local! { static SAMPLE: Cell<Option<(&'static str, &'static str)>> = const { Cell::new(None) }; }
+    thread_local! { static SAMPLE: Cell<Option<(&'static str, Option<&'static str>)>> = const { Cell::new(None) }; }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
         let Some((title, sample)) = SAMPLE.get() else { return };
         let title: Vec<_> = title.encode_utf16().chain([0]).collect();
         let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
-        let sample: Vec<_> = sample.encode_utf16().chain([0]).collect();
         unsafe {
             let _ = KillTimer(Some(owner), timer);
+            let Some(sample) = sample else {
+                SAMPLE.set(None);
+                SendMessageW(dialog, WM_CLOSE, None, None);
+                return;
+            };
+            let sample: Vec<_> = sample.encode_utf16().chain([0]).collect();
             if GetDlgItem(Some(dialog), 610).is_ok()
                 && SetDlgItemTextW(dialog, 610, PCWSTR(sample.as_ptr())).is_ok()
             {
@@ -236,7 +247,7 @@ fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, in
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
     command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
-    assert!(SAMPLE.replace(None).is_none(), "native tab dialog did not accept input");
+    assert!(SAMPLE.replace(None).is_none(), "native text dialog did not receive an answer");
 }
 
 #[test]

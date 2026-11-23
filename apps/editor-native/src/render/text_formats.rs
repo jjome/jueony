@@ -224,6 +224,7 @@ mod tests {
         let frame = |view| Frame {
             view, sheet, document_page: Some(&page), notice: None, focused: true,
             caret: Some(TextCaret { position: 5, source: caret }), anchor: None, preedit: None, search: &[], cell_block: &[],
+            selected_equation: None,
         };
         for index in 0..8 {
             let dpi = if index < 4 { 96 } else { 144 };

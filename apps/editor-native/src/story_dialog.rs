@@ -7,7 +7,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
-    ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
     WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
@@ -63,19 +63,29 @@ pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<
 pub(crate) fn edit_single_line(
     owner: HWND, title: &str, label: &str, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
+    show_native_text(owner, title, label, original, false)
+}
+
+pub(crate) fn inspect_text(owner: HWND, title: &str, label: &str, text: &str) -> Result<(), StoryDialogError> {
+    show_native_text(owner, title, label, text, true).map(|_| ())
+}
+
+fn show_native_text(
+    owner: HWND, title: &str, label: &str, original: &str, read_only: bool,
+) -> Result<Option<String>, StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(StoryDialogError::InvalidOwner);
     }
-    if !valid_text(original) {
+    if !read_only && !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
     };
-    let template = native_template(title, label);
+    let template = native_template(title, label, read_only);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(StoryDialogError::Windows)?;
     // The DWORD-aligned template and modal state stay live through the dialog loop.
     let response = unsafe {
@@ -195,19 +205,28 @@ fn fail(window: HWND, state: &DialogState, error: Error) {
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template(title: &str, label: &str) -> Vec<u32> {
+fn native_template(title: &str, label: &str, read_only: bool) -> Vec<u32> {
     const BUTTON: u16 = 0x80;
     const FIELD: u16 = 0x81;
     const STATIC: u16 = 0x82;
-    let fields = [
-        (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-        (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
-        (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32, ""),
-        (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
-        (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
-    ];
+    let (height, fields) = if read_only {
+        (144, vec![
+            (CANCEL, BUTTON, [230, 115, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+            (u16::MAX, STATIC, [10, 12, 282, 20], 0, label),
+            (EDIT, FIELD, [10, 36, 282, 72], WS_TABSTOP.0 | WS_BORDER.0
+                | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY) as u32, ""),
+        ])
+    } else {
+        (100, vec![
+            (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+            (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
+            (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32, ""),
+            (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
+            (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),
+        ])
+    };
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, 100, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, fields.len() as u16, 0, 0, 304, height, 0, 0];
     units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in fields {

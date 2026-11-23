@@ -57,6 +57,7 @@ pub struct Frame<'a> {
     pub preedit: Option<&'a LocatedPreedit>,
     pub search: &'a [jueony_editor_native::CellSearchFragment],
     pub cell_block: &'a [jueony_editor_native::PageRect],
+    pub selected_equation: Option<jueony_editor_native::BodyObjectAddress>,
 }
 
 pub struct Renderer {
@@ -69,6 +70,17 @@ pub struct Renderer {
 }
 
 impl Renderer {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn sample_window_pixels(&mut self, points: Vec<(i32, i32)>) {
+        self.surface = None;
+        self.target_probe = Some(target_loss_test::TargetProbe::for_points(points));
+    }
+
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    pub(crate) fn sampled_window_pixels(&self) -> &[u32] {
+        self.target_probe.as_ref().map_or(&[], target_loss_test::TargetProbe::pixels)
+    }
+
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     pub(crate) fn search_highlight_count(&self) -> usize {
         self.surface.as_ref().map_or(0, |surface| surface.search_highlights)
@@ -346,6 +358,17 @@ impl Surface {
                             &self.text,
                             1.0,
                             None::<&ID2D1StrokeStyle>,
+                        );
+                    }
+                    for equation in &document.equations {
+                        let bounds = document_rect(equation.bounds, &page);
+                        let selected = frame.selected_equation == Some(equation.owner);
+                        if selected {
+                            self.target.FillRectangle(&bounds, &self.selection);
+                        }
+                        self.target.DrawRectangle(
+                            &bounds, if selected { &self.focus } else { &self.outline },
+                            1.0, None::<&ID2D1StrokeStyle>,
                         );
                     }
                 }

@@ -15,6 +15,7 @@ enum Action {
     Apply,
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
+    Inspect { script: String, bounds: String },
 }
 
 struct Driver {
@@ -60,6 +61,81 @@ fn native_selected_picture_caption_modal_recovers_both_formats() {
 fn clear_quit() {
     let mut message = MSG::default();
     unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+}
+
+#[test]
+fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats() {
+    on_caption_desktop("native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats", || {
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            exercise_equation_inspector(format, ext);
+            println!("{format:?}: equation HWND selection pixels, read-only modal, nested rejection and reopen passed");
+            clear_quit();
+        }
+    });
+}
+
+fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let baseline = editor.open_document(&source).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("equation.{ext}"));
+    std::fs::write(&input, &source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let (version, primary, neighbor, table) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        assert_eq!(page.equations.len(), 2);
+        assert!(!page.equations.iter().any(|equation| equation.script == "9 over 7"));
+        let primary = page.equations.iter().find(|equation| equation.script == "1 over 2").unwrap().clone();
+        let neighbor = page.equations.iter().find(|equation| equation.script == "sqrt {3}").unwrap().clone();
+        (version, primary, neighbor, page.table_cells[0].table)
+    };
+    let point = point_for_bounds(&window, primary.bounds).0;
+    let other = point_for_bounds(&window, neighbor.bounds).0;
+    let pixels = [point, other].map(|point| (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16)));
+    state.renderer.borrow_mut().sample_window_pixels(pixels.to_vec());
+    window.draw_initial_frame().unwrap();
+    let unselected = state.renderer.borrow().sampled_window_pixels().to_vec();
+    assert_eq!(unselected.len(), 2);
+    click(hwnd, point);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    window.draw_initial_frame().unwrap();
+    let selected = state.renderer.borrow().sampled_window_pixels().to_vec();
+    assert_ne!(selected[0], unselected[0]);
+    assert_eq!(selected[1], unselected[1]);
+
+    modal_input(&window, MenuCommand::InspectEquation, Action::Inspect {
+        script: primary.script.clone(),
+        bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
+    }, None);
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    click(hwnd, other);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
+    click(hwnd, point_for(&window, table).0);
+    assert!(state.preview.borrow().selected_equation().is_none());
+    command(hwnd, MenuCommand::InspectEquation);
+    assert_eq!(state.preview.borrow().notice(), Some("본문 직속 수식을 선택하세요."));
+    assert!(state.preview.borrow().is_current_version(version));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().is_current_version(version));
+
+    let copy = scratch.path().join(format!("copy.{ext}"));
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let bytes = std::fs::read(copy).unwrap();
+    assert_eq!(bytes, editor.encode_document(baseline, format).unwrap());
+    let reopened = editor.open_document(&bytes).unwrap();
+    let reopened_layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(reopened_layout.pages[0].equations.contains(&primary));
+    assert!(reopened_layout.pages[0].equations.contains(&neighbor));
+    assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
 #[test]
@@ -515,7 +591,11 @@ fn modal_input(window: &Window, menu: MenuCommand, action: Action, text: Option<
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
-    let control = if driver.text.is_some() { CAPTION_EDIT } else { IDOK.0 };
+    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. }) {
+        CAPTION_EDIT
+    } else {
+        IDOK.0
+    };
     let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), control) }.is_ok()) else {
         driver.attempts += 1;
         if driver.attempts < 120 {
@@ -539,6 +619,30 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         match driver.action {
             Action::Cancel => return IDCANCEL,
             Action::Apply => {}
+            Action::Inspect { script, bounds } => {
+                use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowLongPtrW};
+                let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };
+                assert_ne!(unsafe { GetWindowLongPtrW(field, GWL_STYLE) } & ES_READONLY as isize, 0);
+                let mut units = vec![0; unsafe { GetWindowTextLengthW(field) } as usize + 1];
+                unsafe { SendMessageW(field, WM_CHAR, Some(WPARAM('x' as usize)), None) };
+                let count = unsafe { GetWindowTextW(field, &mut units) } as usize;
+                assert_eq!(String::from_utf16_lossy(&units[..count]), script);
+                let mut child = None;
+                let mut found = false;
+                while let Ok(label) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                    let length = unsafe { GetWindowTextLengthW(label) } as usize;
+                    let mut buffer = vec![0; length + 1];
+                    let count = unsafe { GetWindowTextW(label, &mut buffer) } as usize;
+                    let text = String::from_utf16_lossy(&buffer[..count]);
+                    if text.contains("조판 경계 (DIP)") && text.contains(&bounds) {
+                        found = true;
+                        break;
+                    }
+                    child = Some(label);
+                }
+                assert!(found, "read-only dialog did not show the selected equation and bounds");
+                return IDCANCEL;
+            }
             Action::SwitchSelection { point, page_x, page_y } => {
                 click(owner, point);
                 assert!(state.preview.borrow().selected_caption_for_edit().is_ok());

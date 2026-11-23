@@ -56,6 +56,7 @@ pub struct Preview {
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -170,6 +171,7 @@ impl Preview {
             selection: BodySelection::default(),
             cell_focus: None,
             picture_focus: None,
+            equation_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -677,6 +679,7 @@ impl Preview {
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
         self.picture_focus = None;
+        self.equation_focus = None;
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
@@ -712,8 +715,18 @@ impl Preview {
         }
     }
 
+    pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
+        let (version, page_index, owner) = self.equation_focus?;
+        let page = self.page()?;
+        if version != self.version || page_index != page.index {
+            return None;
+        }
+        page.equations.iter().find(|equation| equation.owner == owner)
+    }
+
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
         let version = self.version;
+        self.equation_focus = None;
         self.picture_focus = None;
         let picture = self.page().and_then(|page| {
             let contains = |bounds: jueony_editor_native::PageRect| {
@@ -735,6 +748,14 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.picture_focus = Some((version, page, owner));
             self.show_notice("그림을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            page.equation_at(x, y).map(|equation| (page.index, equation.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.equation_focus = Some((version, page, owner));
+            self.show_notice("수식을 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -797,6 +818,7 @@ impl Preview {
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
         self.picture_focus = None;
+        self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
@@ -834,6 +856,7 @@ impl Preview {
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
         self.picture_focus = None;
+        self.equation_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
         self.merged_cell = None;
         self.cell_view = None;

@@ -78,7 +78,7 @@ fn native_selected_png_placement_modal_recovers_both_formats() {
     on_caption_desktop("native_selected_png_placement_modal_recovers_both_formats", || {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             exercise_png_placement(format, ext);
-            println!("{format:?}: floating PNG cancel, inline approval, emoji anchor, layout and Undo passed");
+            println!("{format:?}: one property command, placement then resize, emoji anchor, PNG and two independent Undo steps passed");
             clear_quit();
         }
     });
@@ -146,6 +146,32 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
     assert_eq!(editor.paragraph(reopened, owner.anchor), Ok("앞🙂뒤"));
     assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures, [projected]);
 
+    // The same property command now opens size editing instead of placement confirmation.
+    modal_text(&window, MenuCommand::ResizePicture, Action::Cancel, "3750, 2100");
+    assert_eq!(state.preview.borrow().picture_resize_for_edit().unwrap().size, (PageLength(3_000), PageLength(1_500)));
+    modal_text(&window, MenuCommand::ResizePicture, Action::Apply, "3750, 2100");
+    let resized = scratch.path().join(format!("resized-after-inline.{ext}"));
+    state.preview.borrow_mut().save_new_file(resized.clone()).unwrap();
+    let resized_bytes = std::fs::read(resized).unwrap();
+    let resized_engine = rhwp_wrap::open_document(&resized_bytes).unwrap();
+    assert_eq!(resized_engine.body_picture_anchor(address), Ok(anchor));
+    let original_png = source_engine.body_png_picture(address).unwrap();
+    let resized_png = resized_engine.body_png_picture(address).unwrap();
+    assert_eq!(resized_png.png, original_png.png);
+    assert!(resized_png.inline);
+    assert_eq!((resized_png.width.0, resized_png.height.0), (3_750, 2_100));
+    let resized_doc = editor.open_document(&resized_bytes).unwrap();
+    assert_eq!(editor.paragraph(resized_doc, owner.anchor), Ok("앞🙂뒤"));
+    let resized_layout = editor.page_layout(resized_doc, 0..1).unwrap();
+    let resized_picture = &resized_layout.pages[0].pictures[0];
+    assert_eq!(resized_picture.owner, Some(owner));
+    assert_eq!((resized_picture.bounds.width, resized_picture.bounds.height), (50.0, 28.0));
+
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().page().unwrap().pictures[0].inline);
+    let undo_resize = scratch.path().join(format!("undo-resize.{ext}"));
+    state.preview.borrow_mut().save_new_file(undo_resize.clone()).unwrap();
+    assert_eq!(std::fs::read(undo_resize).unwrap(), bytes);
     command(hwnd, MenuCommand::Undo);
     assert_eq!(state.preview.borrow().page().unwrap().pictures, [picture]);
     let undone = scratch.path().join(format!("undone.{ext}"));

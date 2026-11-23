@@ -59,7 +59,7 @@ use crate::{
     accessibility::PageAccessibility,
     agent_review::AgentEditCapture,
     auto_recovery::{AutoRecovery, RecoveryUpdate},
-    chat_record::ChatRecording,
+    chat_record::{ChatModelContext, ChatRecording},
     clipboard::{ClipboardCommand, WindowsClipboard},
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
@@ -574,13 +574,13 @@ impl WindowState {
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
-            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
-            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
-            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
-            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::GeminiGenerateContent),
-            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::HyperClovaChatCompletions),
-            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, self.last_provider.get()),
-            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, self.last_provider.get()),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
+            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
+            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
     }
@@ -614,7 +614,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         if self.file_prompt.replace(true) {
             return;
         }
@@ -642,7 +642,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
@@ -662,11 +662,25 @@ impl WindowState {
         } else {
             None
         };
-        let (preferred, key) = {
+        let mut chat = match open_chat_model_context() {
+            Ok(chat) => chat,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let fallback = self.last_provider.get();
+        let (provider, chat_model) = chat.as_ref().map_or_else(
+            || (provider.unwrap_or(fallback), None),
+            |chat| chat.preferred_model(provider, fallback),
+        );
+        let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
                 (None, None), |saved| (Some(saved.model.clone()), Some(Arc::clone(&saved.key))),
             )
+        };
+        let preferred = if chat.is_some() {
+            chat_model
+        } else {
+            session_model.as_deref()
         };
         let key = key.or_else(|| match load_saved_key(provider) {
             Ok(key) => key.map(Arc::new),
@@ -681,9 +695,9 @@ impl WindowState {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
                     edit.selected_text(),
                 );
-                confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), Some(&prompt))
+                confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
-            None => confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), None),
+            None => confirm_model_request(hwnd, provider, preferred, key.is_some(), None),
         };
         let approved = match request {
             Ok(Some(request)) => request,
@@ -712,7 +726,6 @@ impl WindowState {
                 None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
-        let recording = if edit.is_none() { capture_chat_recording(&prompt) } else { None };
         let references = if let Some((mut store, source)) = source {
             match approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
@@ -722,6 +735,14 @@ impl WindowState {
         } else {
             None
         };
+        let (selection, consent) = match chat.as_mut() {
+            Some(chat) => match chat.confirm(selection) {
+                Ok(verified) => verified,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            },
+            None => (selection, consent),
+        };
+        let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
         if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
@@ -1320,7 +1341,7 @@ impl WindowState {
         }
         if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_model_command(hwnd, command, self.last_provider.get());
+                self.run_model_command(hwnd, command, None);
             }
             return true;
         }
@@ -2170,9 +2191,10 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Ok(selected.map(|source| (store, source)))
 }
 
-fn capture_chat_recording(prompt: &str) -> Option<ChatRecording> {
-    let path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
-    ChatRecording::capture(&path, prompt).ok().flatten()
+fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
+    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+    let Some(path) = profile.existing()? else { return Ok(None) };
+    Ok(ChatModelContext::open(&path)?)
 }
 
 fn current_macro_workspace(

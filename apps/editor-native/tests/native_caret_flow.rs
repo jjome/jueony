@@ -23,6 +23,11 @@ fn caret_geometry_uses_the_current_document_and_utf8_position() {
     let right = editor.caret_rect(current, after_emoji).unwrap();
     assert_eq!(left.page_index, right.page_index);
     assert!(right.x > left.x);
+    let y = right.y + right.height / 2.0;
+    assert_eq!(editor.hit_test_body(current, right.page_index, right.x, y).unwrap(), Some(after_emoji));
+    assert_eq!(editor.hit_test_body(blank, right.page_index, right.x, y), Err(DocumentError::StaleVersion));
+    assert_eq!(editor.hit_test_body(current, right.page_index, f64::NAN, y), Err(DocumentError::InvalidPoint));
+    assert_eq!(editor.hit_test_body(current, 10, right.x, y), Err(DocumentError::InvalidPageRange));
     assert_eq!(editor.caret_rect(current, TextPosition { byte: between.byte + 1, ..START }),
         Err(DocumentError::InvalidRange));
 

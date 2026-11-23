@@ -227,6 +227,16 @@ impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn caret_rect(&self, document: &EngineDocument<E>, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
         self.engine.caret_rect(&document.document, at)
     }
+
+    pub(crate) fn hit_test_body(
+        &self,
+        document: &EngineDocument<E>,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, DocumentError> {
+        self.engine.hit_test_body(&document.document, page_index, x, y)
+    }
 }
 
 #[cfg(test)]
@@ -308,6 +318,10 @@ mod tests {
         }
 
         fn caret_rect(&self, _: &String, _: TextPosition) -> Result<BodyCaretRect, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn hit_test_body(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<TextPosition>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
     }

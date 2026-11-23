@@ -89,6 +89,17 @@ impl Jueony {
         self.host.caret_rect(version, at)
     }
 
+    /// Resolves page-local DIPs into a body edit position at the requested document version.
+    pub fn hit_test_body(
+        &self,
+        version: DocumentVersion,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, DocumentError> {
+        self.host.hit_test_body(version, page_index, x, y)
+    }
+
     /// Renders the specified zero-based, half-open page range at the requested version.
     pub fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         self.host.pdf_bytes(version, pages)

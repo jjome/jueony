@@ -16,6 +16,7 @@ pub enum DocumentError {
     StaleVersion,
     InvalidRange,
     InvalidPageRange,
+    InvalidPoint,
     Unsupported,
     InvalidDocument,
     ProtectedDocument,
@@ -109,4 +110,12 @@ pub(crate) trait DocumentEngine {
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
     fn caret_rect(&self, document: &Self::Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError>;
+
+    fn hit_test_body(
+        &self,
+        document: &Self::Document,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, DocumentError>;
 }

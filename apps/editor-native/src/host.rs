@@ -147,6 +147,16 @@ impl Host {
         self.editing.caret_rect(self.current_document(version)?, at)
     }
 
+    pub(crate) fn hit_test_body(
+        &self,
+        version: DocumentVersion,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, DocumentError> {
+        self.editing.hit_test_body(self.current_document(version)?, page_index, x, y)
+    }
+
     pub(crate) fn export_new_pdf(
         &self,
         version: DocumentVersion,

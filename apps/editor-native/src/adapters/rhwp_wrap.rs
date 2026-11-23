@@ -61,11 +61,11 @@ fn edit_error(error: EditDocumentError) -> DocumentError {
 }
 
 fn returned_caret(edit: rhwp_wrap::AppliedEdit) -> Result<TextPosition, DocumentError> {
-    let caret = edit.insertion_end.ok_or(DocumentError::EngineFailure)?;
-    Ok(TextPosition {
-        paragraph: app_paragraph(caret.paragraph),
-        byte: caret.byte,
-    })
+    edit.insertion_end.map(app_position).ok_or(DocumentError::EngineFailure)
+}
+
+fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
+    TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
 }
 
 impl DocumentEngine for RhwpWrap {
@@ -224,5 +224,20 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::CaretRectError::GeometryUnavailable => DocumentError::EngineFailure,
         })?;
         Ok(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+    }
+
+    fn hit_test_body(
+        &self,
+        document: &Document,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, DocumentError> {
+        let hit = document.hit_test_body(page_index, x, y).map_err(|error| match error {
+            rhwp_wrap::BodyHitTestError::PageOutOfRange => DocumentError::InvalidPageRange,
+            rhwp_wrap::BodyHitTestError::InvalidPoint => DocumentError::InvalidPoint,
+            rhwp_wrap::BodyHitTestError::GeometryUnavailable => DocumentError::EngineFailure,
+        })?;
+        Ok(hit.map(app_position))
     }
 }

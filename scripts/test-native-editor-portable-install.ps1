@@ -101,7 +101,9 @@ function Assert-InstalledGui($Install, [string]$Document, [string]$Directory) {
             }
             Start-Sleep -Milliseconds 50
         } while ([DateTime]::UtcNow -lt $deadline)
-        throw "Installed GUI did not show the synthetic document title in 20 seconds (window handle: $($gui.MainWindowHandle))."
+        $gui.Refresh()
+        throw ('Installed GUI did not show the synthetic document title in 20 seconds. Executable: "{0}" Document: "{1}" Handle: {2} Expected: "{3}" Observed: "{4}"' -f
+            $Install.EditorExecutable, $Document, $gui.MainWindowHandle, $title, $gui.MainWindowTitle)
     } finally { Stop-TestProcess $gui; $gui.Dispose() }
 }
 

@@ -38,3 +38,19 @@ Codex 실행 컨테이너에서 호출한 `SHGetKnownFolderPath`는 전용 `#!sa
 체크포인트 `8130bd3d` 릴리스(패키지 SHA-256 `7d8a94ef63ebf19fb7779229fe0fea6728c7573caf376db772803c61c6fe6db4`)를 worktree 안에 별도로 설치했다. 비어 있는 전용 Known Folder로 합성 HWPX를 명시해 시작했으며, 실제 창에서 파일명 제목을 확인하고 정상 종료했다. 동일 릴리스가 이전 HWP·HWPX로 수행한 CLI 검증도 `AUTOMATED_PASS`다. `build/nr25/checkpoint-previous-documents/release-check.json` SHA-256은 `3203ba2b87eb95de615496ca2a2a1940d8b59acb01a3ddd8b06615dbae6151c1`이다.
 
 별도 전용 프로필의 `Jueony/RecentDocuments/recent-documents.json`에 기존 합성 HWP 경로를 UTF-16 단위로 담은 schema 1 항목을 미리 놓고 체크포인트 앱으로 다른 HWPX를 열었다. 창 열기와 종료는 통과했고 파일에 항목 1개가 남았다. 명시 경로 시작으로 최근 목록 병합을 관측하지 못했으므로 기존 상태 읽기·병합의 증거로 채택하지 않았다. 최근 목록의 실제 쓰기 경로는 앱의 열기·저장 동작으로 다시 검수해야 한다.
+
+## 이전 릴리스의 문서 인수와 프로필 저장 격리
+
+패키지 지문 `ab4ee239b59cebd4719f56b378615ef7d18c947edfc7ed4c2c56eaad78835843`를 worktree 아래에 새로 설치했다. 빈 Codex 샌드박스 Known Folder와 시스템 PATH로 같은 실행 파일을 무인수, 합성 HWP 절대 경로, 합성 HWPX 절대 경로 순서로 실행했다. 세 경우 모두 10초 이내에 0이 아닌 창 핸들과 기본 제목 `Jueony`를 보고했다. 자연 종료와 stdout/stderr 출력은 없었다. 테스트가 만든 프로세스만 종료했다. 이 패키지에서 문서 경로 인수를 넘겨도 창은 열렸지만 문서 제목으로 바뀌지 않았다. 재현 시 설치 회귀의 `-GuiSmoke -DisposableProfileRoot`를 사용하면 시간 초과에 실행 파일, 합성 문서, 창 핸들 및 관측 제목이 포함된다. `build/nr25/gui-launch-diagnostic/launch.json` SHA-256은 `7a0aacc4f1bfc41cbe5a6c30828708ce7315f86c145a419f9f2c12025e9eef1e`이다.
+
+체크포인트 릴리스에 격리 Known Folder로 보기 설정 schema 1, generation 7, 137%를 제공한 뒤 실제 문서 창을 열었다. 앱의 현재 배율 저장 메뉴 항목을 찾지 못해 generation 8 게시를 검증할 수 없었다. `git grep -n SaveStartupView 8130bd3d -- apps/editor-native`에서 해당 명령이 나오지 않았으며 보기 설정 기능은 이후 `5db9e9f0`에서 추가됐다. 기준 커밋에 해당 기능을 포함한 Windows 릴리스와 빌드 증거가 있어야 키트 수준의 저장 검수를 재개할 수 있다.
+
+별도로 준비된 Windows 테스트 실행 파일을 새 `build/nr25/schema-storage-qa` 폴더에서 실행했다. 자식 TEMP/TMP도 그 폴더로 제한했다. 저장소 하네스의 결과는 아래와 같다.
+
+| 테스트 실행 파일 및 필터 | 결과와 로컬 로그 |
+|---|---|
+| `jueony_editor_native-4cb6031144b88087.exe workspaces::store::tests --nocapture` | 5건 통과. 업무·스레드·메시지 쓰기와 다시 열기, 미래 스키마 거부, 기존 데이터 보존. `workspace.log` |
+| 같은 실행 파일에 `view_preferences::tests::a_missing_preference_is_read_only_and_every_mode_survives_reopening --exact --nocapture` | 1건 통과. schema 1 설정 읽기·저장과 재열기. `preferences.log` |
+| `native_recovery_flow-6ffe07d6c786b4b1.exe --nocapture` | 1건 통과. 임시 HWP·HWPX 복구본 재열기와 별도 저장. `recovery.log` |
+
+패키지에서 업무·복구 프로필을 열고 저장하는 검수는 남았다. 망 분리, 실제 사용자 파일 연결, 서명 및 외부 배포는 수행하지 않았다.

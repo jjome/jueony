@@ -506,7 +506,7 @@ fn modal_input(window: &Window, menu: MenuCommand, action: Action, text: Option<
     DELIVERED.set(false);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
     assert_ne!(timer, 0);
-    command(window.hwnd, MenuCommand::EditObjectCaption);
+    command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
     DRIVER.set(None);
     assert!(DELIVERED.get(), "object modal did not process the driver action");

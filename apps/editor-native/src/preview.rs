@@ -365,16 +365,15 @@ impl Preview {
     }
 
     pub(crate) fn picture_resize_for_edit(&self) -> Result<PictureResize, DocumentError> {
-        // An actual PNG hit sets object_focus. A table cell can own a caption but never a PNG.
-        let owner = self.object_focus.and_then(|_| self.selected_story_owner(BodyObjectStory::Caption))
+        let owner = self.picture_focus.and_then(|_| self.selected_caption_owner())
             .ok_or(DocumentError::Unsupported)?;
         let size = self.editor.inline_png_size(self.version, owner)?;
         Ok(PictureResize { version: self.version, owner, size })
     }
 
     pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {
-        let (_, _, owner, _) = self.object_focus?;
-        if self.selected_story_owner(BodyObjectStory::Caption) != Some(owner)
+        let (_, _, owner) = self.picture_focus?;
+        if self.selected_caption_owner() != Some(owner)
             || !self.page()?.pictures.iter().any(|picture| picture.owner == Some(owner) && !picture.inline)
         {
             return None;
@@ -391,9 +390,9 @@ impl Preview {
             return Ok(false);
         }
         self.refresh_story_page(version);
-        self.object_focus = self.page().filter(|page| page.pictures.iter().any(|picture| {
+        self.picture_focus = self.page().filter(|page| page.pictures.iter().any(|picture| {
             picture.owner == Some(capture.owner) && picture.inline
-        })).map(|page| (version, page.index, capture.owner, BodyObjectStory::Caption));
+        })).map(|page| (version, page.index, capture.owner));
         Ok(true)
     }
 
@@ -409,8 +408,8 @@ impl Preview {
             return Ok(false);
         }
         self.refresh_story_page(updated);
-        if let Some((_, page, owner, story)) = self.object_focus {
-            self.object_focus = Some((updated, page, owner, story));
+        if let Some((_, page, owner)) = self.picture_focus {
+            self.picture_focus = Some((updated, page, owner));
         }
         Ok(true)
     }

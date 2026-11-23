@@ -26,7 +26,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -910,6 +910,8 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (key == VK_F5.0 && !control && !shift)
+                || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
                 return false;
@@ -922,6 +924,10 @@ impl WindowState {
 
     fn cell_has_focus(&self) -> bool {
         self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus())
+    }
+
+    fn cell_view_active(&self) -> bool {
+        self.preview.try_borrow().is_ok_and(|preview| preview.cell_view_active())
     }
 
     fn route_find_dialog(&self, message: &MSG) -> bool {
@@ -1134,7 +1140,9 @@ impl WindowState {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
-                let snapshot = preview.text_snapshot().ok();
+                let cell_view = preview.cell_view_active();
+                let (cell_caret, cell_block) = preview.cell_view_overlay();
+                let snapshot = (!cell_view).then(|| preview.text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
@@ -1149,7 +1157,7 @@ impl WindowState {
                         position: i32::try_from(position).ok()?,
                         source: preview.active_caret_at(byte).ok()?,
                     })
-                });
+                }).or_else(|| cell_caret.map(|source| TextCaret { position: 0, source }));
                 let anchor = if composing {
                     None
                 } else {
@@ -1171,12 +1179,17 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
+                    cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        self.publish_tsf_viewport(hwnd, size, dpi, carets);
+                        if cell_view {
+                            self.clear_tsf_viewport();
+                        } else {
+                            self.publish_tsf_viewport(hwnd, size, dpi, carets);
+                        }
                         self.publish_accessible_page(preview.page_with_version());
                     }
                     Err(error) => {
@@ -1278,6 +1291,9 @@ impl WindowState {
     }
 
     fn character(&self, hwnd: HWND, input: WPARAM) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -1293,6 +1309,18 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_F5.0 && !control && !shift {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
+            }
+            return true;
+        }
+        if !control && self.cell_view_active() {
+            if let Some((dx, dy)) = cell_view_arrow(key) {
+                self.run_edit_key(hwnd, |preview| preview.move_cell_view(dx, dy));
+                return true;
+            }
+        }
         if key == VK_TAB.0 && control {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.cycle_document_tab(hwnd, shift);
@@ -1403,6 +1431,9 @@ impl WindowState {
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
+        if self.cell_view_active() {
+            return;
+        }
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
     }
 
@@ -1445,6 +1476,9 @@ impl WindowState {
     }
 
     fn run_character_format(&self, hwnd: HWND, command: CharacterCommand) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.tsf_is_composing() {
             self.set_notice(hwnd, "한글 입력 조합을 마친 뒤 글자 서식을 바꾸세요.");
             return;
@@ -1469,6 +1503,9 @@ impl WindowState {
     }
 
     fn align_body_paragraph(&self, hwnd: HWND, alignment: ParagraphAlignment) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 문단을 정렬하세요.");
         }
@@ -2263,6 +2300,16 @@ fn dpi(hwnd: HWND) -> u32 {
 
 fn pressed(key: u16) -> bool {
     (unsafe { GetKeyState(i32::from(key)) }) < 0
+}
+
+fn cell_view_arrow(key: u16) -> Option<(i32, i32)> {
+    match key {
+        key if key == VK_LEFT.0 => Some((-1, 0)),
+        key if key == VK_RIGHT.0 => Some((1, 0)),
+        key if key == VK_UP.0 => Some((0, -1)),
+        key if key == VK_DOWN.0 => Some((0, 1)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

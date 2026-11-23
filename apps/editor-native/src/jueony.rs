@@ -219,6 +219,14 @@ impl Jueony {
         self.host.cell_paragraph(version, address)
     }
 
+    /// Borrows the exact open revision for read-only cell state validation.
+    #[cfg(windows)]
+    pub fn cell_view_resolver(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+        self.host.cell_view_resolver(version)
+    }
+
     pub fn cell_caret_rect(
         &self,
         version: DocumentVersion,

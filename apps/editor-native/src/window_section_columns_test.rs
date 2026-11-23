@@ -7,6 +7,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[test]
 fn hidden_win32_equal_columns_menu_round_trips_both_formats() {
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    on_test_desktop("SectionColumns", |_| exercise_equal_columns_menu());
+    #[cfg(not(feature = "native-isolated-desktop-tests"))]
+    exercise_equal_columns_menu();
+}
+
+fn exercise_equal_columns_menu() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;

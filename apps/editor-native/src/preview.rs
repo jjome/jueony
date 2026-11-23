@@ -1836,36 +1836,140 @@ mod tests {
     }
 
     #[test]
-    fn nr23_win32_cell_preview_cancel_and_single_undo() {
-        use jueony_editor_native::CellParagraph;
+    fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
+            model_dialog::confirm_cell_macro_edit};
+        use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
+            workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
+        use std::{cell::RefCell, time::{Duration, Instant}};
+        use windows::{
+            core::{PCWSTR, w},
+            Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::*},
+        };
 
-        let mut preview = Preview::new().unwrap();
-        let version = preview.editor.insert_table(preview.version, START, 2, 2).unwrap();
-        let table = preview.editor.tables(version, START.paragraph).unwrap()[0];
+        struct Step {
+            title: Vec<u16>,
+            command: usize,
+            started: Instant,
+            observed: bool,
+        }
+        thread_local! { static STEP: RefCell<Option<Step>> = const { RefCell::new(None) }; }
+
+        unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+            let action = STEP.with_borrow_mut(|state| {
+                let step = state.as_mut()?;
+                if let Some(popup) = unsafe {
+                    FindWindowExW(None, None, w!("#32770"), PCWSTR(step.title.as_ptr())).ok()
+                        .filter(|popup| GetWindow(*popup, GW_OWNER).ok() == Some(owner))
+                } {
+                    if step.started.elapsed() >= Duration::from_secs(5) {
+                        return Some((popup, IDCANCEL.0 as usize));
+                    }
+                    if !step.observed {
+                        step.observed = true;
+                        return Some((popup, step.command));
+                    }
+                    return None;
+                }
+                if step.started.elapsed() >= Duration::from_secs(5) {
+                    unsafe { PostQuitMessage(1); }
+                }
+                None
+            });
+            if let Some((popup, command)) = action {
+                unsafe {
+                    if command == 619 {
+                        let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
+                        let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+                    } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
+                        let _ = SetDlgItemTextW(popup, 592, w!("old=원본\r\nnew=승인"));
+                    }
+                    let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
+                }
+            }
+        }
+
+        fn modal<T>(owner: HWND, title: &str, command: usize, invoke: impl FnOnce() -> T) -> T {
+            STEP.set(Some(Step {
+                title: title.encode_utf16().chain([0]).collect(), command,
+                started: Instant::now(), observed: false,
+            }));
+            let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive)) };
+            assert_ne!(timer, 0);
+            let result = invoke();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            assert!(STEP.take().unwrap().observed, "modal did not open: {title}");
+            result
+        }
+
+        struct Owner(HWND);
+        impl Drop for Owner {
+            fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } }
+        }
+        let owner = Owner(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("NR23 test owner"), WS_OVERLAPPED,
+                0, 0, 240, 180, None, None, None, None)
+        }.unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        let store = MacroStore::open(scratch.path()).unwrap();
+        store.save(workspace, "셀 정의", "${old}", "${new}").unwrap();
+
+        let mut source = Preview::new().unwrap();
+        let version = source.editor.insert_table(source.version, START, 2, 2).unwrap();
+        let table = source.editor.tables(version, START.paragraph).unwrap()[0];
         let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
-        let populated = preview.editor.replace_cell_text(ReplaceCellText {
-            version, range: CellTextRange { paragraph: target, bytes: 0..0 },
-            replacement: "원본",
+        let populated = source.editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: target, bytes: 0..0 }, replacement: "원본",
         }).unwrap().version;
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let bytes = preview.editor.encode_document(populated, format).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = scratch.path().join(format!("original.{ext}"));
+            let bytes = source.editor.encode_document(populated, format).unwrap();
+            std::fs::write(&original, &bytes).unwrap();
             let mut view = Preview::new().unwrap();
-            view.version = view.editor.open_document(&bytes).unwrap();
-            view.page = Some(first_page(&view.editor, view.version).unwrap());
+            view.open_file(original.clone()).unwrap();
             view.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
-            let recipe = BodyReplacementRecipe::new("${old}", "${new}").unwrap();
-            let values = BTreeMap::from([("old".into(), "원본".into()), ("new".into(), "승인".into())]);
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 619, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunCell(0)));
+            let definition = &definitions[0];
+            let input = modal(owner.0, "본문 반복 치환", IDOK.0 as usize, ||
+                read_template_recipe(owner.0, Some((definition.needle_template(), definition.replacement_template()))))
+                .unwrap().unwrap();
             let version = view.version;
-            drop(view.preview_cell_macro(&recipe, &values).unwrap());
-            assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
-            let approval = view.preview_cell_macro(&recipe, &values).unwrap().approve();
-            view.apply_cell_macro(approval).unwrap();
+            for accept in [false, true] {
+                let proposal = view.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+                let review = proposal.review();
+                assert_eq!((&*review.before, &*review.after), ("원본", "승인"));
+                let command = if accept { IDOK } else { IDCANCEL };
+                let accepted = modal(owner.0, "표 셀 반복 치환 확인", command.0 as usize, ||
+                    confirm_cell_macro_edit(owner.0, &review.before, &review.after)).unwrap();
+                assert_eq!(accepted, accept);
+                if accepted {
+                    let recording = view.apply_cell_macro(proposal.approve()).unwrap();
+                    let name = format!("셀 정의 {ext}");
+                    store.save_recording(workspace, &name, &recording).unwrap();
+                    assert_eq!(MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap(),
+                        Some(recording));
+                } else {
+                    assert_eq!(view.version, version);
+                    assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                }
+            }
             assert_eq!(view.version.revision, version.revision + 1);
             assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "승인");
-            let undone = view.editor.undo(view.version).unwrap();
-            assert_eq!(view.editor.cell_paragraph(undone, target).unwrap(), "원본");
-            assert_eq!(view.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
-            assert_eq!(preview.editor.encode_document(populated, format).unwrap(), bytes);
+            let output = scratch.path().join(format!("output.{ext}"));
+            view.save_new_file(output.clone()).unwrap();
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(output).unwrap();
+            assert_eq!(consumer.editor.cell_paragraph(consumer.version, target).unwrap(), "승인");
+            view.restore_history(false);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "원본");
+            assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(original).unwrap(), bytes);
         }
     }
 

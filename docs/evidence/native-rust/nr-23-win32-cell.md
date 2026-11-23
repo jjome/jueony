@@ -16,3 +16,9 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --li
 편집기 테스트는 합성 HWP·HWPX에서 변수 해석, 검토 폐기, 승인 한 번과 Undo 한 번, 원본 인코딩 보존을 확인한다. 라이브러리 테스트는 실제 양식 파일 바이트 보존, 저장 사본 재열기, 다른 셀 기하의 거절을 확인한다. 검증은 Win32 바이너리의 편집기 포트와 라이브러리 포트에서 실행하며 대화형 데스크톱 입력 확인은 별도다.
 
 현재 래퍼와 두 테스트 바이너리를 Windows GNU 캐시로 빌드했다. `window-tests.exe nr23_win32` 1개, `library-tests.exe nr23_` 5개가 통과했다. 로그는 `build/rhwp-wrap/nr23-win32/verified.log`에 있다.
+
+## 64033d63 호환 검증
+
+공용 Window의 승인 import 충돌 한 곳을 해결했다. 현 main에서 이동한 Agent 승인 경로를 유지하고 셀 승인 함수만 가져왔다. 기존 모달 테스트 패턴을 사용해 실제 Win32 목록, 변수 입력, 검토 창을 타이머로 구동했다. 대화 상자와 편집기 포트를 같은 테스트에서 호출한다.
+
+`modal-tests.exe nr23_win32`에서 합성 HWP와 HWPX 두 형식을 실행했다. 승인 취소 후 편집 이력이 비어 있고 승인 후 리비전이 한 번 올라간다. 저장한 기록을 다시 열고, 결과 파일을 다른 편집기에서 읽은 뒤 한 번의 Undo로 원래 셀을 복원한다. 소비자 원본 파일 바이트를 비교한다. 선행 스키마 및 잘못된 기하 거절은 `latest-library-tests.exe nr23_`의 라이브러리 표적이다. 실행 로그는 `build/rhwp-wrap/nr23-win32/modal-64033d63.log`에 있다.

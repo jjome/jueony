@@ -960,6 +960,23 @@ impl Preview {
         }
     }
 
+    pub(crate) fn indent_body_first_line(&mut self) {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
+            return self.show_notice("들여쓸 일반 본문 문단에 캐럿을 놓거나 본문을 선택하세요.");
+        }
+        let paragraph = self.caret.paragraph;
+        let result = self.editor.paragraph_geometry(self.version, paragraph).and_then(|mut geometry| {
+            // Paragraph distances are stored in 1/14400 inch, or 200 units per point.
+            geometry.indent = 2000;
+            self.editor.set_paragraph_geometry(self.version, paragraph, geometry)
+        });
+        match result {
+            Ok(version) if version != self.version => self.refresh_formatted_body(version),
+            Ok(_) => self.show_notice("현재 문단의 첫 줄은 이미 10pt 들여쓰기 상태입니다."),
+            Err(_) => self.show_notice("현재 문단의 첫 줄 들여쓰기를 바꿀 수 없습니다."),
+        }
+    }
+
     pub(crate) fn current_paragraph_tabs(
         &self,
     ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {

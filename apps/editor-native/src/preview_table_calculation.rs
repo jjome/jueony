@@ -1,6 +1,18 @@
 use super::*;
 
-const PRECISION: jueony_editor_native::TablePrecision = jueony_editor_native::TablePrecision::TwoDecimals;
+use jueony_editor_native::TablePrecision;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CalculationFormat {
+    pub(crate) precision: TablePrecision,
+    pub(crate) group_thousands: bool,
+}
+
+impl Default for CalculationFormat {
+    fn default() -> Self {
+        Self { precision: TablePrecision::TwoDecimals, group_thousands: false }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CalculationTarget {
@@ -18,24 +30,26 @@ impl Preview {
         Some(CalculationTarget { version: self.version, page: self.page()?.index, focus })
     }
 
-    pub(crate) fn preview_calculation(&self, target: CalculationTarget, formula: &str) -> Result<String, DocumentError> {
+    pub(crate) fn preview_calculation(
+        &self, target: CalculationTarget, formula: &str, format: CalculationFormat,
+    ) -> Result<String, DocumentError> {
         if self.calculation_target() != Some(target) {
             return Err(DocumentError::StaleVersion);
         }
         self.editor.preview_table_calculation(
-            target.version, target.focus.caret.paragraph, formula, PRECISION, false,
+            target.version, target.focus.caret.paragraph, formula, format.precision, format.group_thousands,
         )
     }
 
     pub(crate) fn apply_calculation(
-        &mut self, target: CalculationTarget, formula: &str, approved_value: &str,
+        &mut self, target: CalculationTarget, formula: &str, format: CalculationFormat, approved_value: &str,
     ) -> Result<(), DocumentError> {
-        if self.preview_calculation(target, formula)? != approved_value {
+        if self.preview_calculation(target, formula, format)? != approved_value {
             return Err(DocumentError::StaleVersion);
         }
         let paragraph = target.focus.caret.paragraph;
         let receipt = self.editor.edit_table_values(target.version, TableValueEdit::Calculate {
-            target: paragraph, formula, precision: PRECISION, group_thousands: false,
+            target: paragraph, formula, precision: format.precision, group_thousands: format.group_thousands,
         })?;
         if receipt.version != target.version {
             let caret = TextPosition { paragraph: paragraph.table.anchor, byte: 0 };

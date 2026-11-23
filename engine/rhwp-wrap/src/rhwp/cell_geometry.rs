@@ -71,6 +71,25 @@ impl EngineDocument {
     }
 }
 
+/// A complete direct cell can own focus on its source page. A repeated
+/// heading can be drawn again without creating a second editable owner.
+pub(super) fn is_direct_cell_owner_on_page(
+    core: &DocumentCore, table: crate::TableAddress, model: &::rhwp::model::table::Table,
+    index: usize, page: u32,
+) -> bool {
+    let Some(cell) = model.cells.get(index) else { return false };
+    if !is_repeating_heading(model, cell) {
+        return true;
+    }
+    core.get_cursor_rect_in_cell_native(
+        table.anchor.section, table.anchor.paragraph, table.control, index, 0, 0,
+    ).ok().and_then(|encoded| parse_cell_caret(&encoded)).is_some_and(|caret| caret.page_index == page)
+}
+
+pub(super) fn is_repeating_heading(model: &::rhwp::model::table::Table, cell: &::rhwp::model::table::Cell) -> bool {
+    model.repeat_header && cell.is_header && model.leading_header_rows().contains(&usize::from(cell.row))
+}
+
 fn ordinary_cell_paragraph(core: &DocumentCore, target: CellParagraph) -> Result<ResolvedCellParagraph<'_>, CellGeometryError> {
     let missing = CellGeometryError::ParagraphNotFound;
     let unsupported = CellGeometryError::UnsupportedContent;

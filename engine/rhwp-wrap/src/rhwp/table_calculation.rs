@@ -20,6 +20,17 @@ impl EngineDocument {
         if target.paragraph != 0 {
             return Err(TableCalculationError::InvalidTarget);
         }
+        // The legacy evaluator can accept an expression prefix. A top-level
+        // comma must not silently truncate a decimal.
+        let mut depth = 0usize;
+        for character in formula.chars() {
+            match character {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => return Err(TableCalculationError::InvalidFormula),
+                _ => {}
+            }
+        }
         super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
         let table = body_table(&self.core, target.table).ok_or(TableCalculationError::InvalidTarget)?;
         let context = TableContext {

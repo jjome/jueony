@@ -72,6 +72,9 @@ use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_split_table_test.rs"]
+mod window_split_table_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

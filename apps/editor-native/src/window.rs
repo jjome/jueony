@@ -44,6 +44,7 @@ use crate::{
     print_dialog::select_printer,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
+    recovery_prompt::{RecoveryStoragePath, startup_draft},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
@@ -105,6 +106,7 @@ pub fn run() -> Result<()> {
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
+        window.state.restore_on_startup(window.hwnd);
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, None, 0, 0).0 {
@@ -278,6 +280,30 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
+    fn restore_on_startup(&self, hwnd: HWND) {
+        self.file_prompt.set(true);
+        let selected = RecoveryStoragePath::for_current_user().and_then(|path| startup_draft(hwnd, &path));
+        {
+            let mut preview = self.preview.borrow_mut();
+            match selected {
+                Ok(draft) => {
+                    if let Some(snapshot) = draft.snapshot {
+                        if preview.restore_untitled(&snapshot).is_ok() {
+                            self.sync_active_tsf(&mut preview);
+                        } else {
+                            preview.show_notice("자동 복구 초안을 열지 못했습니다.");
+                        }
+                    } else if draft.skipped_unreadable {
+                        preview.show_notice("확인할 수 없는 자동 복구본이 있습니다.");
+                    }
+                }
+                Err(_) => preview.show_notice("자동 복구 폴더나 안내를 열지 못했습니다."),
+            }
+        }
+        self.file_prompt.set(false);
+        self.refresh_file_view(hwnd);
+    }
+
     fn attach_tsf(&self, hwnd: HWND) {
         let mut preview = self.preview.borrow_mut();
         let session = preview.paragraph_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
@@ -612,7 +638,7 @@ impl WindowState {
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
         if command == FileCommand::Close && self.print_job.borrow().is_some() {
-            self.preview.borrow_mut().show_print_status("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
+            self.preview.borrow_mut().show_notice("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
             invalidate(hwnd);
             return;
         }
@@ -732,7 +758,7 @@ impl WindowState {
         match start_print(pdf, settings, "Jueony 문서".into()) {
             Ok(job) => {
                 self.print_job.replace(Some(job));
-                self.preview.borrow_mut().show_print_status("인쇄 큐로 문서를 전송 중입니다.");
+                self.preview.borrow_mut().show_notice("인쇄 큐로 문서를 전송 중입니다.");
                 invalidate(hwnd);
             }
             Err(error) => {
@@ -759,14 +785,14 @@ impl WindowState {
                 } else {
                     "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다."
                 };
-                self.preview.borrow_mut().show_print_status(message);
+                self.preview.borrow_mut().show_notice(message);
             }
             Ok(Err(error)) => {
-                self.preview.borrow_mut().show_print_status("인쇄 큐 전송 중 오류가 발생했습니다.");
+                self.preview.borrow_mut().show_notice("인쇄 큐 전송 중 오류가 발생했습니다.");
                 show_file_error(hwnd, &error.to_string());
             }
             Err(_) => {
-                self.preview.borrow_mut().show_print_status("인쇄 작업이 중단됐습니다.");
+                self.preview.borrow_mut().show_notice("인쇄 작업이 중단됐습니다.");
                 show_file_error(hwnd, "인쇄 작업에서 예상치 못한 오류가 발생했습니다.");
             }
         }

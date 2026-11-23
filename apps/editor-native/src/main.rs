@@ -19,6 +19,8 @@ mod print_sink;
 #[cfg(windows)]
 mod print_workflow;
 #[cfg(windows)]
+mod recovery_prompt;
+#[cfg(windows)]
 mod render;
 #[cfg(windows)]
 mod selection;

@@ -15,7 +15,7 @@ NR-13,구역·다단·용지·바탕쪽,PLANNED,NOT_RUN,NA,,
 NR-14,머리말·각주·책갈피·필드·메모,PLANNED,NOT_RUN,NA,,
 NR-15,그림·도형·글상자·개체,PLANNED,NOT_RUN,NA,,
 NR-16,메뉴·문서 탭·단축키·접근성,PLANNED,NOT_RUN,NA,,
-NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),두 형식의 복구 저장소와 원본 바인딩 없는 새 문서 복구를 검증. 창 자동 저장과 재시작 UI 연결 진행 중.
+NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),복구 저장소·새 초안 및 Windows 시작 안내 연결 확인. 자동 저장 타이머·편집기 강제 종료 재시작 흐름 진행 중.
 NR-18,업무·채팅·폴더와 설정 복원,PLANNED,NOT_RUN,NA,,
 NR-19,모아찍기·문서 검사·CLI·MCP,PLANNED,NOT_RUN,NA,,
 NR-20,모델 제공자·인증·실계정 연결,PLANNED,NOT_RUN,PLANNED,,

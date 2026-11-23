@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    BodyCaretRect, DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, FileError, Jueony,
+    BodyCaretRect, DocumentError, DocumentFormat, DocumentPage, DocumentVersion, DraftSnapshot, EditReceipt, FileError, Jueony,
     Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
@@ -18,10 +18,11 @@ const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 }
 pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
-    saved_version: DocumentVersion,
+    saved_version: Option<DocumentVersion>,
     caret: TextPosition,
     selection: BodySelection,
     file: Option<PathBuf>,
+    recovered_format: Option<DocumentFormat>,
     page: Option<DocumentPage>,
     notice: Option<&'static str>,
     pending_high_surrogate: Option<u16>,
@@ -41,10 +42,11 @@ impl Preview {
         Ok(Self {
             editor,
             version,
-            saved_version: version,
+            saved_version: Some(version),
             caret: START,
             selection: BodySelection::default(),
             file: None,
+            recovered_format: None,
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
@@ -193,7 +195,7 @@ impl Preview {
     }
 
     pub fn has_unsaved_changes(&self) -> bool {
-        self.version != self.saved_version
+        self.saved_version != Some(self.version)
     }
 
     pub fn file_path(&self) -> Option<&Path> {
@@ -201,29 +203,45 @@ impl Preview {
     }
 
     pub fn preferred_format(&self) -> DocumentFormat {
-        self.file_path().and_then(document_format).unwrap_or(DocumentFormat::Hwpx)
+        self.file_path().and_then(document_format).or(self.recovered_format).unwrap_or(DocumentFormat::Hwpx)
     }
 
     /// The UI asks about unsaved changes before attempting to replace the current view.
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let version = self.editor.open_file(path.clone())?;
+        self.activate_document(version).map_err(FileError::Document)?;
+        self.saved_version = Some(version);
+        self.file = Some(path);
+        self.recovered_format = None;
+        self.notice = Some("문서를 열었습니다.");
+        Ok(())
+    }
+
+    pub fn restore_untitled(&mut self, snapshot: &DraftSnapshot) -> Result<(), DocumentError> {
+        let version = snapshot.restore(&mut self.editor)?;
+        self.activate_document(version)?;
+        self.saved_version = None;
+        self.file = None;
+        self.recovered_format = Some(snapshot.format());
+        self.notice = Some("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");
+        Ok(())
+    }
+
+    fn activate_document(&mut self, version: DocumentVersion) -> Result<(), DocumentError> {
         let next_page = first_page(&self.editor, version);
         let replace = next_page.and_then(|page| self.editor.close_document(self.version).map(|()| page));
         let page = match replace {
             Ok(page) => page,
             Err(error) => {
-                // A candidate that cannot replace the view must not keep an open binding.
+                // Release the new candidate and keep the previous view on failure.
                 let _ = self.editor.close_document(version);
-                return Err(FileError::Document(error));
+                return Err(error);
             }
         };
         self.version = version;
-        self.saved_version = version;
         self.caret = START;
         self.selection.clear();
-        self.file = Some(path);
         self.page = Some(page);
-        self.notice = Some("문서를 열었습니다.");
         self.cancel_pending_input();
         Ok(())
     }
@@ -255,13 +273,14 @@ impl Preview {
         self.editor.pdf_bytes(self.version, pages)
     }
 
-    pub fn show_print_status(&mut self, message: &'static str) {
+    pub fn show_notice(&mut self, message: &'static str) {
         self.notice = Some(message);
     }
 
     fn mark_saved(&mut self, receipt: SaveReceipt) {
-        self.saved_version = receipt.version;
+        self.saved_version = Some(receipt.version);
         self.file = Some(receipt.path);
+        self.recovered_format = None;
         self.notice = Some("문서를 저장했습니다.");
     }
 
@@ -612,5 +631,30 @@ mod tests {
         assert_eq!(preview.file_path(), Some(source.as_path()));
         assert!(preview.has_unsaved_changes());
         assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
+    #[test]
+    fn restored_view_is_dirty_untitled_and_keeps_the_snapshot_format() {
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("source.hwp");
+        let mut authored = Preview::new().unwrap();
+        authored.committed_unit('한' as u16);
+        authored.save_new_file(original.clone()).unwrap();
+        let original_bytes = std::fs::read(&original).unwrap();
+        let snapshot = DraftSnapshot::capture(&authored.editor, authored.version, DocumentFormat::Hwp).unwrap();
+
+        let mut preview = Preview::new().unwrap();
+        preview.restore_untitled(&snapshot).unwrap();
+        assert!(preview.has_unsaved_changes());
+        assert!(preview.file_path().is_none());
+        assert_eq!(preview.preferred_format(), DocumentFormat::Hwp);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한");
+        assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
+
+        let copied = scratch.path().join("recovered.hwp");
+        preview.save_new_file(copied.clone()).unwrap();
+        assert_eq!(preview.file_path(), Some(copied.as_path()));
+        assert!(!preview.has_unsaved_changes());
+        assert_eq!(std::fs::read(&original).unwrap(), original_bytes);
     }
 }

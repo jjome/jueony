@@ -518,6 +518,19 @@ impl Host {
         self.editing.project_table_cells(self.current_document(version)?, pages)
     }
 
+    pub(crate) fn section_columns(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.editing.section_columns(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_columns(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_columns(document, version, section, count, gap)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

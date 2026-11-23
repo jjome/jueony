@@ -334,6 +334,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    fn section_columns(&self, document: &Self::Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError>;
+
+    fn set_section_columns(
+        &self, document: &mut Self::Document, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

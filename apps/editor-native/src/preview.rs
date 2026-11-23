@@ -198,6 +198,18 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn apply_two_columns(&mut self) {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문에 캐럿을 놓고 단을 설정하세요.");
+            return;
+        };
+        match self.editor.set_section_columns(version, at.paragraph.section, 2, PageLength(1200)) {
+            Ok(updated) if updated != version => self.refresh_formatted_body(updated),
+            Ok(_) => {}
+            Err(_) => self.show_notice("현재 구역에 같은 너비 2단을 적용할 수 없습니다."),
+        }
+    }
+
     pub(crate) fn apply_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {

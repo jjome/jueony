@@ -1,0 +1,65 @@
+use super::*;
+
+impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn paste_body(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if anchor.paragraph.section != caret.paragraph.section || clipboard.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        for at in [anchor, caret] {
+            if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+                return Err(DocumentError::InvalidRange);
+            }
+        }
+        let (start, end) = if (anchor.paragraph.index, anchor.byte) <= (caret.paragraph.index, caret.byte) {
+            (anchor, caret)
+        } else {
+            (caret, anchor)
+        };
+        let normalized = clipboard.replace("\r\n", "\n").replace('\r', "\n");
+        let paragraphs: Vec<_> = normalized.split('\n').collect();
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            engine.paste_body(document, start, end, &paragraphs)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::open;
+
+    fn at(index: usize, byte: usize) -> TextPosition {
+        TextPosition { paragraph: Paragraph { section: 0, index }, byte }
+    }
+
+    #[test]
+    fn body_paste_replaces_a_reverse_selection_and_round_trips_history() {
+        let mut editor = open();
+        let empty = editor.create_document().unwrap();
+        let original = editor.paste_body(empty, at(0, 0), at(0, 0), "앞📝\n중간\n끝뒤").unwrap().version;
+        assert_eq!(editor.paste_body(empty, at(2, 3), at(0, 3), "한"), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.paste_body(original, at(2, 3), at(0, 4), "한"), Err(DocumentError::InvalidRange));
+        let changed = editor.paste_body(original, at(2, 3), at(0, 3), "한\r\n📝\r").unwrap();
+        assert_eq!(changed.caret, at(2, 0));
+        assert_eq!(changed.version.revision, original.revision + 1);
+        let texts = |editor: &crate::Jueony, version| {
+            [0, 1, 2].map(|index| editor.paragraph(version, at(index, 0).paragraph).unwrap().to_owned())
+        };
+        assert_eq!(texts(&editor, changed.version), ["앞한", "📝", "뒤"]);
+        let undone = editor.undo(changed.version).unwrap();
+        assert_eq!(texts(&editor, undone), ["앞📝", "중간", "끝뒤"]);
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(texts(&editor, redone), ["앞한", "📝", "뒤"]);
+
+        let trailing = editor.paste_body(redone, at(2, 3), at(2, 3), "\n").unwrap();
+        assert_eq!(trailing.caret, at(3, 0));
+        assert_eq!(editor.paragraph(trailing.version, at(3, 0).paragraph).unwrap(), "");
+    }
+}

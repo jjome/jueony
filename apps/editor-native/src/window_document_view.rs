@@ -1,0 +1,92 @@
+use jueony_editor_native::view_preferences::{DocumentViewState, VersionedViewPreferences, ViewPreferencesStore};
+
+use super::*;
+
+pub(super) struct DocumentViewBinding {
+    store: ViewPreferencesStore,
+    snapshot: VersionedViewPreferences,
+    source: PathBuf,
+    canonical: PathBuf,
+    workspace: WorkspaceId,
+}
+
+impl WindowState {
+    pub(super) fn open_document_view(
+        &self, hwnd: HWND, preview: &mut Preview, restore: bool, workspace: Option<WorkspaceId>,
+    ) -> Option<(DocumentViewBinding, View)> {
+        let profile = self.view_profile.borrow();
+        let profile = profile.as_ref()?;
+        let source = preview.file_path()?.to_path_buf();
+        let workspace = workspace.or_else(|| {
+            let workspace_dir = profile.with_area(ProfileArea::Workspaces).existing().ok()??;
+            WorkspaceStore::open(&workspace_dir).ok()?.state().active_workspace()
+        })?;
+        let (canonical, fingerprint) = preview.view_source().ok()?;
+        let store = ViewPreferencesStore::open_document(&profile.ensure().ok()?, workspace, &canonical).ok()?;
+        let snapshot = store.load().ok()?;
+        let mut view = self.startup_view.get();
+        if let Some(state) = snapshot.document_state().filter(|_| restore) {
+            view = View::from_preference(state.view);
+            if let Some(selection) = state.selection {
+                preview.restore_view_selection(fingerprint, selection);
+            }
+            if let (Some(scroll), Some((width, height))) = (state.scroll, self.document_viewport(hwnd)) {
+                view.restore_scroll(scroll, width, height, preview.sheet());
+            }
+        }
+        Some((DocumentViewBinding { store, snapshot, source, canonical, workspace }, view))
+    }
+
+    pub(super) fn replace_document_view(&self, hwnd: HWND, restore: bool) {
+        let workspace = if restore {
+            None
+        } else {
+            self.document_view.borrow().as_ref().map(|binding| binding.workspace)
+        };
+        let binding = self.open_document_view(hwnd, &mut self.preview.borrow_mut(), restore, workspace);
+        match binding {
+            Some((binding, view)) => {
+                self.document_view.replace(Some(binding));
+                if restore {
+                    self.view.set(view);
+                }
+            }
+            None => {
+                self.document_view.take();
+                if restore {
+                    self.view.set(self.startup_view.get());
+                }
+            }
+        }
+    }
+
+    pub(super) fn persist_document_view(&self) {
+        let mut binding = self.document_view.borrow_mut();
+        let Some(binding) = binding.as_mut() else { return };
+        let preview = self.preview.borrow();
+        if preview.file_path() != Some(binding.source.as_path()) {
+            return;
+        }
+        let selection = if preview.has_unsaved_changes() {
+            None
+        } else {
+            preview.view_source().ok().filter(|(path, _)| *path == binding.canonical)
+                .and_then(|(_, fingerprint)| preview.capture_view_selection(fingerprint))
+        };
+        let view = self.view.get();
+        let next = DocumentViewState { view: view.preference(), scroll: view.saved_scroll(), selection };
+        if binding.snapshot.document_state() == Some(next) {
+            return;
+        }
+        if let Ok(committed) = binding.store.save_document_state(&binding.snapshot, next) {
+            binding.snapshot = committed;
+        }
+    }
+
+    pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
+        let size = client_size(hwnd)?;
+        let scale = 96.0 / dpi(hwnd) as f32;
+        let height = size.height.checked_sub(self.tab_height.get())?;
+        Some((size.width as f32 * scale, height as f32 * scale))
+    }
+}

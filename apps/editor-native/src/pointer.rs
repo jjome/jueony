@@ -41,6 +41,20 @@ impl ClientPoint {
         }
         Some((f64::from((x - page.left) / page.zoom), f64::from((y - page.top) / page.zoom)))
     }
+
+    pub fn on_page_below(
+        self,
+        client_pixels: (u32, u32),
+        dpi: u32,
+        view: View,
+        sheet: Sheet,
+        top_pixels: u32,
+    ) -> Option<(f64, f64)> {
+        let (width, height) = client_pixels;
+        let body_height = height.checked_sub(top_pixels)?;
+        let y = self.y.checked_sub(i32::try_from(top_pixels).ok()?)?;
+        Self { y, ..self }.on_page((width, body_height), dpi, view, sheet)
+    }
 }
 
 #[cfg(test)]
@@ -96,5 +110,38 @@ mod tests {
             assert!(point.on_page((900, 600), 96, view, Sheet::A4).is_none());
         }
         assert!(ClientPoint { x: 500, y: 500 }.on_page((900, 600), 96, view, Sheet::A4).is_some());
+    }
+
+    #[test]
+    fn maps_scrolled_body_under_an_integer_pixel_header_at_96_and_144_dpi() {
+        for (dpi, client, top) in [(96, (800, 600), 38), (144, (1200, 900), 67)] {
+            let px_per_dip = dpi as f32 / 96.0;
+            let (width, height) = (client.0 as f32 / px_per_dip, (client.1 - top) as f32 / px_per_dip);
+            let mut view = View::fit();
+            view.actual_size();
+            view.change_zoom(1.0, width, height, Sheet::A4);
+            view.scroll(1.0, 2.0, width, height, Sheet::A4);
+            let page = view.page(width, height, Sheet::A4);
+            let point = ClientPoint {
+                x: ((page.left + 200.0 * page.zoom) * px_per_dip).round() as i32,
+                y: top as i32 + ((page.top + 220.0 * page.zoom) * px_per_dip).round() as i32,
+            };
+            let (x, y) = point.on_page_below(client, dpi, view, Sheet::A4, top).unwrap();
+            assert!((x - 200.0).abs() < 1.0 && (y - 220.0).abs() < 1.0);
+            assert!(ClientPoint { y: top as i32 - 1, ..point }
+                .on_page_below(client, dpi, view, Sheet::A4, top).is_none());
+            assert!(ClientPoint { y: client.1 as i32 - 2, ..point }
+                .on_page_below(client, dpi, view, Sheet::A4, top).is_none());
+            assert_eq!(point.on_page_below(client, dpi, view, Sheet::A4, 0),
+                point.on_page(client, dpi, view, Sheet::A4));
+        }
+    }
+
+    #[test]
+    fn excludes_tiny_clients_whose_header_or_status_occupies_the_body() {
+        let point = ClientPoint { x: 10, y: 20 };
+        for (height, top) in [(50, 50), (50, 60), (45, 2), (100, u32::MAX)] {
+            assert!(point.on_page_below((200, height), 144, View::fit(), Sheet::A4, top).is_none());
+        }
     }
 }

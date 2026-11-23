@@ -28,7 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
     VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
-    VK_SUBTRACT, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
+    VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -40,9 +40,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_INITMENUPOPUP, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
-    WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
+
+#[path = "window_tabs.rs"]
+mod window_tabs;
+use window_tabs::WindowTabs;
+#[path = "window_document_view.rs"]
+mod window_document_view;
+use window_document_view::DocumentViewBinding;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_tabs_test.rs"]
+mod window_tabs_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -105,6 +115,9 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 enum FileCommand {
     New,
     Open,
+    NewTab,
+    OpenInNewTab,
+    CloseTab,
     OpenRecent(usize),
     Save,
     SaveNew,
@@ -131,6 +144,8 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
     }
     match key {
         key if key == VK_N.0 && !shift => Some(FileCommand::New),
+        key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
+        key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
         key if key == VK_O.0 => Some(FileCommand::Open),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
@@ -222,7 +237,10 @@ struct WindowState {
     tsf: RefCell<Option<TsfSession>>,
     view: Cell<View>,
     startup_view: Cell<View>,
+    tabs: RefCell<Option<WindowTabs>>,
+    tab_height: Cell<u32>,
     view_profile: RefCell<Option<ProfileDirectory>>,
+    document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
@@ -251,6 +269,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     window.state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
     if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences) {
         window.state.load_view_profile(profile);
+    }
+    if let Err(error) = window.state.enable_document_tabs(window.hwnd) {
+        window.state.set_notice(window.hwnd, error.to_string());
     }
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
@@ -305,7 +326,10 @@ impl Window {
             tsf: RefCell::new(None),
             view: Cell::new(View::fit()),
             startup_view: Cell::new(View::fit()),
+            tabs: RefCell::new(None),
+            tab_height: Cell::new(0),
             view_profile: RefCell::new(None),
+            document_view: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
@@ -338,7 +362,7 @@ impl Window {
                 WINDOW_EX_STYLE::default(),
                 WINDOW_CLASS,
                 w!("Jueony"),
-                WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1050,
@@ -414,7 +438,11 @@ unsafe extern "system" fn window_proc(
 
     match message {
         WM_PAINT => state.paint(hwnd),
-        WM_SIZE | WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
+        WM_SIZE => {
+            state.resize_document_tabs(hwnd);
+            invalidate(hwnd);
+        }
+        WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
@@ -444,13 +472,15 @@ unsafe extern "system" fn window_proc(
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
+            state.resize_document_tabs(hwnd);
             invalidate(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
-        WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) => (),
+        WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
+        WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
@@ -490,12 +520,19 @@ impl WindowState {
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
+            MenuCommand::NewTab => self.run_file_command(hwnd, FileCommand::NewTab),
+            MenuCommand::OpenInNewTab => self.run_file_command(hwnd, FileCommand::OpenInNewTab),
+            MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
+            MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
+            MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
@@ -829,10 +866,12 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
+        let now = Instant::now();
+        self.poll_background_tabs(now);
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let state = recovery.poll(Instant::now(), preview.dirty_version(), |version| {
+        let state = recovery.poll(now, preview.dirty_version(), |version| {
             preview.recovery_snapshot(version)
         });
         match state {
@@ -871,7 +910,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
-                || (key == VK_TAB.0 && !control && self.cell_has_focus() && !self.tsf_is_composing())
+                || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
                 return false;
             }
@@ -1063,14 +1102,21 @@ impl WindowState {
             }
         };
         drop(preview);
-        synchronized && tsf.flush_callbacks().is_ok()
+        synchronized && tsf.flush_callbacks().is_ok() && (!finish_composition || tsf.document_change_ready())
     }
 
     fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, carets: Vec<DrawnCaret>) {
         if let Ok(tsf) = self.tsf.try_borrow() {
             if let Some(tsf) = tsf.as_ref() {
-                if let Some(viewport) = viewport_in_screen(hwnd, size, dpi) {
-                    let screen = carets.into_iter().filter_map(|caret| screen_caret(caret, viewport, dpi)).collect();
+                if let Some((client, viewport)) = viewport_in_screen(hwnd, size, dpi).and_then(|client| {
+                    let top = client.top.checked_add(i32::try_from(self.tab_height.get()).ok()?)?;
+                    (top < client.bottom).then_some((client, RECT { top, ..client }))
+                }) {
+                    let screen = carets.into_iter().filter_map(|caret| {
+                        let mut caret = screen_caret(caret, client, dpi)?;
+                        caret.clipped |= caret.screen.top < viewport.top;
+                        Some(caret)
+                    }).collect();
                     if tsf.update_geometry(viewport, screen).is_err() {
                         let _ = tsf.clear_geometry();
                     }
@@ -1126,7 +1172,7 @@ impl WindowState {
                     anchor,
                     preedit: preedit.as_ref(),
                 };
-                match renderer.draw(hwnd, size, dpi, &frame) {
+                match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
@@ -1218,7 +1264,7 @@ impl WindowState {
         let size = client_size(hwnd)?;
         let mut preview = self.preview.try_borrow_mut().ok()?;
         let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
-            .on_page((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet())?;
+            .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
         let selected = select(&mut preview, x, y)?;
         self.sync_active_tsf(&mut preview);
         invalidate(hwnd);
@@ -1247,6 +1293,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_TAB.0 && control {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.cycle_document_tab(hwnd, shift);
+            }
+            return true;
+        }
         if key == VK_TAB.0 && !control && self.cell_has_focus() {
             if !self.tsf_is_composing() {
                 self.cancel_text_drag(hwnd);
@@ -1354,6 +1406,44 @@ impl WindowState {
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
     }
 
+    fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetSubMenu};
+
+        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        if menu.0.is_null() || menu.0.addr() != popup.0 {
+            return false;
+        }
+        let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
+        let preview = preview.as_deref();
+        MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+        MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
+        MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
+        true
+    }
+
+    fn run_table_span_command(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 셀 구조를 바꾸세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, edit);
+    }
+
+    fn insert_page_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 쪽을 나누세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_page_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
     fn run_character_format(&self, hwnd: HWND, command: CharacterCommand) {
         if self.tsf_is_composing() {
             self.set_notice(hwnd, "한글 입력 조합을 마친 뒤 글자 서식을 바꾸세요.");
@@ -1430,6 +1520,9 @@ impl WindowState {
         match command {
             FileCommand::New => self.new_document(hwnd),
             FileCommand::Open => self.open_file(hwnd),
+            FileCommand::NewTab => self.add_document_tab(hwnd, false),
+            FileCommand::OpenInNewTab => self.add_document_tab(hwnd, true),
+            FileCommand::CloseTab => self.close_active_tab(hwnd),
             FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
@@ -1447,7 +1540,8 @@ impl WindowState {
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
-            FileCommand::Close if self.confirm_document_change(hwnd) => {
+            FileCommand::Close if self.confirm_all_documents(hwnd) => {
+                self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
             FileCommand::Close => {}
@@ -1681,11 +1775,12 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        self.persist_document_view();
         let result = self.preview.borrow_mut().open_file(path);
         match result {
             Ok(()) => {
+                self.replace_document_view(hwnd, true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
             }
@@ -1697,9 +1792,11 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) {
             return;
         }
+        self.persist_document_view();
         let result = self.preview.borrow_mut().new_document();
         match result {
             Ok(()) => {
+                self.document_view.take();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
@@ -1840,9 +1937,11 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) {
             return;
         }
+        self.persist_document_view();
         let result = self.preview.borrow_mut().restore_untitled(&snapshot);
         match result {
             Ok(()) => {
+                self.document_view.take();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
@@ -1865,14 +1964,20 @@ impl WindowState {
                     return false;
                 }
             };
+            self.persist_document_view();
             self.preview.borrow_mut().save_new_file(path)
         } else if modified {
             self.preview.borrow_mut().save_file()
         } else {
+            self.persist_document_view();
             return true;
         };
         match result {
             Ok(()) => {
+                if new_path || !has_path {
+                    self.replace_document_view(hwnd, false);
+                }
+                self.persist_document_view();
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
                 true
@@ -2016,17 +2121,17 @@ impl WindowState {
         });
         let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));
         let _ = unsafe { SetWindowTextW(hwnd, text) };
+        self.update_tab_name();
         invalidate(hwnd);
     }
 
     fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {
-        if let (Some(size), Ok(preview)) = (client_size(hwnd), self.preview.try_borrow()) {
-            let scale = 96.0 / dpi(hwnd) as f32;
+        if let (Some((width, height)), Ok(preview)) = (self.document_viewport(hwnd), self.preview.try_borrow()) {
             let mut view = self.view.get();
             change(
                 &mut view,
-                size.width as f32 * scale,
-                size.height as f32 * scale,
+                width,
+                height,
                 preview.sheet(),
             );
             self.view.set(view);
@@ -2374,7 +2479,7 @@ mod tests {
         verify_startup_view(&window);
     }
 
-    fn verify_startup_view(window: &Window) {
+    pub(super) fn verify_startup_view(window: &Window) {
         use jueony_editor_native::view_preferences::ZoomPercent;
         let temporary = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(temporary.path(), ProfileArea::ViewPreferences).unwrap();
@@ -2429,7 +2534,7 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), fixture);
     }
 
-    fn verify_recent_documents(window: &Window) {
+    pub(super) fn verify_recent_documents(window: &Window) {
         let scratch = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::RecentDocuments).unwrap();
         window.state.recent_profile.replace(Some(profile.clone()));

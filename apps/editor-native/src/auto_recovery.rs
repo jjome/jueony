@@ -31,6 +31,10 @@ impl AutoRecovery {
         Self { location, observed: None, published: None, sent: None, retry_after: None }
     }
 
+    pub(crate) fn for_another_document(&self) -> Self {
+        Self::new(self.location.clone())
+    }
+
     pub(crate) fn poll(
         &mut self,
         now: Instant,

@@ -163,6 +163,7 @@ enum FileCommand {
     PageSetup,
     SectionDefaultTabs,
     SectionColumnsDialog,
+    SectionMasterLine,
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -581,6 +582,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
@@ -1778,6 +1780,7 @@ impl WindowState {
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
+            FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -2279,6 +2282,29 @@ impl WindowState {
         let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
         if result.is_err() {
             self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        }
+    }
+
+    fn change_section_master_line(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_master_line();
+        let Ok((target, text)) = captured else {
+            return self.set_notice(hwnd, "현재 본문 구역의 바탕쪽 문구를 읽을 수 없습니다.");
+        };
+        let input = crate::story_dialog::edit_single_line(
+            hwnd, "양쪽 공통 바탕쪽 문구", "모든 쪽에 적용되는 한 줄 (비우면 삭제)", text.as_deref().unwrap_or(""),
+        );
+        let input = match input {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "바탕쪽 문구 편집 창을 열 수 없습니다."),
+        };
+        let text = (!input.is_empty()).then_some(input.as_str());
+        let result = self.preview.borrow_mut().apply_master_line(target, text);
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역의 바탕쪽 문구를 바꿀 수 없습니다.");
         } else {
             self.sync_active_tsf(&mut self.preview.borrow_mut());
             self.refresh_file_view(hwnd);
@@ -2894,6 +2920,11 @@ fn parse_section_columns(value: &str) -> Option<(u8, jueony_editor_native::PageL
     (count > 0 && gap <= i16::MAX as u32 && (count != 1 || gap == 0))
         .then_some((count, jueony_editor_native::PageLength(gap)))
 }
+
+#[cfg(test)]
+#[path = "window_master_page_test.rs"]
+#[cfg(feature = "native-isolated-desktop-tests")]
+mod window_master_page_test;
 
 #[cfg(test)]
 mod tests {

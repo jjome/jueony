@@ -101,6 +101,7 @@ pub(crate) enum MenuCommand {
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
     SectionColumnsDialog = 1517,
+    SectionMasterLine = 1518,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -136,6 +137,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
+        (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),

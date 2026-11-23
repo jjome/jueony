@@ -206,6 +206,25 @@ impl Preview {
         Ok((self.version, section, setup))
     }
 
+    pub(crate) fn current_master_line(&self) -> Result<((DocumentVersion, TextPosition), Option<String>), DocumentError> {
+        let target = self.body_insertion()?;
+        let text = self.editor.section_master_line(target.0, target.1.paragraph.section)?;
+        Ok((target, text))
+    }
+
+    pub(crate) fn apply_master_line(
+        &mut self, target: (DocumentVersion, TextPosition), text: Option<&str>,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_line(target.0, target.1.paragraph.section, text)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(DocumentError::Unsupported);

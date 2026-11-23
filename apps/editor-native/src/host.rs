@@ -605,6 +605,19 @@ impl Host {
         self.editing.set_section_columns(document, version, section, count, gap)
     }
 
+    pub(crate) fn section_master_line(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        self.editing.section_master_line(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_master_line(
+        &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_master_line(document, version, section, text)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

@@ -595,6 +595,34 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_columns(section, count, rhwp_wrap::PageLength(gap.0)).map_err(page_setup_error)
     }
 
+    fn section_master_line(&self, document: &Document, section: usize) -> Result<Option<String>, DocumentError> {
+        let master = document.section_master_text(section).map_err(page_setup_error)?;
+        if master.as_ref().is_some_and(|master| master.text.chars().any(char::is_control)) {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(master.map(|master| master.text))
+    }
+
+    fn set_section_master_line(
+        &self, document: &mut Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError> {
+        let current = document.section_master_text(section).map_err(page_setup_error)?;
+        if current.as_ref().is_some_and(|master| master.text.chars().any(char::is_control)) {
+            return Err(DocumentError::Unsupported);
+        }
+        if text.is_some_and(|text| text.is_empty() || text.chars().any(char::is_control) || text.chars().count() > 4000) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let next = text.map(|text| rhwp_wrap::MasterPageText {
+            text: text.to_owned(),
+            ..current.unwrap_or_else(|| rhwp_wrap::MasterPageText {
+                text: String::new(), x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+                font_size: 1000, color: [0; 3], bold: false,
+            })
+        });
+        document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
+    }
+
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
     }

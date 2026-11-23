@@ -1,6 +1,7 @@
 mod cell_geometry;
 mod body_paste;
 mod header_footer;
+mod page_break;
 mod page_setup;
 mod paragraph_alignment;
 mod pictures;

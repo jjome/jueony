@@ -400,6 +400,15 @@ impl DocumentEngine for RhwpWrap {
         Ok((returned_caret(edit)?, changed))
     }
 
+    fn can_insert_page_break(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_insert_page_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn insert_page_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.insert_page_break(at).map_err(edit_error)?)
+    }
+
     fn split_paragraph(
         &self,
         document: &mut Document,

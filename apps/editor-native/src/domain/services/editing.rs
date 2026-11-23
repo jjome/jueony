@@ -168,6 +168,20 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_page_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_page_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_page_break(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn split_paragraph(
         &self,
         document: &mut EngineDocument<E>,
@@ -592,6 +606,12 @@ mod tests {
             }
             doc.replace_range(range.bytes, value);
             Ok(())
+        }
+
+        fn can_insert_page_break(&self, _: &String, _: TextPosition) -> bool { false }
+
+        fn insert_page_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
         }
 
         fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {

@@ -191,6 +191,24 @@ impl Preview {
         Ok((snapshot.version, self.caret))
     }
 
+    pub(crate) fn can_insert_page_break(&self) -> bool {
+        self.body_insertion().is_ok_and(|(version, at)| self.editor.can_insert_page_break(version, at))
+    }
+
+    pub(crate) fn insert_page_break(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("쪽을 나눌 본문 위치에 캐럿을 놓으세요.");
+            return false;
+        };
+        let result = self.editor.insert_page_break(version, at);
+        let changed = result.is_ok();
+        if changed {
+            self.cancel_pending_input();
+        }
+        self.apply_edit(result);
+        changed
+    }
+
     pub(crate) fn picture_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
         let (version, caret) = self.body_insertion()?;
         let setup = self.editor.section_page_setup(self.version, self.caret.paragraph.section)?;

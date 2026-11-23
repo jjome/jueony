@@ -24,6 +24,74 @@ fn native_document_view_restores_only_for_the_bound_file_and_workspace() {
     on_test_desktop("DocumentView", exercise_document_view);
 }
 
+#[test]
+fn native_page_break_updates_caret_and_round_trips_both_formats() {
+    on_test_desktop("PageBreak", |desktop| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let body = Paragraph { section: 0, index: 0 };
+        let version = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "앞📝뒤",
+        }).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("before.{ext}"));
+            std::fs::write(&input, editor.encode_document(version, format).unwrap()).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, true);
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert!(edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            command(hwnd, MenuCommand::InsertPageBreak);
+            let page_and_caret = || {
+                let preview = state.preview.borrow();
+                (preview.page().unwrap().index, preview.text_snapshot().unwrap().caret)
+            };
+            assert_eq!(page_and_caret(), (1, 0));
+            window.draw_initial_frame().unwrap();
+            {
+                let tsf = state.tsf.borrow();
+                let tsf = tsf.as_ref().unwrap();
+                assert_eq!(String::from_utf16(&tsf.staging_view().0).unwrap(), "📝뒤");
+                assert!(tsf.geometry_snapshot().1.iter().any(|caret| caret.position == 0 && !caret.clipped));
+            }
+            command(hwnd, MenuCommand::Undo);
+            assert_scope(&window, desktop, &input, "앞📝뒤", 0);
+            assert_eq!(page_and_caret().0, 0);
+            command(hwnd, MenuCommand::Redo);
+            if page_and_caret().0 == 0 {
+                state.navigate_document_page(hwnd, PageDirection::Next);
+            }
+            assert_eq!(page_and_caret().0, 1);
+
+            let output = scratch.path().join(format!("after.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let before = editor.open_file(input).unwrap();
+            let after = editor.open_file(output).unwrap();
+            assert_eq!(editor.page_layout(before, 0..1).unwrap().total_pages, 1);
+            assert_eq!(editor.page_layout(after, 0..2).unwrap().total_pages, 2);
+            assert_eq!(editor.paragraph(after, Paragraph { index: 1, ..body }).unwrap(), "📝뒤");
+        }
+    });
+}
+
+fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
+    let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+    assert!(!menu.0.is_null());
+    unsafe { SendMessageW(hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0.addr())), None) };
+    let state = unsafe { GetMenuState(menu, command as u32, MF_BYCOMMAND) };
+    assert_ne!(state, u32::MAX);
+    state & MF_GRAYED.0 == 0
+}
+
 fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);

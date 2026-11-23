@@ -102,6 +102,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
+
+    fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,

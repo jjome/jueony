@@ -822,6 +822,16 @@ impl Document {
         self.inner.apply(edit)
     }
 
+    /// Splits a plain body paragraph at the UTF-8 caret and starts the new
+    /// paragraph on the next physical page. The resulting caret is at its start.
+    pub fn insert_page_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_page_break(at)
+    }
+
+    pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_page_break(at)
+    }
+
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
     /// paragraphs. Every range refers to the document before the first edit.
     /// The return value counts ranges whose text changed.

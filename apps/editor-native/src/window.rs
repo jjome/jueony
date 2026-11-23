@@ -478,7 +478,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
-        WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) => (),
+        WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
@@ -529,6 +529,7 @@ impl WindowState {
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
+            MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
@@ -1400,6 +1401,33 @@ impl WindowState {
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
+    }
+
+    fn prepare_edit_menu(&self, hwnd: HWND, popup: WPARAM) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetSubMenu};
+
+        let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
+        if menu.0.is_null() || menu.0.addr() != popup.0 {
+            return false;
+        }
+        let available = !self.file_prompt.get() && !self.tsf_is_composing()
+            && self.preview.try_borrow().is_ok_and(|preview| preview.can_insert_page_break());
+        MenuCommand::InsertPageBreak.set_available(menu, available);
+        true
+    }
+
+    fn insert_page_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 쪽을 나누세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_page_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
     }
 
     fn run_character_format(&self, hwnd: HWND, command: CharacterCommand) {

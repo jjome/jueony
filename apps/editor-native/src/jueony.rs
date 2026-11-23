@@ -111,6 +111,14 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_page_break(version, at)
+    }
+
+    pub fn insert_page_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_page_break(version, at)
+    }
+
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
     }

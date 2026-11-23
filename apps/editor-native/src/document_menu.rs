@@ -97,7 +97,8 @@ pub(crate) enum MenuCommand {
     SectionTwoColumns = 1511,
     ParagraphSpacingAfter = 1512,
     EditObjectCaption = 1513,
-    ResizePicture = 1514,
+    SectionOneColumn = 1514,
+    ResizePicture = 1516,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -134,6 +135,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
+        (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),

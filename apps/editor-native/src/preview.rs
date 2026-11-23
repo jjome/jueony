@@ -225,15 +225,15 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn apply_two_columns(&mut self) {
+    pub(crate) fn apply_section_columns(&mut self, count: u8, gap: PageLength) {
         let Ok((version, at)) = self.body_insertion() else {
             self.show_notice("본문에 캐럿을 놓고 단을 설정하세요.");
             return;
         };
-        match self.editor.set_section_columns(version, at.paragraph.section, 2, PageLength(1200)) {
+        match self.editor.set_section_columns(version, at.paragraph.section, count, gap) {
             Ok(updated) if updated != version => self.refresh_formatted_body(updated),
             Ok(_) => {}
-            Err(_) => self.show_notice("현재 구역에 같은 너비 2단을 적용할 수 없습니다."),
+            Err(_) => self.show_notice("현재 구역의 단 설정을 바꿀 수 없습니다."),
         }
     }
 

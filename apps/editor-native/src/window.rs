@@ -570,7 +570,8 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
-            MenuCommand::SectionTwoColumns => self.apply_two_columns(hwnd),
+            MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
+            MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
@@ -1564,12 +1565,12 @@ impl WindowState {
         });
     }
 
-    fn apply_two_columns(&self, hwnd: HWND) {
+    fn apply_section_columns(&self, hwnd: HWND, count: u8, gap: jueony_editor_native::PageLength) {
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 설정하세요.");
         }
         self.cancel_text_drag(hwnd);
-        self.run_edit_key(hwnd, Preview::apply_two_columns);
+        self.run_edit_key(hwnd, |preview| preview.apply_section_columns(count, gap));
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {

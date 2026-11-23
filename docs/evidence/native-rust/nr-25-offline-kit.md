@@ -54,3 +54,11 @@ Codex 실행 컨테이너에서 호출한 `SHGetKnownFolderPath`는 전용 `#!sa
 | `native_recovery_flow-6ffe07d6c786b4b1.exe --nocapture` | 1건 통과. 임시 HWP·HWPX 복구본 재열기와 별도 저장. `recovery.log` |
 
 패키지에서 업무·복구 프로필을 열고 저장하는 검수는 남았다. 망 분리, 실제 사용자 파일 연결, 서명 및 외부 배포는 수행하지 않았다.
+
+## 작업 프로필의 읽기와 복구 저장
+
+기존 체크포인트 `8130bd3d`에서 별도 격리 Known Folder에 schema 1 복구 스냅샷을 넣었다. 편집기의 시작 복구 대화상자에서 복구를 선택하고, 실제 Windows 저장 대화상자에서 worktree의 새 HWPX를 지정했다. 설치 CLI에서 복구 문서와 합성 입력 각각 2쪽을 보고했고 CLI 결과 전체가 일치했다. 저장 후 원래 복구 스냅샷 해시를 보존했으며 GUI는 정상 종료했다. 산출물은 `build/nr25/checkpoint-recovery-qa/복구 검수.hwpx`다.
+
+다른 격리 프로필에서 schema 1 업무 목록에 `이전 업무 · 현재`가 표시되는 것을 확인했다. 이름 변경은 오류 `업무 저장 데이터를 읽거나 쓸 수 없습니다.`를 표시했고 revision 7을 보존했다. 합성 파일 교체 비교에서 동일 유형의 격리 Known Folder 아래 `[IO.File]::Move(원본, 대상, $true)`가 접근 거부됐고 worktree에서는 성공했다. 로그는 `build/nr25/checkpoint-workspace.log`, `build/nr25/profile-rename.log`다.
+
+`test-native-editor-portable-install.ps1 -GuiSmoke -ProfileSmoke -DisposableProfileRoot $profileRoot`로 동일한 합성 schema 1 업무·복구·보기 저장 경로를 검사할 수 있다. 문서는 기존 HWP/HWPX 검수용 입력을 사용하며 프로필은 기존 Jueony 데이터 없이 시작해야 한다.

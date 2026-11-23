@@ -70,7 +70,7 @@ function Stop-TestProcess([Diagnostics.Process]$Process) {
     }
 }
 
-function Assert-InstalledCli($Install, [string[]]$Documents, [string]$Directory) {
+function Assert-InstalledCli($Install, [string[]]$Documents, [string]$Directory, [switch]$Report) {
     if (!$Install.CommandLineExecutable) { throw 'The test requires a package with the CLI.' }
     foreach ($document in $Documents) {
         $cli = Start-TestProcess $Install.CommandLineExecutable @('inspect', $document) $Directory -Capture
@@ -83,6 +83,7 @@ function Assert-InstalledCli($Install, [string[]]$Documents, [string]$Directory)
             $format = [IO.Path]::GetExtension($document).TrimStart('.').ToLowerInvariant()
             if ($result.format -cne $format -or $result.page_count -lt 1) { throw "Unexpected installed CLI response for $format." }
             Write-Host "Installed $($Install.Version) CLI inspected $format ($($result.page_count) pages)."
+            if ($Report) { $result }
         } finally { Stop-TestProcess $cli; $cli.Dispose() }
     }
 }
@@ -118,6 +119,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 namespace JueonyPortableQa {
     public static class Menu {
+        delegate bool VisitWindow(IntPtr window, IntPtr context);
         [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr window);
         [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu, int position);
         [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
@@ -128,6 +130,11 @@ namespace JueonyPortableQa {
         static extern bool PostMessage(IntPtr window, uint message, UIntPtr command, IntPtr data);
         [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint relation);
         [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+        [DllImport("user32.dll")] static extern bool EnumWindows(VisitWindow visit, IntPtr context);
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, VisitWindow visit, IntPtr context);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr parameter,
             string text, uint flags, uint timeout, out UIntPtr result);
@@ -169,6 +176,35 @@ namespace JueonyPortableQa {
             return popup == owner ? IntPtr.Zero : popup;
         }
 
+        public static IntPtr Owner(IntPtr window) { return GetWindow(window, 4); }
+
+        public static IntPtr FindWindow(uint processId, string title) {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows((window, context) => {
+                GetWindowThreadProcessId(window, out uint owner);
+                if (owner != processId) return true;
+                var text = new StringBuilder(256);
+                GetWindowText(window, text, text.Capacity);
+                if (text.ToString() != title) return true;
+                found = window;
+                return false;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        public static bool SetFilename(IntPtr dialog, string filename) {
+            IntPtr field = IntPtr.Zero;
+            EnumChildWindows(dialog, (window, context) => {
+                var name = new StringBuilder(64);
+                GetClassName(window, name, name.Capacity);
+                if (name.ToString() != "Edit") return true;
+                field = window;
+                return false;
+            }, IntPtr.Zero);
+            return field != IntPtr.Zero &&
+                SendMessageTimeout(field, 0x000c, UIntPtr.Zero, filename, 2, 1000, out _) != IntPtr.Zero;
+        }
+
         public static bool SetDialogText(IntPtr dialog, int id, string text) {
             IntPtr field = GetDlgItem(dialog, id);
             return field != IntPtr.Zero &&
@@ -180,6 +216,14 @@ namespace JueonyPortableQa {
             IntPtr field = GetDlgItem(dialog, id);
             if (field != IntPtr.Zero)
                 ReadWindowText(field, 0x000d, (UIntPtr)text.Capacity, text, 2, 1000, out _);
+            return text.ToString();
+        }
+
+        public static string WorkspaceListEntry(IntPtr dialog, uint row) {
+            var text = new StringBuilder(1024);
+            IntPtr list = GetDlgItem(dialog, 300);
+            if (list != IntPtr.Zero)
+                ReadWindowText(list, 0x0189, (UIntPtr)row, text, 2, 1000, out _);
             return text.ToString();
         }
     }
@@ -225,6 +269,11 @@ function Invoke-WorkspaceProfileSmoke($Install, [string]$Document, [string]$Dire
         } while ([DateTime]::UtcNow -lt $deadline)
         if ($dialog -eq [IntPtr]::Zero) { throw 'The workspace dialog did not open.' }
         try {
+            $entry = [JueonyPortableQa.Menu]::WorkspaceListEntry($dialog, 0)
+            if (!$entry.StartsWith('이전 업무', [StringComparison]::Ordinal)) {
+                throw "The workspace dialog did not show the schema 1 entry. Observed: $entry"
+            }
+            Write-Host "Opened schema 1 workspace: $entry"
             # Workspace name, rename, and cancel are the installed dialog's control IDs.
             if (![JueonyPortableQa.Menu]::SetDialogText($dialog, 302, '저장한 업무')) {
                 throw 'The workspace name field was unavailable.'
@@ -252,6 +301,71 @@ function Invoke-WorkspaceProfileSmoke($Install, [string]$Document, [string]$Dire
         }
     }
     Copy-Item -LiteralPath $file -Destination (Join-Path $Directory 'saved-workspace-profile.json')
+}
+
+function Wait-EditorWindow([Diagnostics.Process]$Process, [string]$Title) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        $window = [JueonyPortableQa.Menu]::FindWindow($Process.Id, $Title)
+        if ($window -ne [IntPtr]::Zero) { return $window }
+        if ($Process.HasExited) { throw "The editor exited before opening '$Title'." }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "The editor did not open '$Title'."
+}
+
+function Invoke-RecoveryProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
+    $folder = Join-Path $KnownProfile 'Jueony/NativeRecovery'
+    $null = New-Item -Path $folder -ItemType Directory -Force
+    if (@(Get-ChildItem -LiteralPath $folder -Filter 'draft-*.snapshot' -Force).Count) {
+        throw 'Choose a profile without existing recovery drafts.'
+    }
+    $key = '0123456789ABCDEFGHIJKLMN'
+    $fixture = Join-Path $folder "draft-$key.snapshot"
+    $payload = [IO.File]::ReadAllBytes($Document)
+    # Schema 1 encodes an HWPX draft with a document ID and revision, then the digest and payload.
+    $header = [byte[]]::new(60)
+    [Text.Encoding]::ASCII.GetBytes('JUEONYRC').CopyTo($header, 0)
+    $header[8] = 1
+    $header[10] = 2
+    [Text.Encoding]::ASCII.GetBytes($key).CopyTo($header, 12)
+    [BitConverter]::GetBytes([uint64]1).CopyTo($header, 36)
+    [BitConverter]::GetBytes([uint64]7).CopyTo($header, 44)
+    [BitConverter]::GetBytes([uint64]$payload.Length).CopyTo($header, 52)
+    $digest = [Security.Cryptography.SHA256]::HashData([byte[]]($header + $payload))
+    [IO.File]::WriteAllBytes($fixture, [byte[]]($header + $digest + $payload))
+    $before = (Get-FileHash -LiteralPath $fixture).Hash
+    $editor = Start-TestProcess $Install.EditorExecutable @() $Directory
+    try {
+        $prompt = Wait-EditorWindow $editor 'Jueony 자동 복구'
+        $owner = [JueonyPortableQa.Menu]::Owner($prompt)
+        if ($owner -eq [IntPtr]::Zero) { throw 'The recovery prompt has no owner.' }
+        [JueonyPortableQa.Menu]::Command($prompt, 6) # IDYES restores an untitled draft.
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while ([JueonyPortableQa.Menu]::FindWindow($editor.Id, 'Jueony 자동 복구') -ne [IntPtr]::Zero) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The recovery prompt did not close.' }
+            Start-Sleep -Milliseconds 100
+        }
+        [JueonyPortableQa.Menu]::Invoke($owner, '새 이름으로 저장')
+        $dialog = Wait-EditorWindow $editor '새 파일로 저장'
+        $output = Join-Path $Directory '복구 검수.hwpx'
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        while (![JueonyPortableQa.Menu]::SetFilename($dialog, $output)) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'The save filename field was unavailable.' }
+            Start-Sleep -Milliseconds 100
+        }
+        [JueonyPortableQa.Menu]::Command($dialog, 1) # IDOK publishes the selected new path.
+        $null = Wait-EditorWindow $editor '복구 검수.hwpx — Jueony'
+        $source = Assert-InstalledCli $Install @($Document) $Directory -Report
+        $restored = Assert-InstalledCli $Install @($output) $Directory -Report
+        if (($source | ConvertTo-Json -Depth 10 -Compress) -cne ($restored | ConvertTo-Json -Depth 10 -Compress)) {
+            throw 'The saved recovery document differs from the source in CLI inspection.'
+        }
+        if ((Get-FileHash -LiteralPath $fixture).Hash -cne $before) { throw 'The recovery fixture changed.' }
+        if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) {
+            throw 'The recovered editor did not close normally.'
+        }
+    } finally { Stop-TestProcess $editor; $editor.Dispose() }
 }
 
 function Get-EffectiveLocalAppData {
@@ -411,6 +525,7 @@ Assert-InstalledCli $newer $docs $scratch
 $guiStatus = 'NOT_RUN'
 $viewStatus = 'NOT_RUN'
 $workspaceStatus = 'NOT_RUN'
+$recoveryStatus = 'NOT_RUN'
 if ($GuiSmoke) {
     foreach ($document in $docs) { Assert-InstalledGui $older $document $scratch; Assert-InstalledGui $newer $document $scratch }
     $guiStatus = 'PASS'
@@ -424,6 +539,10 @@ if ($GuiSmoke) {
             Invoke-WorkspaceProfileSmoke $newer $docs[1] $scratch $knownProfile
             $workspaceStatus = 'PASS'
         } catch { $profileErrors += "Workspace profile: $($_.Exception.Message)" }
+        try {
+            Invoke-RecoveryProfileSmoke $newer $docs[1] $scratch $knownProfile
+            $recoveryStatus = 'PASS'
+        } catch { $profileErrors += "Recovery profile: $($_.Exception.Message)" }
         if ($profileErrors.Count) { throw ($profileErrors -join [Environment]::NewLine) }
     }
 }
@@ -449,6 +568,7 @@ $reparseOutput = Test-ReparseRejection $root $outputJunction {
     GuiSmoke = $guiStatus
     ViewProfileSmoke = $viewStatus
     WorkspaceProfileSmoke = $workspaceStatus
+    RecoveryProfileSmoke = $recoveryStatus
     ReparseInput = $reparseInput
     ReparseOutput = $reparseOutput
 }

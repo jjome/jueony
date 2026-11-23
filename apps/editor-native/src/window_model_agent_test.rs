@@ -29,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod pdf_driver;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
+#[path = "window_excel_reference_test.rs"]
+mod excel_reference_test;
 
 struct Fixture {
     directory: PathBuf,

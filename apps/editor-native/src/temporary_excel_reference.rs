@@ -1,0 +1,216 @@
+use std::ops::Range;
+
+use super::*;
+use crate::{
+    model_runtime::ModelReferenceData, reference_transfer::MAX_EXCERPT_BYTES,
+    workspaces::{FolderId, FolderRelativePath},
+};
+
+#[path = "excel_workbook.rs"]
+mod workbook;
+use workbook::{Sheet, valid_address};
+
+const MAX_MATCHES: usize = 64;
+
+/// An explicitly selected workbook held in the active profile, workspace and chat.
+pub struct ExcelReference {
+    scope: TemporaryReferences,
+    source: Source,
+    linked: Option<(FolderId, FolderRelativePath)>,
+    label: String,
+    sheets: BTreeMap<String, Sheet>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExcelCitation {
+    scope: u64,
+    sheet: String,
+    cell: String,
+    bytes: Range<usize>,
+}
+
+impl ExcelCitation {
+    pub fn sheet(&self) -> &str { &self.sheet }
+    pub fn cell(&self) -> &str { &self.cell }
+    pub fn bytes(&self) -> Range<usize> { self.bytes.clone() }
+}
+
+pub struct ExcelReferenceReview {
+    model: ModelSelection,
+    destination: String,
+    citation: ExcelCitation,
+    label: String,
+    excerpt: String,
+}
+
+impl ExcelReferenceReview {
+    pub fn model(&self) -> &ModelSelection { &self.model }
+    pub fn destination(&self) -> &str { &self.destination }
+    pub fn citation(&self) -> &ExcelCitation { &self.citation }
+    pub fn label(&self) -> &str { &self.label }
+    pub fn excerpt(&self) -> &str { &self.excerpt }
+
+    /// Call only after explicit approval of the displayed cell and destination.
+    pub fn approve(self) -> ApprovedExcelReference { ApprovedExcelReference(self) }
+}
+
+pub struct ApprovedExcelReference(ExcelReferenceReview);
+pub(crate) struct ValidatedExcelReference(ExcelReferenceReview);
+
+impl ValidatedExcelReference {
+    pub(crate) fn into_parts(self) -> (ModelSelection, String, ExcelCitation, String, String) {
+        let review = self.0;
+        (review.model, review.destination, review.citation, review.label, review.excerpt)
+    }
+}
+
+impl ExcelReference {
+    pub fn attach(store: &mut WorkspaceStore, path: &Path) -> Result<Self, TemporaryReferenceError> {
+        let scope = TemporaryReferences::new(store)?;
+        if !path.is_absolute() {
+            return Err(TemporaryReferenceError::InvalidPath);
+        }
+        let bytes = read_source(path)?;
+        Self::from_source(scope, path, &bytes, None)
+    }
+
+    pub fn attach_linked(
+        store: &mut WorkspaceStore, folder: FolderId, path: &FolderRelativePath,
+    ) -> Result<Self, TemporaryReferenceError> {
+        let scope = TemporaryReferences::new(store)?;
+        let bytes = store.read_linked_document(scope.workspace, folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        Self::from_source(scope, path.as_path(), &bytes, Some((folder, path.clone())))
+    }
+
+    fn from_source(
+        scope: TemporaryReferences, path: &Path, bytes: &[u8], linked: Option<(FolderId, FolderRelativePath)>,
+    ) -> Result<Self, TemporaryReferenceError> {
+        let label = path.file_name().and_then(|name| name.to_str())
+            .filter(|name| name.len() <= 512 && !name.chars().any(char::is_control))
+            .ok_or(TemporaryReferenceError::InvalidPath)?.to_owned();
+        if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx")) {
+            return Err(TemporaryReferenceError::InvalidExcelDocument);
+        }
+        let sheets = workbook::extract(bytes)?;
+        let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
+        Ok(Self { scope, source, linked, label, sheets })
+    }
+
+    pub fn close(&mut self) {
+        self.scope.close();
+        self.sheets.clear();
+    }
+
+    pub fn sheet_names(&self, store: &mut WorkspaceStore) -> Result<Vec<&str>, TemporaryReferenceError> {
+        self.scope.checked_index(store)?;
+        self.verified_bytes(store)?;
+        Ok(self.sheets.keys().map(String::as_str).collect())
+    }
+
+    /// Cite the stored value of one explicitly chosen cell. Blank and unsupported cells
+    /// yield no citation. The range addresses the UTF-8 bytes of the extracted cell value.
+    pub fn cite_cell(
+        &self, store: &mut WorkspaceStore, sheet: &str, cell: &str,
+    ) -> Result<Option<ExcelCitation>, TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        let cell = cell.to_ascii_uppercase();
+        if !valid_address(&cell) {
+            return Err(TemporaryReferenceError::InvalidExcelCell);
+        }
+        self.verified_bytes(store)?;
+        let sheet_data = self.sheets.get(sheet).ok_or(TemporaryReferenceError::UnknownExcelSheet)?;
+        Ok(sheet_data.get(&cell).map(|value| ExcelCitation {
+            scope, sheet: sheet.to_owned(), cell, bytes: 0..value.len(),
+        }))
+    }
+
+    pub fn find(
+        &self, store: &mut WorkspaceStore, needle: &str,
+    ) -> Result<(Vec<ExcelCitation>, bool), TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        if needle.trim().is_empty() {
+            return Err(TemporaryReferenceError::Index(ReferenceError::InvalidQuery));
+        }
+        self.verified_bytes(store)?;
+        let mut hits = Vec::new();
+        for (sheet, cells) in &self.sheets {
+            for (cell, value) in cells {
+                for (start, excerpt) in value.match_indices(needle) {
+                    if hits.len() == MAX_MATCHES {
+                        return Ok((hits, true));
+                    }
+                    hits.push(ExcelCitation {
+                        scope, sheet: sheet.clone(), cell: cell.clone(), bytes: start..start + excerpt.len(),
+                    });
+                }
+            }
+        }
+        Ok((hits, false))
+    }
+
+    pub fn read_citation(
+        &self, store: &mut WorkspaceStore, citation: &ExcelCitation,
+    ) -> Result<&str, TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        let excerpt = self.excerpt(scope, citation)?;
+        self.verified_bytes(store)?;
+        Ok(excerpt)
+    }
+
+    pub fn load_citation(
+        &self, store: &mut WorkspaceStore, citation: &ExcelCitation,
+    ) -> Result<Vec<u8>, TemporaryReferenceError> {
+        let scope = self.scope.checked_index(store)?.identity();
+        self.excerpt(scope, citation)?;
+        self.verified_bytes(store)
+    }
+
+    pub fn capture_review(
+        &self, store: &mut WorkspaceStore, model: &ModelSelection, citation: &ExcelCitation,
+    ) -> Result<ExcelReferenceReview, TemporaryReferenceError> {
+        let excerpt = self.read_citation(store, citation)?;
+        if excerpt.len() > MAX_EXCERPT_BYTES {
+            return Err(TemporaryReferenceError::Transfer(ReferenceTransferError::LimitReached));
+        }
+        Ok(ExcelReferenceReview {
+            model: model.clone(), destination: model.destination(), citation: citation.clone(),
+            label: self.label.clone(), excerpt: excerpt.to_owned(),
+        })
+    }
+
+    pub fn consume_approval(
+        &self, store: &mut WorkspaceStore, model: &ModelSelection, approved: ApprovedExcelReference,
+    ) -> Result<ModelReferenceData, TemporaryReferenceError> {
+        self.scope.checked_index(store)?;
+        let review = approved.0;
+        use ReferenceTransferError::*;
+        if review.model != *model {
+            return Err(TemporaryReferenceError::Transfer(ModelChanged));
+        }
+        if review.destination != model.destination() {
+            return Err(TemporaryReferenceError::Transfer(DestinationChanged));
+        }
+        if self.read_citation(store, &review.citation)? != review.excerpt || self.label != review.label {
+            return Err(TemporaryReferenceError::Transfer(ContentChanged));
+        }
+        Ok(ModelReferenceData::from_approved_excel(ValidatedExcelReference(review)))
+    }
+
+    fn excerpt(&self, scope: u64, citation: &ExcelCitation) -> Result<&str, TemporaryReferenceError> {
+        let stale = || TemporaryReferenceError::Index(ReferenceError::StaleCitation);
+        if citation.scope != scope {
+            return Err(stale());
+        }
+        self.sheets.get(&citation.sheet).and_then(|sheet| sheet.get(&citation.cell))
+            .and_then(|value| value.get(citation.bytes.clone())).ok_or_else(stale)
+    }
+
+    fn verified_bytes(&self, store: &WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
+        let Some((folder, path)) = &self.linked else { return verified_source(&self.source) };
+        let bytes = store.read_linked_document(self.scope.workspace, *folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        check_fingerprint(&self.source, &bytes)?;
+        Ok(bytes)
+    }
+}

@@ -37,3 +37,17 @@ Codex에서 얻은 전용 `#!sandbox.{GUID}` Known Folder와 worktree의 새 임
 | `workspaces::store::tests` | 6건 통과. 업무·채팅 저장 후 재열기와 충돌·교체 실패 시 기존 파일 보존. `storage-qa/workspace.log`. |
 
 실제 패키지 GUI에서의 업무·보기 설정 저장 재검수에는 원자 교체가 허용되는 별도 Windows 프로필이 필요하다. 사용 중인 Windows 프로필·연결 프로그램 등록은 수정하지 않았다. 망 분리, 서명, 외부 배포는 미검증이다.
+
+## 설치 실행 파일의 프로필 경계 재확인
+
+`0d3a8d4a` 출시 진입점은 Windows `SHGetKnownFolderPath(FOLDERID_LocalAppData)`를 사용한다. 임시 경로를 직접 받는 `ProfileDirectory::from_local_app_data`는 내부 생성 경로이며, 설치본의 실행 인자나 환경 설정으로 노출되지 않는다. 반복 가능한 조회는 설치 검수 스크립트의 `Get-EffectiveLocalAppData`를 새 PowerShell 프로세스에서 호출하는 방식으로 수행했다. 자식의 `LOCALAPPDATA`, `TEMP`, `TMP`를 새 worktree 폴더로 설정해도 Shell API는 Codex 격리 Known Folder를 반환했다. `build/nr25/profile-boundary-qa/boundary.log` SHA-256은 `d922cd7da91a436ecd8a16e94d30a80ef43adcf8606d9358d6c074778a5d5217`이다. Windows Sandbox 실행 파일은 이 호스트에서 확인되지 않았다.
+
+새 격리 프로필에서 같은 키트의 `-GuiSmoke -ProfileSmoke`를 다시 실행했다. 업무 행 읽기와 복구 대화상자를 통한 새 HWPX 저장은 통과했다. 보기 설정은 generation 7, 업무는 revision 7을 유지했고 앱이 업무 저장 오류를 보고했다. `profile-repeat.log` SHA-256은 `fb8a6256ec93ed02414df459c8d725a42445b268decac06eb100dbf3ae385eb1`이다. 설치본의 업무·보기 저장을 확인하려면 원자 교체가 가능한 별도 Windows 계정이나 게스트의 정상 Known Folder에서 같은 키트와 검수 명령을 실행해야 한다.
+
+같은 `0d3a8d4a` 소스의 기존 GUI 테스트 하네스는 worktree 임시 경로에서 두 검사 모두 통과했다. `cargo test --locked --offline --release --bin jueony-editor-native`에 위 빌드의 대상·캐시를 사용하고, `TEMP`와 `TMP`를 `supported-gui-harness`로 지정했다. 각 필터에 `-- --ignored --test-threads=1`을 지정한다. `window::tests::direct2d_draws_and_ui_automation_finds_the_native_window`는 실제 시작 보기 메뉴의 저장과 재로드를 확인했다. `workspace_dialog::tests::modal_commands_restore_and_edit_exact_workspace_and_thread_ids`는 실제 모달 업무 대화상자의 편집과 저장을 확인했다. 로그는 각각 `supported-gui-harness/view-rerun.log`, `supported-gui-harness/workspace.log`다. 이 경로는 테스트가 주입한 임시 저장소를 사용한다.
+
+## 81d2abc5 통합 후보
+
+로컬 후보 커밋 `1817aac6b7337043886943510b4065d1d5064324`의 부모는 `81d2abc5fa886362090fc178f4889d2f0aaf2c29`다. 부모 대비 변경은 `scripts/New-NativeEditorOfflineKit.ps1`, `scripts/test-native-editor-portable-install.ps1`, `scripts/test-package-native-editor.ps1` 세 파일이다. 별도 임시 Git 인덱스에서 검증한 후보이며, main 참조와 사용자 설치 상태를 바꾸지 않았다.
+
+`git archive`로 꺼낸 해당 부모의 스크립트·잠금·고지 파일에 패치를 적용한 뒤 `test-package-native-editor.ps1 -ScratchDirectory <새 폴더>`를 실행해 `PASS`를 확인했다. 후보 패치는 `build/nr25/integration-81d2abc5/nr25-packaging.patch`에 있고 SHA-256은 `85f57f64f7479f6ab46719ba3351d5c2826399e6023c49e5ead74c2dff723e82`다. 후보 위에서 앱을 새로 빌드하는 검수는 수행하지 않았다.

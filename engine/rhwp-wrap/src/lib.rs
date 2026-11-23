@@ -844,6 +844,21 @@ impl Document {
         self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
     }
 
+    /// Read one paragraph of an existing caption on a direct body table or picture.
+    pub fn body_caption_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_caption_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range in a plain caption paragraph. Returns whether it changed.
+    pub fn replace_body_caption_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_caption_text(owner, paragraph, bytes, replacement)
+    }
+
     /// List direct picture controls in one body paragraph in control order.
     pub fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         self.inner.pictures_in_paragraph(paragraph)

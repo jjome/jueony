@@ -10,21 +10,55 @@ use super::preservation::{
 use super::{body_paragraph, has_unmapped_annotations, replacement_source, EngineDocument};
 use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageLength};
 
+const TABLE_CAPTION_CELL: usize = 65_534;
+
+#[derive(Clone, Copy)]
+enum ObjectStory {
+    TextBox,
+    Caption,
+}
+
 impl EngineDocument {
     pub(crate) fn body_text_box_text(
         &self, owner: BodyObjectAddress, paragraph: usize,
     ) -> Result<&str, EditDocumentError> {
         let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
-        Ok(&text_box_paragraph(host, owner.control, paragraph)?.text)
+        Ok(&story_paragraph(host, owner.control, ObjectStory::TextBox, paragraph)?.text)
+    }
+
+    pub(crate) fn body_caption_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
+        Ok(&story_paragraph(host, owner.control, ObjectStory::Caption, paragraph)?.text)
     }
 
     pub(crate) fn replace_body_text_box_text(
         &mut self, owner: BodyObjectAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
     ) -> Result<bool, EditDocumentError> {
+        self.replace_object_story_text(owner, ObjectStory::TextBox, paragraph, bytes, replacement)
+    }
+
+    pub(crate) fn replace_body_caption_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.replace_object_story_text(owner, ObjectStory::Caption, paragraph, bytes, replacement)
+    }
+
+    fn replace_object_story_text(
+        &mut self, owner: BodyObjectAddress, story: ObjectStory, paragraph: usize,
+        bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
         let BodyParagraph { section, paragraph: host_index } = owner.anchor;
         let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
-        let source = text_box_paragraph(host, owner.control, paragraph)?;
-        if text_box_shape(host, owner.control)?.common().locked || !source.controls.is_empty()
+        let source = story_paragraph(host, owner.control, story, paragraph)?;
+        let (locked, cell) = match (&host.controls[owner.control], story) {
+            (Control::Shape(shape), ObjectStory::TextBox) => (shape.common().locked, 0),
+            (Control::Picture(picture), ObjectStory::Caption) => (picture.common.locked, 0),
+            (Control::Table(table), ObjectStory::Caption) => (table.common.locked, TABLE_CAPTION_CELL),
+            _ => return Err(EditDocumentError::UnsupportedContent),
+        };
+        if locked || !source.controls.is_empty()
             || has_unmapped_annotations(source) || source.text.chars().any(char::is_control)
         {
             return Err(EditDocumentError::UnsupportedContent);
@@ -51,16 +85,16 @@ impl EngineDocument {
 
         self.atomic_edit(|core| {
             if count != 0 {
-                core.delete_text_in_cell_native(section, host_index, owner.control, 0, paragraph, start, count)
+                core.delete_text_in_cell_native(section, host_index, owner.control, cell, paragraph, start, count)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
             if !replacement.is_empty() {
-                core.insert_text_in_cell_native(section, host_index, owner.control, 0, paragraph, start, replacement)
+                core.insert_text_in_cell_native(section, host_index, owner.control, cell, paragraph, start, replacement)
                     .map_err(|_| EditDocumentError::EditFailed)?;
             }
             let document = core.document();
             let actual = &document.sections[section];
-            let updated = text_box_paragraph(&actual.paragraphs[host_index], owner.control, paragraph)?;
+            let updated = story_paragraph(&actual.paragraphs[host_index], owner.control, story, paragraph)?;
             #[cfg(test)]
             if let Some(expected) = tests::FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()) {
                 assert_eq!(updated.text, expected);
@@ -83,12 +117,17 @@ impl EngineDocument {
             if record_digest(&baseline) != record_digest(updated) {
                 return Err(EditDocumentError::EditFailed);
             }
-            let Control::Shape(shape) = &mut expected.paragraphs[host_index].controls[owner.control] else {
-                return Err(EditDocumentError::EditFailed);
+            let control = &mut expected.paragraphs[host_index].controls[owner.control];
+            let paragraphs = match (control, story) {
+                (Control::Shape(shape), ObjectStory::TextBox) => shape.drawing_mut()
+                    .and_then(|drawing| drawing.text_box.as_mut()).map(|text_box| &mut text_box.paragraphs),
+                (Control::Picture(picture), ObjectStory::Caption) => picture.caption.as_mut()
+                    .map(|caption| &mut caption.paragraphs),
+                (Control::Table(table), ObjectStory::Caption) => table.caption.as_mut()
+                    .map(|caption| &mut caption.paragraphs),
+                _ => None,
             };
-            shape.drawing_mut().ok_or(EditDocumentError::EditFailed)?
-                .text_box.as_mut().ok_or(EditDocumentError::EditFailed)?
-                .paragraphs[paragraph] = baseline;
+            paragraphs.ok_or(EditDocumentError::EditFailed)?[paragraph] = baseline;
             for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
                 before.line_segs.clone_from(&after.line_segs);
                 before.layout_only_fill_lines = after.layout_only_fill_lines;
@@ -113,17 +152,23 @@ impl EngineDocument {
     }
 }
 
-fn text_box_shape(host: &Paragraph, control: usize) -> Result<&ShapeObject, EditDocumentError> {
-    match host.controls.get(control) {
-        Some(Control::Shape(shape)) if !matches!(shape.as_ref(), ShapeObject::Chart(_) | ShapeObject::Ole(_)) => Ok(shape),
-        _ => Err(EditDocumentError::UnsupportedContent),
-    }
-}
-
-fn text_box_paragraph(host: &Paragraph, control: usize, paragraph: usize) -> Result<&Paragraph, EditDocumentError> {
-    let text_box = text_box_shape(host, control)?.drawing()
-        .and_then(|drawing| drawing.text_box.as_ref()).ok_or(EditDocumentError::UnsupportedContent)?;
-    text_box.paragraphs.get(paragraph).ok_or(EditDocumentError::ParagraphNotFound)
+fn story_paragraph(
+    host: &Paragraph, control: usize, story: ObjectStory, paragraph: usize,
+) -> Result<&Paragraph, EditDocumentError> {
+    let paragraphs = match (host.controls.get(control), story) {
+        (Some(Control::Shape(shape)), ObjectStory::TextBox)
+            if !matches!(shape.as_ref(), ShapeObject::Chart(_) | ShapeObject::Ole(_)) =>
+        {
+            shape.drawing().and_then(|drawing| drawing.text_box.as_ref()).map(|text_box| &text_box.paragraphs)
+        }
+        (Some(Control::Picture(picture)), ObjectStory::Caption) => picture.caption.as_ref()
+            .map(|caption| &caption.paragraphs),
+        (Some(Control::Table(table)), ObjectStory::Caption) => table.caption.as_ref()
+            .map(|caption| &caption.paragraphs),
+        _ => None,
+    };
+    paragraphs.ok_or(EditDocumentError::UnsupportedContent)?
+        .get(paragraph).ok_or(EditDocumentError::ParagraphNotFound)
 }
 
 fn describe_object(address: BodyObjectAddress, object: &Control) -> Option<BodyObject> {
@@ -173,6 +218,86 @@ mod tests {
         pub(super) static FAIL_AFTER_TEXT_CHANGE: std::cell::Cell<Option<String>> = const {
             std::cell::Cell::new(None)
         };
+    }
+
+    #[test]
+    fn edits_only_the_plain_caption_of_its_table_or_picture() {
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let mut png = Vec::new();
+        let encoder = png::Encoder::new(&mut png, 1, 1);
+        {
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[42]).unwrap();
+            writer.finish().unwrap();
+        }
+        for kind in [BodyObjectKind::Table, BodyObjectKind::Picture] {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "본문🙂").unwrap();
+            let cell = if kind == BodyObjectKind::Table {
+                seed.inner.core.create_table_native(0, 0, 0, 1, 1).unwrap();
+                TABLE_CAPTION_CELL
+            } else {
+                seed.insert_inline_png(
+                    crate::TextPosition { paragraph: first, byte: 0 }, PageLength(2_250), PageLength(1_500), &png,
+                ).unwrap();
+                0
+            };
+            let owner = (0..seed.inner.core.document().sections[0].paragraphs.len())
+                .flat_map(|paragraph| seed.body_objects(BodyParagraph { paragraph, ..first }).unwrap())
+                .find(|object| object.kind == kind).unwrap().address;
+            let anchor = owner.anchor;
+            assert_eq!(seed.body_caption_text(owner, 0), Err(EditDocumentError::UnsupportedContent));
+            let core = &mut seed.inner.core;
+            let props = r#"{"hasCaption":true}"#;
+            if kind == BodyObjectKind::Table {
+                core.set_table_properties_native(0, anchor.paragraph, owner.control, props).unwrap();
+            } else {
+                core.set_picture_properties_native(0, 0, owner.control, props).unwrap();
+            }
+            let control = &mut core.document_mut().sections[0].paragraphs[anchor.paragraph].controls[owner.control];
+            let caption = match control {
+                Control::Table(table) => table.caption.as_mut().unwrap(),
+                Control::Picture(picture) => picture.caption.as_mut().unwrap(),
+                _ => unreachable!(),
+            };
+            caption.paragraphs.push(Paragraph::new_empty());
+            core.insert_text_in_cell_native(0, anchor.paragraph, owner.control, cell, 1, 0, "설명🙂").unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+                let objects = document.body_objects(anchor).unwrap();
+                let caption = objects.iter().find(|object| object.kind == kind).unwrap();
+                assert_eq!(caption.caption_paragraphs, Some(2));
+                let owner = caption.address;
+                let before = document.encode(format).unwrap();
+                let body: Vec<_> = document.inner.core.document().sections[0].paragraphs.iter()
+                    .map(|paragraph| paragraph.text.clone()).collect();
+                let numbered = document.body_caption_text(owner, 0).unwrap().to_owned();
+                assert_eq!(document.body_caption_text(owner, 1), Ok("설명🙂"));
+                assert_eq!(document.replace_body_caption_text(owner, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+                FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.set(Some("설명한글𐐷".into())));
+                assert_eq!(
+                    document.replace_body_caption_text(owner, 1, "설명".len().."설명🙂".len(), "한글𐐷"),
+                    Err(EditDocumentError::EditFailed),
+                    "{kind:?} {format:?}"
+                );
+                assert!(FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()).is_none());
+                assert_eq!(document.encode(format).unwrap(), before);
+                assert_eq!(
+                    document.replace_body_caption_text(owner, 1, "설명".len().."설명🙂".len(), "한글𐐷"),
+                    Ok(true), "{kind:?} {format:?}"
+                );
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.body_caption_text(owner, 1), Ok("설명한글𐐷"));
+                assert_eq!(reopened.body_caption_text(owner, 0), Ok(numbered.as_str()));
+                assert!(reopened.inner.core.document().sections[0].paragraphs.iter()
+                    .map(|paragraph| &paragraph.text).eq(&body));
+                assert_eq!(reopened.body_objects(anchor).unwrap(), objects);
+                if kind == BodyObjectKind::Picture {
+                    let address = crate::PictureAddress { anchor, control: owner.control };
+                    assert_eq!(reopened.body_png_picture(address).unwrap().png, png);
+                }
+            }
+        }
     }
 
     #[test]

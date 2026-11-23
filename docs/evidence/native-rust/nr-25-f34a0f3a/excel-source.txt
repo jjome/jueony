@@ -1,0 +1,9 @@
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+    Finished `release` profile [optimized] target(s) in 2m 06s
+     Running unittests src\lib.rs (build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\deps\jueony_editor_native-4721a06dbe78fa87.exe)
+
+running 2 tests
+test model_runtime::reference_data::excel_tests::excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value ... ok
+test model_runtime::reference_data::excel_tests::excel_reference_rejects_bad_zip_missing_and_ambiguous_worksheets ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.16s

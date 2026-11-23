@@ -1,0 +1,252 @@
+//! The native document boundary for Jueony.
+
+mod rhwp;
+
+use std::fmt;
+use std::ops::Range;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NewDocument {
+    #[default]
+    A4Portrait,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentFormat {
+    Hwp,
+    Hwpx,
+}
+
+pub struct Document {
+    inner: rhwp::EngineDocument,
+}
+
+/// A reusable snapshot of the owning document's content and formatting.
+pub struct DocumentCheckpoint {
+    inner: rhwp::EngineCheckpoint,
+}
+
+/// Zero-based section and paragraph indices in the current body structure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyParagraph {
+    pub section: usize,
+    pub paragraph: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextPosition {
+    pub paragraph: BodyParagraph,
+    /// A paragraph-relative UTF-8 byte boundary.
+    pub byte: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextRange {
+    pub paragraph: BodyParagraph,
+    /// A half-open paragraph-relative range of UTF-8 bytes.
+    pub bytes: Range<usize>,
+}
+
+pub enum DocumentEdit<'a> {
+    ReplaceText {
+        range: TextRange,
+        replacement: &'a str,
+    },
+    InsertTable {
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedEdit {
+    pub changed: bool,
+    /// The first body paragraph affected by the command.
+    pub affected_from: BodyParagraph,
+    /// The text insertion end, when the command replaces text.
+    pub insertion_end: Option<TextPosition>,
+}
+
+/// A half-open range of zero-based page indices.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRange(pub Range<u32>);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageLayout {
+    pub total_pages: u32,
+    pub pages: Vec<Page>,
+}
+
+/// Page-local coordinates are device-independent pixels (1/96 inch), with the
+/// origin at the upper left of the sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub index: u32,
+    pub size: Rect,
+    /// Visible horizontal text runs for the current preview path.
+    pub text: Vec<PageTextRun>,
+    pub tables: Vec<Rect>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PageTextRun {
+    pub text: String,
+    pub bounds: Rect,
+    /// The page-local vertical position of the baseline, in DIPs.
+    pub baseline_y: f64,
+    pub font_family: String,
+    pub font_size: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CreateDocumentError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenDocumentError {
+    UnsupportedFormat,
+    ProtectedDocument,
+    InvalidDocument,
+    OpenFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadDocumentError {
+    ParagraphNotFound,
+    InvalidRange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditDocumentError {
+    ParagraphNotFound,
+    InvalidRange,
+    UnsupportedContent,
+    InvalidTableSize,
+    EditFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutDocumentError {
+    InvalidPageRange,
+    LayoutFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckpointError {
+    CapacityReached,
+    InvalidCheckpoint,
+    RestoreFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EncodeDocumentError {
+    SerializationFailed,
+    ContentLoss,
+}
+
+macro_rules! document_error {
+    ($error:ty, $($pattern:pat => $message:literal),+ $(,)?) => {
+        impl fmt::Display for $error {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str(match self { $($pattern => $message),+ })
+            }
+        }
+
+        impl std::error::Error for $error {}
+    };
+}
+
+document_error!(CreateDocumentError, CreateDocumentError => "Could not create the document");
+document_error!(OpenDocumentError,
+    OpenDocumentError::UnsupportedFormat => "Unsupported document format",
+    OpenDocumentError::ProtectedDocument => "Protected documents cannot be opened for editing",
+    OpenDocumentError::InvalidDocument => "Invalid document data",
+    OpenDocumentError::OpenFailed => "Could not open the document",
+);
+document_error!(ReadDocumentError,
+    ReadDocumentError::ParagraphNotFound => "Body paragraph not found",
+    ReadDocumentError::InvalidRange => "Invalid text range",
+);
+document_error!(EditDocumentError,
+    EditDocumentError::ParagraphNotFound => "Body paragraph not found",
+    EditDocumentError::InvalidRange => "Invalid text range",
+    EditDocumentError::UnsupportedContent => "This content requires a different edit command",
+    EditDocumentError::InvalidTableSize => "Invalid table dimensions",
+    EditDocumentError::EditFailed => "Could not apply the edit",
+    EditDocumentError::RecoveryFailed => "Could not restore the document after a failed edit",
+);
+document_error!(LayoutDocumentError,
+    LayoutDocumentError::InvalidPageRange => "Invalid page range",
+    LayoutDocumentError::LayoutFailed => "Could not lay out the document",
+);
+document_error!(CheckpointError,
+    CheckpointError::CapacityReached => "Document checkpoint capacity reached",
+    CheckpointError::InvalidCheckpoint => "Checkpoint is no longer available for this document",
+    CheckpointError::RestoreFailed => "Could not restore the document checkpoint",
+);
+document_error!(EncodeDocumentError,
+    EncodeDocumentError::SerializationFailed => "Could not encode the document",
+    EncodeDocumentError::ContentLoss => "Encoding could discard document content",
+);
+
+pub fn new_document(settings: NewDocument) -> Result<Document, CreateDocumentError> {
+    let inner = rhwp::EngineDocument::create(settings)?;
+    Ok(Document { inner })
+}
+
+pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
+    let inner = rhwp::EngineDocument::open(bytes)?;
+    Ok(Document { inner })
+}
+
+impl Document {
+    pub fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {
+        self.inner.paragraph_text(paragraph)
+    }
+
+    pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {
+        self.paragraph_text(range.paragraph)?
+            .get(range.bytes)
+            .map(str::to_owned)
+            .ok_or(ReadDocumentError::InvalidRange)
+    }
+
+    pub fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.apply(edit)
+    }
+
+    /// Save document content and formatting. Dropped checkpoints are reclaimed
+    /// on a subsequent edit or checkpoint creation.
+    pub fn checkpoint(&mut self) -> Result<DocumentCheckpoint, CheckpointError> {
+        let inner = self.inner.checkpoint()?;
+        Ok(DocumentCheckpoint { inner })
+    }
+
+    /// Restore a checkpoint without consuming it.
+    pub fn restore_checkpoint(&mut self, checkpoint: &DocumentCheckpoint) -> Result<(), CheckpointError> {
+        self.inner.restore_checkpoint(&checkpoint.inner)
+    }
+
+    /// Immediately release the snapshot and invalidate its token.
+    pub fn discard_checkpoint(&mut self, checkpoint: &DocumentCheckpoint) -> Result<(), CheckpointError> {
+        self.inner.discard_checkpoint(&checkpoint.inner)
+    }
+
+    pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
+        self.inner.layout(range)
+    }
+
+    /// Encode a complete in-memory document. The caller owns filesystem writes.
+    pub fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
+        self.inner.encode(format)
+    }
+}

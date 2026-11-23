@@ -1,5 +1,5 @@
 work_id,title,implementation,verification,agent,evidence,note
-NR-01,rhwp-wrap과 Windows 빌드,PLANNED,NOT_RUN,NA,,초기 GNU 빌드 시도에서 링커 라이브러리를 찾지 못했다. 래퍼 코드와 네이티브 실행 확인 대기.
+NR-01,rhwp-wrap과 Windows 빌드,DONE,DONE,NA,[Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md),고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05.
 NR-02,Win32 창·빈 A4 표시,PLANNED,NOT_RUN,NA,,독립 창과 첫 화면 검증부터 착수 가능.
 NR-03,문서 엔진 주입·편집·실행 취소,PLANNED,NOT_RUN,NA,,
 NR-04,한글 IME·선택·클립보드,PLANNED,NOT_RUN,NA,,

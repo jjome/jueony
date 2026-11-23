@@ -1,0 +1,15 @@
+[package]
+name = "rhwp-wrap"
+version = "0.1.0"
+edition = "2021"
+license-file = "../../LICENSE.txt"
+publish = false
+
+[workspace]
+resolver = "2"
+
+[dependencies]
+rhwp = { version = "=0.8.7", path = "../../build/rhwp-wrap/pinned-rhwp", default-features = false }
+
+[patch.crates-io]
+svg2pdf = { path = "../../build/rhwp-wrap/pinned-rhwp/vendor/svg2pdf" }

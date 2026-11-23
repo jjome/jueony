@@ -1,5 +1,17 @@
 # 문서 엔진 패치와 검수 빌드
 
+## Windows Rust 래퍼
+
+`rhwp-wrap`은 준비된 엔진에서 문서 생성·열기, 본문 편집, 기본 표, 페이지 배치, HWP/HWPX 인코딩과 편집 체크포인트를 제공한다. 고정된 `upstream/rhwp-source`와 `engine/patches/`로 빌드 입력을 만들고 `Cargo.lock`에 따라 테스트한다. [래퍼 공개 계약](rhwp-wrap/.dosa/lib.md)
+
+```powershell
+pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Action Test -Offline
+```
+
+`-Offline`은 로컬 Cargo 캐시를 사용한다. 빌드와 재현 보고는 `build/rhwp-wrap`에 생성된다. `-Component Editor`를 지정하면 Jueony 네이티브 앱을 선택한다.
+
+## 기준 소스와 이전 검수 빌드
+
 Jueony는 MIT 라이선스의 rhwp `0.8.7`, 커밋 `1a76570e833917d15817415a53c09ad61ab3203f`를 기준으로 사용한다. `upstream/rhwp-source`는 읽기 전용 참조다. 제품 엔진 변경은 `patches/`에 Git 패치로 추적하고, `build/rhwp-engine/source-<입력 해시>` 사본에 적용한다. 원본 저장소를 수정하거나 npm의 공식 바이너리를 덮어쓰지 않는다.
 
 현재 패치는 구역별 기본 탭 간격과 실제 본문 구역 분할을 구현한다. API `insertSectionBreak(sectionIdx, paraIdx, charOffset)`는 논리 글자 단위 좌표를 받고 `{ok, sectionIdx, paraIdx, charOffset, pageCount}`를 반환한다. 전체 문서 snapshot은 UI의 기존 명령 라우터가 소유한다. 개체/필드/범위 태그가 있는 분할 대상, 여러 문단에 걸친 필드, 구역 내부의 중복 구역 정의는 변경 전에 거부한다.

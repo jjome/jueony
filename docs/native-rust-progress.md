@@ -4,18 +4,18 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 0/246 · 검증 0/246 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 3 · 검증 1/246 · 부분 3 · Agent 0/121
 
-**다음 착수 가능** [NR-01](#nr-01) · [NR-02](#nr-02)
+**다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
-| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 0/9 | 0/9 | — |
+| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 1/9 | 1/9 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 | 0/10 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 | 0/7 | 0/6 |
-| **전체 작업** | 26 | 0/26 | 0/26 | 0/6 |
+| **전체 작업** | 26 | 1/26 | 1/26 | 0/6 |
 
 ## 기능별 요약
 
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#native-feature-security) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#native-feature-tools) | 23 | 0/3 | 0/3 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 0/25 | 0/25 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 3 | 1/25 · 부분 3 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -47,7 +47,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☐ 계획 | ☐ 미검증 | — | 초기 GNU 빌드 시도에서 링커 라이브러리를 찾지 못했다. 래퍼 코드와 네이티브 실행 확인 대기. |
+| <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | 고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. · [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ☐ 계획 | ☐ 미검증 | — | 독립 창과 첫 화면 검증부터 착수 가능. |
 | <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -436,10 +436,10 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G001](<features/16-architecture-and-validation.md#g001>) rhwp 고정 소스·Rust/WASM 검수 빌드 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G004](<features/16-architecture-and-validation.md#g004>) 앱/엔진 소스와 검수 자산 해시 대조 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [R00](<features/16-architecture-and-validation.md#r00>) 현재 동작과 데이터 기준 고정 | [NR-01](#nr-01) · [NR-09](#nr-09) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G001](<features/16-architecture-and-validation.md#g001>) rhwp 고정 소스·Rust/WASM 검수 빌드 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ☑ 완료 | ☑ 완료 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
+| [G004](<features/16-architecture-and-validation.md#g004>) 앱/엔진 소스와 검수 자산 해시 대조 | [NR-01](#nr-01) · [NR-25](#nr-25) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
+| [R00](<features/16-architecture-and-validation.md#r00>) 현재 동작과 데이터 기준 고정 | [NR-01](#nr-01) · [NR-09](#nr-09) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
+| [R02](<features/16-architecture-and-validation.md#r02>) 모듈 경계와 계약 검사 기반 | [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | [R13](<features/16-architecture-and-validation.md#r13>) iframe와 빌드 패치 의존을 adapter로 격리 | [NR-01](#nr-01) · [NR-16](#nr-16) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G003](<features/16-architecture-and-validation.md#g003>) Windows 독립 검수 실행기·포트 분리 | [NR-02](#nr-02) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R03](<features/16-architecture-and-validation.md#r03>) Composition Root와 호환 진입점 준비 | [NR-02](#nr-02) · [NR-06](#nr-06) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | — | — |

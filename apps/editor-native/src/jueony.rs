@@ -6,7 +6,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ParagraphTabs,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -88,6 +88,18 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_numbering(version, paragraph, numbering)
+    }
+
+    pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.host.paragraph_tabs(version, paragraph)
+    }
+
+    /// Replaces the user and automatic tabs of one body paragraph.
+    /// Reapplying the same settings leaves the version unchanged.
+    pub fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.

@@ -58,6 +58,22 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+/// Tab position in HWPUNIT (1/7200 inch) and the HWP alignment and leader codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+/// User tab stops and automatic edge tabs for one body paragraph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,

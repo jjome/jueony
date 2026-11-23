@@ -66,6 +66,20 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphTabStop {
+    pub position: u32,
+    pub alignment: u8,
+    pub leader: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ParagraphTabs {
+    pub stops: Vec<ParagraphTabStop>,
+    pub auto_left: bool,
+    pub auto_right: bool,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -756,6 +770,16 @@ impl Document {
 
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn body_paragraph_tabs(&self, paragraph: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
+        self.inner.body_paragraph_tabs(paragraph)
+    }
+
+    pub fn set_body_paragraph_tabs(
+        &mut self, paragraph: BodyParagraph, tabs: ParagraphTabs,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
     pub fn set_body_paragraph_numbering(

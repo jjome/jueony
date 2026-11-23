@@ -3,7 +3,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, SectionPageSetup, TableAddress, TableCellRegion,
+    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ParagraphTabStop, ParagraphTabs, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -290,6 +290,31 @@ impl DocumentEngine for RhwpWrap {
             level: value.level,
         });
         document.set_body_paragraph_numbering(body_paragraph(paragraph), numbering)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_tabs(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        let tabs = document.body_paragraph_tabs(body_paragraph(paragraph)).map_err(edit_error)?;
+        Ok(ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        })
+    }
+
+    fn set_paragraph_tabs(
+        &self, document: &mut Document, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        let tabs = rhwp_wrap::ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| rhwp_wrap::ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        };
+        document.set_body_paragraph_tabs(body_paragraph(paragraph), tabs)
             .map(|edit| edit.changed).map_err(edit_error)
     }
 

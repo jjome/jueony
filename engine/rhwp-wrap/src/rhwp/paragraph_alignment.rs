@@ -1,19 +1,85 @@
 use ::rhwp::model::{
     document::Section,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection},
+    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::serialize_para_shape;
 use ::rhwp::DocumentCore;
 
 use super::preservation::{
-    copy_section_model, document_resource_state, document_resource_state_with_doc_info,
+    copy_section_model, doc_info_can_rebuild, document_resource_state, document_resource_state_with_doc_info,
     other_section_state, raw_section_can_rebuild,
 };
 use super::{EngineDocument, structurally_editable_paragraph};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering};
+use crate::{
+    AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry,
+    ParagraphNumbering, ParagraphTabStop, ParagraphTabs,
+};
 
 impl EngineDocument {
+    pub(crate) fn body_paragraph_tabs(&self, target: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let tab = self.core.document().doc_info.tab_defs.get(usize::from(shape.tab_def_id))
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        Ok(ParagraphTabs {
+            stops: tab.tabs.iter().map(|item| ParagraphTabStop {
+                position: item.position, alignment: item.tab_type, leader: item.fill_type,
+            }).collect(),
+            auto_left: tab.auto_tab_left,
+            auto_right: tab.auto_tab_right,
+        })
+    }
+
+    pub(crate) fn set_body_paragraph_tabs(
+        &mut self, target: BodyParagraph, tabs: ParagraphTabs,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        if tabs.stops.len() > 32
+            || tabs.stops.iter().any(|stop| !(1..=283465).contains(&stop.position) || stop.alignment > 3 || stop.leader > 3)
+            || tabs.stops.windows(2).any(|pair| pair[0].position >= pair[1].position)
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let before = self.body_paragraph_tabs(target)?;
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_tabs_native(target.section, target.paragraph)
+                .map_err(|_| EditDocumentError::EditFailed)?,
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        let token = state.get("token").and_then(serde_json::Value::as_str)
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        if before == tabs {
+            return Ok(applied(target, false));
+        }
+        let definition = TabDef {
+            raw_data: None,
+            attr: u32::from(tabs.auto_left) | (u32::from(tabs.auto_right) << 1),
+            tabs: tabs.stops.iter().map(|stop| TabItem {
+                position: stop.position, tab_type: stop.alignment, fill_type: stop.leader,
+            }).collect(),
+            auto_tab_left: tabs.auto_left,
+            auto_tab_right: tabs.auto_right,
+        };
+        let document = self.core.document();
+        let definitions = &document.doc_info.tab_defs;
+        let existing = definitions.iter().position(|value| value == &definition);
+        let id = u16::try_from(existing.unwrap_or(definitions.len()))
+            .map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let appended = existing.is_none().then_some(definition);
+        if appended.is_some() && !doc_info_can_rebuild(document) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let stops: Vec<_> = tabs.stops.iter().map(|stop| serde_json::json!({
+            "position": stop.position, "type": stop.alignment, "fill": stop.leader
+        })).collect();
+        let request = serde_json::json!({
+            "token": token, "tabStops": stops, "tabAutoLeft": tabs.auto_left, "tabAutoRight": tabs.auto_right
+        }).to_string();
+        let mods = ParaShapeMods { tab_def_id: Some(id), ..ParaShapeMods::default() };
+        self.apply_body_paragraph_shape_with(target, &mods, appended, |core| {
+            core.set_agent_paragraph_tabs_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+        })
+    }
+
     pub(crate) fn body_paragraph_numbering(
         &self, target: BodyParagraph,
     ) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
@@ -53,7 +119,7 @@ impl EngineDocument {
         let request = serde_json::json!({
             "token": token, "headType": name, "numberingId": id, "paraLevel": level
         }).to_string();
-        self.apply_body_paragraph_shape_with(target, &mods, |core| {
+        self.apply_body_paragraph_shape_with(target, &mods, None, |core| {
             core.set_agent_paragraph_list_native(target.section, target.paragraph, &request)
                 .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
         })
@@ -176,14 +242,14 @@ impl EngineDocument {
     fn apply_body_paragraph_shape(
         &mut self, target: BodyParagraph, mods: &ParaShapeMods, properties: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        self.apply_body_paragraph_shape_with(target, mods, |core| {
+        self.apply_body_paragraph_shape_with(target, mods, None, |core| {
             core.apply_para_format_native(target.section, target.paragraph, properties)
                 .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
         })
     }
 
     fn apply_body_paragraph_shape_with(
-        &mut self, target: BodyParagraph, mods: &ParaShapeMods,
+        &mut self, target: BodyParagraph, mods: &ParaShapeMods, appended_tab: Option<TabDef>,
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let (source_id, current_shape) = supported_shape(&self.core, target)?;
@@ -206,11 +272,17 @@ impl EngineDocument {
         let expected_id = u16::try_from(existing.unwrap_or(resources.para_shapes.len()))
             .map_err(|_| EditDocumentError::UnsupportedContent)?;
         debug_assert_ne!(source_id, expected_id);
-        let expected_resources = if existing.is_some() {
+        let expected_resources = if existing.is_some() && appended_tab.is_none() {
             document_resource_state(document)
         } else {
             let mut resources = resources.clone();
-            resources.para_shapes.push(desired.clone());
+            if existing.is_none() {
+                resources.para_shapes.push(desired.clone());
+            }
+            if let Some(tab) = appended_tab {
+                resources.tab_defs.push(tab);
+                resources.raw_stream_dirty = true;
+            }
             document_resource_state_with_doc_info(document, &resources)
         };
         expected.paragraphs[target.paragraph].para_shape_id = expected_id;

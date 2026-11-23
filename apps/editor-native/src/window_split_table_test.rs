@@ -1,0 +1,96 @@
+use super::*;
+use jueony_editor_native::{CellParagraph, DocumentFormat, Paragraph};
+use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SW_SHOWNOACTIVATE};
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn split_table_repeated_headings_are_read_only_on_the_continuation_page() {
+    on_test_desktop("SplitTableCellOwner", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = scratch.path().join(format!("split.{extension}"));
+            let original = split_fixture(format);
+            std::fs::write(&path, &original).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            {
+                let mut preview = state.preview.borrow_mut();
+                assert_eq!(preview.page_count().unwrap(), 2);
+                assert!(click_run(&mut preview, "첫제목"));
+                assert_eq!(preview.text_snapshot().unwrap().text, "첫제목");
+                assert!(preview.browse_page(PageDirection::Next).unwrap());
+                let before = preview.page_with_version().unwrap().0;
+                assert!(!click_run(&mut preview, "첫제목"), "repeated heading must not own a caret");
+                assert!(!click_run(&mut preview, "둘째제목"), "second repeated heading must not own a caret");
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+                assert_eq!(preview.page().unwrap().index, 1);
+                assert!(click_run(&mut preview, "마지막자료"), "complete continuation cell must own its caret");
+                assert_eq!(preview.text_snapshot().unwrap().text, "마지막자료");
+                assert!(preview.toggle_cell_block());
+                let last_cell = preview.cell_view_overlay().1.to_vec();
+                assert_eq!(last_cell.len(), 1);
+                preview.move_cell_view(0, -10);
+                assert_eq!(preview.cell_view_overlay().1, last_cell);
+                assert!(preview.toggle_cell_block());
+                assert_eq!(preview.text_snapshot().unwrap().text, "마지막자료");
+                state.sync_active_tsf(&mut preview);
+            }
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('Z' as usize)), None) };
+            let output = scratch.path().join(format!("edited.{extension}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+            let table = editor.tables(version, Paragraph { section: 0, index: 36 }).unwrap()[0];
+            let cell = |row| CellParagraph { table, row, column: 0, paragraph: 0 };
+            assert_eq!(editor.cell_paragraph(version, cell(0)).unwrap(), "첫제목");
+            assert_eq!(editor.cell_paragraph(version, cell(1)).unwrap(), "둘째제목");
+            let changed = editor.cell_paragraph(version, cell(11)).unwrap();
+            assert_eq!(changed.replace('Z', ""), "마지막자료");
+            assert_eq!(changed.matches('Z').count(), 1);
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
+    });
+}
+
+fn click_run(preview: &mut Preview, marker: &str) -> bool {
+    let bounds = preview.page().unwrap().text.iter().find(|run| run.text == marker).unwrap().bounds;
+    preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some()
+}
+
+fn split_fixture(format: DocumentFormat) -> Vec<u8> {
+    use rhwp_wrap::{BodyParagraph, CellParagraph, CellTextRange, DocumentEdit, NewDocument,
+        TablePageBreak, TablePagination, TextPosition, TextRange, new_document};
+
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let mut document = new_document(NewDocument::default()).unwrap();
+    document.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문",
+    }).unwrap();
+    document.apply(DocumentEdit::InsertTable {
+        at: TextPosition { paragraph: first, byte: "본문".len() }, rows: 12, columns: 2,
+    }).unwrap();
+    let table = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
+    for (row, marker) in [(0, "첫제목"), (1, "둘째제목"), (11, "마지막자료")] {
+        let paragraph = CellParagraph { table, row, column: 0, paragraph: 0 };
+        document.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, marker).unwrap();
+    }
+    document.set_table_pagination(table, TablePagination {
+        page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true,
+    }).unwrap();
+    for _ in 0..35 {
+        document.apply(DocumentEdit::SplitParagraph { at: TextPosition { paragraph: first, byte: 0 } }).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "본문",
+        }).unwrap();
+    }
+    document.encode(match format {
+        DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+        DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+    }).unwrap()
+}

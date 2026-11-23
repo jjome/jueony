@@ -38,6 +38,7 @@ impl EngineDocument {
     ) -> Vec<TableCellRegion> {
         let Some((path, control)) = self.view_path(root, owners) else { return Vec::new() };
         let Ok(tree) = self.core.build_page_render_tree(page) else { return Vec::new() };
+        let Some(model) = self.view_table(root, owners) else { return Vec::new() };
         let mut regions = Vec::new();
         visit(&tree.root, &mut |node| {
             let RenderNodeType::Table(table) = &node.node_type else { return };
@@ -51,7 +52,16 @@ impl EngineDocument {
             }
             regions.extend(node.children.iter().filter_map(|node| {
                 let RenderNodeType::TableCell(cell) = &node.node_type else { return None };
-                (node.visible && !node.editor_only && !cell.page_fragment).then(|| TableCellRegion {
+                if !node.visible || node.editor_only || cell.page_fragment {
+                    return None;
+                }
+                if owners.is_empty() {
+                    let index = model.cell_index_at(cell.row, cell.col)?;
+                    if !super::cell_geometry::is_direct_cell_owner_on_page(&self.core, root, model, index, page) {
+                        return None;
+                    }
+                }
+                Some(TableCellRegion {
                     table: root, row: cell.row, column: cell.col, bounds: page_rect(node.bbox),
                 })
             }));

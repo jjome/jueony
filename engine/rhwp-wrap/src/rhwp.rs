@@ -1128,15 +1128,16 @@ fn collect_table_cells(
         let RenderNodeType::TableCell(cell) = &child.node_type else {
             continue;
         };
-        if !child.visible || child.editor_only {
+        if !child.visible || child.editor_only || cell.page_fragment {
             continue;
         }
         if cell.row_span != 1 || cell.col_span != 1 {
             let Some(index) = model.cell_index_at(cell.row, cell.col) else { continue };
             let Some(source) = model.cells.get(index) else { continue };
-            if cell.page_fragment || source.cell_protect() || (source.row, source.col) != (cell.row, cell.col)
+            if source.cell_protect() || (source.row, source.col) != (cell.row, cell.col)
                 || (source.row_span, source.col_span) != (cell.row_span, cell.col_span)
                 || cell.model_cell_index.is_some_and(|candidate| candidate as usize != index)
+                || !cell_geometry::is_direct_cell_owner_on_page(core, table, model, index, page.index)
             {
                 continue;
             }
@@ -1148,7 +1149,9 @@ fn collect_table_cells(
         let Ok((model_index, _)) = unmerged_cell(model, cell.row, cell.col) else {
             continue;
         };
-        if cell.model_cell_index.is_some_and(|index| index as usize != model_index) {
+        if cell.model_cell_index.is_some_and(|index| index as usize != model_index)
+            || !cell_geometry::is_direct_cell_owner_on_page(core, table, model, model_index, page.index)
+        {
             continue;
         }
         if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {

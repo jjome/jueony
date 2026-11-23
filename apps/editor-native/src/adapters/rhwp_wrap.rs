@@ -3,7 +3,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, SectionPageSetup, TableAddress, TableCellRegion,
+    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -271,6 +271,25 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
     ) -> Result<bool, DocumentError> {
         document.set_body_paragraph_style(body_paragraph(paragraph), style_id)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_numbering(&self, document: &Document, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        let numbering = document.body_paragraph_numbering(body_paragraph(paragraph)).map_err(edit_error)?;
+        Ok(numbering.map(|value| ParagraphNumbering {
+            definition_id: value.definition_id,
+            level: value.level,
+        }))
+    }
+
+    fn set_paragraph_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<bool, DocumentError> {
+        let numbering = numbering.map(|value| rhwp_wrap::ParagraphNumbering {
+            definition_id: value.definition_id,
+            level: value.level,
+        });
+        document.set_body_paragraph_numbering(body_paragraph(paragraph), numbering)
             .map(|edit| edit.changed).map_err(edit_error)
     }
 

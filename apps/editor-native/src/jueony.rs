@@ -6,7 +6,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -76,6 +76,18 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_style(version, paragraph, style_id)
+    }
+
+    pub fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        self.host.paragraph_numbering(version, paragraph)
+    }
+
+    /// Applies an existing numbering definition to one body paragraph.
+    /// Reapplying its current numbering leaves the version unchanged.
+    pub fn set_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_numbering(version, paragraph, numbering)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.

@@ -1,7 +1,7 @@
 use ::rhwp::model::{
     document::Section,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, ParaShape, ParaShapeMods, ParagraphTextDirection},
+    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection},
 };
 use ::rhwp::serializer::doc_info::serialize_para_shape;
 use ::rhwp::DocumentCore;
@@ -11,9 +11,54 @@ use super::preservation::{
     other_section_state, raw_section_can_rebuild,
 };
 use super::{EngineDocument, structurally_editable_paragraph};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering};
 
 impl EngineDocument {
+    pub(crate) fn body_paragraph_numbering(
+        &self, target: BodyParagraph,
+    ) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        match shape.head_type {
+            HeadType::None => Ok(None),
+            HeadType::Number if shape.numbering_id != 0 && shape.para_level <= 6
+                && usize::from(shape.numbering_id) <= self.core.document().doc_info.numberings.len() =>
+                Ok(Some(ParagraphNumbering { definition_id: shape.numbering_id, level: shape.para_level })),
+            _ => Err(EditDocumentError::UnsupportedContent),
+        }
+    }
+
+    pub(crate) fn set_body_paragraph_numbering(
+        &mut self, target: BodyParagraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let before = self.body_paragraph_numbering(target)?;
+        let (head, name, id, level) = match numbering {
+            None => (HeadType::None, "None", 0, 0),
+            Some(value) if value.level <= 6 && value.definition_id != 0
+                && usize::from(value.definition_id) <= self.core.document().doc_info.numberings.len() =>
+                (HeadType::Number, "Number", value.definition_id, value.level),
+            Some(_) => return Err(EditDocumentError::InvalidRange),
+        };
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_list_native(target.section, target.paragraph),
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        let token = state.get("token").and_then(serde_json::Value::as_str)
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        if before == numbering {
+            return Ok(applied(target, false));
+        }
+        let mods = ParaShapeMods {
+            head_type: Some(head), numbering_id: Some(id), para_level: Some(level),
+            ..ParaShapeMods::default()
+        };
+        let request = serde_json::json!({
+            "token": token, "headType": name, "numberingId": id, "paraLevel": level
+        }).to_string();
+        self.apply_body_paragraph_shape_with(target, &mods, |core| {
+            core.set_agent_paragraph_list_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+        })
+    }
+
     pub(crate) fn body_paragraph_style(&self, target: BodyParagraph) -> Result<u8, EditDocumentError> {
         supported_shape(&self.core, target)?;
         Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
@@ -131,6 +176,16 @@ impl EngineDocument {
     fn apply_body_paragraph_shape(
         &mut self, target: BodyParagraph, mods: &ParaShapeMods, properties: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
+        self.apply_body_paragraph_shape_with(target, mods, |core| {
+            core.apply_para_format_native(target.section, target.paragraph, properties)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
+    fn apply_body_paragraph_shape_with(
+        &mut self, target: BodyParagraph, mods: &ParaShapeMods,
+        apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let (source_id, current_shape) = supported_shape(&self.core, target)?;
         let desired = mods.apply_to(current_shape);
         if &desired == current_shape {
@@ -164,8 +219,7 @@ impl EngineDocument {
         let original_doc_info_seal = resources.raw_provenance.clone();
 
         self.atomic_edit(|core| {
-            core.apply_para_format_native(target.section, target.paragraph, properties)
-                .map_err(|_| EditDocumentError::EditFailed)?;
+            apply(core)?;
             let document = core.document();
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             if !same_target_shape(shape, &desired)
@@ -360,6 +414,33 @@ mod tests {
             assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(previous));
             assert_eq!(reopened.encode(format).unwrap(), original_file);
         }
+    }
+
+    #[test]
+    fn numbering_rolls_back_when_the_native_edit_reuses_an_opaque_shape() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "번호 본문").unwrap();
+        let (_, current) = supported_shape(&document.core, BODY).unwrap();
+        let mut misleading = ParaShapeMods {
+            head_type: Some(HeadType::Number), numbering_id: Some(1), para_level: Some(0),
+            ..ParaShapeMods::default()
+        }.apply_to(current);
+        misleading.hwpx_plain_para_margin = !misleading.hwpx_plain_para_margin;
+        let shapes = &mut document.core.document_mut().doc_info.para_shapes;
+        if let Some(index) = shapes.iter().position(|shape| shape == &misleading) {
+            shapes[index] = misleading;
+        } else {
+            shapes.push(misleading);
+        }
+        let before = FORMATS.map(|format| document.encode(format).unwrap());
+        let resources = document_resource_state(document.core.document());
+        let layout = document.layout(PageRange(0..1)).unwrap();
+        let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        assert_eq!(document.set_body_paragraph_numbering(BODY, numbering), Err(EditDocumentError::EditFailed));
+        assert_eq!(document.body_paragraph_numbering(BODY), Ok(None));
+        assert!(document_resource_state(document.core.document()) == resources);
+        assert_eq!(document.layout(PageRange(0..1)).unwrap(), layout);
+        assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
     }
 
     #[test]

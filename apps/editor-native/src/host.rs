@@ -10,7 +10,7 @@ use crate::model::{
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
     PageCaretRect, PageLayout, PageLength,
-    Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
+    Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
@@ -84,6 +84,17 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_paragraph_style(doc, version, paragraph, style_id)
+    }
+
+    pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_numbering(doc, version, paragraph, numbering)
     }
 
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {

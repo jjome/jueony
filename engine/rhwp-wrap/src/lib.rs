@@ -59,6 +59,13 @@ pub struct ParagraphGeometry {
     pub spacing_after: i32,
 }
 
+/// A stored document-local numbering definition and its zero-based level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphNumbering {
+    pub definition_id: u16,
+    pub level: u8,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -745,6 +752,16 @@ impl Document {
 
     pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
         self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
+        self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn set_body_paragraph_numbering(
+        &mut self, paragraph: BodyParagraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_numbering(paragraph, numbering)
     }
 
     pub fn set_body_paragraph_style(

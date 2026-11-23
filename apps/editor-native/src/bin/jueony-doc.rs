@@ -21,16 +21,21 @@ mod cli {
         process::ExitCode,
     };
 
-    use jueony_editor_native::{DocumentError, FileError, open};
-    use serde_json::{Value, json};
+    use jueony_editor_native::{DocumentError, DocumentVersion, FileError, Jueony, PageRect, open};
+    use jueony_editor_native::layout_audit::{
+        LayoutAuditError, LayoutAuditReport, LayoutIssue, LayoutIssueKind, LayoutSubject, audit_layout,
+    };
+    use serde_json::{Number, Value, json};
 
     const HELP: &str = concat!(
         "Usage:\n",
         "  jueony-doc inspect <source.hwp|source.hwpx> [page|first-last]\n",
+        "  jueony-doc audit <source.hwp|source.hwpx> <page|first-last>\n",
         "  jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
+        "Audit reports projected layout findings for the requested pages.\n",
         "PDF export creates a new file. Omit the range to export every page.\n",
     );
 
@@ -70,6 +75,7 @@ mod cli {
     enum Command<'a> {
         Help,
         Inspect { source: &'a Path, pages: Option<Pages> },
+        Audit { source: &'a Path, pages: Pages },
         ExportPdf { source: &'a Path, target: &'a Path, pages: Option<Pages> },
     }
 
@@ -80,7 +86,7 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "export-pdf")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
@@ -91,6 +97,9 @@ mod cli {
                 }
                 (Some("inspect"), [source, range]) => {
                     Ok(Self::Inspect { source: Path::new(source), pages: Some(Pages::parse(range)?) })
+                }
+                (Some("audit"), [source, range]) => {
+                    Ok(Self::Audit { source: Path::new(source), pages: Pages::parse(range)? })
                 }
                 (Some("export-pdf"), [source, target]) => Ok(Self::ExportPdf {
                     source: Path::new(source), target: Path::new(target), pages: None,
@@ -108,6 +117,7 @@ mod cli {
         Usage,
         InvalidRange,
         OutsidePages(u32),
+        AuditRangeLimit,
         InvalidSource,
         InvalidTarget,
         Source(FileError),
@@ -120,7 +130,7 @@ mod cli {
     impl CliError {
         fn status(self) -> ExitCode {
             match self {
-                Self::Usage | Self::InvalidRange | Self::OutsidePages(_)
+                Self::Usage | Self::InvalidRange | Self::OutsidePages(_) | Self::AuditRangeLimit
                 | Self::InvalidSource | Self::InvalidTarget => ExitCode::from(2),
                 _ => ExitCode::FAILURE,
             }
@@ -133,6 +143,7 @@ mod cli {
                 Self::Usage => output.write_str("Expected a valid subcommand and argument count."),
                 Self::InvalidRange => output.write_str("Use a positive page number or range such as 2-4."),
                 Self::OutsidePages(count) => write!(output, "Requested range exceeds {count} pages."),
+                Self::AuditRangeLimit => output.write_str("The requested page range exceeds the audit limit."),
                 Self::InvalidSource => output.write_str("Use a normal .hwp or .hwpx file path."),
                 Self::InvalidTarget => output.write_str("Use a normal path for a new .pdf file."),
                 Self::Source(error) => write!(output, "Cannot open the source document ({error:?})."),
@@ -164,6 +175,7 @@ mod cli {
         let report = match Command::parse(args)? {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
+            Command::Audit { source, pages } => audit(source, pages)?,
             Command::ExportPdf { source, target, pages } => export_pdf(source, target, pages)?,
         };
         serde_json::to_writer(&mut output, &report).map_err(|_| CliError::Output)?;
@@ -228,6 +240,76 @@ mod cli {
         Ok(report)
     }
 
+    fn audit(source: &Path, selected: Pages) -> Result<Value, CliError> {
+        let source = file_path(source, CliError::InvalidSource)?;
+        let format = source_format(&source)?;
+        let mut editor = open();
+        let version = editor.open_file(source).map_err(CliError::Source)?;
+        audit_document(&editor, version, format, selected)
+    }
+
+    fn audit_document(editor: &Jueony, version: DocumentVersion, format: &str, selected: Pages) -> Result<Value, CliError> {
+        let count = editor.page_layout(version, 0..0).map_err(CliError::Layout)?.total_pages;
+        let pages = selected.in_document(count)?;
+        let report = audit_layout(editor, version, pages).map_err(|error| match error {
+            LayoutAuditError::InvalidPageRange => CliError::OutsidePages(count),
+            LayoutAuditError::TooManyPages => CliError::AuditRangeLimit,
+            LayoutAuditError::Document(error) => CliError::Layout(error),
+        })?;
+        Ok(audit_json(format, count, &report))
+    }
+
+    fn audit_json(format: &str, count: u32, report: &LayoutAuditReport) -> Value {
+        json!({
+            "source_format": format,
+            "source_page_count": count,
+            "first_page": report.pages.start + 1,
+            "last_page": report.pages.end,
+            "issues": report.issues.iter().map(issue_json).collect::<Vec<_>>(),
+            "truncated": report.truncated,
+            "overlap_scan_limited": report.overlap_scan_limited,
+        })
+    }
+
+    fn issue_json(issue: &LayoutIssue) -> Value {
+        let subject = match issue.subject {
+            LayoutSubject::Page => json!({ "kind": "page" }),
+            LayoutSubject::TextRun { index } => json!({ "kind": "text_run", "index": index }),
+            LayoutSubject::Picture { index } => json!({ "kind": "picture", "index": index }),
+            LayoutSubject::TableCell { index, table, row, column } => json!({
+                "kind": "table_cell", "index": index, "row": row, "column": column,
+                "table": { "section": table.anchor.section, "paragraph": table.anchor.index, "control": table.control },
+            }),
+        };
+        let kind = match issue.kind {
+            LayoutIssueKind::InvalidBounds => "invalid_bounds",
+            LayoutIssueKind::OutsidePage => "outside_page",
+            LayoutIssueKind::InvalidBaseline => "invalid_baseline",
+            LayoutIssueKind::EmptyFontFamily => "empty_font_family",
+            LayoutIssueKind::OverlappingCell { .. } => "overlapping_cell",
+        };
+        let mut observation = json!({
+            "page": issue.page_index + 1,
+            "kind": kind,
+            "subject": subject,
+            "bounds": bounds_json(issue.bounds),
+        });
+        if let LayoutIssueKind::OverlappingCell { index, row, column, bounds } = issue.kind {
+            observation["other_cell"] = json!({ "index": index, "row": row, "column": column, "bounds": bounds_json(bounds) });
+        }
+        observation
+    }
+
+    fn bounds_json(bounds: PageRect) -> Value {
+        let coordinate = |value| Number::from_f64(value).map_or(Value::Null, Value::Number);
+        json!({
+            "x_dip": coordinate(bounds.x),
+            "y_dip": coordinate(bounds.y),
+            "width_dip": coordinate(bounds.width),
+            "height_dip": coordinate(bounds.height),
+        })
+    }
+
     fn export_pdf(source: &Path, target: &Path, selected: Option<Pages>) -> Result<Value, CliError> {
         let source = file_path(source, CliError::InvalidSource)?;
         let format = source_format(&source)?;
@@ -257,7 +339,7 @@ mod cli {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange};
+        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TableAddress, TextPosition, TextRange};
         use std::fs;
         use windows::{
             Data::Pdf::PdfDocument,
@@ -270,7 +352,7 @@ mod cli {
 
         #[test]
         fn help_and_range_parser_are_strict() {
-            for args in [["--help"].as_slice(), ["inspect", "-h"].as_slice(),
+            for args in [["--help"].as_slice(), ["inspect", "-h"].as_slice(), ["audit", "--help"].as_slice(),
                 ["export-pdf", "--help"].as_slice()]
             {
                 let mut report = Vec::new();
@@ -279,6 +361,8 @@ mod cli {
             }
             for args in [
                 ["inspect", "input.hwp", "1", "2"].as_slice(),
+                ["audit", "input.hwp"].as_slice(),
+                ["audit", "input.hwp", "1", "2"].as_slice(),
                 ["export-pdf", "input.hwp", "output.pdf", "1", "2"].as_slice(),
                 ["--help", "extra"].as_slice(),
                 ["unknown"].as_slice(),
@@ -308,7 +392,7 @@ mod cli {
         }
 
         #[test]
-        fn actual_hwp_and_hwpx_metadata_and_pdf_are_verified_without_writing_sources() {
+        fn native_formats_keep_their_bytes_through_inspect_audit_and_pdf() {
             let scratch = tempfile::tempdir().unwrap();
             let (original_hwp, original_hwpx) = document_fixtures();
             for (format, bytes) in [("hwp", original_hwp), ("hwpx", original_hwpx)] {
@@ -333,6 +417,29 @@ mod cli {
                 assert!(!with_geometry.to_string().contains(PRIVATE_BODY));
                 assert_eq!(with_geometry["pages"][0].as_object().unwrap().len(), 5);
 
+                let audit_args = ["audit".into(), source.as_os_str().to_owned(), "1-2".into()];
+                let mut audited = Vec::new();
+                run_with(&audit_args, &mut audited).unwrap();
+                let result: Value = serde_json::from_slice(&audited).unwrap();
+                assert_eq!(result["source_format"], format);
+                assert_eq!(result["source_page_count"], count);
+                assert_eq!((result["first_page"].as_u64(), result["last_page"].as_u64()), (Some(1), Some(2)));
+                assert_eq!(result["truncated"], false);
+                assert_eq!(result["overlap_scan_limited"], false);
+                assert!(result["issues"].as_array().unwrap().iter().all(|issue| issue["page"].as_u64().is_some_and(|page| (1..=2).contains(&page))));
+                assert!(!String::from_utf8_lossy(&audited).contains(PRIVATE_BODY));
+                assert!(!String::from_utf8_lossy(&audited).contains("한글 원본"));
+                let mut repeated = Vec::new();
+                run_with(&audit_args, &mut repeated).unwrap();
+                assert_eq!(audited, repeated);
+                for (range, error) in [("0".into(), CliError::InvalidRange), ((count + 1).to_string(), CliError::OutsidePages(count))] {
+                    let rejected = ["audit".into(), source.as_os_str().to_owned(), range.into()];
+                    let mut no_output = Vec::new();
+                    assert_eq!(run_with(&rejected, &mut no_output), Err(error));
+                    assert!(no_output.is_empty());
+                }
+                assert_eq!(fs::read(&source).unwrap(), bytes);
+
                 let outside = Pages { first: count + 1, last: count + 1 };
                 assert_eq!(export_pdf(&source, &target, Some(outside)), Err(CliError::OutsidePages(count)));
                 assert!(!target.exists());
@@ -354,6 +461,73 @@ mod cli {
                 assert_eq!(read_pdf_count(&fs::read(whole).unwrap()), count);
                 assert_eq!(fs::read(source).unwrap(), bytes);
             }
+        }
+
+        #[test]
+        fn audit_json_carries_geometry_and_pair_identity_with_nonfinite_coordinates_as_null() {
+            let mut editor = open();
+            let version = editor.create_document().unwrap();
+            let picture = LayoutIssue {
+                page_index: 2,
+                subject: LayoutSubject::Picture { index: 5 },
+                bounds: PageRect { x: f64::NAN, y: f64::INFINITY, width: f64::NEG_INFINITY, height: 8.25 },
+                kind: LayoutIssueKind::InvalidBounds,
+            };
+            let cell_bounds = PageRect { x: 9.5, y: 4.25, width: 10.0, height: 12.0 };
+            let cell = LayoutIssue {
+                page_index: 3,
+                subject: LayoutSubject::TableCell {
+                    index: 8, table: TableAddress { anchor: Paragraph { section: 1, index: 7 }, control: 2 }, row: 4, column: 3,
+                },
+                bounds: cell_bounds,
+                kind: LayoutIssueKind::OverlappingCell {
+                    index: 9, row: 4, column: 4, bounds: PageRect { x: 10.0, ..cell_bounds },
+                },
+            };
+            let report = LayoutAuditReport { version, pages: 2..4, issues: vec![picture, cell], truncated: true, overlap_scan_limited: true };
+            let audit = audit_json("hwpx", 10, &report);
+            assert_eq!(audit["first_page"], 3);
+            assert_eq!(audit["last_page"], 4);
+            assert_eq!(audit["truncated"], true);
+            assert_eq!(audit["overlap_scan_limited"], true);
+            assert_eq!(audit["issues"][0], json!({
+                "page": 3, "kind": "invalid_bounds", "subject": { "kind": "picture", "index": 5 },
+                "bounds": { "x_dip": null, "y_dip": null, "width_dip": null, "height_dip": 8.25 },
+            }));
+            assert_eq!(audit["issues"][1], json!({
+                "page": 4, "kind": "overlapping_cell",
+                "subject": { "kind": "table_cell", "index": 8, "row": 4, "column": 3,
+                    "table": { "section": 1, "paragraph": 7, "control": 2 } },
+                "bounds": { "x_dip": 9.5, "y_dip": 4.25, "width_dip": 10.0, "height_dip": 12.0 },
+                "other_cell": { "index": 9, "row": 4, "column": 4,
+                    "bounds": { "x_dip": 10.0, "y_dip": 4.25, "width_dip": 10.0, "height_dip": 12.0 } },
+            }));
+            let encoded = serde_json::to_vec(&audit).unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&encoded).unwrap(), audit);
+        }
+
+        #[test]
+        fn corrupt_sources_and_stale_versions_fail_without_modifying_original_state() {
+            let scratch = tempfile::tempdir().unwrap();
+            let invalid = scratch.path().join("손상 원본.hwpx");
+            let original = b"corrupt fixture bytes";
+            fs::write(&invalid, original).unwrap();
+            let mut output = Vec::new();
+            let args = ["audit".into(), invalid.as_os_str().to_owned(), "1".into()];
+            assert!(matches!(run_with(&args, &mut output), Err(CliError::Source(_))));
+            assert!(output.is_empty());
+            assert_eq!(fs::read(&invalid).unwrap(), original);
+            assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
+
+            let mut editor = open();
+            let old = editor.create_document().unwrap();
+            let current = editor.replace_text(ReplaceText {
+                version: old, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: PRIVATE_BODY,
+            }).unwrap();
+            let before = editor.encode_document(current, DocumentFormat::Hwp).unwrap();
+            assert_eq!(audit_document(&editor, old, "hwp", Pages { first: 1, last: 1 }),
+                Err(CliError::Layout(DocumentError::StaleVersion)));
+            assert_eq!(editor.encode_document(current, DocumentFormat::Hwp).unwrap(), before);
         }
 
         fn arguments(values: &[&str]) -> Vec<OsString> {

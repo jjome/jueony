@@ -7,6 +7,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[test]
 fn hidden_win32_section_break_menu_preserves_page_breaks_and_undo_in_both_formats() {
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    on_test_desktop("SectionBreak", |_| exercise_section_break_menu());
+    #[cfg(not(feature = "native-isolated-desktop-tests"))]
+    exercise_section_break_menu();
+}
+
+fn exercise_section_break_menu() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
@@ -90,6 +97,11 @@ fn hidden_win32_section_break_menu_preserves_page_breaks_and_undo_in_both_format
         }
         invoke(MenuCommand::Redo as u32);
         assert_eq!(window.state.preview.borrow().page_count().unwrap(), 4);
+        let output = scratch.path().join(format!("split.{suffix}"));
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+        assert_eq!(editor.page_layout(reopened, 0..4).unwrap(), changed);
+        assert_eq!(editor.section_page_setup(reopened, 2), editor.section_page_setup(original, 1));
         assert_eq!(std::fs::read(input).unwrap(), bytes);
     }
 }

@@ -1,0 +1,370 @@
+use std::{fmt, ops::Range};
+
+use crate::{DocumentError, DocumentPage, DocumentVersion, Jueony, PageRect, TableAddress};
+
+const MAX_PAGES: u32 = 32;
+const MAX_ISSUES: usize = 128;
+const MAX_OVERLAP_CELLS_PER_PAGE: usize = 1024;
+const MAX_CELL_PAIR_CHECKS: usize = 16_384;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LayoutAuditError {
+    InvalidPageRange,
+    TooManyPages,
+    Document(DocumentError),
+}
+
+impl fmt::Display for LayoutAuditError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPageRange => output.write_str("검사할 실제 문서 쪽 범위를 지정하세요."),
+            Self::TooManyPages => write!(output, "한 번에 최대 {MAX_PAGES}쪽을 검사할 수 있습니다."),
+            Self::Document(error) => write!(output, "현재 문서의 쪽 배치를 읽을 수 없습니다. ({error:?})"),
+        }
+    }
+}
+
+impl std::error::Error for LayoutAuditError {}
+
+/// Identity within the requested version and page projection. Indices start at zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LayoutSubject {
+    Page,
+    TextRun { index: usize },
+    TableCell { index: usize, table: TableAddress, row: u16, column: u16 },
+    Picture { index: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum LayoutIssueKind {
+    InvalidBounds,
+    OutsidePage,
+    InvalidBaseline,
+    EmptyFontFamily,
+    OverlappingCell { index: usize, row: u16, column: u16, bounds: PageRect },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayoutIssue {
+    pub page_index: u32,
+    pub subject: LayoutSubject,
+    /// Raw page-local DIP coordinates from the selected projection.
+    pub bounds: PageRect,
+    pub kind: LayoutIssueKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutAuditReport {
+    pub version: DocumentVersion,
+    pub pages: Range<u32>,
+    pub issues: Vec<LayoutIssue>,
+    /// At least one additional finding exceeded the output limit.
+    pub truncated: bool,
+    /// The cell region or pair budget limited overlap checks.
+    pub overlap_scan_limited: bool,
+}
+
+/// Inspects explicitly selected, zero-based pages of the current document version.
+/// Reports observations in the existing page projection without changing the document.
+pub fn audit_layout(
+    editor: &Jueony,
+    version: DocumentVersion,
+    pages: Range<u32>,
+) -> Result<LayoutAuditReport, LayoutAuditError> {
+    if pages.start >= pages.end {
+        return Err(LayoutAuditError::InvalidPageRange);
+    }
+    if pages.end - pages.start > MAX_PAGES {
+        return Err(LayoutAuditError::TooManyPages);
+    }
+    let count = editor.page_layout(version, 0..0).map_err(LayoutAuditError::Document)?.total_pages;
+    if pages.end > count {
+        return Err(LayoutAuditError::InvalidPageRange);
+    }
+    let mut report = LayoutAuditReport::new(version, pages.clone());
+    let mut remaining_pairs = MAX_CELL_PAIR_CHECKS;
+    for index in pages {
+        let layout = editor.page_layout(version, index..index + 1).map_err(LayoutAuditError::Document)?;
+        match layout.pages.as_slice() {
+            [page] if page.index == index && layout.total_pages == count => {
+                audit_page(&mut report, page, &mut remaining_pairs);
+            }
+            _ => return Err(LayoutAuditError::Document(DocumentError::EngineFailure)),
+        }
+    }
+    Ok(report)
+}
+
+impl LayoutAuditReport {
+    fn new(version: DocumentVersion, pages: Range<u32>) -> Self {
+        Self { version, pages, issues: Vec::new(), truncated: false, overlap_scan_limited: false }
+    }
+
+    fn add(&mut self, page_index: u32, subject: LayoutSubject, bounds: PageRect, kind: LayoutIssueKind) {
+        if self.issues.len() == MAX_ISSUES {
+            self.truncated = true;
+            return;
+        }
+        self.issues.push(LayoutIssue { page_index, subject, bounds, kind });
+    }
+
+    fn inspect_bounds(
+        &mut self, page_index: u32, paper: Option<Edges>, subject: LayoutSubject, bounds: PageRect,
+    ) -> Option<Edges> {
+        let checked = Edges::from_rect(bounds);
+        match checked {
+            None => self.add(page_index, subject, bounds, LayoutIssueKind::InvalidBounds),
+            Some(edges) if paper.is_some_and(|paper| !paper.contains(edges)) => {
+                self.add(page_index, subject, bounds, LayoutIssueKind::OutsidePage);
+            }
+            _ => {}
+        }
+        checked
+    }
+}
+
+fn audit_page(report: &mut LayoutAuditReport, page: &DocumentPage, remaining_pairs: &mut usize) {
+    let index = page.index;
+    let paper = report.inspect_bounds(index, None, LayoutSubject::Page, page.size);
+    for (run_index, run) in page.text.iter().enumerate() {
+        let subject = LayoutSubject::TextRun { index: run_index };
+        report.inspect_bounds(index, paper, subject, run.bounds);
+        if !run.baseline_y.is_finite() {
+            report.add(index, subject, run.bounds, LayoutIssueKind::InvalidBaseline);
+        }
+        if run.font_family.trim().is_empty() {
+            report.add(index, subject, run.bounds, LayoutIssueKind::EmptyFontFamily);
+        }
+    }
+
+    let mut cells = Vec::new();
+    for (cell_index, cell) in page.table_cells.iter().enumerate() {
+        let subject = LayoutSubject::TableCell {
+            index: cell_index, table: cell.table, row: cell.row, column: cell.column,
+        };
+        if let Some(edges) = report.inspect_bounds(index, paper, subject, cell.bounds) {
+            if cells.len() < MAX_OVERLAP_CELLS_PER_PAGE {
+                cells.push((cell_index, cell, edges));
+            } else {
+                report.overlap_scan_limited = true;
+            }
+        }
+    }
+    for (picture_index, picture) in page.pictures.iter().enumerate() {
+        report.inspect_bounds(index, paper, LayoutSubject::Picture { index: picture_index }, picture.bounds);
+    }
+
+    cells.sort_unstable_by_key(|(index, cell, _)| {
+        let table = cell.table;
+        (table.anchor.section, table.anchor.index, table.control, *index)
+    });
+    for group in cells.chunk_by(|a, b| a.1.table == b.1.table) {
+        for (offset, &(cell_index, cell, edges)) in group.iter().enumerate() {
+            for &(other_index, other, other_edges) in &group[offset + 1..] {
+                if *remaining_pairs == 0 {
+                    report.overlap_scan_limited = true;
+                    return;
+                }
+                *remaining_pairs -= 1;
+                if edges.overlaps(other_edges) {
+                    report.add(index, LayoutSubject::TableCell {
+                        index: cell_index, table: cell.table, row: cell.row, column: cell.column,
+                    }, cell.bounds, LayoutIssueKind::OverlappingCell {
+                        index: other_index, row: other.row, column: other.column, bounds: other.bounds,
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Edges {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Edges {
+    fn from_rect(rect: PageRect) -> Option<Self> {
+        let right = rect.x + rect.width;
+        let bottom = rect.y + rect.height;
+        if ![rect.x, rect.y, right, bottom].into_iter().all(f64::is_finite)
+            || right <= rect.x || bottom <= rect.y
+        {
+            return None;
+        }
+        Some(Self { left: rect.x, top: rect.y, right, bottom })
+    }
+
+    fn contains(self, other: Self) -> bool {
+        self.left <= other.left && self.top <= other.top && self.right >= other.right && self.bottom >= other.bottom
+    }
+
+    fn overlaps(self, other: Self) -> bool {
+        self.left < other.right && other.left < self.right && self.top < other.bottom && other.top < self.bottom
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyUnderline, DocumentFormat, FontSlant, FontWeight, PageLength, PagePicture,
+        PageTextRun, Paragraph, ReplaceText, TableCellRegion, TextPosition, TextRange, open};
+    use std::fs;
+
+    const BODY: Paragraph = Paragraph { section: 0, index: 0 };
+    const TABLE: TableAddress = TableAddress { anchor: BODY, control: 3 };
+    const TEXT: &str = "쪽 검사 🙂";
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
+        73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 2,
+        0, 0, 0, 144, 119, 83, 222, 0, 0, 0, 12, 73, 68, 65, 84,
+        120, 156, 99, 48, 41, 155, 2, 0, 2, 32, 1, 63, 212, 17,
+        101, 144, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn reopens_native_text_cells_and_picture_and_preserves_both_file_formats() {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let text = write_body(&mut editor, blank);
+        let insertion = TextPosition { paragraph: BODY, byte: TEXT.len() };
+        let split = editor.split_paragraph(text, insertion).unwrap();
+        let table = editor.insert_table(split.version, split.caret, 2, 2).unwrap();
+        let authored = editor.insert_inline_png(table, insertion, PageLength(1800), PageLength(1200), PNG).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(authored, format).unwrap();
+            let path = scratch.path().join(format!("합성 검사.{extension}"));
+            fs::write(&path, &bytes).unwrap();
+            let mut reader = open();
+            let version = reader.open_file(path.clone()).unwrap();
+            let before = reader.encode_document(version, format).unwrap();
+            let layout = reader.page_layout(version, 0..1).unwrap();
+            let page = &layout.pages[0];
+            assert!(page.text.iter().any(|run| run.text.contains('쪽')));
+            assert_eq!(page.table_cells.len(), 4);
+            assert_eq!(page.pictures.len(), 1);
+
+            let observed = audit_layout(&reader, version, 0..1).unwrap();
+            assert_eq!(observed, audit_layout(&reader, version, 0..1).unwrap());
+            assert_eq!((observed.version, observed.pages), (version, 0..1));
+            assert!(!observed.truncated && !observed.overlap_scan_limited);
+            assert!(observed.issues.is_empty(), "{format:?}: {:?}", observed.issues);
+            assert_eq!(reader.encode_document(version, format).unwrap(), before);
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn range_limit_and_stale_versions_remain_typed() {
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        for range in [0..0, Range { start: 2, end: 1 }, 1..2] {
+            assert_eq!(audit_layout(&editor, blank, range), Err(LayoutAuditError::InvalidPageRange));
+        }
+        assert_eq!(audit_layout(&editor, blank, 0..MAX_PAGES + 1), Err(LayoutAuditError::TooManyPages));
+        let current = write_body(&mut editor, blank);
+        assert_eq!(audit_layout(&editor, blank, 0..1), Err(LayoutAuditError::Document(DocumentError::StaleVersion)));
+        assert_eq!(editor.paragraph(current, BODY).unwrap(), TEXT);
+    }
+
+    #[test]
+    fn findings_preserve_page_addresses_and_do_not_compare_touching_or_unrelated_cells() {
+        let mut page = empty_page();
+        let first_run = run(rect(-1.0, 2.0, 20.0, 8.0), f64::NAN, " ");
+        let invalid_run = run(rect(f64::NAN, 2.0, 20.0, 8.0), 4.0, "Known family");
+        page.text = vec![first_run, invalid_run];
+        page.table_cells = vec![
+            cell(TABLE, 0, rect(90.0, 25.0, 10.0, 10.0)),
+            cell(TABLE, 1, rect(95.0, 25.0, 10.0, 10.0)),
+            cell(TABLE, 2, rect(80.0, 25.0, 10.0, 10.0)),
+            cell(TableAddress { control: 4, ..TABLE }, 0, rect(90.0, 25.0, 10.0, 10.0)),
+        ];
+        page.pictures = vec![
+            picture(rect(12.0, 98.0, 4.0, 4.0)),
+            picture(rect(f64::MAX, 12.0, f64::MAX, 4.0)),
+            picture(rect(20.0, 20.0, 0.0, 1.0)),
+        ];
+
+        let report = inspect(&page);
+        assert_eq!(report.issues.iter().map(|issue| issue.kind).collect::<Vec<_>>(), [
+            LayoutIssueKind::OutsidePage, LayoutIssueKind::InvalidBaseline, LayoutIssueKind::EmptyFontFamily,
+            LayoutIssueKind::InvalidBounds, LayoutIssueKind::OutsidePage, LayoutIssueKind::OutsidePage,
+            LayoutIssueKind::InvalidBounds, LayoutIssueKind::InvalidBounds,
+            LayoutIssueKind::OverlappingCell { index: 1, row: 0, column: 1, bounds: page.table_cells[1].bounds },
+        ]);
+        assert!(report.issues.iter().all(|issue| issue.page_index == page.index));
+        assert_eq!(report.issues[0].subject, LayoutSubject::TextRun { index: 0 });
+        assert_eq!(report.issues[0].bounds, page.text[0].bounds);
+        assert!(report.issues[3].bounds.x.is_nan());
+        assert_eq!(report.issues[5].subject, LayoutSubject::Picture { index: 0 });
+        assert_eq!(report.issues.last().unwrap().subject, LayoutSubject::TableCell { index: 0, table: TABLE, row: 0, column: 0 });
+        assert!(!format!("{report:?}").contains("private test payload"));
+    }
+
+    #[test]
+    fn invalid_paper_geometry_leaves_its_boundary_undefined() {
+        let mut page = empty_page();
+        page.size.height = -1.0;
+        page.text.push(run(rect(100.0, 200.0, 20.0, 10.0), 210.0, "Observed family"));
+        let report = inspect(&page);
+        assert_eq!(report.issues, [LayoutIssue {
+            page_index: page.index, subject: LayoutSubject::Page, bounds: page.size, kind: LayoutIssueKind::InvalidBounds,
+        }]);
+    }
+
+    #[test]
+    fn findings_and_overlap_work_have_independent_limits() {
+        let mut page = empty_page();
+        page.pictures = (0..MAX_ISSUES + 1).map(|_| picture(rect(120.0, 2.0, 1.0, 1.0))).collect();
+        page.table_cells = (0..200).map(|column| cell(TABLE, column, rect(f64::from(column) * 0.4, 20.0, 0.25, 4.0))).collect();
+        let report = inspect(&page);
+        assert!(report.truncated && report.overlap_scan_limited);
+        assert_eq!(report.issues.len(), MAX_ISSUES);
+        assert_eq!(report.issues.last().unwrap().subject, LayoutSubject::Picture { index: MAX_ISSUES - 1 });
+
+        page.pictures.clear();
+        page.table_cells = (0..MAX_OVERLAP_CELLS_PER_PAGE + 1).map(|control| {
+            cell(TableAddress { control, ..TABLE }, 0, rect(3.0, 3.0, 1.0, 1.0))
+        }).collect();
+        let report = inspect(&page);
+        assert!(report.issues.is_empty() && !report.truncated && report.overlap_scan_limited);
+    }
+
+    fn write_body(editor: &mut Jueony, version: DocumentVersion) -> DocumentVersion {
+        editor.replace_text(ReplaceText {
+            version, replacement: TEXT, range: TextRange { paragraph: BODY, bytes: 0..0 },
+        }).unwrap()
+    }
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> PageRect { PageRect { x, y, width, height } }
+
+    fn empty_page() -> DocumentPage {
+        DocumentPage { index: 7, size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
+            table_cells: Vec::new(), pictures: Vec::new() }
+    }
+
+    fn run(bounds: PageRect, baseline_y: f64, font_family: &str) -> PageTextRun {
+        PageTextRun { text: "private test payload".into(), bounds, baseline_y, font_family: font_family.into(),
+            font_size: 12.0, font_weight: FontWeight::Regular, font_slant: FontSlant::Upright, underline: BodyUnderline::Off }
+    }
+
+    fn cell(table: TableAddress, column: u16, bounds: PageRect) -> TableCellRegion {
+        TableCellRegion { table, row: 0, column, bounds }
+    }
+
+    fn picture(bounds: PageRect) -> PagePicture { PagePicture { bounds, png: PNG.into() } }
+
+    fn inspect(page: &DocumentPage) -> LayoutAuditReport {
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let mut report = LayoutAuditReport::new(version, page.index..page.index + 1);
+        let mut remaining_pairs = MAX_CELL_PAIR_CHECKS;
+        audit_page(&mut report, page, &mut remaining_pairs);
+        report
+    }
+}

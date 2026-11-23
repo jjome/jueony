@@ -71,7 +71,7 @@
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. · [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md) |
 | <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅과 연결 폴더 재실행, 질문·응답 승인 저장, 활성 채팅 기록 읽기 전용 화면과 역할 분리 확인. 환경·예전 사용자 데이터 가져오기 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) |
-| <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) |
+| <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | CLI 쪽 구조와 PDF 원본 보존, 글줄·그림·표 셀 좌표·겹침의 읽기 전용 앱 검사 검증. 검사 CLI·다중 쪽 출력·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) · [쪽 배치 검사](../apps/editor-native/.dosa/layout_audit.md) |
 
 <a id="phase-3"></a>
 ### 3단계 · 업무·AI와 배포

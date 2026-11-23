@@ -11,6 +11,7 @@ mod host;
 #[path = "domain/services/history.rs"]
 mod history;
 mod jueony;
+pub mod layout_audit;
 pub mod macro_recipe;
 #[cfg(windows)]
 pub mod macro_store;

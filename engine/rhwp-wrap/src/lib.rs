@@ -743,6 +743,21 @@ impl Document {
         self.inner.tables_in_paragraph(anchor)
     }
 
+    /// Merge the inclusive rectangle of a flat table that fits on one page.
+    pub fn merge_table_cells(
+        &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, start, Some(end))
+    }
+
+    /// Restore the grid of a merged cell, leaving its paragraphs in the primary cell.
+    /// The address must identify the cell's top-left corner.
+    pub fn split_table_cell(
+        &mut self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, cell, None)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.

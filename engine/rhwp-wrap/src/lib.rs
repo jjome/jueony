@@ -1453,6 +1453,18 @@ impl Document {
         self.inner.set_section_master_text(section, master)
     }
 
+    /// Returns the section's uniform page background as RGB, or no fill.
+    pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
+        self.inner.section_solid_background(section)
+    }
+
+    /// Sets or clears the solid background of all pages of one section.
+    pub fn set_section_solid_background(
+        &mut self, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_solid_background(section, color)
+    }
+
     /// Replace the page setup of one supported body section. Returns true when
     /// the stored geometry changed and can be saved with its existing content.
     pub fn set_section_page_setup(

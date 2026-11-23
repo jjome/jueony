@@ -1,4 +1,7 @@
-use crate::model::{PageLayout, Paragraph, TextPosition, TextRange};
+use crate::model::{
+    CellParagraph, CellTextPosition, CellTextRange, PageLayout, Paragraph, TableAddress,
+    TextPosition, TextRange,
+};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,6 +65,34 @@ pub(crate) trait DocumentEngine {
         document: &mut Self::Document,
         first: Paragraph,
     ) -> Result<TextPosition, DocumentError>;
+
+    fn insert_table(
+        &self,
+        document: &mut Self::Document,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    ) -> Result<(), DocumentError>;
+
+    fn tables(
+        &self,
+        document: &Self::Document,
+        anchor: Paragraph,
+    ) -> Result<Vec<TableAddress>, DocumentError>;
+
+    fn cell_paragraph<'a>(
+        &self,
+        document: &'a Self::Document,
+        address: CellParagraph,
+    ) -> Result<&'a str, DocumentError>;
+
+    /// Returns the caret and whether the engine changed the document.
+    fn replace_cell_text(
+        &self,
+        document: &mut Self::Document,
+        range: CellTextRange,
+        replacement: &str,
+    ) -> Result<(CellTextPosition, bool), DocumentError>;
 
     fn encode(
         &self,

@@ -1,7 +1,8 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    DocumentId, DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition,
+    CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
+    Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
 
@@ -109,6 +110,65 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn insert_table(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| {
+            engine.insert_table(document, at, rows, columns)
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn tables(
+        &self,
+        document: &EngineDocument<E>,
+        anchor: Paragraph,
+    ) -> Result<Vec<TableAddress>, DocumentError> {
+        self.engine.tables(&document.document, anchor)
+    }
+
+    pub(crate) fn cell_paragraph<'a>(
+        &self,
+        document: &'a EngineDocument<E>,
+        address: CellParagraph,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.cell_paragraph(&document.document, address)
+    }
+
+    pub(crate) fn replace_cell_text(
+        &self,
+        document: &mut EngineDocument<E>,
+        request: ReplaceCellText<'_>,
+    ) -> Result<CellEditReceipt, DocumentError> {
+        if request.version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let text = self.cell_paragraph(document, request.range.paragraph)?;
+        if text.get(request.range.bytes.clone()).is_none() {
+            return Err(DocumentError::InvalidRange);
+        }
+
+        let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        let (caret, changed) = self.engine.replace_cell_text(
+            &mut document.document,
+            request.range,
+            request.replacement,
+        )?;
+        if changed {
+            document.history.record_edit(previous);
+            document.version = next;
+        }
+        Ok(CellEditReceipt { version: document.version(), caret })
+    }
+
     fn record_change<Outcome>(
         &self,
         document: &mut EngineDocument<E>,
@@ -160,7 +220,7 @@ impl<E: DocumentEngine> Editing<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::TextRange;
+    use crate::model::{CellTextPosition, CellTextRange, TextRange};
 
     const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 
@@ -204,6 +264,22 @@ mod tests {
         }
 
         fn join_paragraphs(&self, _: &mut String, _: Paragraph) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_table(&self, _: &mut String, _: TextPosition, _: u16, _: u16) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn tables(&self, _: &String, _: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn cell_paragraph<'a>(&self, _: &'a String, _: CellParagraph) -> Result<&'a str, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn replace_cell_text(&self, _: &mut String, _: CellTextRange, _: &str) -> Result<(CellTextPosition, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

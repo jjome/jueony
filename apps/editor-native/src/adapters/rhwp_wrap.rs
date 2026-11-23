@@ -1,6 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    DocumentPage, PageLayout, PageRect, PageTextRun, Paragraph, TextPosition, TextRange,
+    CellParagraph, CellTextPosition, CellTextRange, DocumentPage, PageLayout, PageRect,
+    PageTextRun, Paragraph, TableAddress, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -15,6 +16,26 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
         section: paragraph.section,
         paragraph: paragraph.index,
     }
+}
+
+fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
+    Paragraph { section: paragraph.section, index: paragraph.paragraph }
+}
+
+fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
+    rhwp_wrap::CellParagraph {
+        table: rhwp_wrap::TableAddress {
+            anchor: body_paragraph(address.table.anchor),
+            control: address.table.control,
+        },
+        row: address.row,
+        column: address.column,
+        paragraph: address.paragraph,
+    }
+}
+
+fn read_error(_: ReadDocumentError) -> DocumentError {
+    DocumentError::InvalidRange
 }
 
 fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
@@ -38,10 +59,7 @@ fn edit_error(error: EditDocumentError) -> DocumentError {
 fn returned_caret(edit: rhwp_wrap::AppliedEdit) -> Result<TextPosition, DocumentError> {
     let caret = edit.insertion_end.ok_or(DocumentError::EngineFailure)?;
     Ok(TextPosition {
-        paragraph: Paragraph {
-            section: caret.paragraph.section,
-            index: caret.paragraph.paragraph,
-        },
+        paragraph: app_paragraph(caret.paragraph),
         byte: caret.byte,
     })
 }
@@ -76,11 +94,7 @@ impl DocumentEngine for RhwpWrap {
         document: &'a Document,
         paragraph: Paragraph,
     ) -> Result<&'a str, DocumentError> {
-        document.paragraph_text(body_paragraph(paragraph)).map_err(|error| match error {
-            ReadDocumentError::ParagraphNotFound | ReadDocumentError::InvalidRange => {
-                DocumentError::InvalidRange
-            }
-        })
+        document.paragraph_text(body_paragraph(paragraph)).map_err(read_error)
     }
 
     fn replace(
@@ -118,6 +132,46 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<TextPosition, DocumentError> {
         let first = body_paragraph(first);
         returned_caret(document.apply(DocumentEdit::JoinParagraphs { first }).map_err(edit_error)?)
+    }
+
+    fn insert_table(
+        &self,
+        document: &mut Document,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    ) -> Result<(), DocumentError> {
+        let at = rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph),
+            byte: at.byte,
+        };
+        document.apply(DocumentEdit::InsertTable { at, rows, columns })
+            .map(|_| ())
+            .map_err(edit_error)
+    }
+
+    fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
+        let addresses = document.tables_in_paragraph(body_paragraph(anchor)).map_err(read_error)?;
+        Ok(addresses.into_iter().map(|table| TableAddress {
+            anchor: app_paragraph(table.anchor),
+            control: table.control,
+        }).collect())
+    }
+
+    fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {
+        document.cell_paragraph_text(engine_cell(address)).map_err(read_error)
+    }
+
+    fn replace_cell_text(
+        &self,
+        document: &mut Document,
+        range: CellTextRange,
+        replacement: &str,
+    ) -> Result<(CellTextPosition, bool), DocumentError> {
+        let address = range.paragraph;
+        let range = rhwp_wrap::CellTextRange { paragraph: engine_cell(address), bytes: range.bytes };
+        let edit = document.replace_cell_text(range, replacement).map_err(edit_error)?;
+        Ok((CellTextPosition { paragraph: address, byte: edit.caret.byte }, edit.changed))
     }
 
     fn encode(&self, document: &Document, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

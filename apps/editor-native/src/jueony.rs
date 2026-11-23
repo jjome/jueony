@@ -2,7 +2,10 @@ use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
-use crate::model::{DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition};
+use crate::model::{
+    CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, PageLayout, Paragraph,
+    ReplaceCellText, ReplaceText, TableAddress, TextPosition,
+};
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -49,6 +52,28 @@ impl Jueony {
 
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
         self.host.join_paragraphs(version, first)
+    }
+
+    pub fn insert_table(
+        &mut self,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_table(version, at, rows, columns)
+    }
+
+    pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
+        self.host.tables(version, anchor)
+    }
+
+    pub fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
+        self.host.cell_paragraph(version, address)
+    }
+
+    pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
+        self.host.replace_cell_text(request)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

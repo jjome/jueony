@@ -4,7 +4,10 @@ use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::{FileBinding, FileError, SaveReceipt};
 use crate::history::Direction;
-use crate::model::{DocumentId, DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition};
+use crate::model::{
+    CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
+    Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
+};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -99,6 +102,30 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.join_paragraphs(doc, version, first)
+    }
+
+    pub(crate) fn insert_table(
+        &mut self,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table(doc, version, at, rows, columns)
+    }
+
+    pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
+        self.editing.tables(self.current_document(version)?, anchor)
+    }
+
+    pub(crate) fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
+        self.editing.cell_paragraph(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_text(doc, request)
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

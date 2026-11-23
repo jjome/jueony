@@ -43,6 +43,44 @@ pub struct EditReceipt {
     pub caret: TextPosition,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableAddress {
+    pub anchor: Paragraph,
+    pub control: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellParagraph {
+    pub table: TableAddress,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellTextRange {
+    pub paragraph: CellParagraph,
+    pub bytes: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellTextPosition {
+    pub paragraph: CellParagraph,
+    pub byte: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CellEditReceipt {
+    pub version: DocumentVersion,
+    pub caret: CellTextPosition,
+}
+
+pub struct ReplaceCellText<'a> {
+    pub version: DocumentVersion,
+    pub range: CellTextRange,
+    pub replacement: &'a str,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextRange {
     pub paragraph: Paragraph,

@@ -55,3 +55,20 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 ```
 
 실제 검증은 고정 의존성 캐시로 컴파일한 독립 `rustc --test` 하니스에서 수행했다. `build/rhwp-wrap/agent-review-batch-probe/verify-desktop.ps1`은 15초 실행 제한으로 해당 테스트만 실행한다. 기본 샌드박스에서 `CreateDesktopW`가 접근을 거절해 비활성 데스크톱 생성 권한이 있는 환경에서 재실행했다. Escape, 닫기, 문서 변경 후 적용 거절, 정상 적용·Undo의 네 시나리오가 하나의 테스트에서 통과했다. 실행 로그 `build/rhwp-wrap/agent-review-batch-probe/desktop-test.log`의 SHA-256은 `9c8e06026f88d78cf3d73485284520faab0a21bd78dd2cedf65131b65bd0f1e8`이다.
+
+## 04:29 편집기 통합 후보
+
+기준 main은 `0d3a8d4a`다. 본문 재작성은 전송 전에 사용자 선택을 캡처하고, 기존 제공자의 응답 전문을 단일 슬롯의 교체 문자열로 전달한다. 합성 다중 호출은 같은 `review_agent_tools` 경로를 사용한다. 제공자의 일반 응답 텍스트를 구조화된 도구 호출로 파싱하지 않는다.
+
+`WindowState`가 검토와 승인 상태를 소유한다. 기존 모달에는 위치와 교체 전후를 담은 표시용 문자열만 넘긴다. 확인 후 `PostMessageW`에 숫자 식별자만 담으며, 포인터나 편집기 상태를 메시지에 넣지 않는다. 창은 해당 식별자의 승인 상태를 한 번 소비한다. 처리할 때 현재 문서 버전과 선택을 사용한다. 메뉴 및 창 닫기 경로와 `WM_NCDESTROY`는 검토를 취소한다. 모달이 돌아왔을 때 검토 식별자가 이미 사라졌으면 적용을 예약할 수 없다. 포커스 복원은 활성 소유 창과 그 안의 유효한 컨트롤에 한정한다.
+
+독립 Windows 테스트는 실제 편집기 창을 비활성 데스크톱에 만들며 입력 데스크톱을 전환하지 않는다. 준비된 Windows GNU 도구와 엔진으로 아래 표적을 재현할 수 있다. 검증 시 `TEMP`·`TMP`는 현재 worktree 아래에 두고 비활성 데스크톱을 만들 수 있는 권한으로 실행한다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-window-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact window::window_tabs_test::window_agent_review_test::native_agent_review_queue_integration --nocapture
+```
+
+실제 실행에서 준비 엔진과 의존성 아티팩트를 재사용하고 병합 기준의 rhwp-wrap, 편집기 라이브러리, 편집기 테스트 바이너리를 다시 컴파일했다. 로컬 검증 명령은 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/build-window-agent.ps1`과 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/run-window-agent.ps1`이다.
+
+- 격리 데스크톱 테스트 1개가 통과했다. 실제 Win32 큐와 대화상자로 Escape, 모달 닫기, 수동 입력 뒤 적용 거절, 정상 적용 후 한 단계 Undo, 적용 대기 중 소유 창 닫기의 5가지 시나리오를 실행했다. 모달 종료마다 기존 자식 컨트롤의 포커스가 복원됐다. `window-agent-test.log`의 SHA-256은 `b6f624dd59c82a7d83341161b98d613f9479e73aa3e7f7a814ac2527ffd4be96`이다.
+- 같은 테스트 바이너리에서 `agent_review::tests::` 필터로 모듈 회귀 검사 12개가 통과했다. `window-agent-regression.log`의 SHA-256은 `b55cfeead80e8a37c7d1523fac7f6c6bc96756aabaa510d229a584472220b23f`이다. 두 로그 모두 `build/rhwp-wrap/agent-review-batch-probe` 아래에 있다.

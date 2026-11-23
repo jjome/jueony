@@ -11,7 +11,9 @@ use jueony_editor_native::{
     TableAddress, TableColumnSide, TableDimensions, TableSpanEdit, TextPosition, TextRange, open,
 };
 
-use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
+use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview};
+#[cfg(test)]
+use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -838,6 +840,29 @@ impl Preview {
         self.saved_version != Some(self.version)
     }
 
+    fn agent_selection(&self) -> Result<Option<TextRange>, DocumentError> {
+        Ok(self.selected_bytes()?.map(|bytes| TextRange { paragraph: self.caret.paragraph, bytes }))
+    }
+
+    pub(crate) fn capture_agent_tool_review(
+        &self, slots: Option<Vec<TextRange>>,
+    ) -> Result<WindowAgentReview, AgentToolPortError> {
+        let selection = self.agent_selection().map_err(|error| AgentToolPortError::Edit(AgentEditError::Engine(error)))?
+            .ok_or(AgentToolPortError::Edit(AgentEditError::InvalidRange))?;
+        WindowAgentReview::capture(&self.editor, self.version, selection, slots)
+    }
+
+    pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
+        let selection = self.agent_selection().ok().flatten();
+        let receipt = review.apply(&mut self.editor, self.version, selection)?;
+        if receipt.version == self.version {
+            return Ok(false);
+        }
+        self.apply_edit(Ok(receipt));
+        Ok(true)
+    }
+
+    #[cfg(test)]
     pub fn capture_agent_edit(&self) -> Result<AgentEditCapture, AgentEditError> {
         let bytes = self.selected_bytes().map_err(AgentEditError::Engine)?
             .ok_or(AgentEditError::InvalidRange)?;
@@ -852,6 +877,7 @@ impl Preview {
         compare_documents(&self.editor, self.version, other, version)
     }
 
+    #[cfg(test)]
     pub fn apply_agent_edit(&mut self, edit: ApprovedAgentEdit) -> Result<bool, AgentEditError> {
         match edit.apply(&mut self.editor, self.version)? {
             AgentEditOutcome::Applied(receipt) => {

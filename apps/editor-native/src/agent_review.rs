@@ -318,6 +318,96 @@ pub(crate) enum AgentToolPortError {
     Edit(AgentEditError),
 }
 
+impl fmt::Display for AgentToolPortError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Edit(error) => error.fmt(output),
+            Self::Busy => output.write_str("이미 검토 중인 AI 제안이 있습니다."),
+            Self::Cancelled => output.write_str("AI 제안 적용을 취소했습니다."),
+            Self::RoundLimit => output.write_str("AI 도구 검토 횟수 제한에 도달했습니다."),
+            Self::StaleRound => output.write_str("현재 검토 중인 AI 제안이 아닙니다."),
+            Self::UnknownTool | Self::InvalidRequestId | Self::DuplicateRequest => {
+                output.write_str("AI 응답에 유효하지 않은 도구 요청이 있습니다.")
+            }
+        }
+    }
+}
+
+pub(crate) struct WindowAgentReview {
+    port: AgentToolPort,
+    round: AgentToolRound,
+    version: DocumentVersion,
+    selection: TextRange,
+    slots: Vec<TextRange>,
+    text: String,
+    caret_byte: usize,
+}
+
+impl WindowAgentReview {
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, selection: TextRange, slots: Option<Vec<TextRange>>,
+    ) -> Result<Self, AgentToolPortError> {
+        let text = AgentEditCapture::capture(editor, version, selection.clone())
+            .map_err(AgentToolPortError::Edit)?.before;
+        let slots = slots.unwrap_or_else(|| vec![selection.clone()]);
+        if slots.iter().any(|slot| slot.paragraph != selection.paragraph
+            || slot.bytes.start < selection.bytes.start || slot.bytes.end > selection.bytes.end)
+        {
+            return Err(AgentToolPortError::Edit(AgentEditError::OutsideScope));
+        }
+        let mut port = AgentToolPort::default();
+        let round = port.begin(editor, version, &slots)?;
+        let caret_byte = selection.bytes.start;
+        Ok(Self { port, round, version, selection, slots, text, caret_byte })
+    }
+
+    pub(crate) fn selected_text(&self) -> &str {
+        &self.text
+    }
+
+    pub(crate) fn version(&self) -> DocumentVersion {
+        self.version
+    }
+
+    pub(crate) fn receive(
+        &mut self, calls: Vec<AgentToolCall>,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive(&self.round, calls)?;
+        let mut before = Vec::new();
+        let mut after = Vec::new();
+        let previews = self.port.previews(&self.round)?;
+        let single = previews.len() == 1;
+        for edit in previews {
+            if single {
+                self.caret_byte = edit.range.bytes.start + edit.after.len();
+            }
+            let location = format!("구역 {} · 문단 {} · UTF-8 {}–{}",
+                edit.range.paragraph.section + 1, edit.range.paragraph.index + 1,
+                edit.range.bytes.start, edit.range.bytes.end);
+            before.push(format!("{location}\r\n{}", edit.before));
+            after.push(format!("{location}\r\n{}", edit.after));
+        }
+        Ok((before.join("\r\n\r\n"), after.join("\r\n\r\n")))
+    }
+
+    pub(crate) fn confirm(&mut self) -> Result<(), AgentToolPortError> {
+        self.port.confirm(&self.round)
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.port.cancel();
+    }
+
+    pub(crate) fn apply(
+        mut self, editor: &mut Jueony, version: DocumentVersion, selection: Option<TextRange>,
+    ) -> Result<EditReceipt, AgentToolPortError> {
+        let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
+        let version = self.port.apply_confirmed(&self.round, editor, version, scope)?;
+        let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
+        Ok(EditReceipt { version, caret })
+    }
+}
+
 enum ToolRoundState {
     Waiting(AgentToolScope),
     Reviewing(AgentToolReview),

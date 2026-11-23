@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
+use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 const SCHEMA: u32 = 1;
@@ -28,6 +29,7 @@ pub enum MacroStoreError {
     InvalidWorkspace,
     InvalidName,
     InvalidDefinition(MacroRecipeError),
+    InvalidRecording,
     NameInUse,
     WrongWorkspace,
     ChangedDefinition,
@@ -47,6 +49,7 @@ impl fmt::Display for MacroStoreError {
             InvalidWorkspace | WrongWorkspace => "반복 치환 정의를 관리할 업무를 확인하세요.",
             InvalidName => "앞뒤 공백이나 제어 문자 없이 정의 이름을 입력하세요.",
             InvalidDefinition(error) => return write!(output, "{error}"),
+            InvalidRecording => "기록된 명령과 변수 선언을 확인하세요.",
             NameInUse => "이 업무에 같은 이름의 반복 치환 정의가 있습니다.",
             ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
             UnsupportedSchema(_) => "이 버전의 반복 치환 정의를 열 수 없습니다.",
@@ -129,6 +132,13 @@ struct Snapshot<D> {
     definitions: D,
 }
 
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Recording {
+    name: String,
+    recipe: DocumentMacro,
+}
+
 pub struct MacroStore {
     directory: PathBuf,
 }
@@ -199,6 +209,46 @@ impl MacroStore {
         })
     }
 
+    pub fn load_recording(
+        &self, workspace: WorkspaceId, name: &str,
+    ) -> Result<Option<DocumentMacro>, MacroStoreError> {
+        if !valid_name(name) {
+            return Err(MacroStoreError::InvalidName);
+        }
+        let path = self.workspace_path(workspace, "recordings.json")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let bytes = snapshot_bytes(&path)?;
+        Ok(decode_recordings(bytes.as_deref(), workspace)?.into_iter()
+            .find(|entry| entry.name == name).map(|entry| entry.recipe))
+    }
+
+    pub fn save_recording(
+        &self, workspace: WorkspaceId, name: &str, recipe: &DocumentMacro,
+    ) -> Result<(), MacroStoreError> {
+        if !valid_name(name) {
+            return Err(MacroStoreError::InvalidName);
+        }
+        if !recipe.is_valid_recording() {
+            return Err(MacroStoreError::InvalidRecording);
+        }
+        let path = self.workspace_path(workspace, "recordings.json")?;
+        let lock = self.workspace_path(workspace, "recordings.lock")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _writer = lock_writers(&lock)?;
+        let previous = snapshot_bytes(&path)?;
+        let mut recordings = decode_recordings(previous.as_deref(), workspace)?;
+        let insertion = match recordings.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
+            Ok(index) if &recordings[index].recipe == recipe => return Ok(()),
+            Ok(_) => return Err(MacroStoreError::NameInUse),
+            Err(index) => index,
+        };
+        if recordings.len() == MAX_DEFINITIONS {
+            return Err(MacroStoreError::TooLarge);
+        }
+        recordings.insert(insertion, Recording { name: name.into(), recipe: recipe.clone() });
+        self.publish(&path, previous.as_deref(), workspace, &recordings, decode_recordings)
+    }
+
     fn update<T>(
         &self, workspace: WorkspaceId,
         edit: impl FnOnce(&mut Vec<Entry>) -> Result<(T, bool), MacroStoreError>,
@@ -211,13 +261,14 @@ impl MacroStore {
         let mut definitions = decode_snapshot(previous.as_deref(), workspace)?;
         let (result, changed) = edit(&mut definitions)?;
         if changed {
-            self.publish(&path, previous.as_deref(), workspace, &definitions)?;
+            self.publish(&path, previous.as_deref(), workspace, &definitions, decode_snapshot)?;
         }
         Ok(result)
     }
 
-    fn publish(
-        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, definitions: &[Entry],
+    fn publish<T: Serialize + PartialEq>(
+        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, definitions: &[T],
+        decode: impl FnOnce(Option<&[u8]>, WorkspaceId) -> Result<Vec<T>, MacroStoreError>,
     ) -> Result<(), MacroStoreError> {
         let data = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions })
             .map_err(|_| MacroStoreError::CorruptSnapshot)?;
@@ -229,7 +280,7 @@ impl MacroStore {
         file.write_all(&data)?;
         file.sync_all()?;
         file.seek(SeekFrom::Start(0))?;
-        if decode_snapshot(Some(&read_bounded(file)?), workspace)?.as_slice() != definitions {
+        if decode(Some(&read_bounded(file)?), workspace)?.as_slice() != definitions {
             return Err(MacroStoreError::CorruptSnapshot);
         }
         if snapshot_bytes(path)?.as_deref() != previous {
@@ -268,6 +319,22 @@ fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<E
         || saved.definitions.iter().any(|entry| {
             !valid_name(&entry.name) || BodyReplacementRecipe::new(&entry.needle_template, &entry.replacement_template).is_err()
         })
+    {
+        return Err(MacroStoreError::CorruptSnapshot);
+    }
+    Ok(saved.definitions)
+}
+
+fn decode_recordings(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Recording>, MacroStoreError> {
+    let Some(bytes) = bytes else { return Ok(Vec::new()) };
+    let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+    if header.schema != SCHEMA {
+        return Err(MacroStoreError::UnsupportedSchema(header.schema));
+    }
+    let saved: Snapshot<Vec<Recording>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+    if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
+        || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
+        || saved.definitions.iter().any(|entry| !valid_name(&entry.name) || !entry.recipe.is_valid_recording())
     {
         return Err(MacroStoreError::CorruptSnapshot);
     }

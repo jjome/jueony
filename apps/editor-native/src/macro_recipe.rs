@@ -72,6 +72,14 @@ impl BodyReplacementRecipe {
         Ok((needle, replacement))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn variables_declared_in<T>(&self, variables: &BTreeMap<String, T>) -> bool {
+        self.needle.0.iter().chain(&self.replacement.0).all(|part| match part {
+            TemplatePart::Literal(_) => true,
+            TemplatePart::Variable(name) => variables.contains_key(name),
+        })
+    }
+
     /// Render both templates and capture exact matches from the selected revision.
     pub fn preview(
         &self,

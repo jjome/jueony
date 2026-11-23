@@ -1,9 +1,10 @@
 use std::collections::BTreeMap;
 
-use crate::{DocumentFormat, DocumentVersion, Jueony, ReplaceText, TextRange};
+use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextRange};
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, valid_variable_name};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum VariableType {
     Text,
     Integer,
@@ -18,19 +19,25 @@ pub enum ReplayError {
     MissingMatch,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct DocumentMacro {
     variables: BTreeMap<String, VariableType>,
     commands: Vec<Command>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields))]
 enum Command {
     Replace {
-        range: TextRange,
+        section: usize,
+        paragraph: usize,
+        start: usize,
+        end: usize,
         paragraph_before: String,
         replacement: String,
     },
-    ReplaceAll(BodyReplacementRecipe),
+    ReplaceAll { needle: String, replacement: String },
 }
 
 impl DocumentMacro {
@@ -51,7 +58,10 @@ impl DocumentMacro {
         let paragraph_before = editor.paragraph(edit.version, edit.range.paragraph)
             .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
         let command = Command::Replace {
-            range: edit.range.clone(),
+            section: edit.range.paragraph.section,
+            paragraph: edit.range.paragraph.index,
+            start: edit.range.bytes.start,
+            end: edit.range.bytes.end,
             paragraph_before: paragraph_before.to_owned(),
             replacement: edit.replacement.into(),
         };
@@ -64,8 +74,29 @@ impl DocumentMacro {
         Ok(after)
     }
 
-    pub fn add_replacement(&mut self, recipe: BodyReplacementRecipe) {
-        self.commands.push(Command::ReplaceAll(recipe));
+    pub fn add_replacement(&mut self, needle: &str, replacement: &str) -> Result<(), ReplayError> {
+        BodyReplacementRecipe::new(needle, replacement).map_err(ReplayError::Recipe)?;
+        self.commands.push(Command::ReplaceAll {
+            needle: needle.into(),
+            replacement: replacement.into(),
+        });
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn is_valid_recording(&self) -> bool {
+        self.variables.keys().all(|name| valid_variable_name(name))
+            && self.commands.iter().all(|command| match command {
+                Command::Replace { start, end, paragraph_before, .. } => {
+                    start <= end
+                        && paragraph_before.is_char_boundary(*start)
+                        && paragraph_before.is_char_boundary(*end)
+                }
+                Command::ReplaceAll { needle, replacement } => {
+                    BodyReplacementRecipe::new(needle, replacement)
+                        .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
+                }
+            })
     }
 
     pub fn replay(
@@ -106,16 +137,22 @@ impl DocumentMacro {
             .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
         for command in &self.commands {
             version = match command {
-                Command::Replace { range, paragraph_before, replacement } => {
+                Command::Replace { section, paragraph, start, end, paragraph_before, replacement } => {
+                    let range = TextRange {
+                        paragraph: Paragraph { section: *section, index: *paragraph },
+                        bytes: *start..*end,
+                    };
                     let current = editor.paragraph(version, range.paragraph)
                         .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
                     if current != paragraph_before.as_str() {
                         return Err(ReplayError::ChangedText);
                     }
-                    editor.replace_text(ReplaceText { version, range: range.clone(), replacement })
+                    editor.replace_text(ReplaceText { version, range, replacement })
                         .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?
                 }
-                Command::ReplaceAll(recipe) => {
+                Command::ReplaceAll { needle, replacement } => {
+                    let recipe = BodyReplacementRecipe::new(needle, replacement)
+                        .map_err(ReplayError::Recipe)?;
                     let proposal = recipe.preview(&editor, version, values)
                         .map_err(ReplayError::Recipe)?;
                     if proposal.review().matches == 0 {

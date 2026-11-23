@@ -46,7 +46,6 @@ impl ApprovedForm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::macro_recipe::BodyReplacementRecipe;
     use crate::macro_replay::VariableType;
     use crate::{Paragraph, ReplaceText, TextRange, open};
 
@@ -76,7 +75,7 @@ mod tests {
                 replacement: "결과 ",
             }).unwrap();
             recipe.declare_variable("count", VariableType::Integer).unwrap();
-            recipe.add_replacement(BodyReplacementRecipe::new("COUNT", "${count}").unwrap());
+            recipe.add_replacement("COUNT", "${count}").unwrap();
             let form = BusinessForm::new(input.clone(), recipe);
             let values = |count: &str| BTreeMap::from([("count".to_owned(), count.to_owned())]);
 
@@ -96,8 +95,8 @@ mod tests {
             }
 
             let mut broken = DocumentMacro::default();
-            broken.add_replacement(BodyReplacementRecipe::new("COUNT", "99").unwrap());
-            broken.add_replacement(BodyReplacementRecipe::new("missing", "failure").unwrap());
+            broken.add_replacement("COUNT", "99").unwrap();
+            broken.add_replacement("missing", "failure").unwrap();
             let broken = BusinessForm::new(input.clone(), broken);
             assert_eq!(broken.preview(&BTreeMap::new()).err(), Some(ReplayError::MissingMatch));
             assert_eq!(std::fs::read(source).unwrap(), input);

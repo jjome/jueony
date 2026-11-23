@@ -152,7 +152,7 @@ fn failed_windows_replacement_preserves_bytes_and_retry_succeeds() {
     let pinned = snapshot_bytes(&path).unwrap().unwrap();
     store.save(workspace, "둘째 정의", "c", "d").unwrap();
     let latest = fs::read(&path).unwrap();
-    assert!(matches!(store.publish(&path, Some(&pinned), workspace, &[]), Err(MacroStoreError::ChangedSnapshot)));
+    assert!(matches!(store.publish(&path, Some(&pinned), workspace, &[], decode_snapshot), Err(MacroStoreError::ChangedSnapshot)));
     assert_eq!(fs::read(path).unwrap(), latest);
     assert_eq!(store.list(workspace).unwrap().len(), 2);
 }
@@ -269,4 +269,91 @@ fn junction_to(junction: &Path, target: &Path) {
     let output = Command::new("cmd.exe").args(["/d", "/c", "mklink", "/J"])
         .arg(junction).arg(target).output().unwrap();
     assert!(output.status.success(), "junction creation: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_snapshots() {
+    use std::collections::BTreeMap;
+    use crate::macro_replay::{ReplayError, VariableType};
+    use crate::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let workspace = new_workspace(scratch.path(), "기록 업무");
+    let store = MacroStore::open(&profile).unwrap();
+    let name = "업무 기록";
+    let mut editor = open();
+    let version = editor.create_document().unwrap();
+    let source = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let mut recording = DocumentMacro::default();
+    recording.record_replace(&mut editor, ReplaceText {
+        version,
+        range: TextRange { paragraph, bytes: 0..0 },
+        replacement: "PLACEHOLDER",
+    }).unwrap();
+    recording.declare_variable("title", VariableType::Text).unwrap();
+    recording.declare_variable("count", VariableType::Integer).unwrap();
+    recording.declare_variable("ready", VariableType::Boolean).unwrap();
+    recording.add_replacement("PLACEHOLDER", "${title} / ${count} / ${ready}").unwrap();
+
+    store.save_recording(workspace, name, &recording).unwrap();
+    let snapshot = store.workspace_path(workspace, "recordings.json").unwrap();
+    let baseline = fs::read(&snapshot).unwrap();
+    assert_eq!(serde_json::from_slice::<Value>(&baseline).unwrap()["schema"], 1);
+    let reopened = MacroStore::open(&profile).unwrap();
+    let loaded = reopened.load_recording(workspace, name).unwrap().unwrap();
+    assert_eq!(loaded, recording);
+    reopened.save_recording(workspace, name, &loaded).unwrap();
+    assert_eq!(fs::read(&snapshot).unwrap(), baseline);
+
+    let values = |title: &str, count: &str, ready: &str| BTreeMap::from([
+        ("title".into(), title.into()),
+        ("count".into(), count.into()),
+        ("ready".into(), ready.into()),
+    ]);
+    for (title, count, ready) in [("정기 📝", "0", "false"), ("${literal}", "-9", "true")] {
+        let bytes = loaded.replay(&source, DocumentFormat::Hwp, &values(title, count, ready)).unwrap();
+        let mut output = open();
+        let version = output.open_document(&bytes).unwrap();
+        assert_eq!(output.paragraph(version, paragraph).unwrap(), format!("{title} / {count} / {ready}"));
+    }
+    for (name, inputs) in [
+        ("title", values("잘못\n된 값", "1", "true")),
+        ("count", values("제목", "9223372036854775808", "true")),
+        ("ready", values("제목", "1", "True")),
+    ] {
+        assert_eq!(loaded.replay(&source, DocumentFormat::Hwp, &inputs), Err(ReplayError::InvalidVariable(name.into())));
+    }
+
+    let lock_path = store.workspace_path(workspace, "recordings.lock").unwrap();
+    let lock = lock_writers(&lock_path).unwrap();
+    assert!(matches!(reopened.save_recording(workspace, "새 이름", &loaded), Err(MacroStoreError::Busy)));
+    assert_eq!(fs::read(&snapshot).unwrap(), baseline);
+    drop(lock);
+
+    let blocker = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE)
+        .open(&snapshot).unwrap();
+    assert!(matches!(reopened.save_recording(workspace, "새 이름", &loaded),
+        Err(MacroStoreError::Io(error)) if matches!(error.raw_os_error(), Some(5 | 32))));
+    assert_eq!(fs::read(&snapshot).unwrap(), baseline);
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 2);
+    drop(blocker);
+    reopened.save_recording(workspace, "새 이름", &loaded).unwrap();
+
+    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":2}"#.as_slice(), true)] {
+        fs::write(&snapshot, invalid).unwrap();
+        for result in [
+            reopened.load_recording(workspace, name).map(|_| ()),
+            reopened.save_recording(workspace, "다른 이름", &loaded),
+        ] {
+            if future {
+                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(2))));
+            } else {
+                assert!(matches!(result, Err(MacroStoreError::CorruptSnapshot)));
+            }
+        }
+        assert_eq!(fs::read(&snapshot).unwrap(), invalid);
+    }
 }

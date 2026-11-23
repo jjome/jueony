@@ -1,0 +1,1 @@
+{"result":"passed","workspaces":2,"sourceSha256":"a8c9de70f3106e27da226af5ae7d9579d40707b288a5c0c6e00013c69f0f8d65","evidenceDirectory":"C:\\Users\\jjome\\.codex\\worktrees\\c923\\jueony\\build\\rhwp-wrap\\nr18-synthetic-export-d2f48f3113c84d7491793a7bbfc8de86"}

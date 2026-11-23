@@ -1,0 +1,1 @@
+PASS wrong digest rejected; source hash and empty destination preserved

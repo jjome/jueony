@@ -23,7 +23,19 @@ const MAX_PNG_SIDE: u32 = 4096;
 const MAX_DECODED_BYTES: usize = MAX_PNG_SIDE as usize * MAX_PNG_SIDE as usize * 4;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+#[path = "picture_placement.rs"]
+mod placement;
+
 impl EngineDocument {
+    pub(crate) fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
+        body_picture(&self.core, address)?;
+        let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;
+        let scalar = *parent.control_text_positions().get(address.control).ok_or(PictureError::InvalidPosition)?;
+        let byte = parent.text.char_indices().map(|(byte, _)| byte)
+            .chain(std::iter::once(parent.text.len())).nth(scalar).ok_or(PictureError::InvalidPosition)?;
+        Ok(TextPosition { paragraph: address.anchor, byte })
+    }
+
     pub(crate) fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         let parent = body_paragraph(&self.core, paragraph).ok_or(PictureError::ParagraphNotFound)?;
         Ok(parent.controls.iter().enumerate().filter_map(|(control, node)| {
@@ -42,6 +54,72 @@ impl EngineDocument {
         Ok(BodyPngPicture {
             width: PageLength(picture.common.width), height: PageLength(picture.common.height),
             natural_width_px, natural_height_px, inline: picture.common.treat_as_char, png,
+        })
+    }
+
+    pub(crate) fn resize_inline_png(
+        &mut self,
+        address: PictureAddress,
+        width: PageLength,
+        height: PageLength,
+    ) -> Result<(), PictureError> {
+        let original = self.body_png_picture(address)?;
+        let BodyParagraph { section, paragraph } = address.anchor;
+        let document = self.core.document();
+        let source = &document.sections[section];
+        let picture = body_picture(&self.core, address)?;
+        if !original.inline || picture.caption.is_some() || picture.common.locked
+            || picture.common.size_protect
+        {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let area = PageAreas::from_page_def(&source.section_def.page_def).body_area;
+        if width.0 == 0 || height.0 == 0 || width.0 > area.width() as u32
+            || height.0 > area.height() as u32
+        {
+            return Err(PictureError::InvalidSize);
+        }
+        if (original.width, original.height) == (width, height) {
+            return Ok(());
+        }
+        let mut expected = copy_section_model(source);
+        if !raw_section_can_rebuild(source, &expected) {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let asset_id = picture.image_attr.bin_data_id;
+        let image_dimensions = picture.img_dim;
+        let original_control = expected.paragraphs[paragraph].controls[address.control].clone();
+        let resources = document_resource_state(document);
+        let neighbors = other_section_state(document, section);
+        let props = format!(r#"{{"width":{},"height":{}}}"#, width.0, height.0);
+        self.atomic_edit(|core| {
+            core.set_picture_properties_native(section, paragraph, address.control, &props)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let resized = body_picture(core, address).map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let mut actual = copy_section_model(&document.sections[section]);
+            let target = actual.paragraphs.get_mut(paragraph)
+                .and_then(|parent| parent.controls.get_mut(address.control))
+                .ok_or(EditDocumentError::EditFailed)?;
+            *target = original_control;
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if resized.common.width != width.0 || resized.common.height != height.0
+                || resized.image_attr.bin_data_id != asset_id || resized.img_dim != image_dimensions
+                || section_model_digest(&expected) != section_model_digest(&actual)
+                || document_resource_state(document) != resources
+                || other_section_state(document, section) != neighbors
+                || !fits_body_layout(core, address, (width, height))?
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PictureError::RecoveryFailed,
+            _ => PictureError::UpdateFailed,
         })
     }
 
@@ -199,7 +277,11 @@ pub(super) fn preview_picture(
         control: image.control_index?,
     };
     let picture = body_picture(core, address).ok()?;
-    if !picture.common.treat_as_char || picture.image_attr.external_path.is_some() {
+    let inline = picture.common.treat_as_char;
+    // The native preview paints PNGs before text and can faithfully show this floating layer.
+    if (!inline && !matches!(picture.common.text_wrap, ::rhwp::model::shape::TextWrap::BehindText))
+        || picture.image_attr.external_path.is_some()
+    {
         return None;
     }
     let bounds = page_rect(image.paint_bbox(&node.bbox));
@@ -213,7 +295,7 @@ pub(super) fn preview_picture(
         return None;
     }
     *budget = budget.checked_sub(data.len())?;
-    Some(PagePicture { bounds, png: data.as_ref().to_vec() })
+    Some(PagePicture { address, inline, bounds, png: data.as_ref().to_vec() })
 }
 
 fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {

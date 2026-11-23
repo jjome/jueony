@@ -1,8 +1,9 @@
 use crate::model::{ParagraphTabs};
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -77,11 +78,35 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_style(&self, _: &Self::Document, _: Paragraph) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_style(
+        &self, _: &mut Self::Document, _: Paragraph, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 
     fn set_paragraph_alignment(
         &self, document: &mut Self::Document, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError>;
+
+    fn paragraph_geometry(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_geometry(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn source_locations<'a>(
         &self,
@@ -109,6 +134,12 @@ pub(crate) trait DocumentEngine {
         ranges: &[TextRange],
         replacement: &str,
     ) -> Result<usize, DocumentError>;
+
+    fn body_span_fragments(
+        &self, _document: &Self::Document, _page: u32, _start: TextPosition, _end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn cell_search_fragments(
         &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
@@ -167,6 +198,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn merge_section_boundary(
+        &self, document: &mut Self::Document, right_section: usize,
+    ) -> Result<TextPosition, DocumentError>;
+
     fn insert_table(
         &self,
         document: &mut Self::Document,
@@ -186,15 +221,57 @@ pub(crate) trait DocumentEngine {
         width: PageLength,
     ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError>;
 
+    fn make_body_png_inline(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn inline_png_size(
+        &self, _document: &Self::Document, _owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn resize_inline_png(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress, _size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError>;
 
     fn header_footers(&self, document: &Self::Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError>;
 
+    fn page_header_footer(
+        &self, _document: &Self::Document, _page: u32, _kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn body_object_owners(
+        &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_object_text<'a>(
+        &self, _document: &'a Self::Document, _owner: BodyObjectAddress, _story: BodyObjectStory, _paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_body_object_text(
+        &self, _document: &mut Self::Document, _request: ReplaceBodyObjectText<'_>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn header_footer_text<'a>(
         &self, document: &'a Self::Document, address: HeaderFooterAddress,
@@ -216,6 +293,10 @@ pub(crate) trait DocumentEngine {
         table: TableAddress,
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
+
+    fn preview_table_formulas(
+        &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError>;
 
     fn fill_table_formulas(
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
@@ -310,6 +391,12 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_default_tab_spacing(
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
+
+    fn section_columns(&self, document: &Self::Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError>;
+
+    fn set_section_columns(
+        &self, document: &mut Self::Document, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

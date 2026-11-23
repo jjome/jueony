@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
-use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -57,6 +57,14 @@ mod window_paragraph_tabs;
 mod window_body_font;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
+#[path = "window_body_style.rs"]
+mod window_body_style;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_indent_test.rs"]
+mod window_body_indent_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_spacing_test.rs"]
+mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -67,7 +75,13 @@ mod window_model_agent_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_inherited_story_test.rs"]
+mod window_inherited_story_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_g019_test.rs"]
+mod g019_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -104,7 +118,7 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
+    reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -156,6 +170,8 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
+    EditObjectCaption,
+    ResizePicture,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -554,14 +570,17 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionTwoColumns => self.apply_two_columns(hwnd),
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
@@ -574,6 +593,8 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
+            MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
@@ -593,6 +614,17 @@ impl WindowState {
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphFirstLineIndent => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::indent_body_first_line);
+                }
+            }
+            MenuCommand::ParagraphSpacingAfter => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::space_after_body_paragraph);
+                }
+            }
             MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
             | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
             | MenuCommand::FontUser => self.choose_body_font(hwnd, command),
@@ -731,7 +763,7 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
-                let instruction = if matches!(provider, ProviderId::OpenAiResponses | ProviderId::AnthropicMessages) {
+                let instruction = if provider != ProviderId::HyperClovaChatCompletions {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
@@ -830,6 +862,10 @@ impl WindowState {
             },
             Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
                 Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
+                Some(edit) => self.review_gemini_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -962,9 +998,11 @@ impl WindowState {
                 return false;
             }
         }
-        !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
-            tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
-        })
+        !self.file_prompt.get()
+            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span())
+            && self.tsf.try_borrow().ok().is_some_and(|tsf| {
+                tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
+            })
     }
 
     fn cell_has_focus(&self) -> bool {
@@ -1242,7 +1280,11 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
-                    search: preview.cell_search_fragments(),
+                    search: if preview.has_body_span() {
+                        preview.body_span_fragments()
+                    } else {
+                        preview.cell_search_fragments()
+                    },
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
@@ -1508,6 +1550,28 @@ impl WindowState {
         });
     }
 
+    fn merge_body_section(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 합치세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.merge_current_body_section() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
+    fn apply_two_columns(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 설정하세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, Preview::apply_two_columns);
+    }
+
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if self.cell_view_active() {
             return;
@@ -1527,6 +1591,7 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
         MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| preview.calculation_target().is_some()));
         MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
         let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
@@ -1698,6 +1763,8 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
+            FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1761,11 +1828,100 @@ impl WindowState {
         }
     }
 
+    fn edit_selected_picture_size(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let placement = self.preview.borrow().picture_placement_for_edit();
+        if let Some(placement) = placement {
+            use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
+            let choice = unsafe {
+                MessageBoxW(Some(hwnd), w!("선택한 PNG를 기존 본문 위치에서 글자처럼 취급할까요?"),
+                    w!("그림 크기 속성 · 배치"), MB_OKCANCEL)
+            };
+            if choice != IDOK {
+                return;
+            }
+            if tab != self.active_document_tab() {
+                return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 배치를 적용하지 않았습니다.");
+            }
+            let result = self.preview.borrow_mut().apply_inline_placement(placement);
+            match result {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 배치를 적용하지 않았습니다."),
+                Err(_) => self.set_notice(hwnd, "선택한 그림을 글자처럼 배치할 수 없습니다."),
+            }
+            return;
+        }
+        let capture = self.preview.borrow().picture_resize_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
+        };
+        let (width, height) = capture.size;
+        let original = format!("{}, {}", width.0, height.0);
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "그림 크기 속성", "너비, 높이 (HWPUNIT, 1/7200인치)", &original,
+        ) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let size = edited.split_once(',').and_then(|(width, height)| {
+            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
+        });
+        let Some((width, height)) = size.filter(|(width, height)| *width > 0 && *height > 0) else {
+            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분해 양의 정수로 입력하세요.");
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 크기를 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_picture_resize(
+            capture, (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)),
+        );
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
+        }
+    }
+
+    fn edit_selected_object_caption(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let capture = self.preview.borrow().selected_caption_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "기존 캡션이 있는 그림이나 본문 표의 셀을 선택하세요.");
+        };
+        let edited = match crate::story_dialog::edit_object_caption(hwnd, &capture.original) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 캡션 편집을 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_selected_caption_text(capture, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
+        }
+    }
+
     fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let captured = self.preview.borrow().header_footer_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, "현재 구역에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
         let edited = match edit_story_text(hwnd, kind, address.pages, &original) {
@@ -2343,6 +2499,9 @@ fn file_error_message(error: FileError) -> &'static str {
         FileError::ReadFailed => "파일을 읽지 못했습니다.",
         FileError::WriteFailed => "파일을 쓰지 못했습니다.",
         FileError::NoFileBinding => "새 파일 이름을 선택하세요.",
+        FileError::Document(DocumentError::ContentLoss) => {
+            "문서 내용이 손실될 수 있어 저장을 중단했습니다. 다른 형식으로 변환하려던 경우 현재 문서 형식으로 새 이름을 지정해 다시 시도하세요."
+        }
         FileError::Document(_) => "선택한 문서를 처리하지 못했습니다.",
     }
 }
@@ -2390,6 +2549,24 @@ fn spawn_window_model(
     consent: jueony_editor_native::model_runtime::NetworkConsent,
     key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::GeminiGenerateContent {
+        if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {
+            let adapter = GeminiGenerateContent::loopback(port);
+            return if rewrite {
+                ModelJob::spawn_gemini_rewrite(adapter, selection, prompt, consent, key)
+            } else {
+                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
+            };
+        }
+    }
+    if rewrite && selection.provider() == ProviderId::GeminiGenerateContent {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(port) = window_model_agent_test::fixture_port() {
+            return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
+        }
+        return ModelJob::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
+    }
     if rewrite && selection.provider() == ProviderId::OpenAiResponses {
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if window_model_agent_test::fixture_active() {
@@ -2458,6 +2635,11 @@ fn approve_reference_request(
         SelectedReference::Word { reference, citation } => {
             let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
+        }
+        SelectedReference::Excel { reference, citation } => {
+            let review = reference.capture_review(store, model, citation)?;
+            let Some(approved) = confirm_excel_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };
@@ -2558,6 +2740,14 @@ mod window_performance_test;
 #[cfg(test)]
 #[path = "window_section_break_test.rs"]
 mod window_section_break_test;
+
+#[cfg(test)]
+#[path = "window_section_merge_test.rs"]
+mod window_section_merge_test;
+
+#[cfg(test)]
+#[path = "window_section_columns_test.rs"]
+mod window_section_columns_test;
 
 #[cfg(test)]
 mod tests {

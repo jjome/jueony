@@ -112,8 +112,40 @@ $kitPath = Join-Path $scratch '오프라인 키트'
 Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 ('0' * 64) -OutputDirectory $kitPath } 'differs from the expected digest'
 Assert-Condition (!(Test-Path -LiteralPath $kitPath)) 'A digest mismatch published a kit.'
 $kit = & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath
+Assert-Condition (!(Test-Path -LiteralPath (Join-Path $kitPath 'poppler'))) 'The default kit included Poppler.'
+$popplerInput = (New-Item -Path (Join-Path $scratch 'poppler fixture') -ItemType Directory).FullName
+'Synthetic tool bytes' | Set-Content -LiteralPath (Join-Path $popplerInput 'pdftotext.exe')
+'Synthetic notices' | Set-Content -LiteralPath (Join-Path $popplerInput 'THIRD_PARTY_NOTICES.txt')
+$popplerManifest = Join-Path $popplerInput 'poppler.json'
+@{schema=1;files=@(Get-ChildItem -LiteralPath $popplerInput -File | ForEach-Object {
+    @{name=$_.Name;sha256=File-Hash $_.FullName}
+})} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $popplerManifest
+$optional = @{
+    PackageDirectory=$first; ExpectedManifestSha256=$one.ManifestSha256
+    PopplerDirectory=$popplerInput; ExpectedPopplerManifestSha256=(File-Hash $popplerManifest)
+}
+$optionalPath = Join-Path $scratch 'kit with Poppler'
+$withPoppler = & $kitBuilder @optional -OutputDirectory $optionalPath
+Assert-Condition ($withPoppler.PopplerManifestSha256 -ceq $optional.ExpectedPopplerManifestSha256) 'Poppler manifest was not preserved.'
+$copiedTool = Join-Path $optionalPath 'poppler/pdftotext.exe'
+Assert-Condition ((File-Hash $copiedTool) -ceq (File-Hash (Join-Path $popplerInput 'pdftotext.exe'))) 'Poppler tool was not copied verbatim.'
+'Changed fixture' | Set-Content -LiteralPath (Join-Path $popplerInput 'pdftotext.exe')
+$rejectedOptional = Join-Path $scratch 'rejected Poppler kit'
+Assert-Failure { & $kitBuilder @optional -OutputDirectory $rejectedOptional } 'Poppler file SHA-256 mismatch'
+Assert-Condition (!(Test-Path -LiteralPath $rejectedOptional)) 'A tampered Poppler dependency published a kit.'
 $installRoot = (New-Item -Path (Join-Path $scratch 'kit install') -ItemType Directory).FullName
 $installed = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $one.ManifestSha256 -InstallRoot $installRoot
+Assert-Condition (!$installed.WorkspaceCommandLineExecutable) 'Default installation unexpectedly included the workspace CLI.'
+$workspaceInput = Join-Path $release 'jueony-workspace.exe'
+Write-TestPe $workspaceInput 3
+$workspacePackage = & $packager @options -IncludeWorkspaceCommandLine -OutputDirectory (Join-Path $scratch 'workspace package')
+$workspaceKit = & $kitBuilder -PackageDirectory $workspacePackage.Directory -ExpectedManifestSha256 $workspacePackage.ManifestSha256 -OutputDirectory (Join-Path $scratch 'workspace kit')
+$workspaceRoot = (New-Item -Path (Join-Path $scratch 'workspace install') -ItemType Directory).FullName
+$workspaceInstall = & $workspaceKit.Installer -PackageDirectory $workspaceKit.PackageDirectory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 -InstallRoot $workspaceRoot
+Assert-Condition ($workspaceInstall.CommandLineExecutable -and $workspaceInstall.WorkspaceCommandLineExecutable) 'The requested CLI paths were not both returned.'
+Assert-Condition ((File-Hash $workspaceInstall.WorkspaceCommandLineExecutable) -ceq (File-Hash $workspaceInput)) 'Workspace CLI bytes changed during packaging or installation.'
+'tampered' | Add-Content -LiteralPath $workspaceInstall.WorkspaceCommandLineExecutable
+Assert-Failure { & $packager -VerifyDirectory $workspaceInstall.Directory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 } 'jueony-workspace.exe'
 Assert-Condition ($installed.ManifestSha256 -ceq $one.ManifestSha256) 'Kit installation changed the package digest.'
 Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath } 'destination already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'rhwp-LICENSE.txt')) -ceq (File-Hash (Join-Path $engine 'LICENSE'))) 'License was not copied verbatim.'

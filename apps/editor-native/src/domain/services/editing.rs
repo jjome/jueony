@@ -2,10 +2,11 @@ use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ReplaceCellText,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
     TextRange,
@@ -67,6 +68,28 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn paragraph_style(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<u8, DocumentError> {
+        self.engine.paragraph_style(&document.document, paragraph)
+    }
+
+    pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.paragraph_style_declarations(&document.document)
+    }
+
+    pub(crate) fn set_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_style(doc, paragraph, style_id).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_alignment(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphAlignment, DocumentError> {
@@ -82,6 +105,24 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, doc| {
             engine.set_paragraph_alignment(doc, paragraph, alignment).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_geometry(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphGeometry, DocumentError> {
+        self.engine.paragraph_geometry(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_geometry(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        geometry: ParagraphGeometry,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_geometry(doc, paragraph, geometry).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 
@@ -305,6 +346,18 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn merge_section_boundary(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.merge_section_boundary(document, right_section)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_table(
         &self,
         document: &mut EngineDocument<E>,
@@ -347,6 +400,35 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.tables(&document.document, anchor)
     }
 
+    pub(crate) fn make_body_png_inline(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.make_body_png_inline(document, owner).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn inline_png_size(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        self.engine.inline_png_size(&document.document, owner)
+    }
+
+    pub(crate) fn resize_inline_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.resize_inline_png(document, owner, size).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],
@@ -364,6 +446,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.header_footers(&document.document, section)
     }
 
+    pub(crate) fn page_header_footer(
+        &self, document: &EngineDocument<E>, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.engine.page_header_footer(&document.document, page, kind)
+    }
+
     pub(crate) fn create_header_footer(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
         kind: HeaderFooterKind, pages: HeaderFooterPages,
@@ -375,6 +463,29 @@ impl<E: DocumentEngine> Editing<E> {
             engine.create_header_footer(document, section, kind, pages)
         })?;
         Ok(HeaderFooterReceipt { version, address })
+    }
+
+    pub(crate) fn body_object_owners(
+        &self, document: &EngineDocument<E>, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.engine.body_object_owners(&document.document, anchor, story)
+    }
+
+    pub(crate) fn body_object_text<'a>(
+        &self, document: &'a EngineDocument<E>, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.body_object_text(&document.document, owner, story, paragraph)
+    }
+
+    pub(crate) fn replace_body_object_text(
+        &self, document: &mut EngineDocument<E>, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_body_object_text(document, request).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn header_footer_text<'a>(
@@ -408,6 +519,12 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, dimensions) =
             self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
+    }
+
+    pub(crate) fn preview_table_formulas(
+        &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_formulas(&document.document, request)
     }
 
     pub(crate) fn fill_table_formulas(
@@ -649,6 +766,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.project_table_cells(&document.document, pages)
     }
 
+    pub(crate) fn section_columns(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.engine.section_columns(&document.document, section)
+    }
+
+    pub(crate) fn set_section_columns(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_columns(document, section, count, gap)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -801,6 +936,14 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_columns(&self, _: &String, _: usize) -> Result<(u8, crate::PageLength), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_columns(&self, _: &mut String, _: usize, _: u8, _: crate::PageLength) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn section_page_setup(&self, _: &String, _: usize) -> Result<SectionPageSetup, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -852,6 +995,10 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn merge_section_boundary(&self, _: &mut String, _: usize) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn join_paragraphs(&self, _: &mut String, _: Paragraph) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -897,6 +1044,12 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_formulas(
+            &self, _: &String, _: crate::model::TableFormulaFill<'_>,
+        ) -> Result<Vec<String>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

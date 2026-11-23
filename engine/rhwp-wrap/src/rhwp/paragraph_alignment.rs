@@ -1,6 +1,9 @@
 use ::rhwp::model::{
+    control::Control,
+    document::{DocInfo, Section},
+    paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, ParaShape, ParaShapeMods, ParagraphTextDirection, TabDef, TabItem},
+    style::{Alignment, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::serialize_para_shape;
 use ::rhwp::DocumentCore;
@@ -10,7 +13,7 @@ use super::preservation::{
     other_section_state, raw_section_can_rebuild,
 };
 use super::{EngineDocument, structurally_editable_paragraph};
-use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphTabStop, ParagraphTabs};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry, ParagraphTabStop, ParagraphTabs};
 
 impl EngineDocument {
     pub(crate) fn body_paragraph_tabs(&self, target: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
@@ -76,6 +79,77 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        let resources = &self.core.document().doc_info;
+        resources.styles.iter().take(usize::from(u8::MAX) + 1).enumerate()
+            .filter(|(_, style)| style.style_type == 0 && style_references_exist(resources, style))
+            .map(|(id, style)| {
+                let name = if style.local_name.is_empty() { &style.english_name } else { &style.local_name };
+                (id as u8, name.clone())
+            }).collect()
+    }
+
+    pub(crate) fn body_paragraph_style(&self, target: BodyParagraph) -> Result<u8, EditDocumentError> {
+        supported_shape(&self.core, target)?;
+        Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
+    }
+
+    pub(crate) fn set_body_paragraph_style(
+        &mut self, target: BodyParagraph, style_id: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (shape_id, _) = supported_shape(&self.core, target)?;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        let style = resources.styles.get(usize::from(style_id))
+            .filter(|style| style.style_type == 0)
+            .ok_or(EditDocumentError::InvalidRange)?;
+        let previous_style = resources.styles.get(usize::from(paragraph.style_id))
+            .filter(|style| style.style_type == 0)
+            .ok_or(EditDocumentError::UnsupportedContent)?;
+        if !style_references_exist(resources, style) || !style_references_exist(resources, previous_style)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if paragraph.style_id == style_id {
+            return Ok(applied(target, false));
+        }
+        let original = &document.sections[target.section];
+        let mut expected = copy_section_model(original);
+        if !raw_section_can_rebuild(original, &expected) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let paragraph = &mut expected.paragraphs[target.paragraph];
+        paragraph.style_id = style_id;
+        if shape_id == previous_style.para_shape_id {
+            paragraph.para_shape_id = style.para_shape_id;
+        }
+        paragraph.replace_style_char_shape_preserving_overrides(
+            u32::from(previous_style.char_shape_id), u32::from(style.char_shape_id),
+        );
+        let other_sections = other_section_state(document, target.section);
+        let expected_resources = document_resource_state(document);
+        let raw_doc_info = resources.raw_stream.as_deref().map(bytes_digest);
+        let original_doc_info_seal = resources.raw_provenance.clone();
+
+        self.atomic_edit(|core| {
+            core.apply_style_native(target.section, target.paragraph, usize::from(style_id))
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
+            if !matches_section(&mut expected, &document.sections[target.section], target.paragraph, true)
+                || other_section_state(document, target.section) != other_sections
+                || document_resource_state(document) != expected_resources
+                || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
+                || document.doc_info.raw_provenance != original_doc_info_seal
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            Ok(())
+        })?;
+        Ok(applied(target, true))
+    }
+
     pub(crate) fn body_paragraph_alignment(&self, target: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         let (_, shape) = supported_shape(&self.core, target)?;
         Ok(match shape.alignment {
@@ -103,6 +177,45 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn body_paragraph_geometry(&self, target: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        Ok(ParagraphGeometry {
+            margin_left: shape.margin_left,
+            margin_right: shape.margin_right,
+            indent: shape.indent,
+            spacing_before: shape.spacing_before,
+            spacing_after: shape.spacing_after,
+        })
+    }
+
+    pub(crate) fn set_body_paragraph_geometry(
+        &mut self, target: BodyParagraph, geometry: ParagraphGeometry,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let mods = ParaShapeMods {
+            margin_left: Some(geometry.margin_left),
+            margin_right: Some(geometry.margin_right),
+            indent: Some(geometry.indent),
+            spacing_before: Some(geometry.spacing_before),
+            spacing_after: Some(geometry.spacing_after),
+            ..ParaShapeMods::default()
+        };
+        let properties = format!(
+            r#"{{"marginLeft":{},"marginRight":{},"indent":{},"spacingBefore":{},"spacingAfter":{}}}"#,
+            geometry.margin_left, geometry.margin_right, geometry.indent,
+            geometry.spacing_before, geometry.spacing_after,
+        );
+        self.apply_body_paragraph_shape(target, &mods, &properties)
+    }
+
+    fn apply_body_paragraph_shape(
+        &mut self, target: BodyParagraph, mods: &ParaShapeMods, properties: &str,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.apply_body_paragraph_shape_with(target, mods, None, |core| {
+            core.apply_para_format_native(target.section, target.paragraph, properties)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
     fn apply_body_paragraph_shape_with(
         &mut self, target: BodyParagraph, mods: &ParaShapeMods, appended_tab: Option<TabDef>,
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
@@ -122,6 +235,35 @@ impl EngineDocument {
         if !raw_section_can_rebuild(original, &expected) {
             return Err(EditDocumentError::UnsupportedContent);
         }
+        let mut without_after = desired.clone();
+        without_after.spacing_after = current_shape.spacing_after;
+        let next = target.paragraph + 1;
+        let shift_following = desired.spacing_after != current_shape.spacing_after
+            && &without_after == current_shape
+            && next < original.paragraphs.len();
+        let delta = if shift_following {
+            // Stored lines keep their page-relative anchors. Shift the following
+            // anchors with the spacing change only in a single, plain flow.
+            if self.core.page_count() != 1
+                || original.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                    !super::supports_plain_body_edit(paragraph)
+                        || (index > 0 && paragraph.column_type != ColumnBreakType::None)
+                        || paragraph.controls.iter().any(|control| {
+                            matches!(control, Control::ColumnDef(column) if column.column_count != 1)
+                        })
+                })
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let difference = desired.spacing_after.checked_sub(current_shape.spacing_after)
+                .ok_or(EditDocumentError::InvalidRange)?;
+            // Paragraph distances use twice the resolution of stored line positions.
+            let delta = difference / 2;
+            shift_line_positions(&mut expected, next, delta)?;
+            Some(delta)
+        } else {
+            None
+        };
         let resources = &document.doc_info;
         let existing = resources.para_shapes.iter().position(|shape| shape == &desired);
         let expected_id = u16::try_from(existing.unwrap_or(resources.para_shapes.len()))
@@ -141,17 +283,20 @@ impl EngineDocument {
             document_resource_state_with_doc_info(document, &resources)
         };
         expected.paragraphs[target.paragraph].para_shape_id = expected_id;
-        let expected_section = section_model_digest(&expected);
         let other_sections = other_section_state(document, target.section);
         let raw_doc_info = resources.raw_stream.as_deref().map(bytes_digest);
         let original_doc_info_seal = resources.raw_provenance.clone();
 
         self.atomic_edit(|core| {
+            if let Some(delta) = delta {
+                shift_line_positions(&mut core.document_mut().sections[target.section], next, delta)?;
+            }
             apply(core)?;
             let document = core.document();
             let (_, shape) = supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
-            if !same_target_shape(shape, &desired)
-                || section_model_digest(&document.sections[target.section]) != expected_section
+            if (shift_following && core.page_count() != 1)
+                || !same_target_shape(shape, &desired)
+                || !matches_section(&mut expected, &document.sections[target.section], target.paragraph, mods.indent.is_some())
                 || other_section_state(document, target.section) != other_sections
                 || document_resource_state(document) != expected_resources
                 || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
@@ -163,6 +308,40 @@ impl EngineDocument {
         })?;
         Ok(applied(target, true))
     }
+}
+
+fn shift_line_positions(section: &mut Section, first: usize, delta: i32) -> Result<(), EditDocumentError> {
+    let shifted = |position: i32| {
+        position.checked_add(delta).filter(|&value| value >= 0).ok_or(EditDocumentError::UnsupportedContent)
+    };
+    for paragraph in &mut section.paragraphs[first..] {
+        for row in &mut paragraph.line_segs {
+            row.vertical_pos = shifted(row.vertical_pos)?;
+        }
+        if let Some(positions) = &mut paragraph.source_line_seg_vertical_pos {
+            for position in positions {
+                *position = shifted(*position)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
+    usize::from(style.para_shape_id) < resources.para_shapes.len()
+        && usize::from(style.char_shape_id) < resources.char_shapes.len()
+}
+
+fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
+    if allows_reflow {
+        let Some(after) = actual.paragraphs.get(paragraph) else { return false };
+        let before = &mut expected.paragraphs[paragraph];
+        // The engine may regenerate the target's cached line layout.
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+    section_model_digest(expected) == section_model_digest(actual)
 }
 
 fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &ParaShape), EditDocumentError> {
@@ -230,6 +409,81 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn paragraph_geometry_roundtrips_and_restores_checkpoint() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"alignment":"center","lineSpacing":170}"#).unwrap();
+        let geometry = ParagraphGeometry {
+            margin_left: 2400,
+            margin_right: 1200,
+            indent: -600,
+            spacing_before: 400,
+            spacing_after: 800,
+        };
+
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let before = document.body_paragraph_geometry(BODY).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_body_paragraph_geometry(BODY, geometry).unwrap().changed);
+            assert!(!document.set_body_paragraph_geometry(BODY, geometry).unwrap().changed);
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_geometry(BODY), Ok(geometry));
+            assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(ParagraphAlignment::Center));
+            assert_eq!(supported_shape(&reopened.core, BODY).unwrap().1.line_spacing, 170);
+            assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_paragraph_geometry(BODY), Ok(before));
+        }
+    }
+
+    #[test]
+    fn paragraph_style_rejects_missing_definition_resources() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞📝뒤").unwrap();
+        let original = document.body_paragraph_style(BODY).unwrap();
+        let target = document.paragraph_style_declarations().iter()
+            .find(|(id, name)| *id != original && name == "본문").unwrap().0;
+        document.core.document_mut().doc_info.styles[usize::from(target)].char_shape_id = u16::MAX;
+        let resource_state = document_resource_state(document.core.document());
+        let section = section_model_digest(&document.core.document().sections[0]);
+        assert!(!document.paragraph_style_declarations().iter().any(|(id, _)| *id == target));
+        assert_eq!(document.set_body_paragraph_style(BODY, target), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.body_paragraph_style(BODY), Ok(original));
+        assert_eq!(section_model_digest(&document.core.document().sections[0]), section);
+        assert!(document_resource_state(document.core.document()) == resource_state);
+    }
+
+    #[test]
+    fn ordinary_paragraph_style_preserves_direct_formatting_and_roundtrips() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"indent":-600}"#).unwrap();
+        document.set_body_underline(crate::TextRange { paragraph: BODY, bytes: 3..7 }, true).unwrap();
+        let initial_id = document.body_paragraph_style(BODY).unwrap();
+        let target_id = document.core.document().doc_info.styles.iter().enumerate()
+            .find(|(id, style)| *id != usize::from(initial_id)
+                && style.style_type == 0 && style.local_name == "본문")
+            .map(|(id, _)| u8::try_from(id).unwrap())
+            .expect("the blank template contains the body style");
+
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let geometry = supported_shape(&document.core, BODY).unwrap().1.indent;
+            let checkpoint = document.checkpoint().unwrap();
+            assert!(document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
+            assert!(!document.set_body_paragraph_style(BODY, target_id).unwrap().changed);
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(target_id));
+            assert_eq!(supported_shape(&reopened.core, BODY).unwrap().1.indent, geometry);
+            assert_eq!(reopened.paragraph_text(BODY), Ok("앞🙂뒤"));
+            assert_eq!(reopened.body_underline_at(crate::TextPosition { paragraph: BODY, byte: 3 }), Ok(crate::BodyUnderline::Single));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.body_paragraph_style(BODY), Ok(initial_id));
+        }
+    }
 
     #[test]
     fn named_styles_and_other_section_assets_are_preserved() {

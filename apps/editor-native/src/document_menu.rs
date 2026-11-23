@@ -82,6 +82,7 @@ pub(crate) enum MenuCommand {
     FillTableDatesMonthly,
     FillTableDatesYearly,
     CalculateTableCell,
+    FillTableFormulas,
     InsertSectionBreak = 1500,
     FontHangul = 1501,
     FontLatin,
@@ -90,6 +91,13 @@ pub(crate) enum MenuCommand {
     FontOther,
     FontSymbol,
     FontUser,
+    MergeBodySection = 1508,
+    ParagraphStyle = 1509,
+    ParagraphFirstLineIndent = 1510,
+    SectionTwoColumns = 1511,
+    ParagraphSpacingAfter = 1512,
+    EditObjectCaption = 1513,
+    ResizePicture = 1514,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -125,6 +133,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
+        (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
@@ -145,17 +154,24 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
+        (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
-        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
+        (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
+        (MenuCommand::ResizePicture, w!("그림 크기 속성")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
+        (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),
@@ -334,6 +350,15 @@ mod tests {
                     assert_eq!(command.font_language(), Some(language));
                 }
             }
+        }
+        for (id, command) in [
+            (1016, MenuCommand::Find),
+            (1017, MenuCommand::Replace),
+            (1070, MenuCommand::CalculateTableCell),
+            (1500, MenuCommand::InsertSectionBreak),
+        ] {
+            assert!(ids.contains(&id));
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());
         let recent_paths = [PathBuf::from(r"C:\회의 A&B\보고서.hwp"), PathBuf::from(r"D:\초안\보고서.hwpx")];

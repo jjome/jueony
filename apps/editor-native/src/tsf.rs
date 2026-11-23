@@ -738,6 +738,10 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     }
 }
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "tsf_test_driver.rs"]
+mod test_driver;
+
 #[cfg(test)]
 mod tests {
     use super::*;

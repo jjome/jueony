@@ -4,10 +4,11 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
-    PageLayout, PageLength, Paragraph, ParagraphAlignment,
+    PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
     TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
@@ -65,6 +66,23 @@ impl Jueony {
         self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
+    pub fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        self.host.paragraph_style(version, paragraph)
+    }
+
+    /// Lists stored paragraph-style IDs and display names for this revision.
+    pub fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.host.paragraph_style_declarations(version)
+    }
+
+    /// Applies an existing paragraph style to one body paragraph.
+    /// Reapplying its current style leaves the version unchanged.
+    pub fn set_paragraph_style(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_style(version, paragraph, style_id)
+    }
+
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         self.host.paragraph_alignment(version, paragraph)
     }
@@ -74,6 +92,17 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_alignment(version, paragraph, alignment)
+    }
+
+    pub fn paragraph_geometry(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        self.host.paragraph_geometry(version, paragraph)
+    }
+
+    /// Updates one general body paragraph. Equal geometry leaves the version unchanged.
+    pub fn set_paragraph_geometry(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.
@@ -127,7 +156,14 @@ impl Jueony {
         self.host.restore(version, Direction::Redo)
     }
 
-    /// Replace a contiguous body selection with plain clipboard text as one edit.
+    /// Return the projected text-run intervals for a same-section body selection.
+    pub fn body_span_fragments(
+        &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.host.body_span_fragments(version, page, start, end)
+    }
+
+    /// Replace a contiguous body selection as one edit. Empty text deletes a nonempty selection.
     pub fn paste_body(
         &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
     ) -> Result<EditReceipt, DocumentError> {
@@ -154,6 +190,12 @@ impl Jueony {
     /// history entry. The receipt's caret is at the start of the new section.
     pub fn insert_section_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.insert_section_break(version, at)
+    }
+
+    /// Merges the current body section into its preceding section.
+    /// The receipt points to the join in the preceding section.
+    pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
+        self.host.merge_section_boundary(version, right_section)
     }
 
     pub fn insert_table(
@@ -183,6 +225,27 @@ impl Jueony {
     }
 
     /// Inserts one static PNG in editable body text and records one undo step.
+    /// Make a floating body PNG inline at its existing anchor in one history entry.
+    pub fn make_body_png_inline(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.make_body_png_inline(version, owner)
+    }
+
+    /// Read the stored physical size of an inline PNG at the given revision.
+    pub fn inline_png_size(&self, version: DocumentVersion, owner: BodyObjectAddress)
+        -> Result<(PageLength, PageLength), DocumentError>
+    {
+        self.host.inline_png_size(version, owner)
+    }
+
+    /// Resize one inline PNG. A size change creates one history entry.
+    pub fn resize_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.resize_inline_png(version, owner, size)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {
@@ -193,11 +256,35 @@ impl Jueony {
         self.host.header_footers(version, section)
     }
 
+    pub fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.page_header_footer(version, page, kind)
+    }
+
     /// Creates one empty header or footer directly declared by the selected section.
     pub fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterReceipt, DocumentError> {
         self.host.create_header_footer(version, section, kind, pages)
+    }
+
+    pub fn body_object_owners(
+        &self, version: DocumentVersion, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.host.body_object_owners(version, anchor, story)
+    }
+
+    pub fn body_object_text(
+        &self, version: DocumentVersion, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&str, DocumentError> {
+        self.host.body_object_text(version, owner, story, paragraph)
+    }
+
+    pub fn replace_body_object_text(
+        &mut self, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_object_text(request)
     }
 
     pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
@@ -217,6 +304,13 @@ impl Jueony {
         row: u16,
     ) -> Result<TableRowReceipt, DocumentError> {
         self.host.insert_table_row(version, table, row)
+    }
+
+    /// Preview the resolved expressions without writing any formula fields.
+    pub fn preview_table_formulas(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_formulas(version, request)
     }
 
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
@@ -451,6 +545,20 @@ impl Jueony {
         &self, version: DocumentVersion, pages: Range<u32>,
     ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
         self.host.project_table_cells(version, pages)
+    }
+
+    /// Reads one section's equal-width column count and gap in HWPUNIT.
+    pub fn section_columns(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<(u8, crate::PageLength), DocumentError> {
+        self.host.section_columns(version, section)
+    }
+
+    /// Sets equal-width columns in one undoable edit.
+    pub fn set_section_columns(
+        &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_columns(version, section, count, gap)
     }
 
     pub fn section_page_setup(

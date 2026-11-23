@@ -6,6 +6,21 @@
 
 ## 설치
 
+저장소가 없는 Windows x64 환경으로 옮길 때는 준비 환경에서 설치 키트를 만든다. 대상에는 PowerShell 7이 필요하다. 키트에는 검증된 패키지와 설치·검증·연결 파일 생성 스크립트가 들어간다. 스크립트는 신뢰할 수 있는 소스에서 확보하고, 패키지 지문은 별도 경로로 전달한다. 지문은 `package` 폴더에 적용된다.
+
+```powershell
+$kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -OutputDirectory $kitDirectory
+
+# 대상 환경에서 키트 폴더를 현재 위치로 설정한 뒤 실행한다.
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot
+```
+
 `$packageDirectory`는 검증할 릴리스 폴더다. `$trustedManifestSha256`은 따로 보관한 지문이며 `$installRoot`는 설치할 기존 로컬 폴더다. 부모 경로나 패키지 파일에 재분석 지점이 있으면 설치할 수 없다. 새 버전 폴더가 이미 있으면 기존 데이터를 보존하고 실패한다.
 
 ```powershell
@@ -29,6 +44,34 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 새 버전은 폴더 이동이 완료된 뒤에 실행 경로로 사용할 수 있다. 게시 전에 설치가 중단되면 기존 버전에서 계속 작업할 수 있다. 강제로 프로세스를 종료하면 해당 실행의 스테이징 폴더가 남을 수 있다. 새로 설치를 시도하면 별도 스테이징 폴더를 사용한다. 이전 버전으로 돌아갈 때는 기존 실행 파일 경로를 사용한다.
 
+## 업무 가져오기 CLI
+
+패키지 생성 시 `-IncludeWorkspaceCommandLine`을 지정하면 `jueony-workspace.exe`가 해시 검증 대상에 포함된다. `-IncludeCommandLine`으로 추가하는 문서 CLI와 함께 사용할 수 있다. 설치 결과의 `WorkspaceCommandLineExecutable`에서 설치된 경로를 얻는다.
+
+```powershell
+& $installed.WorkspaceCommandLineExecutable --help
+& $installed.WorkspaceCommandLineExecutable preview $exportAbsolutePath
+& $installed.WorkspaceCommandLineExecutable import $exportAbsolutePath $profileAbsolutePath $reviewedDigest
+& $installed.WorkspaceCommandLineExecutable inspect $profileAbsolutePath
+```
+
+격리 검수에서는 합성 익스포트와 worktree의 전용 임시 대상 폴더를 사용한다. 미리보기의 업무 요약과 SHA-256을 확인한 뒤 가져오기 인수로 전달한다.
+
+## PDF 참고자료
+
+기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.
+
+아래 진단은 해시를 대조한 다음 현재 Windows에서 합성 PDF의 첫 페이지를 추출한다. 편집기를 시작하는 PowerShell 세션의 `JUEONY_PDFTOTEXT`에 진단이 반환한 절대 경로를 지정한다. PATH에서 EXE를 찾을 수 있어도 명시 설정 전에는 PDF 참고자료를 표시하지 않는다.
+
+```powershell
+$pdf = & ./Test-NativeEditorPoppler.ps1 -Directory ./poppler `
+  -ExpectedManifestSha256 $trustedPopplerManifestSha256 -PdfFixture $syntheticPdf
+$env:JUEONY_PDFTOTEXT = $pdf.PdfTextTool
+& $installed.EditorExecutable
+```
+
+PDF 검색에는 활성 업무·채팅과 합성 또는 승인된 자료가 있는 연결 폴더가 필요하다. PDF 검색·발췌는 로컬에서 수행된다. AI 외부 전송은 별도의 승인 경로를 거친다.
+
 ## 격리 검수
 
 아래 테스트에는 실제 휴대 릴리스 패키지와 검수용으로 작성한 HWP·HWPX가 필요하다. 기존 패키지와 입력은 읽기만 하며 실행에는 새 검수 폴더의 사본을 사용한다. 두 버전 레이블의 검증은 같은 릴리스 실행 파일을 사용한다.
@@ -43,6 +86,10 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 테스트는 잘못된 지문, 변조된 입력 파일과 기존 버전의 중복 설치를 거절하는지 확인한다. 새 버전의 사본 검증을 마치고 게시하기 직전에 테스트 자식 프로세스만 강제 종료한다. 이전 복사본의 지문과 두 형식의 실제 CLI 열기를 다시 확인하고, 새 설치를 재시도해 양쪽 버전을 검증한다. Windows가 검수 폴더 내부 정션 생성을 허용하면 입력·설치 루트의 링크 거절도 확인한다.
 
-`-GuiSmoke -DisposableProfileRoot $profileRoot`는 대화형이고 폐기 가능한 Windows 검수 프로필에서 사용한다. 실제 Windows `LocalApplicationData` Known Folder와 새 검수 폴더가 모두 지정한 프로필 루트 아래에 있을 때 합성 문서 경로로 각 설치판 창을 열고 문서 제목을 확인한다. GUI 스모크에는 명시한 문서 시작 인수를 지원하는 릴리스가 필요하다. 해당 Windows 격리 환경과 재분석 지점 생성 권한을 사용할 수 없는 검수에서는 각각 `NOT_RUN`으로 남긴다. [명시적 문서 시작 계약](../apps/editor-native/.dosa/launch_arguments.md)
+`-GuiSmoke -DisposableProfileRoot $profileRoot`는 대화형이고 폐기 가능한 Windows 검수 프로필에서 사용한다. 실제 Windows `LocalApplicationData` Known Folder가 지정한 프로필 루트와 같거나 그 하위에 있고 기존 Jueony 데이터가 없을 때 합성 문서 경로로 각 설치판 창을 열고 문서 제목을 확인한다. GUI 스모크에는 명시한 문서 시작 인수를 지원하는 릴리스가 필요하다. 해당 Windows 격리 환경과 재분석 지점 생성 권한을 사용할 수 없는 검수에서는 각각 `NOT_RUN`으로 남긴다. [명시적 문서 시작 계약](../apps/editor-native/.dosa/launch_arguments.md)
+
+`-ProfileSmoke`를 `-GuiSmoke`와 함께 지정하면 합성 schema 1 보기·업무 스냅샷을 같은 폐기 프로필에 만들고 GUI에서 실제 저장을 시도한다. 합성 HWPX 복구 스냅샷도 시작 복구 메뉴에서 열어 새 HWPX로 저장하고, CLI로 원본과 저장본을 대조한다. 보기·업무 검사는 보기 설정 저장 명령을 제공하는 릴리스와 Known Folder 내 원자적 파일 교체 권한이 필요하다. 성공한 스냅샷과 복구 문서는 검수 폴더에 남긴다.
+
+탭과 쪽 나누기 명령을 제공하는 릴리스에서는 `-GuiSmoke -TabbedPageBreakSmoke`로 새 탭의 쪽 나누기를 검사할 수 있다. 원본을 연 뒤 빈 탭에 쪽 나누기를 삽입하고 새 HWPX로 저장한다. CLI에서 저장본이 2쪽인지 확인하고, 새 탭을 닫은 뒤 원래 문서 제목과 원본 해시를 대조한다.
 
 실제 Windows 릴리스 바이트의 두 시험 버전에서 검증한 설치를 게시 직전에 중단했다. 이전 버전으로 HWP·HWPX를 다시 열고, 재시도해 새 버전을 설치했다. `build/rhwp-wrap/test-native-editor-portable-install.log` SHA-256은 `88a1a217289ef41f15c634eb5a7d19cad6a39fc75a9e1313ccce5a42807b92b3`다. 실제 GUI와 정션 검사는 보고서에 미실행으로 표시했다.

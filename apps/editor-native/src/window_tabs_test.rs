@@ -1,6 +1,8 @@
 use super::*;
 #[path = "window_agent_review_test.rs"]
 mod window_agent_review_test;
+#[path = "window_table_caption_test.rs"]
+mod window_table_caption_test;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::time::Duration;
@@ -20,6 +22,89 @@ static TEST_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[test]
 fn native_document_tabs_isolate_document_state() {
     on_test_desktop("Tabs", exercise_tabs);
+}
+
+#[test]
+fn native_directed_body_drag_delete_roundtrips_both_formats() {
+    on_test_desktop("BodySpanDelete", |_| {
+        use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let at = |index, byte| TextPosition { paragraph: Paragraph { section: 0, index }, byte };
+        let blank = editor.create_document().unwrap();
+        let original_paragraphs = ["앞🙂", "중간 한글", "끝뒤"];
+        let original = editor.paste_body(blank, at(0, 0), at(0, 0), &original_paragraphs.join("\n")).unwrap().version;
+        for (name, format, reverse) in [
+            ("forward.hwp", DocumentFormat::Hwp, false),
+            ("reverse.hwp", DocumentFormat::Hwp, true),
+            ("forward.hwpx", DocumentFormat::Hwpx, false),
+            ("reverse.hwpx", DocumentFormat::Hwpx, true),
+        ] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(original, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            window.draw_initial_frame().unwrap();
+            let point = |at| {
+                let rect = editor.caret_rect(reopened, at).unwrap();
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
+                    .round() as u16 + state.tab_height.get() as u16;
+                LPARAM(((y as isize) << 16) | x as isize)
+            };
+            let start = at(0, "앞".len());
+            let end = at(2, "끝".len());
+            let (anchor, focus) = if reverse { (end, start) } else { (start, end) };
+            let version = || state.preview.borrow().paragraph_snapshot().unwrap().version;
+            let initial = version();
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(anchor)));
+                SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(point(focus)));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point(focus)));
+            }
+            {
+                let preview = state.preview.borrow();
+                assert!(preview.has_body_span(), "{name}");
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!((snapshot.paragraph, snapshot.caret), (focus.paragraph, focus.byte), "{name}");
+                assert_eq!(snapshot.version, initial, "{name}");
+                let units: u32 = preview.body_span_fragments().iter().map(|fragment| fragment.utf16.len() as u32).sum();
+                assert_eq!(units as usize, "🙂중간 한글끝".encode_utf16().count(), "{name}");
+            }
+            state.paint(hwnd);
+            assert_eq!(state.paint_error.get(), None, "{name}");
+            let highlights = state.renderer.borrow().search_highlight_count();
+            assert!(highlights >= 3, "{name}: painted {highlights} highlight rectangles");
+            shortcut(state, hwnd, VK_DELETE.0, false, false);
+            let visible = || state.preview.borrow().page().unwrap().text.iter().map(|run| run.text.as_str()).collect::<String>();
+            assert_eq!(visible(), "앞뒤", "{name}");
+            assert!(!state.preview.borrow().has_body_span(), "{name}");
+            assert_eq!(version().revision, initial.revision + 1, "{name}");
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(visible(), "앞🙂중간 한글끝뒤", "{name}");
+            command(hwnd, MenuCommand::Save);
+            let undone = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            for (index, expected) in original_paragraphs.iter().enumerate() {
+                assert_eq!(editor.paragraph(undone, at(index, 0).paragraph), Ok(*expected), "{name}");
+            }
+            shortcut(state, hwnd, VK_Y.0, true, false);
+            assert_eq!(visible(), "앞뒤", "{name}");
+            command(hwnd, MenuCommand::Save);
+            let edited = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(edited, at(0, 0).paragraph), Ok("앞뒤"), "{name}");
+            assert!(editor.paragraph(edited, at(1, 0).paragraph).is_err(), "{name}");
+            println!("{name}: Win32 drag, UTF-16 highlights, single Delete/Undo/Redo, saved and reopened");
+        }
+    });
 }
 
 #[test]
@@ -459,7 +544,7 @@ fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answe
     assert!(RESPONSE.replace(None).is_none(), "native fill confirmation did not open");
 }
 
-fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {

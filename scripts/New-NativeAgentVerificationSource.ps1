@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$TableFill,
-    [switch]$OpenAiPdf
+    [switch]$OpenAiPdf,
+    [switch]$ClaudeWord,
+    [switch]$EditingCheckpoint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,9 +37,86 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if ($TableFill -and $OpenAiPdf) { throw 'Choose one verification overlay.' }
+if ((@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint) | Where-Object { $_ }).Count -gt 1) {
+    throw 'Choose one verification overlay.'
+}
 
-if ($OpenAiPdf) {
+if ($EditingCheckpoint) {
+    Update-Source 'window_section_merge_test.rs' {
+        param($text)
+        $anchor = 'fn hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats() {'
+        $text.Replace($anchor, @'
+fn hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats() {
+    crate::window::on_test_desktop("SectionMerge", |_| exercise_merge());
+}
+
+fn exercise_merge() {
+'@).Replace('        assert_eq!(std::fs::read(path).unwrap(), bytes);', @'
+        let output = scratch.path().join(format!("joined.{suffix}"));
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let saved = editor.open_file(output).unwrap();
+        assert_eq!(editor.page_layout(saved, 0..3).unwrap(), joined_layout);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{suffix}: merged and reopened, original preserved");
+'@)
+    }
+    Update-Source 'window_body_style.rs' {
+        param($text)
+        $text.Replace('            return self.set_notice(hwnd, "스타일 메뉴 위치를 확인할 수 없습니다.");', '            point = POINT { x: 32, y: 32 }; // Synthetic position on the inactive desktop.').
+            Replace('            let input = scratch.path().join("source.hwp");', @'
+            let extension = std::env::var("JUEONY_VERIFY_SCENARIO").unwrap();
+            let format = match extension.as_str() {
+                "hwp" => DocumentFormat::Hwp,
+                "hwpx" => DocumentFormat::Hwpx,
+                _ => panic!("unexpected style fixture format: {extension}"),
+            };
+            let input = scratch.path().join(format!("source.{extension}"));
+'@).Replace('editor.encode_document(original, DocumentFormat::Hwp)', 'editor.encode_document(original, format)').
+            Replace('            assert!(std::fs::read(input).unwrap() == bytes);', @'
+            assert!(std::fs::read(input).unwrap() == bytes);
+            println!("{extension}: style cancel, stale selection, apply, undo and redo, original preserved");
+'@)
+    }
+    Update-Source 'window_tabs_test.rs' {
+        param($text)
+        $start = $text.IndexOf('fn native_directed_body_drag_delete_roundtrips_both_formats()')
+        $end = $text.IndexOf('fn native_section_default_tab_dialog_preserves_selection_and_neighbor()', $start)
+        $case = $text.Substring($start, $end - $start)
+        $before = $case
+        foreach ($stage in 'undone', 'edited') {
+            $pattern = 'command\(hwnd, MenuCommand::Save\);\s+(?=let ' + $stage + ' =)'
+            $path = $stage + '_path'
+            $replacement = 'let ' + $path + ' = scratch.path().join(format!("' + $stage + '-{name}"));' + "`n" +
+                '            state.preview.borrow_mut().save_new_file(' + $path + '.clone()).unwrap();' + "`n" + '            '
+            if ([regex]::Matches($case, $pattern).Count -ne 1) { throw "Missing Delete round-trip anchor for $stage." }
+            $case = [regex]::Replace($case, $pattern, $replacement)
+            $case = $case.Replace('let ' + $stage + ' = editor.open_document(&std::fs::read(&path)', 'let ' + $stage + ' = editor.open_document(&std::fs::read(&' + $path + ')')
+        }
+        $marker = '            println!("{name}: Win32 drag'
+        if (!$case.Contains($marker)) { throw 'Missing Delete evidence anchor.' }
+        $case = $case.Replace($marker, '            assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}: original bytes");' + "`n" + $marker)
+        $text.Replace($before, $case)
+    }
+    Update-Source 'recovery_process_test.rs' {
+        param($text)
+        $text.Replace('KillTimer, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROCRET,', 'KillTimer, SetTimer,').
+            Replace('    let ui_thread = unsafe { GetWindowThreadProcessId(window.hwnd, None) };', '').
+            Replace('    let hook = unsafe { SetWindowsHookExW(WH_CALLWNDPROCRET, Some(inspect_loss_dialog), None, ui_thread) }.unwrap();', '').
+            Replace('    unsafe { UnhookWindowsHookEx(hook) }.unwrap();', '').
+            Replace('    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostQuitMessage};', @'
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, KillTimer, PostQuitMessage};
+    if let Ok(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }
+        && unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner)
+        && class_is(dialog, "#32770")
+        && LOSS_DIALOG_CAPTIONS.with(|captions| captions.borrow().is_none())
+    {
+        read_loss_dialog(dialog);
+    }
+'@)
+    }
+}
+
+if ($OpenAiPdf -or $ClaudeWord) {
     Update-Source 'reference_pdf_win32_driver.rs' {
         param($text)
         $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
@@ -67,6 +146,24 @@ if ($OpenAiPdf) {
 '@
         $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
     }
+}
+
+if ($ClaudeWord) {
+    Update-Source 'workspace_dialog.rs' {
+        param($text)
+        $test = @'
+    fn legacy_import_native_preview_cancel_approve_and_conflict() {
+        crate::window::on_test_desktop("WorkspaceImport", |_| exercise_legacy_import());
+    }
+
+    fn exercise_legacy_import() {
+'@
+        $text.Replace('    fn legacy_import_native_preview_cancel_approve_and_conflict() {', $test)
+    }
+    return
+}
+
+if ($OpenAiPdf) {
     Update-Source 'window_model_agent_test.rs' {
         param($text)
         $text = $text.Replace("`r`n", "`n")

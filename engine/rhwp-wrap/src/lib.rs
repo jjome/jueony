@@ -125,6 +125,16 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+/// Paragraph distances in the document model's native units (1/14400 inch).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphGeometry {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub spacing_before: i32,
+    pub spacing_after: i32,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -420,14 +430,62 @@ pub struct Page {
     pub table_cells: Vec<TableCellRegion>,
     /// Visible direct merged cells for structure commands only.
     pub merged_cells: Vec<TableCellRegion>,
-    /// Bounded embedded inline PNGs with directly representable page geometry.
+    /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagePicture {
+    pub address: PictureAddress,
+    pub inline: bool,
     pub bounds: Rect,
     pub png: Vec<u8>,
+}
+
+/// Direct body object identity within the current document state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyObjectAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyObjectKind {
+    Table,
+    Picture,
+    Shape,
+    TextBox,
+    Group,
+    Equation,
+    Chart,
+    Ole,
+}
+
+/// Stored object dimensions and offsets, in HWPUNIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyObject {
+    pub address: BodyObjectAddress,
+    pub kind: BodyObjectKind,
+    pub width: PageLength,
+    pub height: PageLength,
+    pub horizontal_offset: PageLength,
+    pub vertical_offset: PageLength,
+    pub z_order: i32,
+    pub inline: bool,
+    pub locked: bool,
+    pub caption_paragraphs: Option<usize>,
+    pub text_box_paragraphs: Option<usize>,
+}
+
+impl Page {
+    /// Find the topmost visible PNG at a page-local point in DIPs.
+    pub fn picture_at(&self, x: f64, y: f64) -> Option<PictureAddress> {
+        self.pictures.iter().rev().find_map(|picture| {
+            let Rect { x: left, y: top, width, height } = picture.bounds;
+            (x >= left && x < left + width && y >= top && y < top + height)
+                .then_some(picture.address)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -586,6 +644,7 @@ impl std::error::Error for TableCreationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterError {
+    PageNotFound,
     SectionNotFound,
     StoryNotFound,
     AlreadyDeclared,
@@ -728,10 +787,11 @@ document_error!(TableColumnInsertionError,
     TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
 document_error!(HeaderFooterError,
+    HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
     HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
     HeaderFooterError::AmbiguousDeclaration => "The section declares the same header or footer more than once",
-    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer",
+    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer for overlapping pages",
     HeaderFooterError::UnsupportedContent => "This header or footer requires a different edit",
     HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
     HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
@@ -839,6 +899,13 @@ impl Document {
         self.inner.section_header_footers(section)
     }
 
+    /// The direct declaration rendered on this page, which may belong to an earlier section.
+    pub fn page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.page_header_footer(page, kind)
+    }
+
     /// Creates one plain, empty declaration when the section has no existing declaration of this kind.
     pub fn create_header_footer(
         &mut self, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
@@ -878,8 +945,32 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
+        self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.paragraph_style_declarations()
+    }
+
+    pub fn set_body_paragraph_style(
+        &mut self, paragraph: BodyParagraph, style: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
+    }
+
+    pub fn body_paragraph_geometry(&self, paragraph: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
+        self.inner.body_paragraph_geometry(paragraph)
+    }
+
+    pub fn set_body_paragraph_geometry(
+        &mut self, paragraph: BodyParagraph, geometry: ParagraphGeometry,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_geometry(paragraph, geometry)
     }
 
     pub fn set_body_paragraph_alignment(
@@ -913,6 +1004,13 @@ impl Document {
         &mut self, table: NestedTableAddress, row: u16, column: u16,
     ) -> Result<(), TableStructureError> {
         self.inner.edit_nested_table_span(table, row, column, None)
+    }
+
+    /// Resolve the A1 references for every destination without writing fields.
+    pub fn preview_table_formulas(
+        &self, first: CellParagraph, through: (u16, u16), template: &str,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        self.inner.preview_table_formulas(first, through, template)
     }
 
     /// Fill a row or column with native stored formulas. Dollar markers in the
@@ -1033,6 +1131,41 @@ impl Document {
         self.inner.insert_table_with_width(at, rows, columns, width)
     }
 
+    /// List direct body objects and their stored properties in control order.
+    pub fn body_objects(&self, paragraph: BodyParagraph) -> Option<Vec<BodyObject>> {
+        self.inner.body_objects(paragraph)
+    }
+
+    /// Read one paragraph in a direct body text box at the current owner address.
+    pub fn body_text_box_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_text_box_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range inside one plain text-box paragraph atomically.
+    pub fn replace_body_text_box_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
+    }
+
+    /// Read one paragraph of an existing caption on a direct body table or picture.
+    pub fn body_caption_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_caption_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range in a plain caption paragraph. Returns whether it changed.
+    pub fn replace_body_caption_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_caption_text(owner, paragraph, bytes, replacement)
+    }
+
     /// List direct picture controls in one body paragraph in control order.
     pub fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         self.inner.pictures_in_paragraph(paragraph)
@@ -1041,6 +1174,27 @@ impl Document {
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
+    }
+
+    /// Return the UTF-8 body byte position of a direct picture's text anchor.
+    pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
+        self.inner.body_picture_anchor(address)
+    }
+
+    /// Make a direct floating PNG inline at its existing text anchor.
+    /// Returns whether its placement changed.
+    pub fn make_body_png_inline(&mut self, address: PictureAddress) -> Result<bool, PictureError> {
+        self.inner.make_body_png_inline(address)
+    }
+
+    /// Resize a direct inline PNG without replacing its embedded image.
+    pub fn resize_inline_png(
+        &mut self,
+        address: PictureAddress,
+        width: PageLength,
+        height: PageLength,
+    ) -> Result<(), PictureError> {
+        self.inner.resize_inline_png(address, width, height)
     }
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.
@@ -1101,6 +1255,12 @@ impl Document {
         self.inner.insert_page_break(at)
     }
 
+    /// Merges an eligible body section into its preceding section.
+    /// The preceding section's settings are kept and the caret is at the join.
+    pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.merge_section_boundary(right_section)
+    }
+
     pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
         self.inner.can_insert_page_break(at)
     }
@@ -1134,6 +1294,12 @@ impl Document {
 
     pub fn cell_search_fragments(&self, range: &CellTextRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         self.inner.cell_search_fragments(range)
+    }
+
+    pub fn body_span_fragments(
+        &self, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.body_span_fragments(page, start, end)
     }
 
     pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
@@ -1248,6 +1414,16 @@ impl Document {
         &mut self, section: usize, spacing: PageLength,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_default_tab_spacing(section, spacing)
+    }
+
+    /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.
+    pub fn section_columns(&self, section: usize) -> Result<(u8, PageLength), PageSetupError> {
+        self.inner.section_columns(section)
+    }
+
+    /// Sets equal-width, left-to-right columns in an eligible body section.
+    pub fn set_section_columns(&mut self, section: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
+        self.inner.set_section_columns(section, count, gap)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

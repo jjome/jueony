@@ -49,9 +49,9 @@ pub(crate) fn edit_story_text(
 ) -> Result<Option<String>, StoryDialogError> {
     let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
     let label = match pages {
-        HeaderFooterPages::All => "현재 구역의 모든 쪽에 적용",
-        HeaderFooterPages::Even => "현재 구역의 짝수 쪽에 적용",
-        HeaderFooterPages::Odd => "현재 구역의 홀수 쪽에 적용",
+        HeaderFooterPages::All => "모든 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
     edit_single_line(owner, title, label, original)
 }
@@ -144,6 +144,16 @@ fn valid_text(value: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) unsafe extern "system" fn apply_sample_story(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("가새 머리말📝다"));
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) unsafe extern "system" fn apply_sample_footer(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("꼬리 새📝로"));
+}
+
+#[cfg(test)]
+fn apply_sample_story_text(owner: HWND, timer: usize, replacement: PCWSTR) {
     use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetWindow, KillTimer, PostQuitMessage};
 
     thread_local! { static ATTEMPTS: Cell<u32> = const { Cell::new(0) }; }
@@ -162,7 +172,7 @@ pub(crate) unsafe extern "system" fn apply_sample_story(owner: HWND, _: u32, tim
     };
     let _ = unsafe { KillTimer(Some(owner), timer) };
     unsafe {
-        let _ = SetDlgItemTextW(dialog, EDIT.into(), w!("가새 머리말📝다"));
+        let _ = SetDlgItemTextW(dialog, EDIT.into(), replacement);
         SendMessageW(dialog, WM_COMMAND, Some(WPARAM(APPLY.into())), Some(LPARAM(0)));
         let state = GetWindowLongPtrW(dialog, STATE) as *const DialogState;
         if state.as_ref().is_some_and(|state| state.applied.borrow().is_none()) {

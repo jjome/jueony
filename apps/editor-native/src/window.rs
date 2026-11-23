@@ -62,6 +62,9 @@ mod window_model_agent_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_inherited_story_test.rs"]
+mod window_inherited_story_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
@@ -1683,7 +1686,7 @@ impl WindowState {
         let captured = self.preview.borrow().header_footer_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, "현재 구역에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
         let edited = match edit_story_text(hwnd, kind, address.pages, &original) {

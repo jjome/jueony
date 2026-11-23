@@ -97,6 +97,7 @@ fn engine_story_pages(pages: HeaderFooterPages) -> rhwp_wrap::HeaderFooterPages 
 fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
+        PageNotFound => DocumentError::InvalidPageRange,
         SectionNotFound | StoryNotFound | InvalidRange => DocumentError::InvalidRange,
         AlreadyDeclared => DocumentError::HeaderFooterAlreadyDeclared,
         AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
@@ -620,6 +621,13 @@ impl DocumentEngine for RhwpWrap {
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         document.section_header_footers(section).map_err(footer_error)
             .map(|addresses| addresses.into_iter().map(footer_address).collect())
+    }
+
+    fn page_header_footer(
+        &self, document: &Document, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        document.page_header_footer(page, engine_story_kind(kind))
+            .map(|address| address.map(footer_address)).map_err(footer_error)
     }
 
     fn create_header_footer(

@@ -1,12 +1,11 @@
 use ::rhwp::model::{
-    bin_data::BinDataBytes,
     control::Control,
-    document::{Document as EngineModel, Section},
+    document::Section,
     page::{PageAreas, PageDef},
-    raw_provenance::{bytes_digest, doc_info_model_digest, record_digest, section_model_digest, SectionSeal},
+    raw_provenance::{record_digest, section_model_digest},
 };
-use ::rhwp::serializer::body_text::serialize_section;
 
+use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::{supports_plain_body_edit, EngineDocument};
 use crate::{EditDocumentError, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
 
@@ -34,14 +33,10 @@ impl EngineDocument {
             return Err(PageSetupError::UnsupportedContent);
         }
 
-        let mut expected = Section {
-            section_def: original.section_def.clone(),
-            paragraphs: original.paragraphs.clone(),
-            ..Section::default()
-        };
+        let mut expected = copy_section_model(original);
         // The native setter invalidates the original BodyText stream. Refuse
         // to drop any original binary data the current writer cannot reproduce.
-        if original.raw_stream.as_deref().is_some_and(|raw| raw != serialize_section(&expected)) {
+        if !raw_section_can_rebuild(original, &expected) {
             return Err(PageSetupError::UnsupportedContent);
         }
         let old_wrap_width = PageAreas::from_page_def(&original.section_def.page_def).body_area.width();
@@ -169,53 +164,6 @@ fn matches_updated_section(mut expected: Section, actual: &Section, rewrapped: b
         }
     }
     section_model_digest(&expected) == section_model_digest(actual)
-}
-
-type Digest = [u8; 32];
-
-fn other_section_state(document: &EngineModel, target: usize) -> Vec<(Digest, Option<Digest>, Option<SectionSeal>)> {
-    document.sections.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, section)| {
-        (
-            section_model_digest(section),
-            section.raw_stream.as_deref().map(bytes_digest),
-            section.raw_provenance.clone(),
-        )
-    }).collect()
-}
-
-#[derive(PartialEq, Eq)]
-enum AssetSource {
-    Bytes(Digest),
-    Resolver(*const (), String),
-}
-
-#[derive(PartialEq, Eq)]
-struct ResourceState {
-    doc_info: Digest,
-    assets: Vec<(u16, String, AssetSource)>,
-    hwp_streams: Vec<(String, Digest)>,
-    hwpx_entries: Vec<(String, Digest)>,
-}
-
-fn document_resource_state(document: &EngineModel) -> ResourceState {
-    let streams = |entries: &[(String, Vec<u8>)]| entries.iter().map(|(path, bytes)| {
-        (path.clone(), bytes_digest(bytes))
-    }).collect();
-    let assets = document.bin_data_content.iter().map(|asset| {
-        let source = match &asset.data {
-            BinDataBytes::Loaded(bytes) => AssetSource::Bytes(bytes_digest(bytes)),
-            BinDataBytes::Lazy { resolver, key } => AssetSource::Resolver(
-                std::sync::Arc::as_ptr(resolver).cast::<()>(), key.clone(),
-            ),
-        };
-        (asset.id, asset.extension.clone(), source)
-    }).collect();
-    ResourceState {
-        doc_info: doc_info_model_digest(&document.doc_info, &document.doc_properties),
-        assets,
-        hwp_streams: streams(&document.extra_streams),
-        hwpx_entries: streams(&document.hwpx_aux_entries),
-    }
 }
 
 #[cfg(test)]

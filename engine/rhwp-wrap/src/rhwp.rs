@@ -1,4 +1,6 @@
 mod page_setup;
+mod preservation;
+mod table_rows;
 
 use ::rhwp::model::{
     control::Control,

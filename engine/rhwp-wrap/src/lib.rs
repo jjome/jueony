@@ -97,6 +97,14 @@ pub struct TableAddress {
     pub control: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedTableRowInsertion {
+    pub table: TableAddress,
+    pub inserted_row: u16,
+    pub rows: u16,
+    pub columns: u16,
+}
+
 /// A paragraph inside an unmerged cell of a top-level table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellParagraph {
@@ -282,6 +290,15 @@ pub enum EditDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableStructureError {
+    TableNotFound,
+    InvalidRowIndex,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterFormatQueryError {
     ParagraphNotFound,
     InvalidPosition,
@@ -368,6 +385,13 @@ document_error!(EditDocumentError,
     EditDocumentError::EditFailed => "Could not apply the edit",
     EditDocumentError::RecoveryFailed => "Could not restore the document after a failed edit",
 );
+document_error!(TableStructureError,
+    TableStructureError::TableNotFound => "Body table not found",
+    TableStructureError::InvalidRowIndex => "Table row insertion position is out of range",
+    TableStructureError::UnsupportedContent => "This table requires a different structural edit",
+    TableStructureError::UpdateFailed => "Could not apply and verify the table structure change",
+    TableStructureError::RecoveryFailed => "Could not restore the table after a failed structure change",
+);
 document_error!(CharacterFormatQueryError,
     CharacterFormatQueryError::ParagraphNotFound => "Body paragraph not found",
     CharacterFormatQueryError::InvalidPosition => "Position must be a UTF-8 boundary within the paragraph",
@@ -444,6 +468,17 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Insert a blank row at a zero-based position in an ordinary direct table.
+    /// The current row count is the append position. Existing content and the
+    /// table address are preserved, and rows at or after the position shift down.
+    pub fn insert_table_row(
+        &mut self,
+        table: TableAddress,
+        index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_table_row(table, index)
     }
 
     pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {

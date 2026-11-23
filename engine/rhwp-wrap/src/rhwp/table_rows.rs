@@ -1,0 +1,339 @@
+use ::rhwp::model::{
+    control::Control,
+    document::Section,
+    raw_provenance::{record_digest, section_model_digest},
+    table::{Cell, Table, TablePageBreak},
+};
+use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+use ::rhwp::DocumentCore;
+
+use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rects, page_rect, EngineDocument};
+use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
+
+impl EngineDocument {
+    pub(crate) fn insert_table_row(
+        &mut self,
+        address: TableAddress,
+        index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        let document = self.core.document();
+        let table = body_table(&self.core, address).ok_or(TableStructureError::TableNotFound)?;
+        if index > table.row_count {
+            return Err(TableStructureError::InvalidRowIndex);
+        }
+        let rows = table.row_count.checked_add(1).ok_or(TableStructureError::UnsupportedContent)?;
+        let columns = table.col_count;
+        let anchor = body_paragraph(&self.core, address.anchor).ok_or(TableStructureError::TableNotFound)?;
+        let body_only = anchor.text.is_empty() && !has_unmapped_annotations(anchor)
+            && anchor.controls.iter().enumerate().all(|(index, control)| {
+                index == address.control || matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
+            });
+        if !body_only || !supports_row_insert(table) {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        if !complete_table_on_one_page(&self.core, address, table.row_count, columns)
+            .map_err(|_| TableStructureError::UpdateFailed)?
+        {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+
+        let section_index = address.anchor.section;
+        let section = &document.sections[section_index];
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(TableStructureError::UnsupportedContent);
+        }
+        let old_table = take_table(&mut expected, address).ok_or(TableStructureError::TableNotFound)?;
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+
+        let template = index.min(old_table.row_count - 1);
+        let append = index == old_table.row_count;
+        self.atomic_edit(|core| {
+            core.insert_table_row_native(section_index, address.anchor.paragraph, address.control, template, append)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let updated = document.sections.get(section_index).ok_or(EditDocumentError::EditFailed)?;
+            let mut updated = copy_section_model(updated);
+            let table = take_table(&mut updated, address).ok_or(EditDocumentError::EditFailed)?;
+            if !matches_inserted_row(&old_table, &table, index, template)
+                || section_model_digest(&updated) != expected_section
+                || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+                || !complete_table_on_one_page(core, address, rows, columns)?
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => TableStructureError::RecoveryFailed,
+            _ => TableStructureError::UpdateFailed,
+        })?;
+        Ok(AppliedTableRowInsertion { table: address, inserted_row: index, rows, columns })
+    }
+}
+
+fn supports_row_insert(table: &Table) -> bool {
+    if table.row_count == 0 || !(1..=256).contains(&table.col_count)
+        || table.repeat_header || table.page_break != TablePageBreak::None
+        || table.caption.is_some() || !table.zones.is_empty() || table.cell_spacing != 0
+        || table.common.treat_as_char || table.common.locked || table.common.size_protect
+        || table.cells.len() != usize::from(table.row_count) * usize::from(table.col_count)
+        || table.row_sizes.len() != usize::from(table.row_count)
+        || !table.row_sizes.iter().all(|&size| size == table.col_count as i16)
+        || !can_preserve_table_header(table)
+    {
+        return false;
+    }
+
+    let widths = table.get_column_widths();
+    let heights = table.get_raw_row_heights();
+    let total_width: u64 = widths.iter().copied().map(u64::from).sum();
+    let total_height: u64 = heights.iter().copied().map(u64::from).sum();
+    let height = u64::from(table.common.height);
+    let limit = i32::MAX as u64;
+    if total_width != u64::from(table.common.width) || total_width > limit
+        || total_height == 0 || total_height > height || height * 2 > limit
+    {
+        return false;
+    }
+
+    table.cells.iter().enumerate().all(|(index, cell)| {
+        let column_count = usize::from(table.col_count);
+        let (row, column) = (index / column_count, index % column_count);
+        usize::from(cell.row) == row && usize::from(cell.col) == column
+            && table.cell_index_at(cell.row, cell.col) == Some(index)
+            && cell.row_span == 1 && cell.col_span == 1
+            && cell.width != 0 && cell.width == widths[column]
+            && cell.height != 0 && cell.height == heights[row]
+            && !cell.cell_protect() && cell.field_name.is_none() && !cell.is_header
+            && cell.text_direction == 0 && cell.line_wrap == 0 && !cell.paragraphs.is_empty()
+            && cell.paragraphs.iter().all(|paragraph| {
+                paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
+                    && !paragraph.text.chars().any(char::is_control)
+            })
+    })
+}
+
+fn can_preserve_table_header(table: &Table) -> bool {
+    let raw = table.raw_ctrl_data.as_slice();
+    if raw.is_empty() {
+        return true;
+    }
+    // Legacy generated headers omit some zero fields. After a resize the HWP
+    // writer can regenerate those fields and any modeled extension bytes.
+    if (36..42).contains(&raw.len()) {
+        return raw[36..].iter().all(|&byte| byte == 0)
+            && table.common.prevent_page_break == 0 && table.common.description.is_empty()
+            && table.common.raw_extra.is_empty();
+    }
+    let extension_start = 42 + table.common.description.encode_utf16().count() * 2;
+    raw.get(extension_start..).is_some_and(|tail| tail == table.common.raw_extra)
+}
+
+fn take_table(section: &mut Section, address: TableAddress) -> Option<Box<Table>> {
+    let target = section.paragraphs.get_mut(address.anchor.paragraph)?.controls.get_mut(address.control)?;
+    if let Control::Table(table) = target {
+        return Some(std::mem::take(table));
+    }
+    None
+}
+
+fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16) -> bool {
+    if after.row_count != before.row_count + 1 || after.col_count != before.col_count
+        || !supports_row_insert(after) || table_metadata(before) != table_metadata(after)
+    {
+        return false;
+    }
+
+    let heights = before.get_raw_row_heights();
+    let source_height = heights[usize::from(template)];
+    let raw_height: u64 = heights.iter().copied().map(u64::from).sum();
+    if after.common.height <= before.common.height
+        || (u64::from(before.common.height) == raw_height && after.common.height != before.common.height + source_height)
+    {
+        return false;
+    }
+    for cell in &before.cells {
+        let mut expected = cell.clone();
+        expected.row += u16::from(cell.row >= index);
+        let actual = after.cell_index_at(expected.row, expected.col).map(|cell| &after.cells[cell]);
+        if actual.is_none_or(|cell| record_digest(cell) != record_digest(&expected)) {
+            return false;
+        }
+    }
+    (0..before.col_count).all(|col| {
+        let source = &before.cells[usize::from(template) * usize::from(before.col_count) + usize::from(col)];
+        let expected = Cell::new_from_template(col, index, source.width, source_height, source);
+        after.cell_index_at(index, col).is_some_and(|cell| record_digest(&after.cells[cell]) == record_digest(&expected))
+    })
+}
+
+fn table_metadata(table: &Table) -> [u8; 32] {
+    let mut metadata = table.clone();
+    metadata.cells.clear();
+    metadata.cell_grid.clear();
+    metadata.row_count = 0;
+    metadata.row_sizes.clear();
+    metadata.common.height = 0;
+    // The pinned CommonObjAttr header stores height as a little-endian DWORD.
+    if let Some(height) = metadata.raw_ctrl_data.get_mut(16..20) {
+        height.fill(0);
+    }
+    record_digest(&metadata)
+}
+
+fn complete_table_on_one_page(
+    core: &DocumentCore,
+    address: TableAddress,
+    rows: u16,
+    columns: u16,
+) -> Result<bool, EditDocumentError> {
+    let mut fragments = 0;
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, columns, &mut fragments);
+        if fragments > 1 {
+            return Ok(false);
+        }
+    }
+    Ok(fragments == 1)
+}
+
+fn inspect_table_layout(node: &RenderNode, address: TableAddress, mut clip: Rect, rows: u16, columns: u16, fragments: &mut usize) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    match &node.node_type {
+        RenderNodeType::Table(table) => {
+            if table.section_index == Some(address.anchor.section)
+                && table.para_index == Some(address.anchor.paragraph)
+                && table.control_index == Some(address.control) && table.cell_context.is_none()
+            {
+                let mut cells = node.children.iter().filter_map(|child| match &child.node_type {
+                    RenderNodeType::TableCell(cell) => Some((cell, child)),
+                    _ => None,
+                });
+                let complete = table.row_count == rows && table.col_count == columns
+                    && contained(page_rect(node.bbox), clip)
+                    && (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).all(|(row, col)| {
+                        cells.next().is_some_and(|(cell, child)| {
+                            cell.row == row && cell.col == col && !cell.page_fragment
+                                && child.visible && !child.editor_only && contained(page_rect(child.bbox), clip)
+                        })
+                    }) && cells.next().is_none();
+                *fragments += if complete { 1 } else { 2 };
+            }
+            return;
+        }
+        RenderNodeType::Body { clip_rect } => {
+            let body = intersect_rects(clip, page_rect(node.bbox));
+            let Some(bounds) = body.and_then(|body| {
+                clip_rect.map_or(Some(body), |clip| intersect_rects(body, page_rect(clip)))
+            }) else { return };
+            clip = bounds;
+        }
+        RenderNodeType::Header | RenderNodeType::Footer | RenderNodeType::MasterPage
+        | RenderNodeType::FootnoteArea | RenderNodeType::TextBox | RenderNodeType::Group(_) => return,
+        _ => {}
+    }
+    for child in &node.children {
+        inspect_table_layout(child, address, clip, rows, columns, fragments);
+    }
+}
+
+fn contained(inner: Rect, bounds: Rect) -> bool {
+    // One HWPUNIT at 96 DPI, rounded up to 0.02 DIP.
+    let tolerance = 0.02;
+    inner.width > 0.0 && inner.height > 0.0
+        && inner.x >= bounds.x - tolerance && inner.y >= bounds.y - tolerance
+        && inner.x + inner.width <= bounds.x + bounds.width + tolerance
+        && inner.y + inner.height <= bounds.y + bounds.height + tolerance
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, CellParagraph, DocumentFormat, FontSlant, FontWeight, NewDocument, PageRange, PageLength};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+
+    fn create_table(document: &mut EngineDocument) -> TableAddress {
+        document.core.create_table_native(0, 0, 0, 2, 2).unwrap();
+        document.tables_in_paragraph(FIRST).unwrap()[0]
+    }
+
+    #[test]
+    fn row_insertion_preserves_direct_styles_and_native_preferred_sizes_after_each_file_reopen() {
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        let table = create_table(&mut sample);
+        sample.core.insert_text_in_cell_native(0, 0, table.control, 2, 0, 0, "서식🙂").unwrap();
+        sample.core.apply_char_format_in_cell_native(0, 0, table.control, 2, 0, 0, 3,
+            r#"{"bold":true,"italic":true,"fontSize":1500}"#).unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+            let table = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let original = body_table(&document.core, table).unwrap();
+            let expected_height = original.common.height + original.common.height / 2;
+            let expected_width = original.common.width;
+            let prior_cell = &original.cells[2];
+            let (cell_width, cell_height) = (prior_cell.width, prior_cell.height);
+            let affected = document.insert_table_row(table, 1).unwrap();
+            assert_eq!(affected.rows, 3);
+
+            let document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let table = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let model = body_table(&document.core, table).unwrap();
+            assert_eq!(model.common.width, expected_width);
+            assert_eq!(model.common.height, expected_height);
+            for index in [2, 4] {
+                assert_eq!((model.cells[index].width, model.cells[index].height), (cell_width, cell_height));
+            }
+            let address = CellParagraph { table, row: 2, column: 0, paragraph: 0 };
+            assert_eq!(document.cell_paragraph_text(address).unwrap(), "서식🙂");
+            let layout = document.layout(PageRange(0..1)).unwrap();
+            let styles: Vec<_> = layout.pages[0].text.iter().filter(|run| {
+                run.text.chars().any(|ch| "서식🙂".contains(ch))
+            }).collect();
+            assert_eq!(styles.iter().map(|run| run.text.as_str()).collect::<String>(), "서식🙂");
+            assert!(styles.iter().all(|run| run.font_weight == FontWeight::Bold
+                && run.font_slant == FontSlant::Italic && run.font_size == 20.0));
+        }
+    }
+
+    #[test]
+    fn overflowing_row_rolls_back_after_native_insertion() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let mut setup = document.section_page_setup(0).unwrap();
+        setup.margins.bottom = PageLength(setup.paper_height.0 - setup.margins.top.0
+            - setup.margins.header.0 - setup.margins.footer.0 - 3_400);
+        document.set_section_page_setup(0, setup).unwrap();
+        let table = create_table(&mut document);
+        assert!(complete_table_on_one_page(&document.core, table, 2, 2).unwrap());
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let before = formats.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.insert_table_row(table, 1), Err(TableStructureError::UpdateFailed));
+        assert!(complete_table_on_one_page(&document.core, table, 2, 2).unwrap());
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+    }
+
+    #[test]
+    fn merged_and_protected_grid_writes_are_rejected() {
+        for merged in [false, true] {
+            let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+            let table = create_table(&mut document);
+            if merged {
+                document.core.merge_table_cells_native(0, 0, table.control, 0, 0, 0, 1).unwrap();
+            } else {
+                document.core.set_cell_properties_native(0, 0, table.control, 2, r#"{"cellProtect":true}"#).unwrap();
+            }
+            let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+            let before = formats.map(|format| document.encode(format).unwrap());
+            assert_eq!(document.insert_table_row(table, 1), Err(TableStructureError::UnsupportedContent));
+            assert_eq!(formats.map(|format| document.encode(format).unwrap()), before);
+        }
+    }
+}

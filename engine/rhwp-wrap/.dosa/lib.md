@@ -15,6 +15,7 @@
 | `Document::replace_body_text_ranges(&[TextRange], &str)` | 편집 전 문단의 겹치지 않는 UTF-8 범위들을 한 번에 교체하고 실제 변경 건수를 반환한다. | 빈 범위, 잘못된 경계, 중복·겹침과 지원하지 않는 문단은 적용 전에 거절한다. 실패 시 앞서 바꾼 문단도 복원한다. |
 | `Document::apply(DocumentEdit) -> Result<AppliedEdit, EditDocumentError>` | 본문 텍스트 교체, 문단 나누기·합치기 또는 기본 표 삽입을 완료하고 영향 문단을 반환 | 대상·범위·지원 여부와 엔진 실패를 구별한다. 엔진 실패 시 스냅샷을 복원하고 복원 실패는 별도로 전달한다. |
 | `Document::tables_in_paragraph(BodyParagraph)`, `cell_paragraph_text(CellParagraph)`, `read_cell_text(CellTextRange)` | 본문 직속 표의 주소, 단일 셀 문단 전체 또는 요청 범위의 텍스트를 반환 | 없는 주소, 병합 영역과 개체가 든 셀 문단은 조회할 수 없다. 범위는 UTF-8 경계에서 확인한다. |
+| `Document::insert_table_row(TableAddress, u16)` | 본문 표의 0부터 시작하는 삽입 위치에 빈 행을 추가하고 삽입 위치와 결과 행·열 수를 반환한다. 현재 행 수는 끝에 추가하는 위치다. | 일반 단일 쪽 표만 변경한다. 기존 표 주소와 셀의 내용·서식을 보존하고 삽입 위치 이후의 셀은 한 행씩 이동한다. |
 | `Document::replace_cell_text(CellTextRange, &str) -> Result<AppliedCellEdit, EditDocumentError>` | 단일 셀 문단에서 범위를 교체하고 편집 여부와 캐럿을 반환 | 병합·보호·필드·개체·세로쓰기 등 별도 계약이 필요한 편집을 거절한다. 적용 실패는 스냅샷에서 복원한다. |
 | `Document::checkpoint()`, `restore_checkpoint(&DocumentCheckpoint)`, `discard_checkpoint(&DocumentCheckpoint)` | 문서 내용과 서식을 캡처하고 같은 문서에 반복 복원하거나 즉시 해제한다. | 다른 문서 또는 이미 해제한 토큰을 거절한다. 활성 체크포인트가 가득 차면 새 체크포인트 생성이 실패한다. |
 | `Document::layout(PageRange) -> Result<PageLayout, LayoutDocumentError>` | 전체 쪽 수, 지정 쪽의 크기와 수평 텍스트 런, 표 경계와 단일 셀의 표시 영역을 반환 | 쪽 범위와 조판 실패를 구별한다. |

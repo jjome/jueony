@@ -63,6 +63,8 @@ pub(crate) enum MenuCommand {
     CreateFooter,
     InsertSymbol,
     SaveStartupView,
+    InsertColumnLeft,
+    InsertColumnRight,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -108,6 +110,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
+        (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
+        (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),

@@ -8,7 +8,7 @@ use jueony_editor_native::{
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
-    TableDimensions, TextPosition, TextRange, open,
+    TableColumnSide, TableDimensions, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -396,14 +396,39 @@ impl Preview {
         let paragraph = CellParagraph {
             table: receipt.table, row: if below { address.row } else { next_row }, ..address
         };
-        let caret = CellTextPosition { paragraph, ..caret };
-        if self.editor.cell_caret_rect(receipt.version, caret).is_ok() {
-            self.publish_cell_caret(receipt.version, caret);
+        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 행을 넣었습니다.");
+    }
+
+    pub(crate) fn insert_table_column(&mut self, side: TableColumnSide) {
+        let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
+            return self.show_notice("열을 넣을 표 셀을 선택하세요.");
+        };
+        let source = caret.paragraph;
+        let receipt = match self.editor.insert_table_column(self.version, source.table, source.column, side) {
+            Ok(receipt) => receipt,
+            Err(DocumentError::TableColumnWouldChangeLayout) => {
+                return self.show_notice("빈 열을 넣으면 표나 주변 배치가 바뀝니다. 여유가 있는 표에서 시도하세요.");
+            }
+            Err(_) => return self.show_notice("현재 표에 열을 넣을 수 없습니다."),
+        };
+        let paragraph = CellParagraph {
+            table: receipt.table,
+            column: source.column + u16::from(receipt.inserted_column <= source.column),
+            ..source
+        };
+        self.finish_table_structure(receipt.version, CellTextPosition { paragraph, ..caret }, "표에 빈 열을 넣었습니다.");
+    }
+
+    fn finish_table_structure(&mut self, version: DocumentVersion, caret: CellTextPosition, notice: &str) {
+        if self.editor.cell_caret_rect(version, caret).is_ok() {
+            self.publish_cell_caret(version, caret);
         } else {
-            let caret = TextPosition { paragraph: receipt.table.anchor, byte: 0 };
-            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+            let caret = TextPosition { paragraph: caret.paragraph.table.anchor, byte: 0 };
+            self.apply_edit(Ok(EditReceipt { version, caret }));
         }
-        self.show_notice("표에 빈 행을 넣었습니다.");
+        if self.page.is_some() {
+            self.show_notice(notice);
+        }
     }
 
     fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {

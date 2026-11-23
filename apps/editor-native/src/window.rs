@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -497,6 +497,8 @@ impl WindowState {
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
+            MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
+            MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
@@ -1363,6 +1365,14 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         self.run_edit_key(hwnd, |preview| preview.insert_table_row(below));
+    }
+
+    fn edit_table_column(&self, hwnd: HWND, side: TableColumnSide) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 표에 열을 넣으세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| preview.insert_table_column(side));
     }
 
     fn align_body_paragraph(&self, hwnd: HWND, alignment: ParagraphAlignment) {
@@ -2343,6 +2353,7 @@ mod tests {
         verify_page_setup_command(&window);
         verify_character_format_commands(&window);
         verify_cell_input(&window);
+        verify_table_columns(&window);
         verify_picture_input(&window);
         verify_explicit_document_launch(&window);
         verify_recent_documents(&window);
@@ -2548,6 +2559,15 @@ mod tests {
         assert_eq!(carets[0].position, 4);
 
         let version = window.state.preview.borrow().text_snapshot().unwrap().version;
+        unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::InsertColumnLeft as usize)), Some(LPARAM(0)));
+        }
+        {
+            let preview = window.state.preview.borrow();
+            assert!(preview.is_current_version(version));
+            assert_eq!(preview.page().unwrap().table_cells.len(), 4);
+            assert!(preview.notice().unwrap().contains("여유가 있는 표"));
+        }
         let mut saved = [0; 256];
         unsafe { GetKeyboardState(&mut saved).unwrap() };
         let mut keys = saved;
@@ -2592,6 +2612,58 @@ mod tests {
         let preview = window.state.preview.borrow();
         assert_eq!(preview.page().unwrap().table_cells.len(), 6);
         assert!(!preview.cell_has_focus());
+    }
+
+    fn verify_table_columns(window: &Window) {
+        use jueony_editor_native::DocumentSourceLocation;
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("빈 열 입력.hwpx");
+        let fixture = include_bytes!("../tests/fixtures/narrow-table.hwpx");
+        std::fs::write(&path, fixture).unwrap();
+        let command = |command: MenuCommand| unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
+        };
+        for (side, expected_column) in [(MenuCommand::InsertColumnLeft, 1), (MenuCommand::InsertColumnRight, 0)] {
+            window.state.open_document_path(window.hwnd, path.clone());
+            let at = {
+                let preview = window.state.preview.borrow();
+                let cell = preview.page().unwrap().table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap();
+                let size = client_size(window.hwnd).unwrap();
+                let dpi_scale = dpi(window.hwnd) as f32 / 96.0;
+                let page = window.state.view.get().page(size.width as f32 / dpi_scale, size.height as f32 / dpi_scale, preview.sheet());
+                let x = page.left + (cell.bounds.x + cell.bounds.width / 3.0) as f32 * page.zoom;
+                let y = page.top + (cell.bounds.y + cell.bounds.height / 2.0) as f32 * page.zoom;
+                mouse_parameter((x * dpi_scale).round() as i16, (y * dpi_scale).round() as i16)
+            };
+            unsafe {
+                SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(at));
+                SendMessageW(window.hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+            }
+            let (before, caret) = {
+                let preview = window.state.preview.borrow();
+                let focused = preview.text_snapshot().unwrap();
+                assert_eq!(focused.text, "ㄱ🙂 왼쪽");
+                (focused.version, focused.caret)
+            };
+            command(side);
+            {
+                let preview = window.state.preview.borrow();
+                let edited = preview.text_snapshot().unwrap();
+                let DocumentSourceLocation::Cell(active) = edited.paragraph else { panic!("table editing context was lost") };
+                assert_eq!(active.column, expected_column);
+                assert_eq!(edited.caret, caret);
+                assert_eq!(edited.text, "ㄱ🙂 왼쪽");
+                assert_eq!(edited.version.revision, before.revision + 1);
+                assert_eq!(preview.page().unwrap().table_cells.len(), 6);
+            }
+            assert_eq!(String::from_utf16(&window.state.tsf.borrow().as_ref().unwrap().staging_view().0).unwrap(), "ㄱ🙂 왼쪽");
+            command(MenuCommand::Undo);
+            assert_eq!(window.state.preview.borrow().page().unwrap().table_cells.len(), 4);
+            assert!(!window.state.preview.borrow().cell_has_focus());
+            command(MenuCommand::Redo);
+            assert_eq!(window.state.preview.borrow().page().unwrap().table_cells.len(), 6);
+            assert_eq!(std::fs::read(&path).unwrap(), fixture);
+        }
     }
 
     fn verify_page_setup_command(window: &Window) {

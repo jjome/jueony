@@ -268,6 +268,7 @@ mod cli {
             "issues": report.issues.iter().map(issue_json).collect::<Vec<_>>(),
             "truncated": report.truncated,
             "overlap_scan_limited": report.overlap_scan_limited,
+            "cell_overlap_scope": "visible_direct_unmerged_body_cells",
         })
     }
 
@@ -492,6 +493,7 @@ mod cli {
             assert_eq!(audit["last_page"], 4);
             assert_eq!(audit["truncated"], true);
             assert_eq!(audit["overlap_scan_limited"], true);
+            assert_eq!(audit["cell_overlap_scope"], "visible_direct_unmerged_body_cells");
             assert_eq!(audit["issues"][0], json!({
                 "page": 3, "kind": "invalid_bounds", "subject": { "kind": "picture", "index": 5 },
                 "bounds": { "x_dip": null, "y_dip": null, "width_dip": null, "height_dip": 8.25 },

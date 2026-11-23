@@ -62,7 +62,8 @@ pub struct LayoutAuditReport {
     pub issues: Vec<LayoutIssue>,
     /// At least one additional finding exceeded the output limit.
     pub truncated: bool,
-    /// The cell region or pair budget limited overlap checks.
+    /// The cell region or pair budget limited overlap checks within the visible,
+    /// direct, unmerged body cells supplied by the page projection.
     pub overlap_scan_limited: bool,
 }
 

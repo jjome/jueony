@@ -1,0 +1,18 @@
+# NR-22 Windows 표적 검증
+
+준비 엔진은 원래 작업 폴더의 `build/rhwp-wrap/pinned-rhwp`에서 현재 worktree의 같은 상대 경로로 복원한다. 기준 커밋의 엔진 패치 253개를 준비 매니페스트의 이름·SHA-256과 대조했다. 복원한 `.jueony-prepared.json`의 SHA-256은 `817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe`다.
+
+```powershell
+pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot 'C:/Users/jjome/Documents/work/projects/jueony/jueony/.tools'
+```
+
+실행 결과와 임시 테스트 프로필은 worktree의 `build/rhwp-wrap/nr22-validation`에 둔다. `-Window`를 붙이면 기존 Windows 앱의 외부 원문 변경 재검사도 실행한다. 두 경로 모두 오프라인이며 모델 호출이 없다.
+
+이전 WebView 코퍼스 평가기는 Git 이력 `3c35a1e8:scripts/verify-rag-corpus.mjs`에 있다. 그 평가는 당시 TypeScript 어댑터와 WASM 엔진을 사용한다. Rust 코퍼스 테스트는 현행 `fixtures/rag-evaluation`의 정답 질문 중 HWP·HWPX 근거가 있는 9개 질문에서 정답 문자열이 원문 좌표에서 정확히 인용되는지 검사한다. 검색어로 정답 문자열을 사용하므로 자연어 검색 순위, 판본 결정, 무응답 판정은 별도 평가가 필요하다.
+
+## 임시 첨부의 채팅 격리 계약
+
+- 등록 시 활성 `WorkspaceId`와 `ThreadId`를 한 쌍으로 기록하고, 대화에 종속된 메모리에서 첨부와 색인을 소유한다.
+- 목록, 검색, 인용 재열기, 모델 전달 승인 및 승인 소비 단계에서 활성 쌍과 첨부 소유 쌍을 각각 대조한다. 같은 업무의 다른 채팅에서도 첨부와 인용은 조회할 수 없다.
+- 첨부 해제 또는 원본 개정으로 첨부 세대가 바뀌면 기존 인용과 그 인용을 포함한 승인을 거절한다. 채팅 종료로 색인을 폐기하면 해당 색인의 인용을 모두 무효화한다.
+- 검증은 같은 업무의 두 채팅, 다른 업무의 한 채팅, 채팅 전환 후 승인 소비, 첨부 해제 후 기존 인용 및 정확한 원문 위치를 포함한다. 연결 폴더의 자료는 별도의 업무 권한 경계를 따른다.

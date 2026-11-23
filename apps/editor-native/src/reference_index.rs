@@ -315,6 +315,58 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn native_corpus_preserves_expected_evidence_in_both_formats() {
+        use serde_json::Value;
+        use std::{fs, path::Path};
+
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rag-evaluation");
+        let read_json = |name: &str| -> Value {
+            serde_json::from_slice(&fs::read(corpus.join(name)).unwrap()).unwrap()
+        };
+        let manifest = read_json("manifest.json");
+        let evaluation = read_json("evaluation-cases.json");
+        let (office, other) = workspaces();
+        let mut index = ReferenceIndex::new(office).unwrap();
+        let mut other_index = ReferenceIndex::new(other).unwrap();
+        let mut cases_checked = 0;
+        for case in evaluation["cases"].as_array().unwrap() {
+            let mut checked = false;
+            for expected in case["expectedDocs"].as_array().unwrap() {
+                let document = manifest["documents"].as_array().unwrap().iter()
+                    .find(|document| document["id"] == *expected).unwrap();
+                let files = document["files"].as_array().unwrap();
+                let (workspace, index) = if case["workspace"] == "workspace-other" {
+                    (other, &mut other_index)
+                } else {
+                    (office, &mut index)
+                };
+                for file in files.iter().filter(|file| matches!(file["format"].as_str(), Some("hwp" | "hwpx"))) {
+                    let path = file["path"].as_str().unwrap();
+                    let bytes = fs::read(corpus.join(path)).unwrap();
+                    let mut editor = open();
+                    let version = editor.open_document(&bytes).unwrap_or_else(|error| {
+                        panic!("{path}: {error:?}")
+                    });
+                    let source = index.attach(workspace, path.to_owned(), &editor, version).unwrap();
+                    for evidence in case["expectedEvidence"].as_array().unwrap() {
+                        let evidence = evidence.as_str().unwrap();
+                        let matches = index.find(workspace, &[source], evidence).unwrap();
+                        assert!(!matches.citations.is_empty(), "{path}: {evidence}");
+                        for citation in matches.citations {
+                            assert_eq!(index.read(workspace, &citation).unwrap(), (path, evidence));
+                        }
+                    }
+                    index.remove(workspace, source).unwrap();
+                    checked = true;
+                }
+            }
+            cases_checked += usize::from(checked);
+        }
+        assert_eq!(cases_checked, 9);
+    }
+
+    #[test]
     fn old_citations_expire_on_refresh_remove_or_a_new_index() {
         let (office, _) = workspaces();
         let mut editor = open();

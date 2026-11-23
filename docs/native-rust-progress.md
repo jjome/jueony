@@ -14,8 +14,8 @@
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 7 | 2/9 · 부분 7 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 10 | 0/10 · 부분 10 | — |
-| [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 3 | 0/7 · 부분 3 | 0/6 · 부분 2 |
-| **전체 작업** | 26 | 2/26 · 부분 20 | 2/26 · 부분 20 | 0/6 · 부분 2 |
+| [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 4 | 0/7 · 부분 4 | 0/6 · 부분 2 |
+| **전체 작업** | 26 | 2/26 · 부분 21 | 2/26 · 부분 21 | 0/6 · 부분 2 |
 
 ## 기능별 요약
 
@@ -81,7 +81,7 @@
 | <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | OpenAI·Claude·Gemini 제공자와 각 DPAPI 슬롯의 합성 연결 검증. Claude/Gemini 선택 화면·실계정·HyperCLOVA 진행 중. · [Windows OpenAI 요청 창](evidence/native-rust/nr-20-openai-runtime.md) · [Windows Claude 제공자](evidence/native-rust/nr-20-claude-runtime.md) · [Windows Gemini 제공자](evidence/native-rust/nr-20-gemini-runtime.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. · [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
 | <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 명시한 업무·자료의 본문·표 문자열 검색과 갱신 뒤 인용 만료 검증. 화면·형식 확대·순위·모델 연동 진행 중. · [Windows 본문·표 주소](evidence/native-rust/nr-22-source-address.md) · [Windows 업무 자료 문자열 검색](evidence/native-rust/nr-22-reference-index.md) |
-| <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 변수 치환 미리보기·승인·한 번 적용과 두 형식 재열기/Undo 확인. 목록·저장·화면·기관 양식 진행 중. · [Windows 반복 본문 치환](evidence/native-rust/nr-23-macro-recipe.md) |
 | <a id="nr-24"></a>NR-24 | 보안·권한·검토 | [NR-14](#nr-14) · [NR-17](#nr-17) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | <a id="nr-25"></a>NR-25 | Windows 설치·오프라인 배포 | [NR-09](#nr-09) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-26"></a>NR-26 | 전체 기능·한글·Agent 출시 검수 | [NR-10](#nr-10) · [NR-11](#nr-11) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-14](#nr-14) · [NR-15](#nr-15) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-18](#nr-18) · [NR-19](#nr-19) · [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-22](#nr-22) · [NR-23](#nr-23) · [NR-24](#nr-24) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

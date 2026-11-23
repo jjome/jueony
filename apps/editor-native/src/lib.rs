@@ -10,6 +10,7 @@ mod host;
 #[path = "domain/services/history.rs"]
 mod history;
 mod jueony;
+pub mod macro_recipe;
 #[path = "domain/model.rs"]
 mod model;
 #[cfg(windows)]

@@ -9,16 +9,22 @@ use crate::model::{
 };
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub struct Jueony {
     host: Host,
+    identity: Arc<()>,
 }
 
 pub fn open() -> Jueony {
-    Jueony { host: Host::open() }
+    Jueony { host: Host::open(), identity: Arc::new(()) }
 }
 
 impl Jueony {
+    pub(crate) fn host_identity(&self) -> Arc<()> {
+        Arc::clone(&self.identity)
+    }
+
     pub fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.host.create_document()
     }

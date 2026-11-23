@@ -54,6 +54,7 @@ impl std::error::Error for RecoveryPromptError {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct RecoveryStoragePath {
     local_app_data: PathBuf,
 }
@@ -87,7 +88,7 @@ impl RecoveryStoragePath {
         self.resolve(true)?.ok_or(RecoveryPromptError::InvalidDirectory)
     }
 
-    fn from_local_app_data(base: &Path) -> Result<Self, RecoveryPromptError> {
+    pub(crate) fn from_local_app_data(base: &Path) -> Result<Self, RecoveryPromptError> {
         if !base.is_absolute() {
             return Err(RecoveryPromptError::InvalidDirectory);
         }

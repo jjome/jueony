@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
 use std::thread::JoinHandle;
+use std::time::Instant;
 
 use jueony_editor_native::FileError;
 use windows::Win32::Foundation::{
@@ -36,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
+    auto_recovery::{AutoRecovery, RecoveryUpdate},
     clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
     page::{STATUS_HEIGHT, Sheet, View},
@@ -57,6 +59,8 @@ const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
+const RECOVERY_TIMER: usize = 2;
+const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
@@ -92,6 +96,7 @@ struct WindowState {
     file_prompt: Cell<bool>,
     body_drag: Cell<Option<BodyDrag>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
+    recovery: RefCell<Option<AutoRecovery>>,
 }
 
 struct Window {
@@ -146,6 +151,7 @@ impl Window {
             file_prompt: Cell::new(false),
             body_drag: Cell::new(None),
             print_job: RefCell::new(None),
+            recovery: RefCell::new(None),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -268,6 +274,7 @@ unsafe extern "system" fn window_proc(
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
+        WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             state.detach_tsf();
@@ -282,7 +289,13 @@ unsafe extern "system" fn window_proc(
 impl WindowState {
     fn restore_on_startup(&self, hwnd: HWND) {
         self.file_prompt.set(true);
-        let selected = RecoveryStoragePath::for_current_user().and_then(|path| startup_draft(hwnd, &path));
+        let selected = RecoveryStoragePath::for_current_user().and_then(|path| {
+            let selected = startup_draft(hwnd, &path);
+            if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
+                self.recovery.replace(Some(AutoRecovery::new(path)));
+            }
+            selected
+        });
         {
             let mut preview = self.preview.borrow_mut();
             match selected {
@@ -302,6 +315,29 @@ impl WindowState {
         }
         self.file_prompt.set(false);
         self.refresh_file_view(hwnd);
+    }
+
+    fn poll_auto_recovery(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
+        let Some(recovery) = recovery.as_mut() else { return };
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        let state = recovery.poll(Instant::now(), preview.dirty_version(), |version| {
+            preview.recovery_snapshot(version)
+        });
+        match state {
+            RecoveryUpdate::Failed => {
+                preview.show_notice(RECOVERY_FAILED);
+                invalidate(hwnd);
+            }
+            RecoveryUpdate::Published if preview.notice() == Some(RECOVERY_FAILED) => {
+                preview.show_notice("자동 복구본을 저장했습니다.");
+                invalidate(hwnd);
+            }
+            _ => {}
+        }
     }
 
     fn attach_tsf(&self, hwnd: HWND) {

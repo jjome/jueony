@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod auto_recovery;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
 mod file_dialog;

@@ -198,6 +198,14 @@ impl Preview {
         self.saved_version != Some(self.version)
     }
 
+    pub fn dirty_version(&self) -> Option<DocumentVersion> {
+        self.has_unsaved_changes().then_some(self.version)
+    }
+
+    pub fn recovery_snapshot(&self, version: DocumentVersion) -> Result<DraftSnapshot, DocumentError> {
+        DraftSnapshot::capture(&self.editor, version, self.preferred_format())
+    }
+
     pub fn file_path(&self) -> Option<&Path> {
         self.file.as_deref()
     }

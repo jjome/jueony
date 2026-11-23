@@ -1,0 +1,153 @@
+use crate::recovery_prompt::RecoveryStoragePath;
+use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+const QUIET_PERIOD: Duration = Duration::from_secs(3);
+const RETRY_PERIOD: Duration = Duration::from_secs(15);
+
+pub(crate) struct AutoRecovery {
+    location: RecoveryStoragePath,
+    observed: Option<(DocumentVersion, Instant)>,
+    published: Option<(DocumentVersion, DraftId)>,
+    sent: Option<PublishJob>,
+    retry_after: Option<Instant>,
+}
+
+struct PublishJob {
+    version: DocumentVersion,
+    worker: JoinHandle<Option<DraftId>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum RecoveryUpdate {
+    Idle,
+    Published,
+    Failed,
+}
+
+impl AutoRecovery {
+    pub(crate) fn new(location: RecoveryStoragePath) -> Self {
+        Self { location, observed: None, published: None, sent: None, retry_after: None }
+    }
+
+    pub(crate) fn poll(
+        &mut self,
+        now: Instant,
+        dirty: Option<DocumentVersion>,
+        capture: impl FnOnce(DocumentVersion) -> Result<DraftSnapshot, DocumentError>,
+    ) -> RecoveryUpdate {
+        let update = self.finish(now);
+        if self.observed.map(|(version, _)| version) != dirty {
+            self.observed = dirty.map(|version| (version, now));
+            self.retry_after = None;
+        }
+        let Some((version, observed_at)) = self.observed else { return update };
+        if now.saturating_duration_since(observed_at) < QUIET_PERIOD
+            || self.sent.is_some()
+            || self.retry_after.is_some_and(|retry| now < retry)
+            || self.published.as_ref().is_some_and(|(saved, _)| *saved == version)
+        {
+            return update;
+        }
+
+        let Ok(snapshot) = capture(version) else {
+            self.retry_after = Some(now + RETRY_PERIOD);
+            return RecoveryUpdate::Failed;
+        };
+        let previous = self.published.as_ref()
+            .filter(|(saved, _)| saved.document == version.document)
+            .map(|(_, id)| id.clone());
+        let location = self.location.clone();
+        let worker = thread::Builder::new().name("jueony-auto-recovery".into()).spawn(move || {
+            let directory = location.ensure().ok()?;
+            let store = DraftRecovery::open(&directory).ok()?;
+            store.publish(previous.as_ref(), &snapshot).ok()
+        });
+        match worker {
+            Ok(worker) => {
+                self.sent = Some(PublishJob { version, worker });
+                update
+            }
+            Err(_) => {
+                self.retry_after = Some(now + RETRY_PERIOD);
+                RecoveryUpdate::Failed
+            }
+        }
+    }
+
+    fn finish(&mut self, now: Instant) -> RecoveryUpdate {
+        if !self.sent.as_ref().is_some_and(|job| job.worker.is_finished()) {
+            return RecoveryUpdate::Idle;
+        }
+        let Some(job) = self.sent.take() else { return RecoveryUpdate::Idle };
+        match job.worker.join() {
+            Ok(Some(id)) => {
+                self.published = Some((job.version, id));
+                self.retry_after = None;
+                RecoveryUpdate::Published
+            }
+            _ => {
+                self.retry_after = Some(now + RETRY_PERIOD);
+                RecoveryUpdate::Failed
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+
+    const BODY: Paragraph = Paragraph { section: 0, index: 0 };
+
+    fn finish(job: &mut AutoRecovery, now: Instant) -> RecoveryUpdate {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let update = job.finish(now);
+            if update != RecoveryUpdate::Idle {
+                return update;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("recovery worker did not finish");
+    }
+
+    #[test]
+    fn quiet_edits_publish_one_reference_and_advance_it_to_the_latest_revision() {
+        let base = tempfile::tempdir().unwrap();
+        let path = RecoveryStoragePath::from_local_app_data(base.path()).unwrap();
+        let mut recovery = AutoRecovery::new(path.clone());
+        let mut editor = open();
+        let start = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: start,
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: "한",
+        }).unwrap();
+        let now = Instant::now();
+        assert_eq!(recovery.poll(now, None, |_| panic!("saved document captured")), RecoveryUpdate::Idle);
+        recovery.poll(now, Some(body), |_| panic!("captured without a quiet period"));
+        assert!(path.existing().unwrap().is_none());
+        let later = now + QUIET_PERIOD;
+        recovery.poll(later, Some(body), |version| DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx));
+        assert_eq!(finish(&mut recovery, later), RecoveryUpdate::Published);
+        let store = DraftRecovery::open(&path.existing().unwrap().unwrap()).unwrap();
+        let existing = store.drafts().unwrap();
+        assert_eq!(existing.len(), 1);
+        recovery.poll(later + QUIET_PERIOD, Some(body), |_| panic!("same version recaptured"));
+
+        let updated = editor.replace_text(ReplaceText {
+            version: body,
+            range: TextRange { paragraph: BODY, bytes: 3..3 },
+            replacement: "글",
+        }).unwrap();
+        recovery.poll(later, Some(updated), |_| panic!("new revision captured early"));
+        recovery.poll(later + QUIET_PERIOD, Some(updated), |version| DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx));
+        assert_eq!(finish(&mut recovery, later + QUIET_PERIOD), RecoveryUpdate::Published);
+        assert_eq!(store.drafts().unwrap(), existing);
+        let restored = store.read(&existing[0]).unwrap().unwrap().restore(&mut editor).unwrap();
+        assert_eq!(editor.paragraph(restored, BODY).unwrap(), "한글");
+    }
+}

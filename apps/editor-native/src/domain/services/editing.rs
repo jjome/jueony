@@ -1,7 +1,8 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
+    CellParagraph, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
@@ -58,6 +59,21 @@ impl<E: DocumentEngine> Editing<E> {
         paragraph: Paragraph,
     ) -> Result<&'a str, DocumentError> {
         self.engine.paragraph(&document.document, paragraph)
+    }
+
+    pub(crate) fn source_locations<'a>(
+        &'a self,
+        document: &'a EngineDocument<E>,
+    ) -> impl Iterator<Item = DocumentSourceLocation> + 'a {
+        self.engine.source_locations(&document.document)
+    }
+
+    pub(crate) fn source_text<'a>(
+        &self,
+        document: &'a EngineDocument<E>,
+        location: DocumentSourceLocation,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.source_text(&document.document, location)
     }
 
     pub(crate) fn find_body_text(
@@ -503,6 +519,17 @@ mod tests {
 
         fn editable_body_paragraphs<'a>(&self, document: &'a String) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
             std::iter::once((FIRST_PARAGRAPH, document.as_str()))
+        }
+
+        fn source_locations<'a>(&self, _: &'a String) -> impl Iterator<Item = DocumentSourceLocation> + 'a {
+            std::iter::once(DocumentSourceLocation::Body(FIRST_PARAGRAPH))
+        }
+
+        fn source_text<'a>(&self, document: &'a String, location: DocumentSourceLocation) -> Result<&'a str, DocumentError> {
+            match location {
+                DocumentSourceLocation::Body(paragraph) => self.paragraph(document, paragraph),
+                DocumentSourceLocation::Cell(_) => Err(DocumentError::Unsupported),
+            }
         }
 
         fn replace_body_ranges(&self, _: &mut String, _: &[TextRange], _: &str) -> Result<usize, DocumentError> {

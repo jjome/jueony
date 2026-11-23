@@ -1,6 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
+    BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
+    DocumentPage, DocumentSourceLocation,
     FontSlant, FontWeight, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
     PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
@@ -38,6 +39,10 @@ fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
 
 fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
     TableAddress { anchor: app_paragraph(table.anchor), control: table.control }
+}
+
+fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
+    CellParagraph { table: app_table(cell.table), row: cell.row, column: cell.column, paragraph: cell.paragraph }
 }
 
 fn read_error(_: ReadDocumentError) -> DocumentError {
@@ -159,6 +164,24 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+
+    fn source_locations<'a>(&self, document: &'a Document) -> impl Iterator<Item = DocumentSourceLocation> + 'a {
+        document.source_locations().map(|location| match location {
+            rhwp_wrap::DocumentSourceLocation::Body(paragraph) => DocumentSourceLocation::Body(app_paragraph(paragraph)),
+            rhwp_wrap::DocumentSourceLocation::Cell(cell) => DocumentSourceLocation::Cell(app_cell(cell)),
+        })
+    }
+
+    fn source_text<'a>(&self, document: &'a Document, location: DocumentSourceLocation) -> Result<&'a str, DocumentError> {
+        let location = match location {
+            DocumentSourceLocation::Body(paragraph) => rhwp_wrap::DocumentSourceLocation::Body(body_paragraph(paragraph)),
+            DocumentSourceLocation::Cell(cell) => rhwp_wrap::DocumentSourceLocation::Cell(engine_cell(cell)),
+        };
+        document.source_text(location).map_err(|error| match error {
+            rhwp_wrap::SourceReadError::NotFound => DocumentError::InvalidRange,
+            rhwp_wrap::SourceReadError::UnsupportedContent => DocumentError::Unsupported,
+        })
+    }
 
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;

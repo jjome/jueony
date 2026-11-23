@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, PageLayout, Paragraph,
+    CharacterFormat, DocumentSourceLocation, PageLayout, Paragraph,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -54,6 +54,17 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
+
+    fn source_locations<'a>(
+        &self,
+        document: &'a Self::Document,
+    ) -> impl Iterator<Item = DocumentSourceLocation> + 'a;
+
+    fn source_text<'a>(
+        &self,
+        document: &'a Self::Document,
+        location: DocumentSourceLocation,
+    ) -> Result<&'a str, DocumentError>;
 
     // On failure the open document retains its original contents.
     fn replace(

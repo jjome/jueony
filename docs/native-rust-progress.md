@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 36 · 검증 1/246 · 부분 35 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 37 · 검증 1/246 · 부분 36 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -23,7 +23,7 @@
 | --- | ---: | ---: | ---: | ---: | --- |
 | [업무·채팅·폴더 관리](#native-feature-workspaces) | 0 | 0/4 · 부분 4 | 0/4 · 부분 4 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#native-feature-agent) | 0 | 0/21 · 부분 3 | 0/21 · 부분 3 | 0/20 · 부분 2 | [NR-20](#nr-20) |
-| [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 | 0/11 | 0/7 | [NR-22](#nr-22) |
+| [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 · 부분 1 | 0/11 · 부분 1 | 0/7 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
@@ -80,7 +80,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | OpenAI 요청 창과 Claude Messages 제공자, 서로 분리된 DPAPI 키와 합성 연결 검증. Claude 창·실계정·나머지 제공자 진행 중. · [Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md) · [Windows Claude 제공자](evidence/native-rust/nr-20-claude-runtime.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. · [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
-| <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 두 형식에서 실제 본문·표 셀 주소와 선택 조회, 읽기 원본 보호 검증. 업무 자료 저장·검색·인용·Agent 진행 중. · [Windows 참고 자료의 본문·표 주소](evidence/native-rust/nr-22-source-address.md) |
+| <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 앱의 버전별 본문·표 주소와 명시 조회, 두 형식의 원본·이력 보존 검증. 업무 자료 저장·검색·인용·Agent 진행 중. · [Windows 참고 자료의 본문·표 주소](evidence/native-rust/nr-22-source-address.md) |
 | <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | <a id="nr-24"></a>NR-24 | 보안·권한·검토 | [NR-14](#nr-14) · [NR-17](#nr-17) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | <a id="nr-25"></a>NR-25 | Windows 설치·오프라인 배포 | [NR-09](#nr-09) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -143,7 +143,7 @@
 | [G085](<features/03-references-and-rag.md#g085>) 검색 코퍼스 21파일·정답 질문 22개 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G126](<features/03-references-and-rag.md#g126>) PDF·Word·Excel 참고 자료 추출 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N033](<features/03-references-and-rag.md#n033>) 검색 순위·구본 우선 문제와 무답 판별 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [N034](<features/03-references-and-rag.md#n034>) 표 숫자·셀/문단 좌표 기반 출처 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [N034](<features/03-references-and-rag.md#n034>) 표 숫자·셀/문단 좌표 기반 출처 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 참고 자료의 본문·표 주소](evidence/native-rust/nr-22-source-address.md) |
 | [N035](<features/03-references-and-rag.md#n035>) 로컬 상시 증분 자료 색인 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N036](<features/03-references-and-rag.md#n036>) BM25·임베딩·hybrid 검색 비교 실험 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N037](<features/03-references-and-rag.md#n037>) 실제 모델의 근거·인용·prompt injection 평가 | [NR-22](#nr-22) · [NR-21](#nr-21) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

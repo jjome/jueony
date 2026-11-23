@@ -80,6 +80,12 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DocumentSourceLocation {
+    Body(Paragraph),
+    Cell(CellParagraph),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CellTextRange {
     pub paragraph: CellParagraph,

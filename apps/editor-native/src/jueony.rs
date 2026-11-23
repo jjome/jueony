@@ -4,7 +4,7 @@ use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph,
-    DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
+    DocumentSourceLocation, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -33,6 +33,23 @@ impl Jueony {
 
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
+    }
+
+    /// Lists readable body and direct table-cell locations at this document revision.
+    pub fn source_locations(
+        &self,
+        version: DocumentVersion,
+    ) -> Result<impl Iterator<Item = DocumentSourceLocation> + '_, DocumentError> {
+        self.host.source_locations(version)
+    }
+
+    /// Reads the specified location without changing the document or its history.
+    pub fn source_text(
+        &self,
+        version: DocumentVersion,
+        location: DocumentSourceLocation,
+    ) -> Result<&str, DocumentError> {
+        self.host.source_text(version, location)
     }
 
     /// Returns up to 4,096 case-sensitive, nonoverlapping matches in editable body order.

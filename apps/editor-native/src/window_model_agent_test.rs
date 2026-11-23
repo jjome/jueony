@@ -1,4 +1,10 @@
 use super::*;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_claude_agent_test.rs"]
+mod window_claude_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_gemini_agent_test.rs"]
+mod window_gemini_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -21,6 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "reference_pdf_win32_driver.rs"]
 mod pdf_driver;
+#[path = "../tests/support/word_fixture.rs"]
+mod word_fixture;
+#[path = "window_excel_reference_test.rs"]
+mod excel_reference_test;
 
 struct Fixture {
     directory: PathBuf,
@@ -33,6 +43,33 @@ thread_local! {
     static REVIEW_ACTION: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
     static CHAT_SWITCH: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
     static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_claude_loopback_port() -> Option<u16> {
+    CLAUDE_PORT.take()
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_gemini_loopback_port() -> Option<u16> {
+    GEMINI_PORT.take()
+}
+
+pub(super) fn spawn_gemini_fixture(
+    port: SyntheticPort, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> std::io::Result<ModelJob> {
+    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, _| {
+        port.0.send((request.selection.clone(), request.prompt.to_owned())).unwrap();
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+                {"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"합성 변경"}}}
+            ]}}]
+        })).unwrap())
+    })
 }
 
 pub(super) fn spawn_openai_fixture(
@@ -41,7 +78,7 @@ pub(super) fn spawn_openai_fixture(
     let port = OPENAI_WIRE.take()
         .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
     let key = ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?;
-    ModelJob::spawn_openai_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
         OpenAiResponses::loopback(port).generate_body_tools(request, &key, cancellation, Duration::from_secs(5))
     })
 }
@@ -116,10 +153,10 @@ pub(super) fn fixture_directory() -> Option<PathBuf> {
     FIXTURE.with_borrow(|fixture| fixture.as_ref().map(|fixture| fixture.directory.clone()))
 }
 
-pub(super) fn fixture_pdf_source() -> Option<(PathBuf, PathBuf)> {
+pub(super) fn fixture_reference_source() -> Option<(PathBuf, Option<PathBuf>)> {
     FIXTURE.with_borrow(|fixture| {
         let fixture = fixture.as_ref()?;
-        Some((fixture.directory.clone(), fixture.pdf_tool.clone()?))
+        Some((fixture.directory.clone(), fixture.pdf_tool.clone()))
     })
 }
 
@@ -153,6 +190,20 @@ impl ProviderPort for SyntheticPort {
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
+}
+
+fn select_wire_test_body(state: &WindowState, original: &[u8]) {
+    use jueony_editor_native::view_preferences::{DocumentContentFingerprint, StoredBodySelection};
+
+    let fingerprint = DocumentContentFingerprint::of(original);
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let selection = StoredBodySelection::capture(
+        fingerprint,
+        TextPosition { paragraph, byte: 0 },
+        TextPosition { paragraph, byte: 4 },
+        |_| Some("ABCD"),
+    ).unwrap();
+    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
 }
 
 #[test]
@@ -196,9 +247,7 @@ fn native_openai_rewrite_wire_integration() {
             let input = scratch.path().join(format!("{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));
@@ -266,6 +315,106 @@ enum PdfDispatchCase { Approved, Cancelled, OtherChat, ChangedModel, ChangedDest
 #[ignore = "requires isolated Win32 desktop, JUEONY_PDFTOTEXT and JUEONY_PDF_UI_FIXTURE"]
 fn native_pdf_chat_model_dispatch() {
     on_test_desktop("PdfChatModel", |_| exercise_pdf_dispatch());
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WordDispatchCase { Approved, Cancelled, OtherChat, ReplacedSource, InvalidDocument }
+
+#[test]
+#[ignore = "requires an isolated Win32 desktop"]
+fn native_word_reference_dispatch() {
+    on_test_desktop("WordReference", |_| exercise_word_dispatch());
+}
+
+fn exercise_word_dispatch() {
+    use WordDispatchCase::*;
+
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let path = linked.join("sample.docx");
+    let document = word_fixture::package(word_fixture::XML);
+    let updated_document = word_fixture::package(&word_fixture::XML.replace("미선택", "갱신"));
+    let (sent, observed) = mpsc::channel();
+    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
+
+    let provider = ProviderId::AnthropicMessages;
+    let model = ModelSelection::anthropic("claude-word-synthetic".into()).unwrap();
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider, model: "unused-session-model".into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "Word 업무" }).unwrap()
+    else { panic!("workspace") };
+    let first = store.state().workspace(workspace).unwrap().active_thread();
+    let WorkspaceChange::ThreadCreated(second) =
+        store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap()
+    else { panic!("thread") };
+    store.attach_folder(workspace, &linked).unwrap();
+    let scenario = pdf_driver::Scenario {
+        files: 1, hits: 2, needle: "예산 & 😀", label: "sample.docx",
+        location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
+    };
+
+    for case in [Approved, Cancelled, OtherChat, ReplacedSource, InvalidDocument] {
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+        store.set_chat_model(workspace, first, store.state().revision(), Some(model.clone())).unwrap();
+        if case == InvalidDocument {
+            let invalid = word_fixture::package("<document><body /></document>");
+            std::fs::write(&path, &invalid).unwrap();
+            let (_, visited) = pdf_driver::drive_reference(owner, scenario, || false,
+                || menu(owner, MenuCommand::ModelWithReference));
+            assert_eq!(visited, 1);
+            assert!(state.model_job.borrow().is_none());
+            assert!(observed.try_recv().is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), invalid);
+            continue;
+        }
+        std::fs::write(&path, &document).unwrap();
+        let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
+        let source = path.clone();
+        let replacement = updated_document.clone();
+        let mutation = std::rc::Rc::new(Cell::new(false));
+        let observed_mutation = mutation.clone();
+        let decide = move || {
+            let succeeded = match case {
+                OtherChat => competing.apply(WorkspaceCommand::SwitchThread {
+                    workspace, thread: second,
+                }).is_ok(),
+                ReplacedSource => std::fs::write(&source, &replacement).is_ok(),
+                _ => true,
+            };
+            observed_mutation.set(succeeded);
+            case != Cancelled
+        };
+        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+            pdf_driver::drive_reference(owner, scenario, decide, || menu(owner, MenuCommand::ModelWithReference))
+        });
+        assert_eq!(visited, 3, "{case:?}");
+        assert!(mutation.get(), "{case:?}");
+        if case == Approved {
+            let pending = state.model_job.borrow_mut().take().expect("approved Word worker");
+            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+            let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            else { panic!("expected a text response to the approved DOCX reference") };
+            assert_eq!(outcome.text, "합성 참고 응답");
+            assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+                (model.clone(), "합성 질문".to_owned()));
+        } else {
+            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(observed.try_recv().is_err(), "{case:?}");
+        }
+        let expected = if case == ReplacedSource { &updated_document } else { &document };
+        assert_eq!(&std::fs::read(&path).unwrap(), expected);
+    }
+    FIXTURE.take();
 }
 
 fn exercise_pdf_dispatch() {

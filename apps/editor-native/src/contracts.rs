@@ -148,6 +148,12 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn body_span_fragments(
+        &self, _document: &Self::Document, _page: u32, _start: TextPosition, _end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn cell_search_fragments(
         &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

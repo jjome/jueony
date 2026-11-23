@@ -3,7 +3,7 @@ use std::{cell::Cell, fmt};
 use jueony_editor_native::{
     DocumentSourceLocation,
     reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
-    temporary_references::{ApprovedPdfReferences, PdfReferenceReview},
+    temporary_references::{ApprovedExcelReference, ApprovedPdfReferences, ApprovedWordReference, ExcelReferenceReview, PdfReferenceReview, WordReferenceReview},
 };
 use windows::{
     Win32::{
@@ -65,17 +65,53 @@ pub(crate) fn confirm_reference_transfer(
 pub(crate) fn confirm_pdf_reference_transfer(
     owner: HWND, review: PdfReferenceReview,
 ) -> Result<Option<ApprovedPdfReferences>, ReferenceReviewDialogError> {
-    use fmt::Write;
-    let mut text = String::new();
-    for (number, entry) in review.entries().iter().enumerate() {
-        let _ = write!(text, "인용문 {}\r\n자료 이름\r\n", number + 1);
-        append_quote(&mut text, &entry.label)?;
-        let _ = write!(text, "문서 위치  {}쪽  ·  UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n",
-            entry.page, entry.bytes.start, entry.bytes.end);
-        append_quote(&mut text, &entry.excerpt)?;
-    }
+    let text = location_review_text(review.entries().iter().map(|entry| {
+        (entry.label.as_str(), format!("{}쪽", entry.page), &entry.bytes, entry.excerpt.as_str())
+    }))?;
     let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
     Ok(approved.then(|| review.approve()))
+}
+
+pub(crate) fn confirm_word_reference_transfer(
+    owner: HWND, review: WordReferenceReview,
+) -> Result<Option<ApprovedWordReference>, ReferenceReviewDialogError> {
+    let text = location_review_text(review.entries().iter().map(|entry| {
+        (entry.label.as_str(), format!("{}번째 문단", entry.paragraph), &entry.bytes, entry.excerpt.as_str())
+    }))?;
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+
+pub(crate) fn confirm_excel_reference_transfer(
+    owner: HWND, review: ExcelReferenceReview,
+) -> Result<Option<ApprovedExcelReference>, ReferenceReviewDialogError> {
+    use fmt::Write;
+    let citation = review.citation();
+    let mut text = "인용문 1\r\n자료 이름\r\n".to_owned();
+    append_quote(&mut text, review.label())?;
+    let _ = write!(text, "셀 위치\r\n");
+    append_quote(&mut text, &format!("{}!{}", citation.sheet(), citation.cell()))?;
+    let range = citation.bytes();
+    let _ = write!(text, "UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n", range.start, range.end);
+    append_quote(&mut text, review.excerpt())?;
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+fn location_review_text<'a>(
+    entries: impl Iterator<Item = (&'a str, String, &'a std::ops::Range<usize>, &'a str)>,
+) -> Result<String, ReferenceReviewDialogError> {
+    use fmt::Write;
+    let mut text = String::new();
+    for (number, (label, location, bytes, excerpt)) in entries.enumerate() {
+        let _ = write!(text, "인용문 {}\r\n자료 이름\r\n", number + 1);
+        append_quote(&mut text, label)?;
+        let _ = write!(text, "문서 위치  {location}  ·  UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n",
+            bytes.start, bytes.end);
+        append_quote(&mut text, excerpt)?;
+    }
+    Ok(text)
 }
 
 fn confirm(owner: HWND, model: &str, destination: &str, excerpts: &str) -> Result<bool, ReferenceReviewDialogError> {

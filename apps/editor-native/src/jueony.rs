@@ -175,7 +175,14 @@ impl Jueony {
         self.host.restore(version, Direction::Redo)
     }
 
-    /// Replace a contiguous body selection with plain clipboard text as one edit.
+    /// Return the projected text-run intervals for a same-section body selection.
+    pub fn body_span_fragments(
+        &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.host.body_span_fragments(version, page, start, end)
+    }
+
+    /// Replace a contiguous body selection as one edit. Empty text deletes a nonempty selection.
     pub fn paste_body(
         &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
     ) -> Result<EditReceipt, DocumentError> {

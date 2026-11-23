@@ -61,6 +61,7 @@ pub struct Preview {
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
     cell_search: Option<cell_search::CellSearch>,
+    body_span_overlay: Option<(DocumentVersion, Vec<jueony_editor_native::CellSearchFragment>)>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -153,6 +154,7 @@ impl Preview {
             notice: None,
             pending_high_surrogate: None,
             cell_search: None,
+            body_span_overlay: None,
         })
     }
 
@@ -403,13 +405,15 @@ impl Preview {
         }
         let paragraph = self.caret.paragraph;
         let text = self.editor.paragraph(self.version, paragraph)?;
-        self.selection.range(self.caret, text).map_err(|_| DocumentError::InvalidRange)?;
+        let anchor = self.selection.anchor().filter(|anchor| anchor.paragraph == paragraph);
+        text_span(self.caret.byte, anchor.map(|anchor| anchor.byte), text)
+            .map_err(|_| DocumentError::InvalidRange)?;
         Ok(TextSnapshot {
             version: self.version,
             paragraph: DocumentSourceLocation::Body(paragraph),
             text,
             caret: self.caret.byte,
-            anchor: self.selection.anchor().map(|anchor| anchor.byte),
+            anchor: anchor.map(|anchor| anchor.byte),
         })
     }
 
@@ -427,6 +431,13 @@ impl Preview {
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
         self.cancel_pending_input();
         self.merged_cell = None;
+        if self.has_body_span() && !extend {
+            if let Ok(Some(span)) = self.selection.span(self.caret) {
+                let at = match direction { Direction::Left => span.start, Direction::Right => span.end };
+                self.set_pointer_selection(at, at);
+            }
+            return;
+        }
         if let Some(cell) = self.cell_focus {
             let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
                 horizontal_span(cell.caret.byte, cell.anchor, text, direction, extend)
@@ -485,7 +496,6 @@ impl Preview {
         }
         match drag.anchor {
             PointerPosition::Body(anchor) => self.body_hit(x, y)
-                .filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
@@ -517,15 +527,38 @@ impl Preview {
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
-        let selection = BodySelection::between(caret, anchor, text).ok()?;
+        let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
+        let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
+        let overlay = if caret.paragraph != anchor.paragraph {
+            let span = selection.span(caret).ok()??;
+            let page = self.editor.caret_rect(self.version, caret).ok()?.page_index;
+            if page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+                return None;
+            }
+            let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
+            Some((self.version, fragments))
+        } else {
+            None
+        };
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
+        self.body_span_overlay = overlay;
         self.merged_cell = None;
         self.cell_view = None;
         self.notice = None;
         self.cancel_pending_input();
         Some(changed)
+    }
+
+    pub(crate) fn has_body_span(&self) -> bool {
+        self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
+    }
+
+    pub(crate) fn body_span_fragments(&self) -> &[jueony_editor_native::CellSearchFragment] {
+        self.body_span_overlay.as_ref()
+            .filter(|(version, _)| *version == self.version && self.has_body_span())
+            .map_or(&[], |(_, fragments)| fragments)
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
@@ -861,6 +894,9 @@ impl Preview {
         if self.cell_view_active() {
             return Err(DocumentError::Unsupported);
         }
+        if self.cell_focus.is_none() {
+            return self.selected_bytes();
+        }
         let snapshot = self.text_snapshot()?;
         text_span(snapshot.caret, snapshot.anchor, snapshot.text).map_err(|_| DocumentError::InvalidRange)
     }
@@ -1141,6 +1177,9 @@ impl Preview {
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+        if self.has_body_span() {
+            return Err(ClipboardError::InvalidText);
+        }
         let snapshot = self.text_snapshot().map_err(|_| ClipboardError::InvalidText)?;
         let Some(range) = text_span(snapshot.caret, snapshot.anchor, snapshot.text)
             .map_err(|_| ClipboardError::InvalidText)? else { return Ok(()) };
@@ -1184,7 +1223,7 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
-        if self.cell_view_active() {
+        if self.cell_view_active() || self.has_body_span() {
             return;
         }
         if !self.text_snapshot().is_ok_and(|snapshot| {
@@ -1437,6 +1476,9 @@ impl Preview {
             }
             return self.backspace();
         }
+        if self.has_body_span() {
+            return false;
+        }
         if unit == 13 {
             self.cancel_pending_input();
             if self.cell_focus.is_some() {
@@ -1478,6 +1520,9 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
+        if self.delete_body_selection() {
+            return true;
+        }
         match self.active_selection() {
             Ok(Some(range)) => { self.replace(range, ""); return true; }
             Err(_) => { self.show_notice("선택 위치를 확인할 수 없습니다."); return true; }
@@ -1511,6 +1556,9 @@ impl Preview {
 
     pub fn delete(&mut self) {
         self.cancel_pending_input();
+        if self.delete_body_selection() {
+            return;
+        }
         let range = self.text_snapshot().and_then(|snapshot| {
             let selected = text_span(snapshot.caret, snapshot.anchor, snapshot.text)
                 .map_err(|_| DocumentError::InvalidRange)?;
@@ -1526,6 +1574,17 @@ impl Preview {
             Ok(None) => {}
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
+    }
+
+    fn delete_body_selection(&mut self) -> bool {
+        let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) else { return false };
+        if self.body_span_overlay.as_ref().is_some_and(|(version, _)| *version == self.version) {
+            let result = self.editor.paste_body(self.version, anchor, self.caret, "");
+            self.apply_edit(result);
+        } else {
+            self.show_notice("선택 위치를 확인할 수 없습니다.");
+        }
+        true
     }
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {

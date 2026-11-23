@@ -16,6 +16,14 @@ pub use pdf::{MixedReferenceCitation, MixedReferenceId, MixedReferenceMatches};
 mod pdf_approval;
 pub use pdf_approval::{ApprovedPdfReferences, PdfReferenceExcerpt, PdfReferenceReview};
 pub(crate) use pdf_approval::ValidatedPdfReferences;
+#[path = "temporary_word_reference.rs"]
+mod word;
+pub use word::{ApprovedWordReference, WordCitation, WordReference, WordReferenceExcerpt, WordReferenceReview};
+pub(crate) use word::ValidatedWordReference;
+#[path = "temporary_excel_reference.rs"]
+mod excel;
+pub use excel::{ApprovedExcelReference, ExcelCitation, ExcelReference, ExcelReferenceReview};
+pub(crate) use excel::ValidatedExcelReference;
 
 use crate::{
     model_runtime::ModelSelection,
@@ -39,6 +47,10 @@ pub enum TemporaryReferenceError {
     SourceChanged,
     SourceTooLarge,
     Pdf(PdfReferenceError),
+    InvalidWordDocument,
+    InvalidExcelDocument,
+    UnknownExcelSheet,
+    InvalidExcelCell,
     Read(io::Error),
     LinkedRead(crate::workspaces::LinkedFolderError),
     Workspace(WorkspaceStoreError),
@@ -56,6 +68,10 @@ impl fmt::Display for TemporaryReferenceError {
             Self::SourceChanged => output.write_str("참고 자료가 바뀌었습니다. 파일을 다시 첨부하세요."),
             Self::SourceTooLarge => output.write_str("참고 자료가 32 MiB를 초과합니다."),
             Self::Pdf(error) => write!(output, "{error}"),
+            Self::InvalidWordDocument => output.write_str("Word 문서의 본문을 읽을 수 없습니다."),
+            Self::InvalidExcelDocument => output.write_str("Excel 통합 문서의 시트 또는 셀 데이터를 읽을 수 없습니다."),
+            Self::UnknownExcelSheet => output.write_str("선택한 Excel 시트를 찾을 수 없습니다."),
+            Self::InvalidExcelCell => output.write_str("Excel 셀의 A1 주소를 확인하세요."),
             Self::Read(error) => write!(output, "참고 자료를 읽을 수 없습니다. {error}"),
             Self::LinkedRead(error) => write!(output, "{error}"),
             Self::Workspace(error) => write!(output, "{error}"),

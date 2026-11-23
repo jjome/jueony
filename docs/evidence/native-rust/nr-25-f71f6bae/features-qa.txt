@@ -1,0 +1,4 @@
+PASS: new tab preserved original tab; paragraph tab settings saved and reopened.
+PASS: nested scope searched and replaced one match in a nested table.
+PASS: synthetic AI input reached consent review and was canceled; no credential directory.
+PASS: original and copied fixtures and installed kit hashes preserved.

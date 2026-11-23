@@ -1,0 +1,3 @@
+PASS PDF hidden with pdftotext on PATH but no explicit configuration.
+PASS configured pdftotext returned a PDF citation; canceled before provider input.
+PASS source, copied PDF, and synthetic workspace preserved; no credential directory.

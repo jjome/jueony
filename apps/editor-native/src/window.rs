@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
-use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -76,6 +76,9 @@ mod window_model_agent_test;
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_g019_test.rs"]
+mod g019_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -112,7 +115,7 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -752,7 +755,7 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
-                let instruction = if provider == ProviderId::OpenAiResponses {
+                let instruction = if provider != ProviderId::HyperClovaChatCompletions {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
@@ -847,6 +850,14 @@ impl WindowState {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
+                Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
+                Some(edit) => self.review_gemini_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -979,9 +990,11 @@ impl WindowState {
                 return false;
             }
         }
-        !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
-            tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
-        })
+        !self.file_prompt.get()
+            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span())
+            && self.tsf.try_borrow().ok().is_some_and(|tsf| {
+                tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
+            })
     }
 
     fn cell_has_focus(&self) -> bool {
@@ -1259,7 +1272,11 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
-                    search: preview.cell_search_fragments(),
+                    search: if preview.has_body_span() {
+                        preview.body_span_fragments()
+                    } else {
+                        preview.cell_search_fragments()
+                    },
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
@@ -2375,6 +2392,9 @@ fn file_error_message(error: FileError) -> &'static str {
         FileError::ReadFailed => "파일을 읽지 못했습니다.",
         FileError::WriteFailed => "파일을 쓰지 못했습니다.",
         FileError::NoFileBinding => "새 파일 이름을 선택하세요.",
+        FileError::Document(DocumentError::ContentLoss) => {
+            "문서 내용이 손실될 수 있어 저장을 중단했습니다. 다른 형식으로 변환하려던 경우 현재 문서 형식으로 새 이름을 지정해 다시 시도하세요."
+        }
         FileError::Document(_) => "선택한 문서를 처리하지 못했습니다.",
     }
 }
@@ -2383,8 +2403,8 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_pdf_source() {
-        return select_reference_from_directory(hwnd, &directory, Some(pdf_tool));
+    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
+        return select_reference_from_directory(hwnd, &directory, pdf_tool);
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
@@ -2422,12 +2442,47 @@ fn spawn_window_model(
     consent: jueony_editor_native::model_runtime::NetworkConsent,
     key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::GeminiGenerateContent {
+        if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {
+            let adapter = GeminiGenerateContent::loopback(port);
+            return if rewrite {
+                ModelJob::spawn_gemini_rewrite(adapter, selection, prompt, consent, key)
+            } else {
+                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
+            };
+        }
+    }
+    if rewrite && selection.provider() == ProviderId::GeminiGenerateContent {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(port) = window_model_agent_test::fixture_port() {
+            return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
+        }
+        return ModelJob::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
+    }
     if rewrite && selection.provider() == ProviderId::OpenAiResponses {
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if window_model_agent_test::fixture_active() {
             return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
         }
         return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
+    }
+    if rewrite && selection.provider() == ProviderId::AnthropicMessages {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            #[cfg(feature = "model-loopback-tests")]
+            if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+                return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::loopback(port), selection, prompt, consent, key);
+            }
+            return Err(std::io::Error::other("missing synthetic Claude transport"));
+        }
+        return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
+    }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::AnthropicMessages {
+        if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+            return ModelJob::spawn_with(AnthropicMessages::loopback(port), selection, prompt, consent, key, references);
+        }
     }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {
@@ -2469,6 +2524,16 @@ fn approve_reference_request(
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
+        }
+        SelectedReference::Word { reference, citation } => {
+            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
+        }
+        SelectedReference::Excel { reference, citation } => {
+            let review = reference.capture_review(store, model, citation)?;
+            let Some(approved) = confirm_excel_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };
     let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;

@@ -31,6 +31,8 @@ use windows::{
 const CHILD_PATH: &str = "JUEONY_NATIVE_FILE_DIALOG_SMOKE_CHILD_PATH";
 const OPEN_NAME: &str = "synthetic-open.hwp";
 const SAVE_NAME: &str = "synthetic-save.hwpx";
+const EXPORT_NAME: &str = "합성 업무.json";
+const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVersion":1,"state":{"version":1,"activeWorkspaceId":null,"workspaces":[],"chats":[]}}"#;
 
 #[test]
 #[ignore = "requires an interactive Windows desktop"]
@@ -42,6 +44,7 @@ fn windows_dialog_cancel_and_absolute_paths() {
 
     let scratch = tempfile::tempdir().unwrap();
     fs::write(scratch.path().join(OPEN_NAME), b"synthetic file dialog test").unwrap();
+    fs::write(scratch.path().join(EXPORT_NAME), EXPORT).unwrap();
     // Run the one modal test in this exact executable. A Show failure must not hold the build guard.
     let mut child = Command::new(env::current_exe().unwrap())
         .args([
@@ -81,14 +84,23 @@ fn exercise_dialogs(scratch: &Path) {
 
     for cancel in [true, false] {
         check_dialog(
-            &configured_open_dialog().unwrap(), owner.0, &item, &scratch.join(OPEN_NAME), cancel,
+            &configured_open_dialog().unwrap(), owner.0, &item, &scratch.join(OPEN_NAME), cancel, selected_path,
         );
         let save_path = scratch.join(SAVE_NAME);
         check_dialog(
-            &configured_save_dialog(DocumentFormat::Hwpx).unwrap(), owner.0, &item, &save_path, cancel,
+            &configured_save_dialog(DocumentFormat::Hwpx).unwrap(), owner.0, &item, &save_path, cancel, selected_path,
         );
         assert_eq!(new_destination(save_path.clone()).unwrap(), save_path);
         assert!(!save_path.exists());
+        let export = scratch.join(EXPORT_NAME);
+        if let Some(selected) = check_dialog(
+            &configured_workspace_export_dialog().unwrap(), owner.0, &item, &export, cancel,
+            selected_filesystem_path,
+        ) {
+            let preview = jueony_editor_native::workspaces::WorkspaceStore::preview_legacy_profile(&selected).unwrap();
+            assert!(preview.workspaces.is_empty());
+        }
+        assert_eq!(fs::read(&export).unwrap(), EXPORT);
     }
 }
 
@@ -100,7 +112,10 @@ impl Drop for OwnerWindow {
     }
 }
 
-fn check_dialog(dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &Path, cancel: bool) {
+fn check_dialog(
+    dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &Path, cancel: bool,
+    select: fn(&IFileDialog, HWND) -> Result<Option<PathBuf>, FileDialogError>,
+) -> Option<PathBuf> {
     let filename: Vec<u16> = path.file_name().unwrap().encode_wide().chain([0]).collect();
     unsafe {
         dialog.SetOptions(dialog.GetOptions().unwrap() | FOS_DONTADDTORECENT).unwrap();
@@ -117,7 +132,7 @@ fn check_dialog(dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &P
         file_accepted: file_accepted.clone(),
     }.into();
     let cookie = unsafe { dialog.Advise(&driver) }.unwrap();
-    let result = selected_path(dialog, owner);
+    let result = select(dialog, owner);
     unsafe {
         dialog.Unadvise(cookie).unwrap();
         // Some test hosts restrict Shell registry state. The smoke uses its own client GUID.
@@ -128,6 +143,7 @@ fn check_dialog(dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &P
     let result = result.unwrap();
     if cancel {
         assert_eq!(result, None);
+        None
     } else {
         let selected = result.unwrap();
         assert!(selected.is_absolute());
@@ -137,6 +153,7 @@ fn check_dialog(dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &P
             fs::canonicalize(selected.parent().unwrap()).unwrap(),
             fs::canonicalize(path.parent().unwrap()).unwrap(),
         );
+        Some(selected)
     }
 }
 

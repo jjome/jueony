@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::{ModelFailure, ModelSelection};
 use crate::{DocumentSourceLocation, reference_transfer::ReferenceTransferData};
-use crate::temporary_references::ValidatedPdfReferences;
+use crate::temporary_references::{ValidatedExcelReference, ValidatedPdfReferences, ValidatedWordReference};
 
 const MAX_ENCODED_BYTES: usize = 128 * 1024;
 
@@ -45,6 +45,36 @@ impl ModelReferenceData {
         }
     }
 
+    pub(crate) fn from_approved_word(data: ValidatedWordReference) -> Self {
+        let (model, destination, entries) = data.into_parts();
+        let citations = entries.into_iter().map(|entry| ReferenceRecord {
+            label: entry.label,
+            location: ReferenceLocation::WordParagraph { paragraph: entry.paragraph },
+            bytes: entry.bytes,
+            excerpt: entry.excerpt,
+        }).collect();
+        Self {
+            model,
+            destination,
+            payload: ReferencePayload { record_type: "jueony_reference_data", citations },
+        }
+    }
+
+    pub(crate) fn from_approved_excel(data: ValidatedExcelReference) -> Self {
+        let (model, destination, citation, label, excerpt) = data.into_parts();
+        let record = ReferenceRecord {
+            label,
+            location: ReferenceLocation::ExcelCell { sheet: citation.sheet().to_owned(), cell: citation.cell().to_owned() },
+            bytes: citation.bytes(),
+            excerpt,
+        };
+        Self {
+            model,
+            destination,
+            payload: ReferencePayload { record_type: "jueony_reference_data", citations: vec![record] },
+        }
+    }
+
     pub(super) fn encode(self, selection: &ModelSelection) -> Result<String, ModelFailure> {
         if self.model != *selection || self.destination != selection.destination() {
             return Err(ModelFailure::ReferenceApprovalMismatch);
@@ -60,6 +90,12 @@ impl ModelReferenceData {
 #[cfg(test)]
 #[path = "pdf_reference_data_tests.rs"]
 mod pdf_tests;
+#[cfg(test)]
+#[path = "word_reference_data_tests.rs"]
+mod word_tests;
+#[cfg(test)]
+#[path = "excel_reference_data_tests.rs"]
+mod excel_tests;
 
 impl fmt::Debug for ModelReferenceData {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -88,6 +124,8 @@ struct ReferenceRecord {
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ReferenceLocation {
     PdfPage { page: usize },
+    WordParagraph { paragraph: usize },
+    ExcelCell { sheet: String, cell: String },
     Body { section: usize, paragraph: usize },
     Cell {
         section: usize,

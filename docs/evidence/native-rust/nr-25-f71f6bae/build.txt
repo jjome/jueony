@@ -1,0 +1,203 @@
+   Compiling rhwp-wrap v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\engine\rhwp-wrap)
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+warning: unused import: `self`
+ --> src\recent_documents.rs:3:15
+  |
+3 | use std::fs::{self, File, OpenOptions, TryLockError};
+  |               ^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `selected_text` is never used
+  --> src\agent_review.rs:70:19
+   |
+53 | impl AgentEditCapture {
+   | --------------------- method in this implementation
+...
+70 |     pub(crate) fn selected_text(&self) -> &str {
+   |                   ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `approve` is never used
+   --> src\agent_review.rs:137:19
+    |
+126 | impl AgentEditProposal {
+    | ---------------------- method in this implementation
+...
+137 |     pub(crate) fn approve(self) -> ApprovedAgentEdit {
+    |                   ^^^^^^^
+
+warning: struct `ApprovedAgentEdit` is never constructed
+   --> src\agent_review.rs:149:19
+    |
+149 | pub(crate) struct ApprovedAgentEdit(AgentEditProposal);
+    |                   ^^^^^^^^^^^^^^^^^
+
+warning: enum `AgentEditOutcome` is never used
+   --> src\agent_review.rs:152:17
+    |
+152 | pub(crate) enum AgentEditOutcome {
+    |                 ^^^^^^^^^^^^^^^^
+
+warning: method `apply` is never used
+   --> src\agent_review.rs:159:19
+    |
+157 | impl ApprovedAgentEdit {
+    | ---------------------- method in this implementation
+158 |     /// Consumes this approval against the same editor and its current active document version.
+159 |     pub(crate) fn apply(
+    |                   ^^^^^
+
+warning: field `0` is never read
+  --> src\print_raster.rs:40:13
+   |
+40 |     Windows(Error),
+   |     ------- ^^^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `PrintRasterError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+40 -     Windows(Error),
+40 +     Windows(()),
+   |
+
+warning: variant `Fit` is never constructed
+  --> src\print_sink.rs:26:5
+   |
+24 | pub(crate) enum PrintScale {
+   |                 ---------- variant in this enum
+25 |     ActualSize,
+26 |     Fit,
+   |     ^^^
+   |
+   = note: `PrintScale` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: fields `expected` and `actual` are never read
+  --> src\print_sink.rs:35:17
+   |
+35 |     WrongPage { expected: u32, actual: u32 },
+   |     ---------   ^^^^^^^^       ^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `PrintSinkError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: fields `operation` and `error` are never read
+  --> src\print_sink.rs:38:14
+   |
+38 |     Driver { operation: &'static str, error: Error },
+   |     ------   ^^^^^^^^^                ^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `PrintSinkError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: fields `cause` and `abort_error` are never read
+  --> src\print_sink.rs:39:24
+   |
+39 |     AbortUnconfirmed { cause: Box<PrintSinkError>, abort_error: Error },
+   |     ----------------   ^^^^^                       ^^^^^^^^^^^
+   |     |
+   |     fields in this variant
+   |
+   = note: `PrintSinkError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+
+warning: associated functions `begin` and `begin_with_layout` are never used
+  --> src\print_sink.rs:72:26
+   |
+66 | impl GdiPrintJob {
+   | ---------------- associated functions in this implementation
+...
+72 |     pub(crate) unsafe fn begin(
+   |                          ^^^^^
+...
+86 |     pub(crate) unsafe fn begin_with_layout(
+   |                          ^^^^^^^^^^^^^^^^^
+
+warning: field `0` is never read
+  --> src\recent_documents.rs:34:23
+   |
+34 |     UnsupportedSchema(u32),
+   |     ----------------- ^^^
+   |     |
+   |     field in this variant
+   |
+   = note: `RecentDocumentsError` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+help: consider changing the field to be of unit type to suppress this warning while preserving the field numbering, or remove the field
+   |
+34 -     UnsupportedSchema(u32),
+34 +     UnsupportedSchema(()),
+   |
+
+warning: struct `BodySpan` is never constructed
+  --> src\selection.rs:19:12
+   |
+19 | pub struct BodySpan {
+   |            ^^^^^^^^
+
+warning: struct `BodyPaste` is never constructed
+  --> src\selection.rs:25:12
+   |
+25 | pub struct BodyPaste {
+   |            ^^^^^^^^^
+
+warning: method `prepare_paste` is never used
+  --> src\selection.rs:35:12
+   |
+31 | impl BodySpan {
+   | ------------- method in this implementation
+...
+35 |     pub fn prepare_paste(
+   |            ^^^^^^^^^^^^^
+
+warning: associated items `between_paragraphs` and `span` are never used
+  --> src\selection.rs:72:12
+   |
+61 | impl BodySelection {
+   | ------------------ associated items in this implementation
+...
+72 |     pub fn between_paragraphs(
+   |            ^^^^^^^^^^^^^^^^^^
+...
+85 |     pub fn span(self, caret: TextPosition) -> Result<Option<BodySpan>, InvalidSelection> {
+   |            ^^^^
+
+warning: fields `expected` and `paragraph` are never read
+  --> src\text_store.rs:50:9
+   |
+49 | pub struct Preedit<T = Paragraph> {
+   |            ------- fields in this struct
+50 |     pub expected: DocumentVersion,
+   |         ^^^^^^^^
+51 |     pub paragraph: T,
+   |         ^^^^^^^^^
+
+warning: methods `appended_preedit` and `pending_edit` are never used
+   --> src\text_store.rs:181:12
+    |
+110 | impl TextStore {
+    | -------------- methods in this implementation
+...
+181 |     pub fn appended_preedit(&self) -> Option<Preedit> {
+    |            ^^^^^^^^^^^^^^^^
+...
+223 |     pub fn pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>, StoreError> {
+    |            ^^^^^^^^^^^^
+
+warning: methods `appended_preedit` and `take_pending_edit` are never used
+   --> src\tsf.rs:107:12
+    |
+ 55 | impl TsfSession {
+    | --------------- methods in this implementation
+...
+107 |     pub fn appended_preedit(&self) -> Option<Preedit> {
+    |            ^^^^^^^^^^^^^^^^
+...
+126 |     pub fn take_pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>> {
+    |            ^^^^^^^^^^^^^^^^^
+
+warning: `jueony-editor-native` (bin "jueony-editor-native") generated 20 warnings (run `cargo fix --bin "jueony-editor-native" -p jueony-editor-native` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 3m 11s

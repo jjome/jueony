@@ -26,6 +26,15 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
 }
 
+fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> crate::CellSearchFragment {
+    crate::CellSearchFragment {
+        page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
+        bounds: crate::PageRect {
+            x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
+        },
+    }
+}
+
 fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
     let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
         control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
@@ -628,6 +637,14 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn body_span_fragments(
+        &self, document: &Document, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        let position = |at: TextPosition| rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        let fragments = document.body_span_fragments(page, position(start), position(end)).map_err(edit_error)?;
+        Ok(fragments.into_iter().map(app_search_fragment).collect())
+    }
+
     fn cell_search_fragments(
         &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
@@ -639,12 +656,7 @@ impl DocumentEngine for RhwpWrap {
                 address: engine_nested_cell(cell), bytes,
             }),
         }.map_err(edit_error)?;
-        Ok(fragments.into_iter().map(|fragment| crate::CellSearchFragment {
-            page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
-            bounds: crate::PageRect {
-                x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
-            },
-        }).collect())
+        Ok(fragments.into_iter().map(app_search_fragment).collect())
     }
 
     fn nested_cell_sources<'a>(

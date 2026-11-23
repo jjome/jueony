@@ -1204,6 +1204,12 @@ impl Document {
         self.inner.cell_search_fragments(range)
     }
 
+    pub fn body_span_fragments(
+        &self, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.body_span_fragments(page, start, end)
+    }
+
     pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         self.inner.nested_cell_search_fragments(range)
     }

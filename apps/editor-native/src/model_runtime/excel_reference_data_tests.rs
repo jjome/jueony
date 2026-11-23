@@ -1,0 +1,117 @@
+use std::fs;
+use sha2::Digest;
+
+use super::*;
+use crate::{
+    reference_transfer::ReferenceTransferError,
+    temporary_references::{ExcelReference, TemporaryReferenceError},
+    workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+};
+
+#[path = "../../tests/support/excel_fixture.rs"]
+mod workbook_fixture;
+use workbook_fixture::fixture;
+
+#[test]
+fn excel_reference_reads_exact_sheets_and_approves_only_one_stored_cell_value() {
+    use serde_json::{Value, json};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("예산.xlsx");
+    let original = fixture("worksheets/current.xml", "이전", "48000.00");
+    fs::write(&path, &original).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap()
+    else { panic!("workspace") };
+    let thread = store.state().workspace(workspace).unwrap().active_thread();
+    let mut book = ExcelReference::attach(&mut store, &path).unwrap();
+    assert_eq!(book.sheet_names(&mut store).unwrap(), ["이전", "현행"]);
+    for hidden in ["숨김", "매우 숨김"] {
+        assert!(matches!(book.cite_cell(&mut store, hidden, "B1"), Err(TemporaryReferenceError::UnknownExcelSheet)));
+    }
+    assert!(book.find(&mut store, "HIDDEN-ONLY").unwrap().0.is_empty());
+    let current = book.cite_cell(&mut store, "현행", "b1").unwrap().unwrap();
+    let prior = book.cite_cell(&mut store, "이전", "B1").unwrap().unwrap();
+    let shared = book.cite_cell(&mut store, "현행", "A1").unwrap().unwrap();
+    assert_eq!((current.sheet(), current.cell(), current.bytes()), ("현행", "B1", 0..8));
+    assert_eq!(book.read_citation(&mut store, &current).unwrap(), "48000.00");
+    assert_eq!(book.read_citation(&mut store, &prior).unwrap(), "36000");
+    assert_eq!(book.read_citation(&mut store, &shared).unwrap(), "근거 & 😀");
+    assert_eq!(shared.bytes(), 0.."근거 & 😀".len());
+    assert!(book.cite_cell(&mut store, "현행", "D1").unwrap().is_none());
+    assert!(book.cite_cell(&mut store, "현행", "E1").unwrap().is_none());
+    assert!(book.cite_cell(&mut store, "현행", "Z1").unwrap().is_none());
+    assert!(matches!(book.cite_cell(&mut store, "없는 시트", "B1"), Err(TemporaryReferenceError::UnknownExcelSheet)));
+    assert!(matches!(book.cite_cell(&mut store, "현행", "XFE1"), Err(TemporaryReferenceError::InvalidExcelCell)));
+    assert_eq!(book.load_citation(&mut store, &current).unwrap(), original);
+
+    let model = ModelSelection::gemini("gemini-excel-synthetic".into()).unwrap();
+    let (hits, more) = book.find(&mut store, "48000").unwrap();
+    assert!(!more);
+    assert_eq!(hits.len(), 1);
+    assert_eq!((hits[0].sheet(), hits[0].cell(), hits[0].bytes()), ("현행", "B1", 0..5));
+    let selected = book.capture_review(&mut store, &model, &hits[0]).unwrap().approve();
+    let payload = book.consume_approval(&mut store, &model, selected).unwrap().encode(&model).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap(), json!({
+        "type": "jueony_reference_data", "citations": [{
+            "label": "예산.xlsx", "location": {"kind": "excel_cell", "sheet": "현행", "cell": "B1"},
+            "bytes": {"start": 0, "end": 5}, "excerpt": "48000",
+        }]
+    }));
+    let review = book.capture_review(&mut store, &model, &current).unwrap();
+    assert_eq!((review.model(), review.destination(), review.label(), review.excerpt()),
+        (&model, model.destination().as_str(), "예산.xlsx", "48000.00"));
+    assert_eq!(review.citation(), &current);
+    let payload = book.consume_approval(&mut store, &model, review.approve()).unwrap().encode(&model).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&payload).unwrap(), json!({
+        "type": "jueony_reference_data", "citations": [{
+            "label": "예산.xlsx", "location": {"kind": "excel_cell", "sheet": "현행", "cell": "B1"},
+            "bytes": {"start": 0, "end": 8}, "excerpt": "48000.00",
+        }]
+    }));
+
+    let approve = book.capture_review(&mut store, &model, &current).unwrap().approve();
+    let changed_model = ModelSelection::gemini("gemini-changed".into()).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &changed_model, approve),
+        Err(TemporaryReferenceError::Transfer(ReferenceTransferError::ModelChanged))));
+    let approve = book.capture_review(&mut store, &model, &current).unwrap().approve();
+    store.apply(WorkspaceCommand::CreateThread { workspace, title: "타 채팅" }).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &model, approve), Err(TemporaryReferenceError::WrongChat)));
+    store.apply(WorkspaceCommand::SwitchThread { workspace, thread }).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).unwrap();
+    assert!(matches!(book.read_citation(&mut store, &current), Err(TemporaryReferenceError::WrongChat)));
+    store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+    let approve = book.capture_review(&mut store, &model, &current).unwrap().approve();
+    let replacement = fixture("worksheets/current.xml", "과거", "48000.00");
+    let original_sha = sha2::Sha256::digest(&original);
+    let replacement_sha = sha2::Sha256::digest(&replacement);
+    assert_ne!(original_sha, replacement_sha);
+    fs::write(&path, &replacement).unwrap();
+    assert!(matches!(book.consume_approval(&mut store, &model, approve), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(book.load_citation(&mut store, &current), Err(TemporaryReferenceError::SourceChanged)));
+    assert_eq!(sha2::Sha256::digest(fs::read(path).unwrap()), replacement_sha);
+    book.close();
+    assert!(matches!(book.sheet_names(&mut store), Err(TemporaryReferenceError::Closed)));
+}
+
+#[test]
+fn excel_reference_rejects_bad_zip_missing_and_ambiguous_worksheets() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("잘못된.xlsx");
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+    for bytes in [
+        b"PK\x03\x04 broken".to_vec(),
+        fixture("worksheets/absent.xml", "이전", "48000.00"),
+        fixture("https://example.invalid/external.xml", "이전", "48000.00"),
+        fixture("worksheets/current.xml", "현행", "48000.00"),
+        fixture("worksheets/current.xml", "이전", "malformed number"),
+    ] {
+        fs::write(&path, &bytes).unwrap();
+        let hash = sha2::Sha256::digest(&bytes);
+        assert!(matches!(ExcelReference::attach(&mut store, &path), Err(TemporaryReferenceError::InvalidExcelDocument)));
+        assert_eq!(sha2::Sha256::digest(fs::read(&path).unwrap()), hash);
+    }
+}

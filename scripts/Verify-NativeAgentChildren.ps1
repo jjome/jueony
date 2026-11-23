@@ -3,12 +3,14 @@ param(
     [Parameter(Mandatory)][string]$TestExecutable,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$OpenAiPdf,
+    [switch]$ClaudeWord,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($OpenAiPdf -and $ClaudeWord) { throw 'Choose one Agent verification suite.' }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory.' }
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
@@ -76,6 +78,10 @@ if ($OpenAiPdf) {
     foreach ($case in 'Approved', 'Cancelled', 'OtherChat', 'ChangedModel', 'ChangedDestination', 'ReplacedSource') {
         $results += Invoke-Scenario "pdf-$case" $pdf -Scenario $case -Marker "pdf ${case}: scope, dispatch and source bytes verified"
     }
+} elseif ($ClaudeWord) {
+    $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
+    $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
+    $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
 } else {
     $review = 'window::window_tabs_test::window_agent_review_test::native_agent_review_queue_integration'
     foreach ($format in 'hwp', 'hwpx') {

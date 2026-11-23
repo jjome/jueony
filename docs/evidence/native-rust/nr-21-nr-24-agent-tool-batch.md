@@ -104,3 +104,49 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 - `rewrite-test.log` SHA-256 `ebb0c5b605cf4c534fd687b478d9bb14e2932a769fd470698ce30482ecf9e30a`
 - `rewrite-regression.log`은 `rewrite-test.exe agent_review::tests:: model_job::tests::`의 17개 통과이며 SHA-256은 `0ac6e0e679c88f110c49f908e120ddee35e589f2aedcfd9a3fc8acbf3782b846`이다.
 - `rewrite-existing-menu.log`은 같은 실행 스크립트의 `-Test window::window_model_agent_test::native_model_agent_menu_integration -Log rewrite-existing-menu`로 실행한 기존 Gemini·Claude 메뉴 검사 1개 통과이며 SHA-256은 `27756db3f405d9c277be5d92c0d891c56a5c1d10ce78e2d963d653baabd954b9`이다.
+
+## 05:29 Anthropic Messages 완료 응답 후보
+
+독립 포트 `AgentToolPort::receive_anthropic_response(round, bytes, cancellation)`는 Anthropic Messages의 비스트리밍 assistant 메시지와 `stop_reason: "tool_use"`를 확인한다. `content` 안의 구조화된 `tool_use` 블록에서만 도구 이름, `id`, 객체 타입의 `input`을 읽는다. OpenAI Responses는 `function_call`, `call_id`, JSON 문자열 `arguments`를 사용하는 기존 디코더로 처리한다. 공급자는 로컬 요청이 고정하며 응답의 내용으로 선택하지 않는다.
+
+포트는 원래 블록 순서로 미리보기를 만든다. 종료 신호가 없거나 응답이 중단되거나 지원하지 않는 도구 또는 잘못된 범위가 한 곳이라도 있으면 묶음을 거절한다. 이전 회차의 늦은 완료는 현재 회차를 바꾸지 않는다. 회차 안과 같은 실행의 앞선 회차에서 이미 받아들인 ID는 중복으로 처리한다. 승인 이전에는 문서 편집이나 Undo 기록이 생기지 않으며, 확인 후 적용 직전 취소도 거절한다.
+
+실제 제공자 검증은 별도 승인 이후에 수행할 수 있다. 도구 사용 가능 모델과 제공자 endpoint를 확인하고, 최소 권한의 테스트용 계정으로 비민감 테스트 문장만 전송한다. 예시 문구는 “이 한 문장만 다듬어 슬롯 0의 교체안을 제안해 주세요. 적용은 로컬 검토에서 결정합니다.”이다. 응답을 받기 전에 작업 범위를 고정하고, 전송과 문서 적용의 확인을 분리한다. 이 후보는 합성 응답과 로컬 승인만 검증하며 기존 Claude 메뉴의 요청·네트워크 경로는 그대로 사용한다.
+
+고정 Windows GNU 캐시를 사용한 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-anthropic-wire.ps1`에서 17개 검사가 통과했다. 새 합성 테스트 2개는 완료 블록 순서, 지연 응답, 회차 간·회차 내 중복, 중단·취소, 잘못된 wire 형식·도구·슬롯, 승인 전 무변경과 한 단계 Undo를 다룬다. 같은 폴더의 `anthropic-wire-test.log` SHA-256은 `8768767058dbc0325f20cc13711da8dcd9d4a409949751c5cc7a56ae0d353d41`이다. Cargo 재현은 앞선 wire 후보와 동일한 `agent_review::tests::` 필터를 사용한다.
+
+## 05:49 Claude 재작성 메뉴의 WinHTTP 연결
+
+기준 후보는 `31658829`다. Claude 본문 재작성은 Messages `input_schema`에 슬롯 `0`과 교체 문자열을 등록한다. 도구 선택은 `type: "tool"`, `name: "replace_body_text"`, `disable_parallel_tool_use: true`다. 완료 응답은 Anthropic 전용 승인 포트로 들어간다. 기존 Claude 일반 질문과 참고 자료 경로는 텍스트 응답을 계속 받는다.
+
+합성 검사는 두 테스트 기능으로 빌드하고, 비활성 Win32 데스크톱에서 기존 재작성 메뉴를 사용한다. 합성 전송에서는 WinHTTP가 `127.0.0.1`의 임시 포트에 연결한다. 합성 키는 메모리에서 지정하며 키 저장소에 접근하지 않는다. 전송과 문서 적용에 각각 확인이 필요하다는 계약은 유지된다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/claude-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration --nocapture
+```
+
+구현 커밋 `7694b24e832021d536ba46f5e9e793c082eb3167`에서 비활성 데스크톱과 WinHTTP 루프백 검사 1개가 통과했다. 7개 시나리오는 확인 거절, 슬롯 범위 밖, 같은 슬롯에 서로 다른 ID, 중복 ID, 승인 후 취소, 승인 후 수동 입력으로 인한 오래된 승인, 정상 적용과 앱 Undo를 다뤘다. 첫 실행에서 테스트 창의 기본 제공자가 OpenAI로 남아 있어 Claude까지 도달하지 못했고, 테스트에 Claude 활성 선택을 지정해 다시 실행했다.
+
+실행 경로는 `build/rhwp-wrap/agent-review-batch-probe`의 `build-claude-rewrite.ps1`과 `run-claude-rewrite.ps1`이다. `claude-test.log`의 SHA-256은 `6a7d0ad063e827e780d0b3af0db748b148883d2bb141e587880b3a981d4a3a45`다. 동일 바이너리의 `agent_review::tests:: model_job::tests::` 회귀 검사 19개도 통과했으며 `claude-regression.log`의 SHA-256은 `4f22b1bc8e6dd49ce636a8443ee20f748f2671ee67d4a3044affd720a0a23331`이다.
+
+## 06:09 Gemini GenerateContent 단일 슬롯 응답 후보
+
+`AgentToolPort::receive_gemini_response`는 기존 GenerateContent 계약으로 후보 하나의 완료 상태 `STOP`, `model` 역할, `parts`의 `functionCall`과 객체형 `args`를 읽는다. Gemini에서 호출 ID는 선택 필드다. ID가 없으면 실제 로컬 회차에 대응하는 식별자를 사용하며, 제공자가 보낸 ID가 있으면 기존 포트의 중복 검사에 넘긴다. Claude의 `tool_use`·`input`과 OpenAI의 `function_call`·JSON 문자열 `arguments`는 각 디코더를 유지한다. [Google GenerateContent](https://ai.google.dev/api/generate-content) · [Google FunctionCall](https://ai.google.dev/api/caching#FunctionCall)
+
+합성 후보의 권한은 한 응답의 `replace_body_text` 호출 하나와 사용자 선택 슬롯 `0`이다. 일반 텍스트와 서명 메타데이터는 편집 입력으로 쓰이지 않는다. 미완료·차단·중복 호출·잘못된 슬롯·다른 회차의 응답·취소는 승인이나 적용으로 이어지지 않는다. 실제 Gemini 서비스, 키, 도구 등록 요청, 메뉴 연결은 이 응답 포트 검증 범위에 포함되지 않는다.
+
+고정 Windows GNU 캐시에서 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-gemini-wire.ps1`을 실행해 19개 검사가 통과했다. 새 Gemini 검사 2개는 ID가 없는 연속 회차, 지연·중복·차단·미완료, 승인 전 무변경, 승인 후 취소 및 한 단계 Undo를 검증했다. 같은 폴더의 `gemini-wire-test.log` SHA-256은 `569aed498f7eec5c4ef045554899cc7950da239feba9da0a50badf5dda29c5f9`이다. Cargo 재현에는 `agent_review::tests::` 필터를 사용한다.
+
+## 06:29 Gemini 재작성 메뉴의 WinHTTP 연결
+
+Gemini 재작성은 `functionDeclarations`와 `parametersJsonSchema`에 `replace_body_text` 하나를 등록한다. 도구 모드는 `ANY`이며 허용 함수 목록도 같은 도구 하나다. 스키마는 정수 슬롯 0과 교체 문자열을 요구한다. 서버 응답의 도구와 슬롯은 적용 전에 로컬에서 다시 검증한다. 완료 응답은 기존 승인 포트를 거쳐 명시 확인 뒤 Win32 메시지 큐에 들어간다. 일반 Gemini 질문은 도구가 없는 기존 텍스트 요청을 사용한다. [Google 함수 선언 및 호출 설정](https://ai.google.dev/api/caching#FunctionDeclaration)
+
+작업 06의 증거 커밋 `d27f2e5cbffebf29d5dc2ef3fea093b99cb4050c`는 일반 AI 메뉴의 합성 Gemini 재작성에서 `prompt.ends_with("ABCD")`가 간헐적으로 실패했다고 기록한다. 중간 후보 `546f8bb2`는 19회 통과했고 글상자 통합 후보 `0c8ac4c5`는 2회 통과·2회 실패했다. 새 하니스는 전송 전 캐럿·선택과 실제 WinHTTP JSON의 선택 본문을 따로 단언해 두 지점을 구분한다. 작업 06 후보의 원인과 글상자 병합의 인과관계는 여전히 미확인이다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/gemini-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration --nocapture
+```
+
+실제 실행은 `build/rhwp-wrap/agent-review-batch-probe`의 `build-gemini-rewrite.ps1`과 `run-gemini-rewrite.ps1`을 사용했다. 비활성 Win32의 일반 프롬프트 대조와 재작성 6개 시나리오가 통과했다. 재작성은 확인 거절, 미완료, 범위 밖 슬롯, 확인 후 취소, 확인 뒤 수동 편집으로 오래된 승인, 정상 적용과 Undo를 검사했다. 원본 파일도 바뀌지 않았다. WinHTTP는 로컬 합성 서버만 사용했다. `gemini-test.log`의 SHA-256은 `41b6743e62e11a29e74ca503ae9b2d1cd9455b7d2f7e3eb8668ee4f4a3b70dc3`이다.
+
+동일 바이너리의 기존 `native_model_agent_menu_integration` 필터는 별도 비활성 창에서 4회 통과했다. 작업 06의 단언 실패는 이 후보의 재실행에서 나타나지 않았다. `gemini-existing-menu-1.log`부터 `gemini-existing-menu-4.log`가 실행 결과를 보관한다. `agent_review::tests:: model_job::tests::` 회귀 검사도 21개 통과했다. `gemini-rewrite-regression.log`의 SHA-256은 `fd653b548769a7b5828652ecae83edc8b6b2d24aa78f6100852bd4a8257e05a1`이다.

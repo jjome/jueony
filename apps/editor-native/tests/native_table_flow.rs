@@ -58,3 +58,37 @@ fn table_commands_bind_the_cell_edit_to_a_version_and_round_trip_it() {
     let redone = editor.redo(undone).unwrap();
     assert_eq!(editor.cell_paragraph(redone, address).unwrap(), "표 셀🙂");
 }
+
+#[test]
+fn row_insertion_moves_the_existing_cell_and_restores_with_one_undo() {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let version = editor.insert_table(blank, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+    let first = first_cell(&editor, version);
+    let original = CellParagraph { row: 1, column: 1, ..first };
+    let filled = editor.replace_cell_text(ReplaceCellText {
+        version,
+        range: CellTextRange { paragraph: original, bytes: 0..0 },
+        replacement: "기존 셀",
+    }).unwrap().version;
+    assert_eq!(editor.insert_table_row(version, first.table, 1), Err(DocumentError::StaleVersion));
+    assert_eq!(editor.insert_table_row(filled, first.table, 3), Err(DocumentError::InvalidRange));
+    let row = editor.insert_table_row(filled, first.table, 1).unwrap();
+    assert_eq!(row.inserted_row, 1);
+    assert_eq!((row.dimensions.rows, row.dimensions.columns), (3, 2));
+    assert_eq!(row.table, first.table);
+    assert_eq!(editor.cell_paragraph(row.version, original).unwrap(), "");
+    let shifted = CellParagraph { row: 2, ..original };
+    assert_eq!(editor.cell_paragraph(row.version, shifted).unwrap(), "기존 셀");
+
+    let undone = editor.undo(row.version).unwrap();
+    assert_eq!(editor.cell_paragraph(undone, original).unwrap(), "기존 셀");
+    assert_eq!(editor.cell_paragraph(undone, shifted), Err(DocumentError::InvalidRange));
+    let redone = editor.redo(undone).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(redone, format).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        assert_eq!(editor.cell_paragraph(reopened, shifted).unwrap(), "기존 셀");
+        assert_eq!(editor.cell_paragraph(reopened, original).unwrap(), "");
+    }
+}

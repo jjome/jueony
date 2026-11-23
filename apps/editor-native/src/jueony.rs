@@ -5,7 +5,7 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
     DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
-    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TextPosition,
+    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -82,6 +82,16 @@ impl Jueony {
 
     pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.host.tables(version, anchor)
+    }
+
+    /// Inserts a blank row before the given index, or appends it at the old row count.
+    pub fn insert_table_row(
+        &mut self,
+        version: DocumentVersion,
+        table: TableAddress,
+        row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        self.host.insert_table_row(version, table, row)
     }
 
     pub fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {

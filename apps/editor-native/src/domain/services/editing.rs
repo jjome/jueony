@@ -3,7 +3,7 @@ use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
     EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
-    TableAddress, TextPosition, TextRange,
+    TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
 
@@ -183,6 +183,21 @@ impl<E: DocumentEngine> Editing<E> {
         anchor: Paragraph,
     ) -> Result<Vec<TableAddress>, DocumentError> {
         self.engine.tables(&document.document, anchor)
+    }
+
+    pub(crate) fn insert_table_row(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        table: TableAddress,
+        row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, dimensions) =
+            self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
+        Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
     pub(crate) fn cell_paragraph<'a>(
@@ -408,6 +423,10 @@ mod tests {
         }
 
         fn tables(&self, _: &String, _: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

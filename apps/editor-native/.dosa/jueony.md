@@ -38,6 +38,8 @@
 
 `section_page_setup`과 `set_section_page_setup`은 현재 버전의 일반 한 단 구역에서 용지·방향·여백을 정확한 물리 단위로 조회하고 변경한다. 실제 변경 한 건을 히스토리에 기록한다. [용지 변경 통합 검사](../tests/native_page_setup.rs)
 
+`insert_table_row`는 일반 표의 0부터 시작하는 행 위치에 빈 행을 넣고 새 버전, 표 주소와 크기를 반환한다. 한 번의 Undo/Redo로 복원한다. [표 명령 통합 검사](../tests/native_table_flow.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

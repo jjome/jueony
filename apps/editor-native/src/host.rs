@@ -8,7 +8,7 @@ use crate::history::Direction;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
     DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TextPosition,
+    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -133,6 +133,16 @@ impl Host {
 
     pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.editing.tables(self.current_document(version)?, anchor)
+    }
+
+    pub(crate) fn insert_table_row(
+        &mut self,
+        version: DocumentVersion,
+        table: TableAddress,
+        row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_row(doc, version, table, row)
     }
 
     pub(crate) fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {

@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, PageLayout, Paragraph,
-    SectionPageSetup, TableAddress, TextPosition, TextRange,
+    SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
 
@@ -95,6 +95,13 @@ pub(crate) trait DocumentEngine {
         document: &Self::Document,
         anchor: Paragraph,
     ) -> Result<Vec<TableAddress>, DocumentError>;
+
+    fn insert_table_row(
+        &self,
+        document: &mut Self::Document,
+        table: TableAddress,
+        row: u16,
+    ) -> Result<TableDimensions, DocumentError>;
 
     fn cell_paragraph<'a>(
         &self,

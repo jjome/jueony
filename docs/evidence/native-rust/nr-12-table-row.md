@@ -11,3 +11,5 @@
 | `source-probe.log` | `179ac339eda096ead508e7d20ca2002e47514e48e4a527eb730dd2c9f0c575ae` |
 
 로그 위치는 `build/rhwp-wrap/table-row-qa`다. 앱 명령, 열, 삭제, 병합과 여러 쪽에 걸친 표는 후속 범위다.
+
+앱 표 명령에서 오래된 버전·없는 삽입 위치를 구별한다. 기존 2×2 표의 중간에 빈 행을 넣어 기존 셀의 내용과 이동 주소를 확인했다. 한 번 Undo/Redo와 HWP·HWPX 재열기를 포함한 Windows 통합 검사 2개가 통과했다. `build/rhwp-wrap/test-editor-table-row.log` SHA-256은 `ae73439ddc513df2ade8227d4e4ce1c9d0fd9d808e366fa8f7090e1a31b4bf32`다. [앱 표 통합 검사](../../../apps/editor-native/tests/native_table_flow.rs)

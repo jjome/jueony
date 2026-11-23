@@ -59,6 +59,20 @@ pub struct TableAddress {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableDimensions {
+    pub rows: u16,
+    pub columns: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableRowReceipt {
+    pub version: DocumentVersion,
+    pub table: TableAddress,
+    pub inserted_row: u16,
+    pub dimensions: TableDimensions,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellParagraph {
     pub table: TableAddress,
     pub row: u16,

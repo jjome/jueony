@@ -32,5 +32,5 @@ pub use model::{
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, PageLayout, PageLength,
     PageMargins, PageOrientation, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceText,
-    SectionPageSetup, TableAddress, TableCellRegion, TextPosition, TextRange,
+    SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };

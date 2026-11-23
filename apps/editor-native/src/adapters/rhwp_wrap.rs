@@ -2,7 +2,7 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
     FontSlant, FontWeight, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
-    PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TextPosition, TextRange,
+    PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -25,14 +25,15 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
 
 fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
     rhwp_wrap::CellParagraph {
-        table: rhwp_wrap::TableAddress {
-            anchor: body_paragraph(address.table.anchor),
-            control: address.table.control,
-        },
+        table: engine_table(address.table),
         row: address.row,
         column: address.column,
         paragraph: address.paragraph,
     }
+}
+
+fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
+    rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
 
 fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
@@ -138,6 +139,16 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+
+    fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
+        use rhwp_wrap::TableStructureError::*;
+        let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {
+            TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+            UnsupportedContent => DocumentError::Unsupported,
+            UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+        })?;
+        Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
+    }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
         document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)

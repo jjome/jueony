@@ -57,6 +57,8 @@ mod window_paragraph_tabs;
 mod window_body_font;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
+#[path = "window_body_style.rs"]
+mod window_body_style;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -594,6 +596,7 @@ impl WindowState {
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
             | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
             | MenuCommand::FontUser => self.choose_body_font(hwnd, command),

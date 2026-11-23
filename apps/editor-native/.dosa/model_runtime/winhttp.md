@@ -1,0 +1,14 @@
+# Windows 모델 HTTP 요청
+
+이 문서는 [WinHTTP 전송 코드](../../src/model_runtime/winhttp.rs)에 대응한다. 공식 OpenAI 호스트의 포트 443을 Windows TLS 인증서 검증으로 연결한다. 시험 전용 주소는 루프백 IPv4와 설정한 포트다. [WinHTTP 요청 열기](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpopenrequest)
+
+## 자기 계약과 사용 계약
+
+- 요청은 직접 연결을 사용한다. 주소 이동, 쿠키와 자동 인증을 끄고 선택한 요청에 Bearer 헤더를 붙인다. HTTP 오류에는 상태 코드만 반환한다. 응답 본문은 2 MiB까지 읽는다. [WinHTTP 옵션](https://learn.microsoft.com/en-us/windows/win32/winhttp/option-flags)
+- 비동기 상태 콜백을 사용하는 작업 스레드는 취소 또는 전체 시간 초과 시 요청 핸들을 닫는다. 전송 버퍼는 WinHTTP가 마지막 핸들 닫기 콜백을 보낼 때까지 보관한다. [WinHTTP 보내기](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpsendrequest) · [WinHTTP 상태 콜백](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nc-winhttp-winhttp_status_callback)
+
+## 로컬 IPR
+
+1. 세션, 연결과 요청을 구성하고 요청 전용 버퍼와 콜백 수신부를 등록한다.
+2. 전송 완료와 헤더 수신을 기다리고, 성공 상태에서 정해진 크기의 본문 읽기를 반복한다.
+3. 응답 완료 또는 오류에서 핸들을 닫고, 마지막 콜백에서 버퍼를 해제한다.

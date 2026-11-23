@@ -1,0 +1,194 @@
+use std::{
+    fmt,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::{Duration, Instant},
+};
+
+use zeroize::Zeroizing;
+
+#[cfg(windows)]
+mod openai;
+#[cfg(windows)]
+mod winhttp;
+#[cfg(windows)]
+pub use openai::OpenAiResponses;
+#[cfg(all(test, windows, feature = "model-loopback-tests"))]
+mod tests;
+
+const MAX_PROMPT_BYTES: usize = 128 * 1024;
+const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProviderId {
+    OpenAiResponses,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelSelection {
+    pub(crate) provider: ProviderId,
+    name: String,
+}
+
+impl ModelSelection {
+    pub fn openai(name: String) -> Result<Self, ModelFailure> {
+        if name.is_empty() || name.len() > 200
+            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
+        {
+            return Err(ModelFailure::InvalidModel);
+        }
+        Ok(Self { provider: ProviderId::OpenAiResponses, name })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+pub struct ApiKey(Zeroizing<String>);
+
+impl ApiKey {
+    pub fn new(value: String) -> Result<Self, ModelFailure> {
+        let value = Zeroizing::new(value);
+        if value.is_empty() || value.len() > 4096
+            || !value.bytes().all(|byte| byte.is_ascii_graphic())
+        {
+            return Err(ModelFailure::InvalidCredential);
+        }
+        Ok(Self(value))
+    }
+
+    fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ApiKey {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str("ApiKey([redacted])")
+    }
+}
+
+/// The configuration UI creates this grant after approval for the exact selected model.
+pub struct NetworkConsent(ModelSelection);
+
+impl NetworkConsent {
+    pub fn from_user_approval(selection: &ModelSelection) -> Self {
+        Self(selection.clone())
+    }
+}
+
+pub struct GenerationRequest<'a> {
+    pub selection: &'a ModelSelection,
+    pub prompt: &'a str,
+    pub consent: Option<&'a NetworkConsent>,
+}
+
+impl GenerationRequest<'_> {
+    fn validate(&self) -> Result<(), ModelFailure> {
+        if !self.consent.is_some_and(|approval| approval.0 == *self.selection) {
+            return Err(ModelFailure::ConsentRequired);
+        }
+        if self.prompt.len() > MAX_PROMPT_BYTES || self.prompt.trim().is_empty() {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        Ok(())
+    }
+}
+
+pub struct GenerationOutcome {
+    pub selection: ModelSelection,
+    pub text: String,
+}
+
+impl fmt::Debug for GenerationOutcome {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.debug_struct("GenerationOutcome").field("selection", &self.selection)
+            .field("text", &"[redacted]").finish()
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Cancellation(Arc<AtomicBool>);
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub trait ProviderPort {
+    /// Run on a worker. The request contains only the text explicitly supplied by the caller.
+    fn generate(
+        &self,
+        request: GenerationRequest<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure>;
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelFailure {
+    InvalidModel,
+    InvalidCredential,
+    ConsentRequired,
+    InvalidPrompt,
+    InvalidTimeout,
+    Cancelled,
+    TimedOut,
+    Authentication,
+    RateLimited,
+    HttpStatus(u16),
+    Transport(u32),
+    ResponseTooLarge,
+    InvalidResponse,
+    Incomplete,
+    Refused,
+}
+
+impl fmt::Display for ModelFailure {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use ModelFailure::*;
+        match self {
+            InvalidModel => output.write_str("선택한 모델 이름을 확인하세요."),
+            InvalidCredential => output.write_str("API 키 형식을 확인하세요."),
+            ConsentRequired => output.write_str("선택한 모델의 외부 연결을 승인해야 합니다."),
+            InvalidPrompt => output.write_str("요청 내용과 크기를 확인하세요."),
+            InvalidTimeout => output.write_str("모델 요청 시간 제한이 올바르지 않습니다."),
+            Cancelled => output.write_str("모델 요청을 취소했습니다."),
+            TimedOut => output.write_str("모델 응답 시간이 초과되었습니다."),
+            Authentication => output.write_str("모델 연결의 인증 또는 권한을 확인하세요."),
+            RateLimited => output.write_str("모델의 요청 한도에 도달했습니다."),
+            HttpStatus(code) => write!(output, "모델 제공자가 HTTP {code}로 응답했습니다."),
+            Transport(code) => write!(output, "모델 제공자에 연결할 수 없습니다. ({code})"),
+            ResponseTooLarge => output.write_str("모델 응답이 허용 크기를 초과했습니다."),
+            InvalidResponse => output.write_str("모델 응답을 해석할 수 없습니다."),
+            Incomplete => output.write_str("모델 응답이 완료되지 않았습니다."),
+            Refused => output.write_str("모델이 응답을 거절했습니다."),
+        }
+    }
+}
+
+impl std::error::Error for ModelFailure {}
+
+struct RequestBudget<'a> {
+    cancellation: &'a Cancellation,
+    deadline: Instant,
+}
+
+impl<'a> RequestBudget<'a> {
+    fn new(cancellation: &'a Cancellation, timeout: Duration) -> Result<Self, ModelFailure> {
+        if timeout.is_zero() || timeout > MAX_TIMEOUT {
+            return Err(ModelFailure::InvalidTimeout);
+        }
+        Ok(Self { cancellation, deadline: Instant::now() + timeout })
+    }
+
+    fn remaining(&self) -> Result<Duration, ModelFailure> {
+        if self.cancellation.0.load(Ordering::Acquire) {
+            return Err(ModelFailure::Cancelled);
+        }
+        self.deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())
+            .ok_or(ModelFailure::TimedOut)
+    }
+}

@@ -776,11 +776,13 @@ name = "jueony-editor-native"
 version = "0.1.0"
 dependencies = [
  "rhwp-wrap",
+ "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "windows",
  "windows-core",
  "windows-numerics",
+ "zeroize",
 ]
 
 [[package]]

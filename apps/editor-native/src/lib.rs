@@ -12,6 +12,8 @@ mod history;
 mod jueony;
 #[path = "domain/model.rs"]
 mod model;
+#[cfg(windows)]
+pub mod model_runtime;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;

@@ -1,0 +1,311 @@
+use std::{
+    collections::HashMap,
+    ffi::c_void,
+    mem::size_of,
+    ptr::{self, NonNull},
+    slice,
+    sync::{
+        Arc, LazyLock, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    time::Duration,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{ERROR_INVALID_DATA, ERROR_IO_PENDING, GetLastError},
+        Networking::WinHttp::{
+            ERROR_WINHTTP_TIMEOUT, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
+            WINHTTP_ASYNC_RESULT, WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
+            WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE, WINHTTP_CALLBACK_STATUS_READ_COMPLETE,
+            WINHTTP_CALLBACK_STATUS_REQUEST_ERROR, WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE,
+            WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_ASYNC,
+            WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_CONTEXT_VALUE,
+            WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
+            WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_FLAG_NUMBER,
+            WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle,
+            WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
+            WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetStatusCallback,
+            WinHttpSetTimeouts,
+        },
+    },
+    core::{Error, PCWSTR, Result as WindowsResult, w},
+};
+use zeroize::Zeroizing;
+
+use super::{ApiKey, ModelFailure, RequestBudget};
+
+const READ_CHUNK: usize = 8192;
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const CANCEL_POLL: Duration = Duration::from_millis(25);
+
+#[derive(Clone, Copy)]
+pub(super) enum Endpoint {
+    OpenAi,
+    #[cfg(all(test, feature = "model-loopback-tests"))]
+    Loopback(u16),
+}
+
+impl Endpoint {
+    fn connection(self) -> (PCWSTR, u16, WINHTTP_OPEN_REQUEST_FLAGS) {
+        match self {
+            Self::OpenAi => (w!("api.openai.com"), 443, WINHTTP_FLAG_SECURE),
+            #[cfg(all(test, feature = "model-loopback-tests"))]
+            Self::Loopback(port) => (w!("127.0.0.1"), port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
+        }
+    }
+}
+
+pub(super) struct HttpResponse {
+    pub(super) status: u16,
+    pub(super) body: Vec<u8>,
+}
+
+pub(super) fn post_responses(
+    endpoint: Endpoint,
+    key: &ApiKey,
+    body: Vec<u8>,
+    budget: &RequestBudget<'_>,
+) -> Result<HttpResponse, ModelFailure> {
+    let timeout = budget.remaining()?.as_millis().max(1) as i32;
+    let session = Handle::new(unsafe {
+        WinHttpOpen(w!("Jueony Native"), WINHTTP_ACCESS_TYPE_NO_PROXY,
+            PCWSTR::null(), PCWSTR::null(), WINHTTP_FLAG_ASYNC)
+    })?;
+    unsafe { WinHttpSetTimeouts(session.raw(), timeout, timeout, timeout, timeout) }
+        .map_err(window_failure)?;
+
+    let (host, port, flags) = endpoint.connection();
+    let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), host, port, 0) })?;
+    let request = Handle::new(unsafe {
+        WinHttpOpenRequest(connection.raw(), w!("POST"), w!("/v1/responses"), PCWSTR::null(),
+            PCWSTR::null(), ptr::null(), flags)
+    })?;
+    request.set_option(WINHTTP_OPTION_REDIRECT_POLICY, &WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())?;
+    let disabled = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES;
+    request.set_option(WINHTTP_OPTION_DISABLE_FEATURE, &disabled.to_ne_bytes())?;
+    add_headers(&request, key)?;
+
+    let (events, callbacks) = mpsc::channel();
+    let state = Arc::new(Buffers {
+        events,
+        body: Zeroizing::new(body),
+        read: Mutex::new(Box::new([0; READ_CHUNK])),
+    });
+    let context = register_callbacks(&request, &state)?;
+
+    budget.remaining()?;
+    let length = u32::try_from(state.body.len()).map_err(|_| ModelFailure::InvalidPrompt)?;
+    start_async(unsafe {
+        WinHttpSendRequest(request.raw(), None, Some(state.body.as_ptr().cast()),
+            length, length, context)
+    })?;
+    if !matches!(wait_for_callback(&callbacks, budget)?, Event::Sent) {
+        return Err(invalid_data());
+    }
+
+    start_async(unsafe { WinHttpReceiveResponse(request.raw(), ptr::null_mut()) })?;
+    if !matches!(wait_for_callback(&callbacks, budget)?, Event::Headers) {
+        return Err(invalid_data());
+    }
+    let status = response_status(&request)?;
+    let body = if (200..300).contains(&status) {
+        read_body(&request, &state, &callbacks, budget)?
+    } else {
+        Vec::new()
+    };
+    budget.remaining()?;
+    Ok(HttpResponse { status, body })
+}
+
+fn add_headers(request: &Handle, key: &ApiKey) -> Result<(), ModelFailure> {
+    let mut headers = Zeroizing::new(Vec::with_capacity(key.expose().len() + 96));
+    headers.extend("Authorization: Bearer ".encode_utf16());
+    headers.extend(key.expose().encode_utf16());
+    headers.extend("\r\nContent-Type: application/json\r\nAccept: application/json\r\n".encode_utf16());
+    unsafe { WinHttpAddRequestHeaders(request.raw(), &headers, WINHTTP_ADDREQ_FLAG_ADD) }
+        .map_err(window_failure)
+}
+
+fn response_status(request: &Handle) -> Result<u16, ModelFailure> {
+    let mut status = 0_u32;
+    let mut length = size_of::<u32>() as u32;
+    unsafe {
+        WinHttpQueryHeaders(request.raw(), WINHTTP_QUERY_FLAG_NUMBER | WINHTTP_QUERY_STATUS_CODE,
+            PCWSTR::null(), Some((&mut status as *mut u32).cast()), &mut length, ptr::null_mut())
+    }.map_err(window_failure)?;
+    u16::try_from(status).map_err(|_| invalid_data())
+}
+
+fn read_body(
+    request: &Handle,
+    state: &Buffers,
+    callbacks: &Receiver<Event>,
+    budget: &RequestBudget<'_>,
+) -> Result<Vec<u8>, ModelFailure> {
+    let mut body = Vec::new();
+    loop {
+        budget.remaining()?;
+        let destination = lock(&state.read).as_mut_ptr();
+        // Only one read is outstanding. The callback registry retains the buffer through
+        // HANDLE_CLOSING, including when cancellation abandons this wait.
+        start_async(unsafe {
+            WinHttpReadData(request.raw(), destination.cast(), READ_CHUNK as u32, ptr::null_mut())
+        })?;
+        let Event::Read(bytes) = wait_for_callback(callbacks, budget)? else {
+            return Err(invalid_data());
+        };
+        if bytes.is_empty() {
+            return Ok(body);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES - body.len() {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        body.extend_from_slice(&bytes);
+    }
+}
+
+struct Handle(NonNull<c_void>);
+
+impl Handle {
+    fn new(value: *mut c_void) -> Result<Self, ModelFailure> {
+        NonNull::new(value).map(Self).ok_or_else(|| from_code(unsafe { GetLastError() }.0))
+    }
+
+    fn raw(&self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+
+    fn set_option(&self, option: u32, value: &[u8]) -> Result<(), ModelFailure> {
+        unsafe { WinHttpSetOption(Some(self.raw()), option, Some(value)) }.map_err(window_failure)
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // Handles close in request, connection, session order. WinHTTP later releases the
+        // request's remaining callback state through its final HANDLE_CLOSING callback.
+        let _ = unsafe { WinHttpCloseHandle(self.raw()) };
+    }
+}
+
+enum Event {
+    Sent,
+    Headers,
+    Read(Vec<u8>),
+    Failed(u32),
+}
+
+struct Buffers {
+    events: Sender<Event>,
+    body: Zeroizing<Vec<u8>>,
+    read: Mutex<Box<[u8; READ_CHUNK]>>,
+}
+
+static NEXT_REQUEST: AtomicUsize = AtomicUsize::new(1);
+static ACTIVE_REQUESTS: LazyLock<Mutex<HashMap<usize, Arc<Buffers>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn register_callbacks(request: &Handle, state: &Arc<Buffers>) -> Result<usize, ModelFailure> {
+    let context = NEXT_REQUEST.fetch_update(Ordering::Relaxed, Ordering::Relaxed,
+        |current| current.checked_add(1)).map_err(|_| invalid_data())?;
+    request.set_option(WINHTTP_OPTION_CONTEXT_VALUE, &context.to_ne_bytes())?;
+    lock(&ACTIVE_REQUESTS).insert(context, Arc::clone(state));
+    let statuses = WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE
+        | WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE
+        | WINHTTP_CALLBACK_STATUS_READ_COMPLETE
+        | WINHTTP_CALLBACK_STATUS_REQUEST_ERROR
+        | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING;
+    let previous = unsafe { WinHttpSetStatusCallback(request.raw(), Some(callback), statuses, 0) };
+    if previous.is_some_and(|function| function as usize == usize::MAX) {
+        let error = from_code(unsafe { GetLastError() }.0);
+        lock(&ACTIVE_REQUESTS).remove(&context);
+        return Err(error);
+    }
+    Ok(context)
+}
+
+unsafe extern "system" fn callback(
+    _request: *mut c_void,
+    context: usize,
+    status: u32,
+    information: *mut c_void,
+    length: u32,
+) {
+    if status == WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING {
+        lock(&ACTIVE_REQUESTS).remove(&context);
+        return;
+    }
+    let Some(state) = lock(&ACTIVE_REQUESTS).get(&context).cloned() else { return };
+    let event = match status {
+        WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE => Event::Sent,
+        WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE => Event::Headers,
+        WINHTTP_CALLBACK_STATUS_READ_COMPLETE if length == 0 => Event::Read(Vec::new()),
+        WINHTTP_CALLBACK_STATUS_READ_COMPLETE if !information.is_null() && length as usize <= READ_CHUNK => {
+            // At READ_COMPLETE the reported bytes remain valid until this callback returns.
+            Event::Read(unsafe { slice::from_raw_parts(information.cast(), length as usize) }.to_vec())
+        }
+        WINHTTP_CALLBACK_STATUS_REQUEST_ERROR if !information.is_null()
+            && length as usize >= size_of::<WINHTTP_ASYNC_RESULT>() =>
+        {
+            let result = unsafe { information.cast::<WINHTTP_ASYNC_RESULT>().read_unaligned() };
+            Event::Failed(result.dwError)
+        }
+        WINHTTP_CALLBACK_STATUS_REQUEST_ERROR | WINHTTP_CALLBACK_STATUS_READ_COMPLETE => {
+            Event::Failed(ERROR_INVALID_DATA.0)
+        }
+        _ => return,
+    };
+    let _ = state.events.send(event);
+}
+
+fn wait_for_callback(callbacks: &Receiver<Event>, budget: &RequestBudget<'_>) -> Result<Event, ModelFailure> {
+    loop {
+        match callbacks.recv_timeout(budget.remaining()?.min(CANCEL_POLL)) {
+            Ok(event) => {
+                budget.remaining()?;
+                return match event {
+                    Event::Failed(code) => Err(from_code(code)),
+                    event => Ok(event),
+                };
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return Err(invalid_data()),
+        }
+    }
+}
+
+fn start_async(result: WindowsResult<()>) -> Result<(), ModelFailure> {
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error_code(&error) == ERROR_IO_PENDING.0 => Ok(()),
+        Err(error) => Err(window_failure(error)),
+    }
+}
+
+fn window_failure(error: Error) -> ModelFailure {
+    from_code(error_code(&error))
+}
+
+fn error_code(error: &Error) -> u32 {
+    let result = error.code().0 as u32;
+    if result & 0xffff_0000 == 0x8007_0000 { result & 0xffff } else { result }
+}
+
+fn from_code(code: u32) -> ModelFailure {
+    if code == ERROR_WINHTTP_TIMEOUT { ModelFailure::TimedOut } else { ModelFailure::Transport(code) }
+}
+
+fn invalid_data() -> ModelFailure {
+    from_code(ERROR_INVALID_DATA.0)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(all(test, feature = "model-loopback-tests"))]
+pub(super) fn active_test_requests() -> usize {
+    lock(&ACTIVE_REQUESTS).len()
+}

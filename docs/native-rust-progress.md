@@ -209,7 +209,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **업무·채팅·폴더와 설정 복원**
 
-업무·채팅·연결 폴더, 응답 저장 승인과 읽기 전용 채팅을 검증. Windows 보기 메뉴에서 저장한 쪽 맞춤·실제 크기·정수 배율을 첫 화면·새 문서·열기에 적용. 문서별 보기·이전 사용자 데이터 이전 진행 중.
+업무·채팅·연결 폴더, 응답 저장 승인과 읽기 전용 채팅을 검증. Windows 보기 메뉴에서 저장한 쪽 맞춤·실제 크기·정수 배율을 첫 화면·새 문서·열기에 적용. 문서별 보기·이전 사용자 데이터 이전 진행 중. 작업 브랜치 `f6a60bff`에서 업무별 채팅·문서 배율 복원 및 오래된 쓰기 거절을 Windows 표적 17건으로 검증했다. 편집기 탭 연결 대기.
 
 [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) · [Windows 시작 보기 저장·재열기](../apps/editor-native/.dosa/view_preferences.md)
 
@@ -217,7 +217,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **모아찍기·문서 검사·CLI·MCP**
 
-A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실제 WinRT/GDI 메모리 DC에서 5쪽의 3·2면, 순서·빈 칸·간격·비대칭 DPI 검증. 물리 장치·홀짝/역순·기관 검사·MCP 진행 중.
+A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실제 WinRT/GDI 메모리 DC에서 5쪽의 3·2면, 순서·빈 칸·간격·비대칭 DPI 검증. 물리 장치·홀짝/역순·기관 검사·MCP 진행 중. 작업 브랜치 `b35a2b9b`에서 홀짝·역순 선택과 2·4쪽 메모리 DC 배치를 Windows 표적 21건으로 검증했다. 메뉴와 물리 프린터 검증 대기.
 
 [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) · [쪽 배치 검사](../apps/editor-native/.dosa/layout_audit.md) · [Windows 1·2·4쪽 모아보기](../apps/editor-native/.dosa/print_preview.md) · [Windows 2·4쪽 인쇄 작업](../apps/editor-native/.dosa/print_workflow.md)
 
@@ -237,7 +237,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **모델 제공자·인증·실계정 연결**
 
-네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중.
+네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. 작업 브랜치 `a6a6c362`의 네 제공자 WinHTTP 루프백 회귀 34건이 통과했다. 실계정과 외부 호출은 검증 대기.
 
 [Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md)
 
@@ -245,7 +245,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **Agent 도구 실행·승인·되돌리기**
 
-본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중.
+본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. 작업 브랜치 `e6c777eb`에서 본문 도구 묶음 승인·오래된 요청 거절·실패 원복과 Undo를 Windows 표적 8건으로 검증했다. 제공자·승인 창 연결 대기.
 
 [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md)
 
@@ -253,7 +253,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **자료 첨부·검색·인용·RAG**
 
-현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중.
+현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중. 작업 브랜치 `64a9cbe4`에서 여러 HWP/HWPX 자료·원문 갱신·첨부 해제 거절을 Windows 표적 8건으로 검증했다. 선택 창 직접 검증과 채팅 단위 격리 대기.
 
 [Windows 업무 자료 검색·로컬 문서 읽기](evidence/native-rust/nr-22-reference-index.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md)
 
@@ -277,7 +277,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 
 **Windows 설치·오프라인 배포**
 
-휴대 패키지·명시 문서 시작·Open With 생성, 해시 검증 후 버전별 복사 설치. 강제 중단 뒤 이전 CLI와 재시도 확인. 실제 등록·서명·클린 GUI 진행 중.
+휴대 패키지·명시 문서 시작·Open With 생성, 해시 검증 후 버전별 복사 설치. 강제 중단 뒤 이전 CLI와 재시도 확인. 실제 등록·서명·클린 GUI 진행 중. 작업 브랜치 `953acecb`에서 격리 프로필로 체크포인트 GUI와 양형식 CLI를 확인했다. 이전 휴대 패키지의 GUI는 기대 제목을 보고하지 않았고 통합 릴리스·망 분리 검증이 남았다.
 
 [Windows 휴대 패키지](native-editor-portable-package.md) · [HWP/HWPX 연결 프로그램](native-editor-file-association.md) · [버전별 오프라인 설치](native-editor-portable-install.md)
 

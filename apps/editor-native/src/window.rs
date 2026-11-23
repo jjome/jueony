@@ -1,10 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, FileError};
+use jueony_editor_native::model_runtime::ApiKey;
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -18,7 +20,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT,
+    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
@@ -26,8 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
     IDC_ARROW, IDNO, IDYES, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
-    MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
-    MB_OK, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
+    MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING,
+    MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
     WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
@@ -42,13 +44,16 @@ use crate::{
     clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
+    model_dialog::{ApprovedModelRequest, confirm_model_request, show_model_response},
+    model_job::{ModelJob, load_saved_key, remember_key},
     page::{STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
     preview::{BodyDrag, Preview},
     print_dialog::select_printer,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
-    recovery_prompt::{RecoveryStoragePath, startup_draft},
+    profile_directory::{ProfileArea, ProfileDirectory},
+    recovery_prompt::{RecoveryPromptError, startup_draft},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
@@ -62,6 +67,7 @@ const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
+const MODEL_TIMER: usize = 3;
 const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,6 +105,16 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
     }
 }
 
+fn model_shortcut(key: u16, control: bool, shift: bool) -> bool {
+    key == VK_M.0 && control && shift
+}
+
+#[derive(Default)]
+struct ModelPreferences {
+    model: Option<String>,
+    key: Option<Arc<ApiKey>>,
+}
+
 #[derive(Clone, Default)]
 struct FindInputs {
     query: String,
@@ -118,6 +134,8 @@ struct WindowState {
     find_inputs: RefCell<FindInputs>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
+    model_preferences: RefCell<ModelPreferences>,
+    model_job: RefCell<Option<ModelJob>>,
 }
 
 struct Window {
@@ -175,6 +193,8 @@ impl Window {
             find_inputs: RefCell::new(FindInputs::default()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
+            model_preferences: RefCell::new(ModelPreferences::default()),
+            model_job: RefCell::new(None),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -298,8 +318,14 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
+        WM_TIMER if wparam.0 == MODEL_TIMER => state.finish_model_if_ready(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
+            if let Ok(job) = state.model_job.try_borrow() {
+                if let Some(job) = job.as_ref() {
+                    job.cancel();
+                }
+            }
             state.close_find_dialog();
             state.detach_tsf();
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
@@ -312,9 +338,114 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
+    fn run_model_command(&self, hwnd: HWND) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        self.cancel_body_drag(hwnd);
+        if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
+            let busy = self.model_job.borrow().is_some();
+            if busy {
+                let answer = unsafe {
+                    MessageBoxW(Some(hwnd), w!("진행 중인 OpenAI 요청을 취소할까요?"),
+                        w!("AI 요청 취소"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+                };
+                if answer == IDYES {
+                    if let Some(job) = self.model_job.borrow().as_ref() {
+                        job.cancel();
+                        self.set_notice(hwnd, "OpenAI 요청을 취소하는 중입니다.");
+                    }
+                }
+            } else {
+                self.start_model_request(hwnd);
+            }
+        } else {
+            self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 AI 요청을 여세요.");
+        }
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
+    }
+
+    fn start_model_request(&self, hwnd: HWND) {
+        let (preferred, key) = {
+            let preferences = self.model_preferences.borrow();
+            (preferences.model.clone(), preferences.key.clone())
+        };
+        let key = key.or_else(|| match load_saved_key() {
+            Ok(key) => key.map(Arc::new),
+            Err(error) => {
+                self.set_notice(hwnd, error.to_string());
+                None
+            }
+        });
+        let approved = match confirm_model_request(hwnd, preferred.as_deref(), key.is_some()) {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        let key = match replacement_key {
+            Some(replacement) => {
+                let answer = unsafe {
+                    MessageBoxW(Some(hwnd), w!("입력한 OpenAI 키를 이 Windows 계정에 암호화해 저장할까요?"),
+                        w!("OpenAI 키 저장"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+                };
+                if answer == IDYES {
+                    if let Err(error) = remember_key(&replacement) {
+                        show_file_error(hwnd, &error.to_string());
+                    }
+                }
+                Arc::new(replacement)
+            }
+            None => match key {
+                Some(key) => key,
+                None => return self.set_notice(hwnd, "OpenAI API 키를 입력하세요."),
+            },
+        };
+        if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
+            return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
+        }
+        let preferred = selection.name().to_owned();
+        match ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)) {
+            Ok(job) => {
+                self.model_job.replace(Some(job));
+                self.model_preferences.replace(ModelPreferences { model: Some(preferred), key: Some(key) });
+                self.set_notice(hwnd, "OpenAI 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다.");
+            }
+            Err(_) => {
+                let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
+                self.set_notice(hwnd, "AI 요청 작업을 시작할 수 없습니다.");
+            }
+        }
+    }
+
+    fn finish_model_if_ready(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing()
+            || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
+            || !self.model_job.borrow().as_ref().is_some_and(ModelJob::is_finished)
+        {
+            return;
+        }
+        let Some(job) = self.model_job.borrow_mut().take() else { return };
+        let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
+        self.file_prompt.set(true);
+        self.cancel_body_drag(hwnd);
+        match job.finish() {
+            Ok(Ok(result)) => match show_model_response(hwnd, result.selection.name(), &result.text) {
+                Ok(()) => self.set_notice(hwnd, "OpenAI 응답을 확인했습니다."),
+                Err(error) => self.set_notice(hwnd, error.to_string()),
+            },
+            Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
+            Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
+        }
+        self.file_prompt.set(false);
+        self.tsf_update(hwnd);
+    }
+
     fn restore_on_startup(&self, hwnd: HWND) {
         self.file_prompt.set(true);
-        let selected = RecoveryStoragePath::for_current_user().and_then(|path| {
+        let location = ProfileDirectory::for_current_user(ProfileArea::Recovery).map_err(RecoveryPromptError::Profile);
+        let selected = location.and_then(|path| {
             let selected = startup_draft(hwnd, &path);
             if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
                 self.recovery.replace(Some(AutoRecovery::new(path)));
@@ -382,7 +513,10 @@ impl WindowState {
     fn route_tsf_key(&self, message: &MSG) -> bool {
         if message.message == WM_KEYDOWN {
             let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
-            if file_shortcut(key, control, shift).is_some() || find_shortcut(key, control, shift).is_some() {
+            if file_shortcut(key, control, shift).is_some()
+                || find_shortcut(key, control, shift).is_some()
+                || model_shortcut(key, control, shift)
+            {
                 return false;
             }
         }
@@ -409,14 +543,14 @@ impl WindowState {
             return;
         }
         if !self.close_find_dialog() {
-            self.find_notice(hwnd, "이전 찾기 대화상자를 닫지 못했습니다.");
+            self.set_notice(hwnd, "이전 찾기 대화상자를 닫지 못했습니다.");
             return;
         }
         self.cancel_body_drag(hwnd);
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
             Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
-            Err(error) => self.find_notice(hwnd, error.to_string()),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
@@ -428,13 +562,13 @@ impl WindowState {
 
     fn find_input_ready(&self, hwnd: HWND) -> bool {
         if self.tsf_is_composing() {
-            self.find_notice(hwnd, "한글 조합을 마친 뒤 찾기나 바꾸기를 실행하세요.");
+            self.set_notice(hwnd, "한글 조합을 마친 뒤 찾기나 바꾸기를 실행하세요.");
             return false;
         }
         self.drain_tsf(hwnd, false) && !self.tsf_is_composing()
     }
 
-    fn find_notice(&self, hwnd: HWND, message: impl Into<String>) {
+    fn set_notice(&self, hwnd: HWND, message: impl Into<String>) {
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             preview.show_notice(message);
             invalidate(hwnd);
@@ -750,6 +884,12 @@ impl WindowState {
             }
             return true;
         }
+        if model_shortcut(key, control, shift) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_model_command(hwnd);
+            }
+            return true;
+        }
         if control && (key == VK_Z.0 || key == VK_Y.0) {
             if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
@@ -825,7 +965,7 @@ impl WindowState {
         self.cancel_body_drag(hwnd);
         if !self.close_find_dialog() {
             self.file_prompt.set(false);
-            self.find_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+            self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
             return;
         }
         if !self.drain_tsf(hwnd, true) {
@@ -1125,6 +1265,9 @@ mod tests {
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
         assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print));
         assert_eq!(file_shortcut(VK_P.0, false, false), None);
+        assert!(model_shortcut(VK_M.0, true, true));
+        assert!(!model_shortcut(VK_M.0, true, false));
+        assert!(!model_shortcut(VK_M.0, false, true));
     }
 
     #[test]

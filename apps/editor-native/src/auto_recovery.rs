@@ -1,4 +1,4 @@
-use crate::recovery_prompt::RecoveryStoragePath;
+use crate::profile_directory::ProfileDirectory;
 use jueony_editor_native::{DocumentError, DocumentVersion, DraftId, DraftRecovery, DraftSnapshot};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ const QUIET_PERIOD: Duration = Duration::from_secs(3);
 const RETRY_PERIOD: Duration = Duration::from_secs(15);
 
 pub(crate) struct AutoRecovery {
-    location: RecoveryStoragePath,
+    location: ProfileDirectory,
     observed: Option<(DocumentVersion, Instant)>,
     published: Option<(DocumentVersion, DraftId)>,
     sent: Option<PublishJob>,
@@ -27,7 +27,7 @@ pub(crate) enum RecoveryUpdate {
 }
 
 impl AutoRecovery {
-    pub(crate) fn new(location: RecoveryStoragePath) -> Self {
+    pub(crate) fn new(location: ProfileDirectory) -> Self {
         Self { location, observed: None, published: None, sent: None, retry_after: None }
     }
 
@@ -98,6 +98,7 @@ impl AutoRecovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile_directory::ProfileArea;
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
 
     const BODY: Paragraph = Paragraph { section: 0, index: 0 };
@@ -117,7 +118,7 @@ mod tests {
     #[test]
     fn quiet_edits_publish_one_reference_and_advance_it_to_the_latest_revision() {
         let base = tempfile::tempdir().unwrap();
-        let path = RecoveryStoragePath::from_local_app_data(base.path()).unwrap();
+        let path = ProfileDirectory::from_local_app_data(base.path(), ProfileArea::Recovery).unwrap();
         let mut recovery = AutoRecovery::new(path.clone());
         let mut editor = open();
         let start = editor.create_document().unwrap();

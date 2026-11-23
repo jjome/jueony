@@ -1,0 +1,499 @@
+use std::{cell::{Cell, RefCell}, fmt};
+
+use jueony_editor_native::model_runtime::{ApiKey, ModelSelection, NetworkConsent};
+use windows::{
+    Win32::{
+        Foundation::{HINSTANCE, HWND, LPARAM, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::{EM_EMPTYUNDOBUFFER, EM_SETLIMITTEXT},
+            Input::KeyboardAndMouse::SetFocus,
+            WindowsAndMessaging::{
+                BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
+                DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD,
+                ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+                SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX,
+                WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
+                WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+            },
+        },
+    },
+    core::{Error, PCWSTR, w},
+};
+use zeroize::Zeroizing;
+
+const MODEL: u16 = 100;
+const KEY: u16 = 101;
+const PROMPT: u16 = 102;
+const KEY_HINT: u16 = 103;
+const INPUT_ERROR: u16 = 104;
+const DISPLAY_MODEL: u16 = 105;
+const DISPLAY_TEXT: u16 = 106;
+const REVIEW_DESTINATION: u16 = 107;
+const ACTION: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+
+const MAX_MODEL_UNITS: usize = 200;
+const MAX_KEY_UNITS: usize = 4096;
+const MAX_PROMPT_UNITS: usize = 64 * 1024;
+const MAX_PROMPT_BYTES: usize = 128 * 1024;
+const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+const MAX_RESPONSE_UNITS: usize = MAX_RESPONSE_BYTES * 2;
+// DWLP_USER follows the dialog message result and dialog procedure in window extra data.
+const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+const DIALOG_FAILED: isize = 3;
+const DESTINATION: &str = "https://api.openai.com/v1/responses";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ModelDialogError {
+    InvalidOwner,
+    TextUnavailable,
+    Windows(i32),
+}
+
+impl fmt::Display for ModelDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::InvalidOwner => "현재 편집기 창에서 AI 요청을 열 수 없습니다.",
+            Self::TextUnavailable => "입력 내용을 대화상자에서 확인할 수 없습니다.",
+            Self::Windows(_) => "Windows에서 AI 요청 대화상자를 열 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for ModelDialogError {}
+
+pub(crate) struct ApprovedModelRequest {
+    pub(crate) selection: ModelSelection,
+    pub(crate) replacement_key: Option<ApiKey>,
+    pub(crate) prompt: String,
+    pub(crate) consent: NetworkConsent,
+}
+
+/// Opens the request and consent stages on the owning editor window's UI thread.
+pub(crate) fn confirm_model_request(
+    owner: HWND,
+    preferred_model: Option<&str>,
+    stored_key_available: bool,
+) -> Result<Option<ApprovedModelRequest>, ModelDialogError> {
+    let preferred_model = preferred_model
+        .filter(|name| name.len() <= MAX_MODEL_UNITS)
+        .and_then(|name| ModelSelection::openai(name.to_owned()).ok());
+    let input = DialogState::new(Stage::Input {
+        preferred_model: preferred_model.as_ref().map(ModelSelection::name),
+        stored_key_available,
+    });
+    if !run_dialog(owner, &input, "OpenAI 요청", 226, &INPUT_CONTROLS)? {
+        return Ok(None);
+    }
+    let draft = input.request.into_inner().ok_or(ModelDialogError::TextUnavailable)?;
+    let review = DialogState::new(Stage::Review(&draft));
+    if !run_dialog(owner, &review, "OpenAI 외부 전송 확인", 246, &REVIEW_CONTROLS)? {
+        return Ok(None);
+    }
+    let consent = NetworkConsent::from_user_approval(&draft.selection);
+    Ok(Some(ApprovedModelRequest {
+        selection: draft.selection,
+        replacement_key: draft.replacement_key,
+        prompt: draft.prompt,
+        consent,
+    }))
+}
+
+/// Displays returned text in a read-only window on the editor UI thread.
+pub(crate) fn show_model_response(
+    owner: HWND, model: &str, text: &str,
+) -> Result<(), ModelDialogError> {
+    if model.len() > MAX_MODEL_UNITS || ModelSelection::openai(model.to_owned()).is_err() {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let text = response_lines(text)?;
+    let state = DialogState::new(Stage::Response { model, text: &text });
+    run_dialog(owner, &state, "OpenAI 응답", 246, &RESPONSE_CONTROLS)?;
+    Ok(())
+}
+
+fn response_lines(text: &str) -> Result<String, ModelDialogError> {
+    if text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let mut output = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\r' => {
+                characters.next_if_eq(&'\n');
+                output.push_str("\r\n");
+            }
+            '\n' => output.push_str("\r\n"),
+            character => output.push(character),
+        }
+    }
+    Ok(output)
+}
+
+struct Draft {
+    selection: ModelSelection,
+    replacement_key: Option<ApiKey>,
+    prompt: String,
+}
+
+#[derive(Clone, Copy)]
+enum Stage<'a> {
+    Input { preferred_model: Option<&'a str>, stored_key_available: bool },
+    Review(&'a Draft),
+    Response { model: &'a str, text: &'a str },
+}
+
+struct DialogState<'a> {
+    stage: Stage<'a>,
+    request: RefCell<Option<Draft>>,
+    failure: Cell<Option<ModelDialogError>>,
+}
+
+impl<'a> DialogState<'a> {
+    fn new(stage: Stage<'a>) -> Self {
+        Self { stage, request: RefCell::new(None), failure: Cell::new(None) }
+    }
+}
+
+fn run_dialog(
+    owner: HWND, state: &DialogState<'_>, title: &str, height: u16, controls: &[Control],
+) -> Result<bool, ModelDialogError> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    let mut pid = 0;
+    let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
+    if thread == 0 || thread != unsafe { GetCurrentThreadId() } || pid != std::process::id() {
+        return Err(ModelDialogError::InvalidOwner);
+    }
+    let template = native_template(title, height, controls);
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(native_error)?;
+    // The synchronous modal call owns the lifetime of the aligned template and shared state.
+    let result = unsafe {
+        DialogBoxIndirectParamW(Some(HINSTANCE(instance.0)),
+            template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner), Some(dialog_proc),
+            LPARAM((state as *const DialogState<'_>) as isize))
+    };
+    if let Some(error) = state.failure.take() {
+        return Err(error);
+    }
+    match result {
+        result if result == ACTION as isize => Ok(true),
+        result if result == CANCEL as isize => Ok(false),
+        _ => Err(native_error(Error::from_thread())),
+    }
+}
+
+unsafe extern "system" fn dialog_proc(
+    window: HWND, message: u32, word: WPARAM, parameter: LPARAM,
+) -> isize {
+    if message == WM_INITDIALOG {
+        // WM_INITDIALOG holds the pointer supplied by run_dialog for this modal invocation.
+        let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
+        unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
+        match initialize(window, state.stage) {
+            Ok(()) => return 1, // Windows focuses the first tab stop, Cancel or Close.
+            Err(error) => {
+                fail_dialog(window, state, error);
+                return 1;
+            }
+        }
+    }
+    if message == WM_CLOSE || (message == WM_COMMAND && word.0 as u16 == CANCEL) {
+        finish_dialog(window, CANCEL as isize);
+        return 1;
+    }
+    if message == WM_DESTROY {
+        clear_key(window);
+        return 0;
+    }
+    if message != WM_COMMAND || word.0 as u16 != ACTION || word.0 >> 16 != 0 {
+        return 0;
+    }
+    let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+    let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    match state.stage {
+        Stage::Input { stored_key_available, .. } => match read_draft(window, stored_key_available) {
+            Ok(draft) => *state.request.borrow_mut() = Some(draft),
+            Err(InputFailure::Field(field, hint)) => {
+                if let Err(error) = set_text(window, INPUT_ERROR, hint).and_then(|()| focus(window, field)) {
+                    fail_dialog(window, state, error);
+                }
+                return 1;
+            }
+            Err(InputFailure::Native(error)) => {
+                fail_dialog(window, state, error);
+                return 1;
+            }
+        },
+        Stage::Review(draft) => {
+            if let Err(error) = verify_review(window, draft) {
+                fail_dialog(window, state, error);
+                return 1;
+            }
+        }
+        Stage::Response { .. } => return 0,
+    }
+    finish_dialog(window, ACTION as isize);
+    1
+}
+
+fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
+    match stage {
+        Stage::Input { preferred_model, stored_key_available } => {
+            limit(window, MODEL, MAX_MODEL_UNITS);
+            limit(window, KEY, MAX_KEY_UNITS);
+            limit(window, PROMPT, MAX_PROMPT_UNITS);
+            if let Some(model) = preferred_model {
+                set_text(window, MODEL, model)?;
+            }
+            let hint = if stored_key_available {
+                "저장된 키를 사용하려면 비워 두세요. 이번 요청에 다른 키를 쓸 때 입력하세요."
+            } else {
+                "이번 요청에 사용할 API 키를 입력하세요."
+            };
+            set_text(window, KEY_HINT, hint)?;
+        }
+        Stage::Review(draft) => {
+            display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
+            verify_review(window, draft)?;
+        }
+        Stage::Response { model, text } => {
+            display_text(window, model, text, MAX_RESPONSE_UNITS)?;
+            verify_display(window, DISPLAY_MODEL, MAX_MODEL_UNITS, model)?;
+            verify_display(window, DISPLAY_TEXT, MAX_RESPONSE_UNITS, text)?;
+        }
+    }
+    Ok(())
+}
+
+fn display_text(
+    window: HWND, model: &str, text: &str, maximum: usize,
+) -> Result<(), ModelDialogError> {
+    limit(window, DISPLAY_MODEL, MAX_MODEL_UNITS);
+    limit(window, DISPLAY_TEXT, maximum);
+    set_text(window, DISPLAY_MODEL, model)?;
+    set_text(window, DISPLAY_TEXT, text)
+}
+
+fn verify_review(window: HWND, draft: &Draft) -> Result<(), ModelDialogError> {
+    for (field, limit, expected) in [
+        (REVIEW_DESTINATION, DESTINATION.len(), DESTINATION),
+        (DISPLAY_MODEL, MAX_MODEL_UNITS, draft.selection.name()),
+        (DISPLAY_TEXT, MAX_PROMPT_UNITS, draft.prompt.as_str()),
+    ] {
+        verify_display(window, field, limit, expected)?;
+    }
+    Ok(())
+}
+
+fn verify_display(
+    window: HWND, field: u16, limit: usize, expected: &str,
+) -> Result<(), ModelDialogError> {
+    let displayed = read_text(window, field, limit).map_err(|_| ModelDialogError::TextUnavailable)?;
+    if displayed == expected { Ok(()) } else { Err(ModelDialogError::TextUnavailable) }
+}
+
+enum InputFailure {
+    Field(u16, &'static str),
+    Native(ModelDialogError),
+}
+
+fn read_draft(window: HWND, stored_key_available: bool) -> Result<Draft, InputFailure> {
+    let model = read_text(window, MODEL, MAX_MODEL_UNITS).map_err(|error| {
+        error.for_field(MODEL, "OpenAI에 등록된 정확한 모델 ID를 입력하세요.")
+    })?;
+    let selection = ModelSelection::openai(model)
+        .map_err(|_| InputFailure::Field(MODEL, "OpenAI에 등록된 정확한 모델 ID를 입력하세요."))?;
+    let prompt = read_text(window, PROMPT, MAX_PROMPT_UNITS).map_err(|error| {
+        error.for_field(PROMPT, "보낼 내용의 크기와 문자를 확인하세요.")
+    })?;
+    if prompt.trim().is_empty() || prompt.len() > MAX_PROMPT_BYTES {
+        return Err(InputFailure::Field(PROMPT, "보낼 내용을 128 KiB 이하로 입력하세요."));
+    }
+    let replacement_key = read_key(window, stored_key_available)?;
+    Ok(Draft { selection, replacement_key, prompt })
+}
+
+fn read_key(window: HWND, stored_key_available: bool) -> Result<Option<ApiKey>, InputFailure> {
+    let invalid_key = "공백 없이 올바른 API 키를 입력하세요.";
+    let units = read_units(window, KEY, MAX_KEY_UNITS)
+        .map_err(|error| error.for_field(KEY, invalid_key))?;
+    if units.is_empty() && stored_key_available {
+        return Ok(None);
+    }
+    if units.is_empty() || units.iter().any(|unit| !(0x21..=0x7e).contains(unit)) {
+        return Err(InputFailure::Field(KEY, invalid_key));
+    }
+    let mut value = String::with_capacity(units.len());
+    value.extend(units.iter().map(|&unit| char::from(unit as u8)));
+    ApiKey::new(value).map(Some).map_err(|_| InputFailure::Field(KEY, invalid_key))
+}
+
+enum TextFailure {
+    Invalid,
+    Native(ModelDialogError),
+}
+
+impl TextFailure {
+    fn for_field(self, id: u16, hint: &'static str) -> InputFailure {
+        match self {
+            Self::Invalid => InputFailure::Field(id, hint),
+            Self::Native(error) => InputFailure::Native(error),
+        }
+    }
+}
+
+fn read_units(
+    window: HWND, id: u16, maximum: usize,
+) -> Result<Zeroizing<Vec<u16>>, TextFailure> {
+    let control = unsafe { GetDlgItem(Some(window), i32::from(id)) }
+        .map_err(|error| TextFailure::Native(native_error(error)))?;
+    let length = unsafe { GetWindowTextLengthW(control) };
+    let length = usize::try_from(length).map_err(|_| TextFailure::Invalid)?;
+    if length > maximum {
+        return Err(TextFailure::Invalid);
+    }
+    let mut units = Zeroizing::new(vec![0; length + 1]);
+    let read = unsafe { GetWindowTextW(control, &mut units) };
+    if read as usize != length || units[length] != 0 {
+        return Err(TextFailure::Invalid);
+    }
+    units.truncate(length);
+    Ok(units)
+}
+
+fn read_text(window: HWND, id: u16, maximum: usize) -> Result<String, TextFailure> {
+    String::from_utf16(&read_units(window, id, maximum)?).map_err(|_| TextFailure::Invalid)
+}
+
+fn set_text(window: HWND, id: u16, text: &str) -> Result<(), ModelDialogError> {
+    let utf16: Vec<_> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(utf16.as_ptr())) }.map_err(native_error)
+}
+
+fn focus(window: HWND, id: u16) -> Result<(), ModelDialogError> {
+    let control = unsafe { GetDlgItem(Some(window), i32::from(id)) }.map_err(native_error)?;
+    // SetFocus returns the previous window, which may be absent when the modal opens.
+    let _ = unsafe { SetFocus(Some(control)) };
+    Ok(())
+}
+
+fn limit(window: HWND, id: u16, maximum: usize) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(id)) } {
+        unsafe { SendMessageW(control, EM_SETLIMITTEXT, Some(WPARAM(maximum)), None) };
+    }
+}
+
+fn clear_key(window: HWND) {
+    if let Ok(control) = unsafe { GetDlgItem(Some(window), i32::from(KEY)) } {
+        let _ = unsafe { SetDlgItemTextW(window, i32::from(KEY), w!("")) };
+        unsafe { SendMessageW(control, EM_EMPTYUNDOBUFFER, None, None) };
+    }
+}
+
+fn finish_dialog(window: HWND, result: isize) {
+    clear_key(window);
+    let _ = unsafe { EndDialog(window, result) };
+}
+
+fn fail_dialog(window: HWND, state: &DialogState<'_>, error: ModelDialogError) {
+    state.failure.set(Some(error));
+    finish_dialog(window, DIALOG_FAILED);
+}
+
+fn native_error(error: Error) -> ModelDialogError {
+    ModelDialogError::Windows(error.code().0)
+}
+
+const WIDTH: u16 = 378;
+const STATIC: u16 = 0x0082;
+const EDIT: u16 = 0x0081;
+const BUTTON: u16 = 0x0080;
+const LABEL: u16 = 0xffff;
+const BASE_CONTROL: u32 = WS_CHILD.0 | WS_VISIBLE.0;
+const SINGLE_LINE: u32 = WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
+const MULTILINE: u32 =
+    WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0 | (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32;
+
+struct Control {
+    id: u16,
+    class: u16,
+    geometry: [u16; 4],
+    style: u32,
+    text: &'static str,
+}
+
+const fn control(id: u16, class: u16, geometry: [u16; 4], style: u32, text: &'static str) -> Control {
+    Control { id, class, geometry, style, text }
+}
+
+const INPUT_CONTROLS: [Control; 10] = [
+    control(CANCEL, BUTTON, [296, 203, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "모델 ID"),
+    control(MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE, ""),
+    control(LABEL, STATIC, [12, 46, 354, 11], 0, "OpenAI API 키"),
+    control(KEY, EDIT, [12, 59, 354, 14], SINGLE_LINE | ES_PASSWORD as u32, ""),
+    control(KEY_HINT, STATIC, [12, 75, 354, 20], 0, ""),
+    control(LABEL, STATIC, [12, 98, 354, 11], 0, "보낼 내용"),
+    control(PROMPT, EDIT, [12, 112, 354, 70], MULTILINE, ""),
+    control(INPUT_ERROR, STATIC, [12, 187, 354, 13], 0, ""),
+    control(ACTION, BUTTON, [222, 203, 70, 15], WS_TABSTOP.0, "계속"),
+];
+
+const REVIEW_CONTROLS: [Control; 8] = [
+    control(CANCEL, BUTTON, [296, 223, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "외부 전송 주소"),
+    control(REVIEW_DESTINATION, STATIC, [12, 25, 354, 12], 0, DESTINATION),
+    control(LABEL, STATIC, [12, 44, 354, 11], 0, "모델 ID"),
+    control(DISPLAY_MODEL, EDIT, [12, 57, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 78, 354, 11], 0, "전송할 프롬프트"),
+    control(DISPLAY_TEXT, EDIT, [12, 91, 354, 111], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 223, 70, 15], WS_TABSTOP.0, "OpenAI로 보내기"),
+];
+
+const RESPONSE_CONTROLS: [Control; 5] = [
+    control(CANCEL, BUTTON, [296, 223, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "모델 ID"),
+    control(DISPLAY_MODEL, EDIT, [12, 25, 354, 14], SINGLE_LINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 47, 354, 11], 0, "응답"),
+    control(DISPLAY_TEXT, EDIT, [12, 60, 354, 152], MULTILINE | ES_READONLY as u32, ""),
+];
+
+fn native_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0
+        | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
+    let mut units = Vec::new();
+    append_dword(&mut units, style);
+    append_dword(&mut units, 0);
+    units.extend([controls.len() as u16, 0, 0, WIDTH, height, 0, 0]);
+    append_string(&mut units, title);
+    units.push(9);
+    append_string(&mut units, "Segoe UI");
+
+    for control in controls {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        append_dword(&mut units, BASE_CONTROL | control.style);
+        append_dword(&mut units, 0);
+        units.extend(control.geometry);
+        units.extend([control.id, 0xffff, control.class]);
+        append_string(&mut units, control.text);
+        units.push(0);
+    }
+    // Win32 requires the template and each control start to be DWORD-aligned.
+    units.chunks(2).map(|pair| {
+        u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)
+    }).collect()
+}
+
+fn append_dword(units: &mut Vec<u16>, value: u32) {
+    units.extend([value as u16, (value >> 16) as u16]);
+}
+
+fn append_string(units: &mut Vec<u16>, value: &str) {
+    units.extend(value.encode_utf16());
+    units.push(0);
+}

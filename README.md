@@ -13,6 +13,8 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 
 검수용 창에서 `Ctrl+O`로 열고, `Ctrl+S`로 저장하며, `Ctrl+Shift+S`로 새 이름을 선택한다. `Ctrl+Shift+E`는 현재 문서를 새 PDF로 내보낸다. `Ctrl+P`는 Windows 인쇄 설정을 연다.
 
+`Ctrl+F`와 `Ctrl+H`는 본문 찾기와 바꾸기를 연다. `Ctrl+Shift+M`에서 OpenAI 모델과 보낼 문장을 직접 입력하고 전송 확인을 할 수 있다.
+
 ## 레거시 편집기
 
 이전 WebView/Tauri 편집기, Node 실행기와 전체 검수 자료는 `codex/legacy-webview`에 보존되어 있다. 아래 표의 완료 기록은 기존 편집기의 이관 근거다. [레거시 보존 및 조회](docs/legacy-webview-archive.md)

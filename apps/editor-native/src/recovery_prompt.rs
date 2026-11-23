@@ -1,33 +1,24 @@
-use std::{ffi::OsString, fmt, fs, io, os::windows::ffi::OsStringExt, path::{Path, PathBuf}};
-
+use crate::profile_directory::{ProfileDirectory, ProfileError};
 use jueony_editor_native::{DocumentFormat, DraftRecovery, DraftRecoveryError, DraftSnapshot};
+use std::fmt;
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HWND},
-        System::Com::CoTaskMemFree,
-        UI::{
-            Shell::FOLDERID_LocalAppData,
-            WindowsAndMessaging::{
-                GetWindowThreadProcessId, IDCANCEL, IDNO, IDYES, MB_DEFBUTTON2, MB_DEFBUTTON3,
-                MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO, MB_YESNOCANCEL, MESSAGEBOX_RESULT,
-                MessageBoxW,
-            },
+        Foundation::HWND,
+        UI::WindowsAndMessaging::{
+            GetWindowThreadProcessId, IDCANCEL, IDNO, IDYES, MB_DEFBUTTON2, MB_DEFBUTTON3,
+            MB_ICONINFORMATION, MB_ICONWARNING, MB_YESNO, MB_YESNOCANCEL, MESSAGEBOX_RESULT,
+            MessageBoxW,
         },
     },
-    core::{Error, GUID, HRESULT, PCWSTR, PWSTR, w},
+    core::{Error, PCWSTR, w},
 };
-
-const STORAGE_DIRECTORIES: [&str; 2] = ["Jueony", "NativeRecovery"];
-const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 #[derive(Debug)]
 pub(crate) enum RecoveryPromptError {
     InvalidOwner,
     InvalidCandidate,
-    InvalidDirectory,
-    KnownFolder(Error),
+    Profile(ProfileError),
     Windows(Error),
-    File(io::Error),
     Storage(DraftRecoveryError),
 }
 
@@ -36,7 +27,7 @@ impl fmt::Display for RecoveryPromptError {
         output.write_str(match self {
             Self::InvalidOwner | Self::Windows(_) => "자동 복구 대화상자를 열 수 없습니다.",
             Self::InvalidCandidate => "자동 복구 목록에서 이 초안을 찾을 수 없습니다.",
-            Self::InvalidDirectory | Self::KnownFolder(_) | Self::File(_) | Self::Storage(_) => {
+            Self::Profile(_) | Self::Storage(_) => {
                 "자동 복구 저장 폴더를 사용할 수 없습니다."
             }
         })
@@ -46,90 +37,10 @@ impl fmt::Display for RecoveryPromptError {
 impl std::error::Error for RecoveryPromptError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::KnownFolder(error) | Self::Windows(error) => Some(error),
-            Self::File(error) => Some(error),
+            Self::Windows(error) => Some(error),
+            Self::Profile(error) => Some(error),
             Self::Storage(error) => Some(error),
             _ => None,
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct RecoveryStoragePath {
-    local_app_data: PathBuf,
-}
-
-impl RecoveryStoragePath {
-    /// Resolves Windows LocalAppData for this profile without creating directories.
-    pub(crate) fn for_current_user() -> Result<Self, RecoveryPromptError> {
-        windows::core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(
-            folder: *const GUID, flags: u32, token: HANDLE, path: *mut PWSTR
-        ) -> HRESULT);
-
-        let mut path = KnownFolderAllocation(PWSTR::null());
-        // The Shell may return an allocation on failure, too. The guard covers both outcomes.
-        unsafe { SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, HANDLE::default(), &mut path.0) }
-            .ok().map_err(RecoveryPromptError::KnownFolder)?;
-        if path.0.is_null() {
-            return Err(RecoveryPromptError::InvalidDirectory);
-        }
-        // The Shell returns a NUL-terminated UTF-16 path.
-        let local = OsString::from_wide(unsafe { path.0.as_wide() });
-        Self::from_local_app_data(Path::new(&local))
-    }
-
-    /// Startup discovery leaves the filesystem untouched when recovery has never been enabled.
-    pub(crate) fn existing(&self) -> Result<Option<PathBuf>, RecoveryPromptError> {
-        self.resolve(false)
-    }
-
-    /// Creates only Jueony's dedicated directories beneath the known folder.
-    pub(crate) fn ensure(&self) -> Result<PathBuf, RecoveryPromptError> {
-        self.resolve(true)?.ok_or(RecoveryPromptError::InvalidDirectory)
-    }
-
-    pub(crate) fn from_local_app_data(base: &Path) -> Result<Self, RecoveryPromptError> {
-        if !base.is_absolute() {
-            return Err(RecoveryPromptError::InvalidDirectory);
-        }
-        let local_app_data = base.canonicalize().map_err(RecoveryPromptError::File)?;
-        if !local_app_data.is_dir() {
-            return Err(RecoveryPromptError::InvalidDirectory);
-        }
-        Ok(Self { local_app_data })
-    }
-
-    fn resolve(&self, create: bool) -> Result<Option<PathBuf>, RecoveryPromptError> {
-        use std::os::windows::fs::MetadataExt;
-
-        let mut path = self.local_app_data.clone();
-        for directory in STORAGE_DIRECTORIES {
-            path.push(directory);
-            if create {
-                match fs::create_dir(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(RecoveryPromptError::File(error)),
-                }
-            }
-            match fs::symlink_metadata(&path) {
-                Ok(metadata) if metadata.is_dir()
-                    && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 => {}
-                Ok(_) => return Err(RecoveryPromptError::InvalidDirectory),
-                Err(error) if error.kind() == io::ErrorKind::NotFound && !create => return Ok(None),
-                Err(error) => return Err(RecoveryPromptError::File(error)),
-            }
-        }
-        Ok(Some(path))
-    }
-}
-
-struct KnownFolderAllocation(PWSTR);
-
-impl Drop for KnownFolderAllocation {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe { CoTaskMemFree(Some(self.0.0.cast())) };
         }
     }
 }
@@ -147,8 +58,8 @@ pub(crate) struct StartupDraft {
     pub(crate) skipped_unreadable: bool,
 }
 
-pub(crate) fn startup_draft(owner: HWND, location: &RecoveryStoragePath) -> Result<StartupDraft, RecoveryPromptError> {
-    let Some(directory) = location.existing()? else {
+pub(crate) fn startup_draft(owner: HWND, location: &ProfileDirectory) -> Result<StartupDraft, RecoveryPromptError> {
+    let Some(directory) = location.existing().map_err(RecoveryPromptError::Profile)? else {
         return Ok(StartupDraft::default());
     };
     let store = DraftRecovery::open(&directory).map_err(RecoveryPromptError::Storage)?;
@@ -257,34 +168,7 @@ fn recovery_choice(result: MESSAGEBOX_RESULT) -> Result<RecoveryChoice, Recovery
 mod tests {
     use super::*;
 
-    #[test]
-    fn discovering_recovery_never_creates_app_folders() {
-        let scratch = tempfile::tempdir().unwrap();
-        let paths = RecoveryStoragePath::from_local_app_data(scratch.path()).unwrap();
-        assert!(paths.existing().unwrap().is_none());
-        assert!(fs::read_dir(scratch.path()).unwrap().next().is_none());
-
-        let directory = paths.ensure().unwrap();
-        assert_eq!(directory, scratch.path().canonicalize().unwrap().join("Jueony/NativeRecovery"));
-        assert!(directory.is_dir());
-        assert_eq!(paths.existing().unwrap(), Some(directory.clone()));
-        assert_eq!(paths.ensure().unwrap(), directory);
-    }
-
-    #[test]
-    fn unexpected_files_in_the_recovery_path_are_kept() {
-        let scratch = tempfile::tempdir().unwrap();
-        let paths = RecoveryStoragePath::from_local_app_data(scratch.path()).unwrap();
-        let occupied = scratch.path().join("Jueony");
-        fs::write(&occupied, b"existing user data").unwrap();
-        assert!(matches!(paths.existing(), Err(RecoveryPromptError::InvalidDirectory)));
-        assert!(matches!(paths.ensure(), Err(RecoveryPromptError::InvalidDirectory)));
-        assert_eq!(fs::read(occupied).unwrap(), b"existing user data");
-        assert!(matches!(
-            RecoveryStoragePath::from_local_app_data(Path::new("relative")),
-            Err(RecoveryPromptError::InvalidDirectory)
-        ));
-    }
+    use std::fs;
 
     #[test]
     fn every_startup_choice_leaves_discard_as_an_independent_action() {

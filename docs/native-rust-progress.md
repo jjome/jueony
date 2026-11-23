@@ -78,7 +78,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | OpenAI WinHTTP 합성 연결과 Windows 사용자 DPAPI 키 저장·교체·복원 확인. 앱 설정 UI·실계정 및 다른 제공자 진행 중. · [Windows OpenAI 제공자·DPAPI 검사](evidence/native-rust/nr-20-openai-runtime.md) |
+| <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | Ctrl+Shift+M 요청·전송 확인·취소·응답 창 및 선택한 키 보관과 합성 연결 검증. 실계정·다른 제공자·업무별 설정 진행 중. · [Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
@@ -111,8 +111,8 @@
 | [G075](<features/02-agent-and-models.md#g075>) Claude Messages adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G076](<features/02-agent-and-models.md#g076>) Gemini GenerateContent adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G077](<features/02-agent-and-models.md#g077>) HyperCLOVA v3 adapter와 연결 설정 | [NR-20](#nr-20) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G078](<features/02-agent-and-models.md#g078>) 모델·제공자 선택을 실제 요청에 반영 | [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [Windows OpenAI 제공자·합성 연결 검사](evidence/native-rust/nr-20-openai-runtime.md) |
-| [G079](<features/02-agent-and-models.md#g079>) DPAPI 키 보관·교체·삭제·재시작 복원 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows DPAPI 키 저장](evidence/native-rust/nr-20-openai-runtime.md) |
+| [G078](<features/02-agent-and-models.md#g078>) 모델·제공자 선택을 실제 요청에 반영 | [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | [Windows OpenAI 제공자·요청 창](evidence/native-rust/nr-20-openai-runtime.md) |
+| [G079](<features/02-agent-and-models.md#g079>) DPAPI 키 보관·교체·삭제·재시작 복원 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows DPAPI 키 저장·입력 창](evidence/native-rust/nr-20-openai-runtime.md) |
 | [G131](<features/02-agent-and-models.md#g131>) 모델 도구 지원 확인과 허용 주소 제어 | [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-24](#nr-24) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N024](<features/02-agent-and-models.md#n024>) 브라우저 인증 링크 기반 계정 연결 | [NR-20](#nr-20) · [NR-24](#nr-24) · [NR-25](#nr-25) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [N025](<features/02-agent-and-models.md#n025>) GPT 실제 계정·모델 호출 검증 | [NR-20](#nr-20) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

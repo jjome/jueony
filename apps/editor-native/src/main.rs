@@ -9,6 +9,10 @@ mod file_dialog;
 #[cfg(windows)]
 mod find_dialog;
 #[cfg(windows)]
+mod model_dialog;
+#[cfg(windows)]
+mod model_job;
+#[cfg(windows)]
 mod page;
 #[cfg(windows)]
 mod pointer;
@@ -22,6 +26,8 @@ mod print_raster;
 mod print_sink;
 #[cfg(windows)]
 mod print_workflow;
+#[cfg(windows)]
+mod profile_directory;
 #[cfg(windows)]
 mod recovery_prompt;
 #[cfg(windows)]

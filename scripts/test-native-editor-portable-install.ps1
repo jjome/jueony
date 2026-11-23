@@ -7,12 +7,14 @@ param(
     [Parameter(Mandatory)][string]$HwpxFixture,
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [switch]$GuiSmoke,
+    [switch]$ProfileSmoke,
     [string]$DisposableProfileRoot
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'Portable installation regression requires Windows.' }
+if ($ProfileSmoke -and !$GuiSmoke) { throw 'Profile smoke requires GUI smoke.' }
 
 function Get-LocalExistingItem([string]$Path, [switch]$Directory) {
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath))
@@ -85,7 +87,7 @@ function Assert-InstalledCli($Install, [string[]]$Documents, [string]$Directory)
     }
 }
 
-function Assert-InstalledGui($Install, [string]$Document, [string]$Directory) {
+function Assert-InstalledGui($Install, [string]$Document, [string]$Directory, [scriptblock]$CheckWindow) {
     $gui = Start-TestProcess $Install.EditorExecutable @($Document) $Directory
     try {
         $title = "$(Split-Path -Leaf $Document) — Jueony"
@@ -94,6 +96,7 @@ function Assert-InstalledGui($Install, [string]$Document, [string]$Directory) {
             if ($gui.HasExited) { throw "Installed GUI exited early: $($gui.ExitCode)" }
             $gui.Refresh()
             if (($gui.MainWindowHandle -ne [IntPtr]::Zero) -and $gui.MainWindowTitle -ceq $title) {
+                if ($CheckWindow) { & $CheckWindow $gui.MainWindowHandle }
                 if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(5000) -or $gui.ExitCode -ne 0) {
                     throw 'Installed editor did not close its synthetic document normally.'
                 }
@@ -105,6 +108,150 @@ function Assert-InstalledGui($Install, [string]$Document, [string]$Directory) {
         throw ('Installed GUI did not show the synthetic document title in 20 seconds. Executable: "{0}" Document: "{1}" Handle: {2} Expected: "{3}" Observed: "{4}"' -f
             $Install.EditorExecutable, $Document, $gui.MainWindowHandle, $title, $gui.MainWindowTitle)
     } finally { Stop-TestProcess $gui; $gui.Dispose() }
+}
+
+function Invoke-ViewProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
+    if (!('JueonyPortableQa.Menu' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+namespace JueonyPortableQa {
+    public static class Menu {
+        [DllImport("user32.dll")] static extern IntPtr GetMenu(IntPtr window);
+        [DllImport("user32.dll")] static extern IntPtr GetSubMenu(IntPtr menu, int position);
+        [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+        [DllImport("user32.dll")] static extern uint GetMenuItemID(IntPtr menu, int position);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern int GetMenuString(IntPtr menu, uint position, StringBuilder text, int size, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern bool PostMessage(IntPtr window, uint message, UIntPtr command, IntPtr data);
+        [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint relation);
+        [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr parameter,
+            string text, uint flags, uint timeout, out UIntPtr result);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW", ExactSpelling = true)]
+        static extern IntPtr ReadWindowText(IntPtr window, uint message, UIntPtr parameter,
+            StringBuilder text, uint flags, uint timeout, out UIntPtr result);
+
+        static uint Find(IntPtr menu, string label) {
+            int count = GetMenuItemCount(menu);
+            for (int position = 0; position < count; position++) {
+                var text = new StringBuilder(256);
+                GetMenuString(menu, (uint)position, text, text.Capacity, 0x400);
+                uint id = GetMenuItemID(menu, position);
+                if (id != uint.MaxValue && text.ToString().Split('\t')[0].Replace("&", "") == label)
+                    return id;
+                IntPtr submenu = GetSubMenu(menu, position);
+                if (submenu != IntPtr.Zero) {
+                    uint child = Find(submenu, label);
+                    if (child != uint.MaxValue) return child;
+                }
+            }
+            return uint.MaxValue;
+        }
+
+        public static void Invoke(IntPtr window, string label) {
+            uint command = Find(GetMenu(window), label);
+            if (command == uint.MaxValue)
+                throw new InvalidOperationException("Could not invoke menu command: " + label);
+            Command(window, command);
+        }
+
+        public static void Command(IntPtr window, uint command) {
+            if (!PostMessage(window, 0x111, (UIntPtr)command, IntPtr.Zero))
+                throw new InvalidOperationException("Could not send dialog command: " + command);
+        }
+
+        public static IntPtr Popup(IntPtr owner) {
+            IntPtr popup = GetWindow(owner, 6);
+            return popup == owner ? IntPtr.Zero : popup;
+        }
+
+        public static bool SetDialogText(IntPtr dialog, int id, string text) {
+            IntPtr field = GetDlgItem(dialog, id);
+            return field != IntPtr.Zero &&
+                SendMessageTimeout(field, 0x000c, UIntPtr.Zero, text, 2, 1000, out _) != IntPtr.Zero;
+        }
+
+        public static string DialogText(IntPtr dialog, int id) {
+            var text = new StringBuilder(512);
+            IntPtr field = GetDlgItem(dialog, id);
+            if (field != IntPtr.Zero)
+                ReadWindowText(field, 0x000d, (UIntPtr)text.Capacity, text, 2, 1000, out _);
+            return text.ToString();
+        }
+    }
+}
+'@
+    }
+    $folder = Join-Path $KnownProfile 'Jueony/ViewPreferences'
+    if (Test-Path -LiteralPath $folder) { throw 'Choose a profile without an existing view snapshot.' }
+    $null = New-Item -Path $folder -ItemType Directory -Force
+    $file = Join-Path $folder 'view-preferences.json'
+    '{"schema":1,"generation":7,"view":{"mode":"percent","percent":137}}' |
+        Set-Content -LiteralPath $file -Encoding utf8NoBOM -NoNewline
+    Assert-InstalledGui $Install $Document $Directory {
+        param([IntPtr]$Window)
+        [JueonyPortableQa.Menu]::Invoke($Window, '실제 크기')
+        [JueonyPortableQa.Menu]::Invoke($Window, '현재 배율을 시작 보기로 저장')
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        do {
+            $state = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+            if ($state.schema -eq 1 -and $state.generation -eq 8 -and $state.view.mode -ceq 'actual_size') { return }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw "The view snapshot did not advance to generation 8. Last observed generation: $($state.generation)."
+    }
+    Copy-Item -LiteralPath $file -Destination (Join-Path $Directory 'saved-view-profile.json')
+}
+
+function Invoke-WorkspaceProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
+    $folder = Join-Path $KnownProfile 'Jueony/Workspaces'
+    if (Test-Path -LiteralPath $folder) { throw 'Choose a profile without an existing workspace snapshot.' }
+    $null = New-Item -Path $folder -ItemType Directory -Force
+    $file = Join-Path $folder 'workspaces.json'
+    '{"schema":1,"state":{"revision":7,"next_id":3,"active_workspace":1,"workspaces":[{"id":1,"name":"이전 업무","active_thread":2,"threads":[{"id":2,"title":"이전 채팅","messages":[{"role":"user","text":"합성 메시지"}]}]}]}}' |
+        Set-Content -LiteralPath $file -Encoding utf8NoBOM -NoNewline
+    Assert-InstalledGui $Install $Document $Directory {
+        param([IntPtr]$Window)
+        [JueonyPortableQa.Menu]::Invoke($Window, '업무와 채팅 관리')
+        $deadline = [DateTime]::UtcNow.AddSeconds(10)
+        do {
+            $dialog = [JueonyPortableQa.Menu]::Popup($Window)
+            if ($dialog -ne [IntPtr]::Zero) { break }
+            Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if ($dialog -eq [IntPtr]::Zero) { throw 'The workspace dialog did not open.' }
+        try {
+            # Workspace name, rename, and cancel are the installed dialog's control IDs.
+            if (![JueonyPortableQa.Menu]::SetDialogText($dialog, 302, '저장한 업무')) {
+                throw 'The workspace name field was unavailable.'
+            }
+            [JueonyPortableQa.Menu]::Command($dialog, 305)
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $state = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
+                $workspace = $state.state.workspaces[0]
+                if ($state.schema -eq 1 -and $state.state.revision -eq 8 -and
+                    $workspace.name -ceq '저장한 업무' -and $workspace.threads[0].messages[0].text -ceq '합성 메시지') {
+                    return
+                }
+                Start-Sleep -Milliseconds 100
+            } while ([DateTime]::UtcNow -lt $deadline)
+            $status = [JueonyPortableQa.Menu]::DialogText($dialog, 311)
+            throw "The workspace snapshot did not advance to revision 8. Last observed revision: $($state.state.revision). Dialog status: $status"
+        } finally {
+            [JueonyPortableQa.Menu]::Command($dialog, 2)
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while ([JueonyPortableQa.Menu]::Popup($Window) -ne [IntPtr]::Zero) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'The workspace dialog did not close.' }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+    }
+    Copy-Item -LiteralPath $file -Destination (Join-Path $Directory 'saved-workspace-profile.json')
 }
 
 function Get-EffectiveLocalAppData {
@@ -262,9 +409,23 @@ $null = & $verify -VerifyDirectory $newer.Directory -ExpectedManifestSha256 $upg
 $null = & $verify -VerifyDirectory $older.Directory -ExpectedManifestSha256 $older.ManifestSha256
 Assert-InstalledCli $newer $docs $scratch
 $guiStatus = 'NOT_RUN'
+$viewStatus = 'NOT_RUN'
+$workspaceStatus = 'NOT_RUN'
 if ($GuiSmoke) {
     foreach ($document in $docs) { Assert-InstalledGui $older $document $scratch; Assert-InstalledGui $newer $document $scratch }
     $guiStatus = 'PASS'
+    if ($ProfileSmoke) {
+        $profileErrors = @()
+        try {
+            Invoke-ViewProfileSmoke $newer $docs[1] $scratch $knownProfile
+            $viewStatus = 'PASS'
+        } catch { $profileErrors += "View profile: $($_.Exception.Message)" }
+        try {
+            Invoke-WorkspaceProfileSmoke $newer $docs[1] $scratch $knownProfile
+            $workspaceStatus = 'PASS'
+        } catch { $profileErrors += "Workspace profile: $($_.Exception.Message)" }
+        if ($profileErrors.Count) { throw ($profileErrors -join [Environment]::NewLine) }
+    }
 }
 if (Compare-Object $originalDocuments (Get-FileHash -LiteralPath $docs -Algorithm SHA256) -Property Path,Hash) {
     throw 'A synthetic input document was changed.'
@@ -286,6 +447,8 @@ $reparseOutput = Test-ReparseRejection $root $outputJunction {
     InstalledVersion = $newer.Directory
     InterruptedStage = $staged[0].FullName
     GuiSmoke = $guiStatus
+    ViewProfileSmoke = $viewStatus
+    WorkspaceProfileSmoke = $workspaceStatus
     ReparseInput = $reparseInput
     ReparseOutput = $reparseOutput
 }

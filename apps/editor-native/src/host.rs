@@ -312,6 +312,58 @@ impl Host {
         self.editing.hit_test_cell(self.current_document(version)?, page_index, x, y)
     }
 
+    pub(crate) fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.editing.cell_search_fragments(self.current_document(version)?, location, bytes)
+    }
+
+    pub(crate) fn nested_cell_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.editing.nested_cell_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn find_nested_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::NestedCellTextMatches, DocumentError> {
+        self.editing.find_nested_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn replace_nested_cell_match(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&found.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_nested_cell_match(doc, found, needle, replacement)
+    }
+
+    pub(crate) fn replace_all_nested_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_all_nested_cell_text(doc, version, needle, replacement)
+    }
+
+    pub(crate) fn find_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::CellTextMatches, DocumentError> {
+        self.editing.find_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn replace_cell_match(
+        &mut self, found: crate::CellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&found.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_match(doc, found, needle, replacement)
+    }
+
+    pub(crate) fn replace_all_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_all_cell_text(doc, version, needle, replacement)
+    }
+
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_cell_text(doc, request)

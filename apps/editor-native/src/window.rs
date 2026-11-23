@@ -74,7 +74,7 @@ use crate::{
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
-    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
+    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindScope},
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
@@ -109,6 +109,10 @@ use crate::{
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
 };
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_cell_find_test.rs"]
+mod cell_find_test;
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
@@ -240,6 +244,7 @@ struct PendingModelRequest {
 struct FindInputs {
     query: String,
     replacement: String,
+    scope: FindScope,
 }
 
 struct WindowState {
@@ -964,15 +969,24 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
-            Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
+            Ok(dialog) => {
+                dialog.set_scope(inputs.scope);
+                *self.find_dialog.borrow_mut() = Some(dialog);
+            }
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
     fn close_find_dialog(&self) -> bool {
-        self.find_dialog.try_borrow().is_ok_and(|slot| {
+        let closed = self.find_dialog.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())
-        })
+        });
+        if closed {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+            }
+        }
+        closed
     }
 
     fn find_input_ready(&self, hwnd: HWND) -> bool {
@@ -992,10 +1006,18 @@ impl WindowState {
 
     fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
         let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
-            slot.as_ref()?.notification(message, lparam)
+            let dialog = slot.as_ref()?;
+            dialog.notification(message, lparam).map(|event| (event, dialog.scope()))
         });
-        let Some(event) = event else { return false };
-        if matches!(event, FindDialogEvent::Closed) || self.file_prompt.get() {
+        let Some((event, scope)) = event else { return false };
+        if matches!(event, FindDialogEvent::Closed) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+                invalidate(hwnd);
+            }
+            return true;
+        }
+        if self.file_prompt.get() {
             return true;
         }
         if !self.find_input_ready(hwnd) {
@@ -1007,15 +1029,16 @@ impl WindowState {
         let bounds = match event {
             FindDialogEvent::Find { query, direction } => {
                 inputs.query = query;
-                preview.find_body(&inputs.query, direction)
+                inputs.scope = scope;
+                preview.find_in_scope(scope, &inputs.query, direction)
             }
             FindDialogEvent::Replace { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_search_match(&inputs.query, &inputs.replacement)
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_in_scope(scope, &inputs.query, &inputs.replacement)
             }
             FindDialogEvent::ReplaceAll { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_all_search_matches(&inputs.query, &inputs.replacement);
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_all_in_scope(scope, &inputs.query, &inputs.replacement);
                 None
             }
             FindDialogEvent::InvalidText => {
@@ -1189,6 +1212,7 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
+                    search: preview.cell_search_fragments(),
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {

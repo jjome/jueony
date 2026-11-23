@@ -46,7 +46,11 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+    cell_search: Option<cell_search::CellSearch>,
 }
+
+#[path = "preview_cell_search.rs"]
+mod cell_search;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
@@ -104,6 +108,7 @@ impl Preview {
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
+            cell_search: None,
         })
     }
 
@@ -876,6 +881,7 @@ impl Preview {
         self.selection = selection;
         self.caret = caret;
         self.cell_focus = None;
+        self.cell_view = None;
         self.cancel_pending_input();
         Ok([start_rect, end_rect])
     }

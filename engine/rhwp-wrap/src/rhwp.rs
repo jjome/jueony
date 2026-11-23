@@ -1,6 +1,9 @@
 mod cell_geometry;
 mod cell_view;
 mod body_paste;
+mod cell_find;
+mod cell_search_geometry;
+mod nested_cell;
 mod header_footer;
 mod page_break;
 mod page_setup;
@@ -136,8 +139,14 @@ impl EngineDocument {
         range: CellTextRange,
         replacement: &str,
     ) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.atomic_edit(|core| Self::replace_cell_text_in(core, range, replacement))
+    }
+
+    fn replace_cell_text_in(
+        core: &mut DocumentCore, range: CellTextRange, replacement: &str,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
         let target = range.paragraph;
-        let resolved = resolve_cell_paragraph(&self.core, target)?;
+        let resolved = resolve_cell_paragraph(core, target)?;
         if resolved.cell.cell_protect()
             || resolved.cell.field_name.is_some()
             || resolved.cell.text_direction != 0
@@ -160,26 +169,23 @@ impl EngineDocument {
             let mut expected = original.to_owned();
             expected.replace_range(range.bytes, replacement);
 
-            self.atomic_edit(|core| {
-                if count != 0 {
-                    core.delete_text_in_cell_native(
-                        anchor.section, anchor.paragraph, control, cell_index,
-                        target.paragraph, start, count,
-                    ).map_err(|_| EditDocumentError::EditFailed)?;
-                }
-                if !replacement.is_empty() {
-                    core.insert_text_in_cell_native(
-                        anchor.section, anchor.paragraph, control, cell_index,
-                        target.paragraph, start, replacement,
-                    ).map_err(|_| EditDocumentError::EditFailed)?;
-                }
-                let after = resolve_cell_paragraph(core, target)
-                    .map_err(|_| EditDocumentError::EditFailed)?;
-                if after.index != cell_index || after.paragraph.text != expected {
-                    return Err(EditDocumentError::EditFailed);
-                }
-                Ok(())
-            })?;
+            if count != 0 {
+                core.delete_text_in_cell_native(
+                    anchor.section, anchor.paragraph, control, cell_index,
+                    target.paragraph, start, count,
+                ).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if !replacement.is_empty() {
+                core.insert_text_in_cell_native(
+                    anchor.section, anchor.paragraph, control, cell_index,
+                    target.paragraph, start, replacement,
+                ).map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let after = resolve_cell_paragraph(core, target)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            if after.index != cell_index || after.paragraph.text != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
         }
         Ok(AppliedCellEdit { changed, caret })
     }

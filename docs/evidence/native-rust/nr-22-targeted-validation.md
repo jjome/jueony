@@ -49,3 +49,20 @@ pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot "$root/.tools
 - 소비 결과는 기존 `ModelReferenceData`다. PDF 위치는 `{"kind":"pdf_page","page":3}` 형태의 1 기반 페이지 번호다. 인용에는 파일명, 페이지 내 UTF-8 바이트 범위와 승인한 발췌만 들어간다. 기존 공급자 어댑터는 이 JSON을 사용자 메시지의 참고 자료 데이터로 전달한다. 공용 Window의 승인 UI 연결은 통합 범위다.
 - Windows GNU `rustc --test --target x86_64-pc-windows-gnu`로 작업공간과 참고 자료의 현재 소스를 기존 엔진 캐시에 연결하고, `--include-ignored`와 위 로컬 Poppler로 실행했다. 28개가 통과했다. 신규 합성 PDF·HWPX 혼합 테스트에서 정확한 3쪽 인용과 원본 바이트, 타 업무·타 채팅 및 타 세션의 접근 거절, 원본 교체와 첨부 제거 뒤 인용 무효화를 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-scoped-pdf-tests.log`에 있다.
 - 동일한 방법으로 현재 송신 DTO 모듈까지 연결한 Windows 하니스에서 30개가 통과했다. 같은 근거가 있는 PDF 두 개와 페이지 세 곳 중 사용자가 고른 단일 인용 1건만 직렬화되는지 실제 JSON을 대조했다. 빈 승인, 중복 인용, 모델 변경, 타 업무, 같은 인용문을 남긴 원문 교체를 거절했다. 네트워크 요청은 없었다. 로그는 `build/rhwp-wrap/nr22-validation/cached-pdf-approval-tests.log`에 있다.
+
+## Win32 PDF 선택과 명시 승인
+
+`81d2abc5`를 반영한 작업 브랜치에서 기존 참고 파일 선택 창과 인용 확인 창을 연결했다. 실행 환경의 `JUEONY_PDFTOTEXT`에 신뢰된 Poppler 절대 경로를 설정하면 연결 폴더에 PDF를 표시한다. PDF와 한글 문서는 각각 선택한다. PDF를 검색하면 파일명과 페이지를 표시하고, 선택한 발췌와 페이지를 모델·목적지와 함께 기존 명시 승인 창에 표시한다. 검색과 승인에서는 업무에 연결된 폴더 읽기 경로를 사용하고 현재 파일 지문을 확인한다.
+
+아래 명령은 Win32 대화상자를 열고 테스트 자체가 컨트롤에 메시지를 보낸다. 기존 한영 합성 PDF를 읽고 테스트용 임시 폴더에 복사한다. 공급자 요청은 실행하지 않는다.
+
+```powershell
+$root = 'C:/Users/jjome/Documents/work/projects/jueony/jueony'
+$probe = "$root/build/rhwp-wrap/native-cli-pdf-poppler-probe"
+$env:JUEONY_PDFTOTEXT = "$probe/poppler/Library/bin/pdftotext.exe"
+$env:JUEONY_PDF_UI_FIXTURE = (Get-ChildItem "$probe/check-*" -Filter 'hwpx-1-2.pdf' -Recurse | Select-Object -First 1).FullName
+$env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'build/rhwp-wrap/nr22-validation/target'
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --test win32_pdf_reference_dialog -- --include-ignored --test-threads=1
+```
+
+실제 확인에는 변경된 대화상자·참고 자료·업무 소스를 기존 네이티브 엔진 캐시에 연결한 Windows GNU `rustc --test` 하니스를 사용했다. **32개 통과, 0개 실패**. Win32 시험은 연결 폴더에서 PDF 선택, 둘째 쪽 검색 결과, 한글 발췌 미리보기, 확인 창의 미선택 텍스트 제외, 취소와 명시 승인, 원본 바이트 보존을 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/win32-pdf-dialog-tests.log`에 있다. 전체 앱 Cargo 빌드는 이 검증에 포함하지 않았다.

@@ -40,6 +40,7 @@ pub enum TemporaryReferenceError {
     SourceTooLarge,
     Pdf(PdfReferenceError),
     Read(io::Error),
+    LinkedRead(crate::workspaces::LinkedFolderError),
     Workspace(WorkspaceStoreError),
     Index(ReferenceError),
     Transfer(ReferenceTransferError),
@@ -56,6 +57,7 @@ impl fmt::Display for TemporaryReferenceError {
             Self::SourceTooLarge => output.write_str("참고 자료가 32 MiB를 초과합니다."),
             Self::Pdf(error) => write!(output, "{error}"),
             Self::Read(error) => write!(output, "참고 자료를 읽을 수 없습니다. {error}"),
+            Self::LinkedRead(error) => write!(output, "{error}"),
             Self::Workspace(error) => write!(output, "{error}"),
             Self::Index(error) => write!(output, "{error}"),
             Self::Transfer(error) => write!(output, "{error}"),
@@ -266,11 +268,16 @@ fn read_source(path: &Path) -> Result<Vec<u8>, TemporaryReferenceError> {
 
 fn verified_source(source: &Source) -> Result<Vec<u8>, TemporaryReferenceError> {
     let bytes = read_source(&source.path)?;
-    let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
+    check_fingerprint(source, &bytes)?;
+    Ok(bytes)
+}
+
+fn check_fingerprint(source: &Source, bytes: &[u8]) -> Result<(), TemporaryReferenceError> {
+    let fingerprint: [u8; 32] = Sha256::digest(bytes).into();
     if fingerprint != source.fingerprint {
         return Err(TemporaryReferenceError::SourceChanged);
     }
-    Ok(bytes)
+    Ok(())
 }
 
 #[cfg(test)]

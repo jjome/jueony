@@ -91,8 +91,8 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::confirm_reference_transfer,
-    reference_selection_dialog::{SelectedWorkspaceCitation, select_workspace_citation},
+    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
@@ -2207,12 +2207,15 @@ fn file_error_message(error: FileError) -> &'static str {
 }
 
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
-    Option<(WorkspaceStore, SelectedWorkspaceCitation)>, Box<dyn std::error::Error>,
+    Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
-    let store = WorkspaceStore::open(&directory)?;
-    let selected = select_workspace_citation(hwnd, &store, WorkspaceStore::read_linked_document)?;
+    let mut store = WorkspaceStore::open(&directory)?;
+    let pdf = std::env::var_os("JUEONY_PDFTOTEXT").map(|path| {
+        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(std::path::Path::new(&path))
+    }).transpose()?;
+    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document)?;
     Ok(selected.map(|source| (store, source)))
 }
 
@@ -2233,8 +2236,16 @@ fn current_macro_workspace(
 }
 
 fn approve_reference_request(
-    hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
+    hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
 ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
+    let source = match source {
+        SelectedReference::Native(source) => source,
+        SelectedReference::Pdf { references, citation } => {
+            let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
+        }
+    };
     let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;
     let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
     check_reference_source(store, source)?;

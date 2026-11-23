@@ -1,5 +1,6 @@
 use super::*;
 use crate::pdf_reference::{PdfCitation, PdfReferenceIndex, PopplerPdfExtractor};
+use crate::workspaces::{FolderId, FolderRelativePath};
 
 const MAX_PDFS: usize = 64;
 const MAX_PDF_TEXT_BYTES: usize = 16 * 1024 * 1024;
@@ -8,7 +9,7 @@ const MAX_MIXED_MATCHES: usize = 64;
 #[derive(Default)]
 pub(super) struct PdfAttachments {
     next: u64,
-    documents: BTreeMap<u64, (Source, PdfReferenceIndex)>,
+    documents: BTreeMap<u64, (Source, PdfReferenceIndex, Option<(FolderId, FolderRelativePath)>)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -69,7 +70,7 @@ pub struct MixedReferenceMatches {
 impl TemporaryReferences {
     pub(super) fn pdf_label(&self, id: MixedReferenceId) -> Result<&str, TemporaryReferenceError> {
         let AttachmentKind::Pdf(key) = id.kind else { return Err(unknown_reference()) };
-        let (source, _) = self.pdfs.documents.get(&key).ok_or_else(stale_citation)?;
+        let (source, _, _) = self.pdfs.documents.get(&key).ok_or_else(stale_citation)?;
         source.path.file_name().and_then(|name| name.to_str())
             .filter(|label| label.len() <= 512 && !label.chars().any(char::is_control))
             .ok_or(TemporaryReferenceError::InvalidPath)
@@ -82,19 +83,36 @@ impl TemporaryReferences {
         if !path.is_absolute() || path.file_name().is_none() {
             return Err(TemporaryReferenceError::InvalidPath);
         }
+        let bytes = read_source(path)?;
+        self.insert_pdf(session, path, &bytes, extractor, None)
+    }
+
+    pub fn attach_linked_pdf(
+        &mut self, store: &mut WorkspaceStore, folder: FolderId, path: &FolderRelativePath,
+        extractor: &PopplerPdfExtractor,
+    ) -> Result<MixedReferenceId, TemporaryReferenceError> {
+        let session = self.checked_index(store)?.identity();
+        let bytes = store.read_linked_document(self.workspace, folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        self.insert_pdf(session, path.as_path(), &bytes, extractor, Some((folder, path.clone())))
+    }
+
+    fn insert_pdf(
+        &mut self, session: u64, path: &Path, bytes: &[u8], extractor: &PopplerPdfExtractor,
+        linked: Option<(FolderId, FolderRelativePath)>,
+    ) -> Result<MixedReferenceId, TemporaryReferenceError> {
         if self.pdfs.documents.len() >= MAX_PDFS {
             return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
         }
-        let bytes = read_source(path)?;
-        let index = extractor.extract(&bytes).map_err(TemporaryReferenceError::Pdf)?;
-        let text_used: usize = self.pdfs.documents.values().map(|(_, index)| index.text_bytes()).sum();
+        let index = extractor.extract(bytes).map_err(TemporaryReferenceError::Pdf)?;
+        let text_used: usize = self.pdfs.documents.values().map(|(_, index, _)| index.text_bytes()).sum();
         if index.text_bytes() > MAX_PDF_TEXT_BYTES - text_used {
             return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
         }
         let id = self.pdfs.next;
         self.pdfs.next = id.checked_add(1).ok_or(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached))?;
         let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
-        self.pdfs.documents.insert(id, (source, index));
+        self.pdfs.documents.insert(id, (source, index, linked));
         Ok(MixedReferenceId { session, kind: AttachmentKind::Pdf(id) })
     }
 
@@ -106,7 +124,7 @@ impl TemporaryReferences {
             let id = TemporaryReferenceId { index: session, reference };
             (id.into(), source.path.as_path())
         }).collect();
-        entries.extend(self.pdfs.documents.iter().map(|(&id, (source, _))| {
+        entries.extend(self.pdfs.documents.iter().map(|(&id, (source, _, _))| {
             (MixedReferenceId { session, kind: AttachmentKind::Pdf(id) }, source.path.as_path())
         }));
         Ok(entries)
@@ -143,8 +161,8 @@ impl TemporaryReferences {
                     (matches.citations.into_iter().map(CitationKind::Native).collect::<Vec<_>>(), matches.has_more)
                 }
                 AttachmentKind::Pdf(key) => {
-                    let (source, pdf) = self.pdfs.documents.get(&key).ok_or_else(unknown_reference)?;
-                    verified_source(source)?;
+                    let (source, pdf, linked) = self.pdfs.documents.get(&key).ok_or_else(unknown_reference)?;
+                    self.verified_pdf(store, source, linked.as_ref())?;
                     let matches = pdf.find(query).map_err(TemporaryReferenceError::Pdf)?;
                     (matches.citations.into_iter().map(CitationKind::Pdf).collect(), matches.has_more)
                 }
@@ -169,8 +187,8 @@ impl TemporaryReferences {
                 Ok(excerpt)
             }
             (AttachmentKind::Pdf(id), CitationKind::Pdf(citation)) => {
-                let (source, pdf) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
-                let bytes = verified_source(source)?;
+                let (source, pdf, linked) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
+                let bytes = self.verified_pdf(store, source, linked.as_ref())?;
                 pdf.read(&bytes, citation).map_err(TemporaryReferenceError::Pdf)
             }
             _ => Err(stale_citation()),
@@ -185,13 +203,23 @@ impl TemporaryReferences {
         match (&hit.id.kind, &hit.citation) {
             (AttachmentKind::Native(_), CitationKind::Native(citation)) => self.load_citation(store, citation),
             (AttachmentKind::Pdf(id), CitationKind::Pdf(citation)) => {
-                let (source, pdf) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
-                let bytes = verified_source(source)?;
+                let (source, pdf, linked) = self.pdfs.documents.get(id).ok_or_else(stale_citation)?;
+                let bytes = self.verified_pdf(store, source, linked.as_ref())?;
                 pdf.read(&bytes, citation).map_err(TemporaryReferenceError::Pdf)?;
                 Ok(bytes)
             }
             _ => Err(stale_citation()),
         }
+    }
+
+    fn verified_pdf(
+        &self, store: &WorkspaceStore, source: &Source, linked: Option<&(FolderId, FolderRelativePath)>,
+    ) -> Result<Vec<u8>, TemporaryReferenceError> {
+        let Some((folder, path)) = linked else { return verified_source(source) };
+        let bytes = store.read_linked_document(self.workspace, *folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        check_fingerprint(source, &bytes)?;
+        Ok(bytes)
     }
 }
 

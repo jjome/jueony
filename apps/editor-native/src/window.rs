@@ -60,6 +60,8 @@ mod window_body_style;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_indent_test.rs"]
 mod window_body_indent_test;
+#[path = "window_table_calculation.rs"]
+mod window_table_calculation;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -560,10 +562,14 @@ impl WindowState {
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
+            MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
+            MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -1497,6 +1503,34 @@ impl WindowState {
         }
     }
 
+    fn insert_section_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 나누세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_section_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
+    fn merge_body_section(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 합치세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.merge_current_body_section() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if self.cell_view_active() {
             return;
@@ -1516,6 +1550,8 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
+        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| preview.calculation_target().is_some()));
         MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
         let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
         for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
@@ -2520,6 +2556,14 @@ mod recovery_process_test;
 #[cfg(all(test, feature = "native-window-performance"))]
 #[path = "window_performance_test.rs"]
 mod window_performance_test;
+
+#[cfg(test)]
+#[path = "window_section_break_test.rs"]
+mod window_section_break_test;
+
+#[cfg(test)]
+#[path = "window_section_merge_test.rs"]
+mod window_section_merge_test;
 
 #[cfg(test)]
 mod tests {

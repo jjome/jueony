@@ -33,6 +33,8 @@ pub enum DocumentError {
     TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
+    /// Encoding in the requested format would discard document content.
+    ContentLoss,
     EngineFailure,
     HistoryUnavailable,
     DocumentIdExhausted,
@@ -71,6 +73,20 @@ pub(crate) trait DocumentEngine {
 
     fn set_paragraph_tabs(
         &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style(&self, _: &Self::Document, _: Paragraph) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_style(
+        &self, _: &mut Self::Document, _: Paragraph, _: u8,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -195,6 +211,14 @@ pub(crate) trait DocumentEngine {
         first: Paragraph,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn insert_section_break(
+        &self, document: &mut Self::Document, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn merge_section_boundary(
+        &self, document: &mut Self::Document, right_section: usize,
+    ) -> Result<TextPosition, DocumentError>;
+
     fn insert_table(
         &self,
         document: &mut Self::Document,
@@ -245,9 +269,18 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn preview_table_formulas(
+        &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError>;
+
     fn fill_table_formulas(
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;
+
+    fn preview_table_calculation(
+        &self, document: &Self::Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError>;
 
     fn preview_table_dates(
         &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,

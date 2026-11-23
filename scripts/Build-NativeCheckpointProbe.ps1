@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$MingwBinDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$IsolatedDesktopTests,
+    [switch]$ModelLoopbackTests,
     [string]$ExistingCheckpointBuild
 )
 
@@ -77,29 +78,34 @@ $toolHashes.rustc = (Get-FileHash -LiteralPath $compiler).Hash
 $toolHashes.linker = (Get-FileHash -LiteralPath $linker).Hash
 $toolHashes | ConvertTo-Json | Set-Content -LiteralPath "$out/build-input-sha256.json"
 
-$previous = @{ PATH = $env:PATH; LIBRARY_PATH = $env:LIBRARY_PATH; TMP = $env:TMP; TEMP = $env:TEMP }
+$previous = @{ PATH = $env:PATH; LIBRARY_PATH = $env:LIBRARY_PATH; TMP = $env:TMP; TEMP = $env:TEMP;
+    CARGO_MANIFEST_DIR = $env:CARGO_MANIFEST_DIR }
 $scratch = (New-Item -Type Directory -Path "$out/tmp").FullName
 try {
     $env:PATH = "$mingw;$env:PATH"
     $env:LIBRARY_PATH = $runtime
     $env:TMP = $scratch
     $env:TEMP = $scratch
+    $env:CARGO_MANIFEST_DIR = Split-Path -Parent $editor
+    $features = @()
+    if ($IsolatedDesktopTests) { $features += @('--cfg', 'feature="native-isolated-desktop-tests"') }
+    $libraryTestFeatures = $features
+    if ($ModelLoopbackTests) { $libraryTestFeatures += @('--cfg', 'feature="model-loopback-tests"') }
     $appExterns = $externs + @('--extern', "jueony_editor_native=$libraryDirectory/libjueony_editor_native.rlib")
     if (!$ExistingCheckpointBuild) {
         Build wrapper (@('--edition=2021', '--crate-name=rhwp_wrap', '--crate-type=rlib',
             '-o', "$out/librhwp_wrap.rlib", $wrapper) + $linkWrapper)
         Build editor-lib (@('--edition=2024', '--crate-name=jueony_editor_native', '--crate-type=rlib',
-            '-o', "$out/libjueony_editor_native.rlib", "$editor/lib.rs") + $externs)
+            '-o', "$out/libjueony_editor_native.rlib", "$editor/lib.rs") + $features + $externs)
         Build cli (@('--edition=2024', '--crate-name=jueony_doc', '-o', "$out/jueony-doc.exe",
             "$editor/bin/jueony-doc.rs") + $appExterns)
         Build wrapper-tests (@('--edition=2021', '--test', '--crate-name=rhwp_wrap',
             '-o', "$out/wrapper-tests.exe", $wrapper) + $linkWrapper)
         Build editor-lib-tests (@('--edition=2024', '--test', '--crate-name=jueony_editor_native',
-            '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $externs)
+            '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $libraryTestFeatures + $externs)
     }
-    $features = if ($IsolatedDesktopTests) { @('--cfg', 'feature="native-isolated-desktop-tests"') }
     Build editor-app-tests (@('--edition=2024', '--test', '-o', "$out/editor-app-tests.exe",
-        "$editor/main.rs") + @($features | Where-Object { $_ }) + $appExterns)
+        "$editor/main.rs") + $features + $appExterns)
 } finally {
     foreach ($name in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')

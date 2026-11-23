@@ -34,6 +34,13 @@ use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 #[cfg(test)]
 use crate::text_store::ParagraphSnapshot;
 
+#[path = "preview_table_calculation.rs"]
+mod table_calculation;
+
+
+#[path = "preview_table_formula_fill.rs"]
+mod table_formula_fill;
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
@@ -266,6 +273,44 @@ impl Preview {
         self.version = updated;
         self.page = document_page(&self.editor, updated, index).or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+    }
+
+    pub(crate) fn insert_section_break(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문 문단 안에 캐럿을 놓고 구역을 나누세요.");
+            return false;
+        };
+        match self.editor.insert_section_break(version, at) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(_) => {
+                self.show_notice("현재 위치에서 구역을 나눌 수 없습니다.");
+                false
+            }
+        }
+    }
+
+    pub(crate) fn merge_current_body_section(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문에 캐럿을 놓고 이전 구역과 합치세요.");
+            return false;
+        };
+        if at.paragraph.section == 0 {
+            self.show_notice("첫 구역 앞에는 합칠 구역이 없습니다.");
+            return false;
+        }
+        match self.editor.merge_section_boundary(version, at.paragraph.section) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(_) => {
+                self.show_notice("현재 구역을 이전 구역과 합칠 수 없습니다.");
+                false
+            }
+        }
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
@@ -613,13 +658,13 @@ impl Preview {
         }
     }
 
-    fn table_fill_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+    fn table_fill_selection(&self, minimum_distance: u16) -> Option<TableFillSelection> {
         let selected = self.active_cell_view()?;
         let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
         let rows = anchor.row.abs_diff(focus.row);
         let columns = anchor.column.abs_diff(focus.column);
         if !selected.path.owners().is_empty() || (rows == 0) == (columns == 0)
-            || !(kind.minimum_distance()..1000).contains(&rows.max(columns))
+            || !(minimum_distance..1000).contains(&rows.max(columns))
         {
             return None;
         }
@@ -632,11 +677,11 @@ impl Preview {
     }
 
     pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
-        self.table_fill_selection(kind).is_some()
+        self.table_fill_selection(kind.minimum_distance()).is_some()
     }
 
     pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
-        let selection = self.table_fill_selection(kind).ok_or(DocumentError::InvalidRange)?;
+        let selection = self.table_fill_selection(kind.minimum_distance()).ok_or(DocumentError::InvalidRange)?;
         let TableFillSelection { version, first, through, .. } = selection;
         let values = match kind {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
@@ -646,7 +691,7 @@ impl Preview {
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
-        if self.table_fill_selection(proposal.kind) != Some(proposal.selection) {
+        if self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection) {
             return Err(DocumentError::StaleVersion);
         }
         let TableFillSelection { version, first, through, .. } = proposal.selection;

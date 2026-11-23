@@ -43,3 +43,11 @@ Windows 검증은 실제 HWP와 HWPX를 작성해 구조와 쪽 배치, 반복 �
 `audit`의 기존 `issues`, `overlap_scan_limited`, `cell_overlap_scope`는 종전 투영을 유지한다. 추가 `projected_cell_issues`에는 중첩·병합 셀과 같은 표의 다른 셀 사이 겹침 및 해당 셀의 원문 글줄 경계 초과를 담는다. `projected_cell_scan_limited`는 추가 검사에서 셀, 비교 쌍, 텍스트 구간 또는 결과 상한에 걸렸는지를 나타낸다.
 
 `table.ancestors`는 바깥 표에서 안쪽 표까지의 순서를 유지한다. 쪽 번호는 1부터 시작한다. 구역·문단·컨트롤·모델 셀·행·열 및 문자 위치는 0부터 시작한다. `row_end`, `column_end`, `text.end`는 끝을 포함하지 않는다. `text.start`와 `text.end`는 소유 셀 문단의 유니코드 스칼라 범위다. 쪽으로 분할된 셀의 글줄은 쪽 절단 경계 때문에 넘침 검사에서 제외한다. 위치 확인에는 원문 대신 범위와 DIP 경계를 반환한다.
+
+## 명시 승인 본문 수정 사본
+
+```text
+jueony-doc replace-copy --approve <source> <new-target> <sha256> <section> <paragraph> <expected> <replacement>
+```
+
+`source`와 `new-target`은 HWP 또는 HWPX 파일 경로다. `sha256`은 승인한 원본 파일의 64자리 SHA-256이며 구역과 본문 문단 번호는 0부터 시작한다. 문단 전체가 `expected`와 일치할 때만 기존 편집 엔진으로 교체한다. 빈 교체 문자열은 지원되는 본문 문단의 텍스트를 지운다. 명시 승인, 원본 해시와 문단 내용 확인을 통과하면 확장자가 지정한 형식으로 새 파일을 저장한다. 명령은 원본이나 기존 대상을 덮어쓰지 않는다. 성공 JSON은 원본·대상 형식과 구역·문단 번호를 반환한다.

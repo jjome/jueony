@@ -65,6 +65,23 @@ impl Jueony {
         self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
+    pub fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        self.host.paragraph_style(version, paragraph)
+    }
+
+    /// Lists stored paragraph-style IDs and display names for this revision.
+    pub fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.host.paragraph_style_declarations(version)
+    }
+
+    /// Applies an existing paragraph style to one body paragraph.
+    /// Reapplying its current style leaves the version unchanged.
+    pub fn set_paragraph_style(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_style(version, paragraph, style_id)
+    }
+
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         self.host.paragraph_alignment(version, paragraph)
     }
@@ -190,6 +207,18 @@ impl Jueony {
         self.host.join_paragraphs(version, first)
     }
 
+    /// Splits a supported body section at the current UTF-8 position in one
+    /// history entry. The receipt's caret is at the start of the new section.
+    pub fn insert_section_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_section_break(version, at)
+    }
+
+    /// Merges the current body section into its preceding section.
+    /// The receipt points to the join in the preceding section.
+    pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
+        self.host.merge_section_boundary(version, right_section)
+    }
+
     pub fn insert_table(
         &mut self,
         version: DocumentVersion,
@@ -253,11 +282,26 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Preview the resolved expressions without writing any formula fields.
+    pub fn preview_table_formulas(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_formulas(version, request)
+    }
+
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
     pub fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.fill_table_formulas(version, request)
+    }
+
+    /// Preview the formatted value without changing the destination cell.
+    pub fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.host.preview_table_calculation(version, target, formula, precision, group_thousands)
     }
 
     /// Read the destination dates for the specified selection and interval.

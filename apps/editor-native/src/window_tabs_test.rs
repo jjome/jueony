@@ -459,7 +459,7 @@ fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answe
     assert!(RESPONSE.replace(None).is_none(), "native fill confirmation did not open");
 }
 
-fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {

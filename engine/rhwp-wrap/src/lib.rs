@@ -895,6 +895,20 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
+        self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.paragraph_style_declarations()
+    }
+
+    pub fn set_body_paragraph_style(
+        &mut self, paragraph: BodyParagraph, style: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }
@@ -966,6 +980,13 @@ impl Document {
         self.inner.edit_nested_table_span(table, row, column, None)
     }
 
+    /// Resolve the A1 references for every destination without writing fields.
+    pub fn preview_table_formulas(
+        &self, first: CellParagraph, through: (u16, u16), template: &str,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        self.inner.preview_table_formulas(first, through, template)
+    }
+
     /// Fill a row or column with native stored formulas. Dollar markers in the
     /// template fix the corresponding axes while resolving each A1 expression.
     pub fn fill_table_formulas(
@@ -1002,6 +1023,13 @@ impl Document {
         &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
         self.inner.fill_table_dates(seed, through, step)
+    }
+
+    /// Read the formatted calculation result without changing the destination.
+    pub fn preview_table_calculation(
+        &self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+    ) -> Result<String, TableCalculationError> {
+        self.inner.preview_table_calculation(target, formula, format)
     }
 
     /// Evaluate a formula at the cell's logical location and write the formatted result as text.
@@ -1145,8 +1173,20 @@ impl Document {
         self.inner.insert_page_break(at)
     }
 
+    /// Merges an eligible body section into its preceding section.
+    /// The preceding section's settings are kept and the caret is at the join.
+    pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.merge_section_boundary(right_section)
+    }
+
     pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
         self.inner.can_insert_page_break(at)
+    }
+
+    /// Splits inside a plain body paragraph and starts a new section with the
+    /// current section's page setup. The resulting caret is at the new start.
+    pub fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_section_break(at)
     }
 
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body

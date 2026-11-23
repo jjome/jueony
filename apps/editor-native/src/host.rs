@@ -65,6 +65,21 @@ impl Host {
         self.editing.set_paragraph_tabs(doc, version, paragraph, tabs)
     }
 
+    pub(crate) fn paragraph_style(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        self.editing.paragraph_style(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.editing.paragraph_style_declarations(self.current_document(version)?)
+    }
+
+    pub(crate) fn set_paragraph_style(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_style(doc, version, paragraph, style_id)
+    }
+
     pub(crate) fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         self.editing.paragraph_alignment(self.current_document(version)?, paragraph)
     }
@@ -229,6 +244,20 @@ impl Host {
         self.editing.join_paragraphs(doc, version, first)
     }
 
+    pub(crate) fn insert_section_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break(document, version, at)
+    }
+
+    pub(crate) fn merge_section_boundary(
+        &mut self, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.merge_section_boundary(document, version, right_section)
+    }
+
     pub(crate) fn insert_table(
         &mut self,
         version: DocumentVersion,
@@ -294,11 +323,24 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn preview_table_formulas(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_formulas(self.current_document(version)?, request)
+    }
+
     pub(crate) fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.fill_table_formulas(doc, version, request)
+    }
+
+    pub(crate) fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.editing.preview_table_calculation(self.current_document(version)?, target, formula, precision, group_thousands)
     }
 
     pub(crate) fn preview_table_dates(

@@ -8,7 +8,7 @@ use crate::model::{
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
-    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
+    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, EncodeDocumentError, NewDocument, OpenDocumentError,
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
@@ -325,6 +325,21 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_style(&self, document: &Document, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Ok(document.paragraph_style_declarations())
+    }
+
+    fn set_paragraph_style(
+        &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_style(body_paragraph(paragraph), style_id)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_alignment(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         document.body_paragraph_alignment(body_paragraph(paragraph)).map(app_paragraph_alignment).map_err(edit_error)
     }
@@ -427,6 +442,10 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn merge_section_boundary(&self, document: &mut Document, right_section: usize) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;
         let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {
@@ -437,6 +456,13 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn preview_table_formulas(
+        &self, document: &Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_formulas(engine_cell(request.first), request.through, request.template)
+            .map_err(table_calculation_error)
+    }
+
     fn fill_table_formulas(
         &self, document: &mut Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError> {
@@ -444,6 +470,14 @@ impl DocumentEngine for RhwpWrap {
         let format = rhwp_wrap::TableNumberFormat { precision, group_thousands: request.group_thousands };
         document.fill_table_formulas(engine_cell(request.first), request.through, request.template, format)
             .map(|_| ()).map_err(table_calculation_error)
+    }
+
+    fn preview_table_calculation(
+        &self, document: &Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        let format = rhwp_wrap::TableNumberFormat { precision: engine_table_precision(precision), group_thousands };
+        document.preview_table_calculation(engine_cell(target), formula, format).map_err(table_calculation_error)
     }
 
     fn preview_table_dates(
@@ -700,6 +734,14 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.apply(DocumentEdit::JoinParagraphs { first }).map_err(edit_error)?)
     }
 
+    fn insert_section_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph),
+            byte: at.byte,
+        };
+        returned_caret(document.insert_section_break(at).map_err(edit_error)?)
+    }
+
     fn insert_table(
         &self,
         document: &mut Document,
@@ -801,7 +843,10 @@ impl DocumentEngine for RhwpWrap {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        document.encode(format).map_err(|_| DocumentError::EngineFailure)
+        document.encode(format).map_err(|error| match error {
+            EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+            EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+        })
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {

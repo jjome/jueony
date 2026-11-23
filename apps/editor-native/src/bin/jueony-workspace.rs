@@ -1,0 +1,56 @@
+#[cfg(windows)]
+mod cli {
+    use std::error::Error;
+    use std::ffi::OsStr;
+    use std::io::{self, Write};
+    use std::path::Path;
+
+    use jueony_editor_native::workspaces::WorkspaceStore;
+
+    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>";
+
+    pub fn run() -> Result<(), Box<dyn Error>> {
+        let args: Vec<_> = std::env::args_os().skip(1).collect();
+        match args.as_slice() {
+            [command, source] if command == "preview" => {
+                print_json(&WorkspaceStore::preview_legacy_profile(Path::new(source))?)?;
+            }
+            [command, source, profile, digest] if command == "import" => {
+                let digest = digest.to_str().filter(|value| {
+                    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                }).ok_or("SHA-256 must be the lowercase hexadecimal preview digest")?;
+                WorkspaceStore::open(Path::new(profile))?.import_previewed_legacy_profile(Path::new(source), digest)?;
+            }
+            [command, profile] if command == "inspect" => {
+                print_json(&WorkspaceStore::open(Path::new(profile))?.summary())?;
+            }
+            [command] if command == OsStr::new("--help") => println!("{USAGE}"),
+            _ => return Err(USAGE.into()),
+        }
+        Ok(())
+    }
+
+    fn print_json(value: &impl serde::Serialize) -> Result<(), Box<dyn Error>> {
+        let mut out = io::stdout().lock();
+        serde_json::to_writer(&mut out, value)?;
+        writeln!(out)?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    match cli::run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn main() -> std::process::ExitCode {
+    eprintln!("jueony-workspace requires Windows");
+    std::process::ExitCode::FAILURE
+}

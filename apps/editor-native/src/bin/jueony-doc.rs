@@ -726,9 +726,10 @@ mod cli {
             use sha2::{Digest, Sha256};
             let scratch = tempfile::tempdir().unwrap();
             let mut editor = open();
+            let reviewed = "검토 🧭 e\u{0301}";
             let blank = editor.create_document().unwrap();
             let version = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: PRIVATE_BODY,
+                version: blank, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: reviewed,
             }).unwrap();
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let source = scratch.path().join(format!("source.{ext}"));
@@ -739,7 +740,7 @@ mod cli {
                 let replacement = "승인된 본문 🧭";
                 let mut args = arguments(&[
                     "replace-copy", "--approve", source.to_str().unwrap(), target.to_str().unwrap(),
-                    &digest, "0", "0", PRIVATE_BODY, replacement,
+                    &digest, "0", "0", reviewed, replacement,
                 ]);
                 args[1] = "--preview".into();
                 assert_eq!(run_with(&args, Vec::new()), Err(CliError::Usage));
@@ -747,9 +748,29 @@ mod cli {
                 args[4] = "0".repeat(64).into();
                 assert_eq!(run_with(&args, Vec::new()), Err(CliError::SourceChanged));
                 args[4] = digest.into();
-                args[7] = "잘못된 원문".into();
+                args[7] = "검토 🧭 é".into();
                 assert_eq!(run_with(&args, Vec::new()), Err(CliError::SourceChanged));
-                args[7] = PRIVATE_BODY.into();
+                args[7] = reviewed.into();
+                assert!(!target.exists());
+
+                for kind in ["hwt", "hml", "docx", "pdf"] {
+                    let incompatible = scratch.path().join(format!("existing.{kind}"));
+                    fs::write(&incompatible, &original).unwrap();
+                    let mut wrong_type = args.clone();
+                    wrong_type[2] = incompatible.as_os_str().to_owned();
+                    assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::InvalidSource));
+                    wrong_type[2] = source.as_os_str().to_owned();
+                    wrong_type[3] = incompatible.as_os_str().to_owned();
+                    assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::InvalidDocumentTarget));
+                    assert_eq!(fs::read(incompatible).unwrap(), original);
+                }
+                let other_ext = if ext == "hwp" { "hwpx" } else { "hwp" };
+                let wrong_magic = scratch.path().join(format!("wrong-magic.{other_ext}"));
+                fs::write(&wrong_magic, &original).unwrap();
+                let mut wrong_type = args.clone();
+                wrong_type[2] = wrong_magic.as_os_str().to_owned();
+                assert_eq!(run_with(&wrong_type, Vec::new()), Err(CliError::Source(FileError::FormatMismatch)));
+                assert_eq!(fs::read(wrong_magic).unwrap(), original);
                 assert!(!target.exists());
 
                 let mut output = Vec::new();

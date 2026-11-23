@@ -1,12 +1,12 @@
 #![cfg(windows)]
 
 use jueony_editor_native::{
-    CellParagraph, CellTextRange, DocumentFormat, DocumentVersion, DraftRecovery, DraftSnapshot,
-    Jueony, PageLength, PageRect, Paragraph, ReplaceCellText, ReplaceText, TextPosition,
+    CellParagraph, CellTextRange, DocumentError, DocumentFormat, DocumentVersion, DraftRecovery,
+    DraftSnapshot, FileError, Jueony, PageLength, PageRect, Paragraph, ReplaceCellText, ReplaceText, TextPosition,
     TextRange, open,
 };
 use sha2::{Digest, Sha256};
-use std::fs;
+use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
 const STRUCTURE_SHA256: &str = "09462f3323aa3c6651916240577f927fefcbc33b38697399dc30a7bf49893b7c";
@@ -145,4 +145,116 @@ fn page_structure_survives_recovery_and_disk_save_for_both_formats() {
         }
         assert_eq!(fs::read(source).unwrap(), source_bytes);
     }
+}
+
+const NESTED: &[u8] = include_bytes!("fixtures/nr17-multipage-nested.hwpx");
+const NESTED_AUTO: &[u8] = include_bytes!("fixtures/nr17-multipage-nested-auto.hwpx");
+const NESTED_TEXT: &str = "중첩 셀 🧩";
+const NESTED_SHA256: &str = "3286a72ab5a64a52be064c443adbdb77b5775e156d1ffa22a4a68512a453aa0b";
+
+fn reopen_structure(path: &Path) -> Vec<PageStructure> {
+    let mut editor = open();
+    let version = editor.open_file(path.to_owned()).unwrap();
+    document_structure(&editor, version)
+}
+
+fn assert_nested_page(structure: &[PageStructure]) {
+    assert_eq!(structure.len(), 2);
+    assert_eq!(structure[0].tables.len(), 2);
+    assert_eq!(structure[1].tables.len(), 1);
+    assert!(structure[0].text.contains(NESTED_TEXT));
+    assert!(!structure[1].text.contains(NESTED_TEXT));
+    assert_eq!(structure[0].pictures.len(), 1);
+    assert_eq!(structure[1].pictures.len(), 1);
+    let [outer_x, outer_y, outer_w, outer_h] = structure[0].cells.iter()
+        .find(|(_, row, column, _, _)| (*row, *column) == (1, 0))
+        .map(|(_, _, _, bounds, _)| *bounds).unwrap();
+    let [inner_x, inner_y, inner_w, inner_h] = structure[0].tables[1];
+    assert!(inner_w > 0 && inner_h > 0);
+    assert!(inner_x > outer_x && inner_y > outer_y);
+    assert!(inner_x + inner_w <= outer_x + outer_w && inner_y + inner_h <= outer_y + outer_h);
+}
+
+#[test]
+fn nested_table_layout_survives_disk_and_recovery_in_both_formats() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(dir.path()).unwrap();
+    let mut seed = open();
+    let seed_version = seed.open_document(NESTED).unwrap();
+    let expected = document_structure(&seed, seed_version);
+    assert_nested_page(&expected);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(format!("{fingerprint:x}"), NESTED_SHA256);
+    eprintln!("Nested table structure SHA-256 {fingerprint:x}");
+
+    for (format, ext, other_format, other_ext) in [
+        (DocumentFormat::Hwp, "hwp", DocumentFormat::Hwpx, "hwpx"),
+        (DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwp, "hwp"),
+    ] {
+        let source = dir.path().join(format!("nested-source.{ext}"));
+        let bytes = if format == DocumentFormat::Hwpx {
+            NESTED.to_vec()
+        } else {
+            seed.encode_document(seed_version, format).unwrap()
+        };
+        fs::write(&source, &bytes).unwrap();
+        let mut editor = open();
+        let opened = editor.open_file(source.clone()).unwrap();
+        assert_eq!(document_structure(&editor, opened), expected, "{format:?} source");
+        let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
+        let id = store.publish(None, &snapshot).unwrap();
+        let restarted = DraftRecovery::open(dir.path()).unwrap();
+        let restored_version = restarted.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+        assert_eq!(document_structure(&editor, restored_version), expected, "{format:?} recovery");
+        assert_eq!(editor.save_document(restored_version), Err(FileError::NoFileBinding));
+
+        for (extension, output_format) in [(ext, format), (other_ext, other_format)] {
+            let target = dir.path().join(format!("{ext}-copy.{extension}"));
+            let receipt = editor.save_new_file(restored_version, target.clone()).unwrap();
+            assert_eq!((receipt.path, receipt.format), (target.clone(), output_format));
+            let written = fs::read(&target).unwrap();
+            let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&target).unwrap();
+            assert!(matches!(editor.save_document(restored_version), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+            assert_eq!(fs::read(&target).unwrap(), written);
+            drop(lock);
+            assert_eq!(editor.save_document(restored_version).unwrap().path, target);
+            assert_eq!(reopen_structure(&target), expected, "{}", target.display());
+        }
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert!(restarted.discard(&id).unwrap());
+    }
+}
+
+#[test]
+fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("nested-auto.hwpx");
+    fs::write(&source, NESTED_AUTO).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(source.clone()).unwrap();
+    let expected = document_structure(&editor, version);
+    assert_nested_page(&expected);
+
+    let absent = dir.path().join("nested-auto.hwp");
+    assert_eq!(editor.save_new_file(version, absent.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
+    assert!(!absent.exists());
+    assert!(matches!(DraftSnapshot::capture(&editor, version, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+
+    let occupied = dir.path().join("occupied.hwp");
+    fs::write(&occupied, b"existing target").unwrap();
+    assert_eq!(editor.save_new_file(version, occupied.clone()), Err(FileError::TargetExists));
+    assert_eq!(fs::read(occupied).unwrap(), b"existing target");
+    assert_eq!(fs::read(&source).unwrap(), NESTED_AUTO);
+
+    let store = DraftRecovery::open(dir.path()).unwrap();
+    let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx).unwrap();
+    let id = store.publish(None, &snapshot).unwrap();
+    let mut recovery = open();
+    let restored = store.read(&id).unwrap().unwrap().restore(&mut recovery).unwrap();
+    assert_eq!(document_structure(&recovery, restored), expected);
+    assert_eq!(recovery.encode_document(restored, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
+
+    let original_binding = editor.save_document(version).unwrap();
+    assert_eq!((original_binding.path, original_binding.format), (source.clone(), DocumentFormat::Hwpx));
+    assert_eq!(reopen_structure(&source), expected);
 }

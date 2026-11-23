@@ -34,6 +34,14 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 
 HWP와 HWPX 각각 최초 파일 재열기, 복구본 게시 후 복원, 원래 형식과 반대 형식의 새 이름 저장, 각 사본의 일반 저장 후 재열기에서 구조 전체를 대조한다. 각 원본 바이트도 대조한다. 로그는 `build/nr-17/native_multipage_storage.log`에 있다.
 
+## N001 · N002 다쪽 중첩 표
+
+두 페이지의 표·그림 합성 문서를 HWPX로 내보낸 후 첫 페이지 2×2 표의 왼쪽 아래 셀에 두 번째 문단을 추가하고, 그 안에 한글과 이모지가 있는 1×1 표를 삽입했다. HWPX XML에서 표 3개 중 1개가 실제로 다른 표의 셀 안에 있다. 두 번째 시료는 문단 속성 0에 `textDir="AUTO"`만 추가했다. 두 시료는 저장소의 `apps/editor-native/tests/fixtures/nr17-multipage-*.hwpx`에 있다.
+
+일반 시료의 구조 SHA-256은 `3286a72ab5a64a52be064c443adbdb77b5775e156d1ffa22a4a68512a453aa0b`다. 중첩 표의 사각형이 첫 페이지 부모 셀 안에 있고 중첩 셀의 문자가 첫 페이지에서 렌더링되는지 확인한다. HWP와 HWPX의 원본 재열기, 복구본 재열기, 같은 형식 사본과 반대 형식 사본에서 페이지별 구조를 대조한다. 사본을 잠근 동안 일반 저장이 실패하면 대상 바이트가 유지되고, 잠금을 해제한 뒤 재저장한 사본은 같은 구조로 다시 열린다. 각 원본의 바이트도 대조한다.
+
+AUTO 시료는 HWP 변환의 `docInfo/paraShape/0/textDir` 손실을 보고한다. 앱은 변환에서 `FileError::Document(DocumentError::ContentLoss)`, HWP 복구본 캡처에서 `DocumentError::ContentLoss`를 반환한다. 새 출력은 생성되지 않고, 기존 대상은 `TargetExists`와 함께 바이트가 보존된다. 실패 뒤 원본 바이트를 대조하고 HWPX 복구본 복원, 원본 바인딩으로 일반 저장, 저장 파일 재열기를 확인한다. 실행 로그는 `build/nr-17/native_multipage_storage.log`, 원본 XML 구조와 직렬화 보고는 `build/nr-17/nested-serializer-report.log`에 있다.
+
 ## 재현
 
 준비된 엔진은 기준 `1a76570e833917d15817415a53c09ad61ab3203f`, 소스 ID `1bf746d86ab660f6`이다. 시작 전에 준비 매니페스트의 기준과 패치 253개 해시를 확인했다. 기존 Windows GNU 도구 환경에서 Cargo 출력과 임시 프로필 경로를 이 worktree의 `build/nr-17` 아래로 설정한다.

@@ -12,6 +12,7 @@ mod table_rows;
 mod table_spans;
 mod table_columns;
 mod table_creation;
+pub(crate) mod table_projection;
 
 use ::rhwp::model::{
     control::Control,

@@ -2,6 +2,10 @@
 
 mod rhwp;
 
+pub use rhwp::table_projection::{
+    ProjectedCellText, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
+};
+
 use std::fmt;
 use std::ops::Range;
 
@@ -986,6 +990,11 @@ impl Document {
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
+    }
+
+    /// Read source-validated visible body table cells, including nested and merged cells.
+    pub fn project_table_cells(&self, range: PageRange) -> Result<Vec<TableCellPage>, LayoutDocumentError> {
+        self.inner.project_table_cells(range)
     }
 
     /// Read the exact stored paper geometry of a zero-based section.

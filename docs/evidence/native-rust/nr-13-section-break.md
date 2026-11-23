@@ -4,4 +4,14 @@
 
 Windows GNU Rust 1.93.1 래퍼 테스트의 `section_break` 필터로 HWP와 HWPX 재열기를 확인했다. 테스트는 문단 분할, 새 구역의 캐럿 위치와 용지 설정, 직접 적용한 굵게, 이동한 주변 구역의 쪽 레이아웃 및 잘못된 UTF-8 위치의 원본 보존을 검사한다. 시험 실행 방식은 [쪽 나누기 검증](nr-13-page-break.md)에 기록했다. 로그는 `build/rhwp-wrap/nr-13-section-break-cache.log`에 있다.
 
-문단 시작과 끝, 복합 개체·다단·세로쓰기 구역의 나누기, 편집기 연결과 독립 한글 비교는 후속 범위다.
+## 편집기 도메인 호출
+
+`insert_section_break(version, at)`는 현재 문서 리비전과 본문 문단의 UTF-8 바이트 위치를 받는다. 성공 시 한 리비전과 Undo 항목 하나를 만들고 `EditReceipt`의 캐럿은 새 구역 첫 문단의 바이트 위치 0을 가리킨다. 오래된 리비전은 `StaleVersion`, 잘못된 UTF-8 경계는 `InvalidRange`, 지원하지 않는 문단 경계나 구역 구조는 `Unsupported`를 반환한다.
+
+Windows GNU `native_section_break` 통합 테스트가 통과했다. 같은 구역에 있던 명시적 쪽 나누기를 새 구역으로 옮긴 뒤 HWP와 HWPX를 각각 재열어 기존 쪽 경계, 두 구역의 용지 설정 및 이어지는 쪽 조판을 확인했다. 실패 이후에는 저장 바이트와 비어 있던 Undo 이력이 유지됐고 Undo/Redo에서 양쪽 저장 상태가 복원됐다. 로그는 `build/rhwp-wrap/nr-13-editor-section-break.log`에 있다.
+
+```powershell
+cargo test --offline --locked -j 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target-fast --test native_section_break
+```
+
+문단 시작과 끝, 복합 개체·다단·세로쓰기 구역의 나누기, 창·메뉴 연결과 독립 한글 비교는 후속 범위다.

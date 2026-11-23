@@ -192,6 +192,13 @@ impl Host {
         self.editing.join_paragraphs(doc, version, first)
     }
 
+    pub(crate) fn insert_section_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break(document, version, at)
+    }
+
     pub(crate) fn insert_table(
         &mut self,
         version: DocumentVersion,

@@ -560,6 +560,14 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.apply(DocumentEdit::JoinParagraphs { first }).map_err(edit_error)?)
     }
 
+    fn insert_section_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph),
+            byte: at.byte,
+        };
+        returned_caret(document.insert_section_break(at).map_err(edit_error)?)
+    }
+
     fn insert_table(
         &self,
         document: &mut Document,

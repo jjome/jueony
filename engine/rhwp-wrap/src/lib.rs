@@ -194,6 +194,13 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+/// A table directly inside a paragraph of an unmerged body-table cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedTableAddress {
+    pub parent: CellParagraph,
+    pub control: usize,
+}
+
 /// A plain source paragraph at a current document address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentSourceLocation {
@@ -790,6 +797,25 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Find tables directly inside the identified cell paragraph.
+    pub fn nested_tables_in_cell(&self, parent: CellParagraph) -> Result<Vec<NestedTableAddress>, TableStructureError> {
+        self.inner.nested_tables_in_cell(parent)
+    }
+
+    /// Merge adjacent columns of a single row of a nested table.
+    pub fn merge_nested_table_cells(
+        &mut self, table: NestedTableAddress, row: u16, column: u16, last_column: u16,
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_nested_table_span(table, row, column, Some(last_column))
+    }
+
+    /// Split a horizontally merged nested cell with witnessed track widths.
+    pub fn split_nested_table_cell(
+        &mut self, table: NestedTableAddress, row: u16, column: u16,
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_nested_table_span(table, row, column, None)
     }
 
     /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD seed.

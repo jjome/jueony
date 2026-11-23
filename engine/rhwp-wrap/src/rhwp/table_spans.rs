@@ -107,7 +107,7 @@ impl EngineDocument {
     }
 }
 
-fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (last_row, last_col): (u16, u16)) {
+pub(super) fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (last_row, last_col): (u16, u16)) {
     // Resized and new cells can regenerate line placement. Their text and formatting must still match.
     for cell in &mut table.cells {
         if (row..=last_row).contains(&cell.row) && (col..=last_col).contains(&cell.col) {

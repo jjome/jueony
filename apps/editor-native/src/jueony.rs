@@ -282,6 +282,20 @@ impl Jueony {
         self.host.set_body_underline(version, range, enabled)
     }
 
+    pub fn body_font_ids_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u16; 7], DocumentError> {
+        self.host.body_font_ids_at(version, at)
+    }
+
+    /// Applies seven existing document-local font IDs to a UTF-8 body range.
+    pub fn set_body_font_ids(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_font_ids(version, range, font_ids)
+    }
+
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.host.encode(version, format)
     }

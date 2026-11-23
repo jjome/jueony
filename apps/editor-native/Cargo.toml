@@ -18,6 +18,7 @@ tempfile = "=3.27.0"
 svg2pdf = { path = "../../build/rhwp-wrap/pinned-rhwp/vendor/svg2pdf" }
 
 [target.'cfg(windows)'.dependencies]
+png = "=0.18.1"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 windows-core = "0.62.2"

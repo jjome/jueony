@@ -2,12 +2,12 @@ use ::rhwp::model::{
     bin_data::BinDataType,
     control::Control,
     document::{Document as EngineModel, Section},
-    image::Picture,
+    image::{ImageEffect, Picture},
     page::PageAreas,
     raw_provenance::section_model_digest,
 };
 use ::rhwp::parser::tags::HWPTAG_DOCUMENT_PROPERTIES;
-use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+use ::rhwp::renderer::render_tree::{ImageNode, RenderNode, RenderNodeType};
 use ::rhwp::serializer::doc_info::serialize_doc_info;
 use ::rhwp::DocumentCore;
 use std::io::Cursor;
@@ -16,10 +16,11 @@ use super::preservation::{
     character_shapes, copy_section_model, document_resource_state, other_section_state,
     raw_section_can_rebuild, resource_state_without_new_asset,
 };
-use super::{body_paragraph, page_rect, structurally_editable_paragraph, EngineDocument};
-use crate::{BodyParagraph, BodyPngPicture, EditDocumentError, PageLength, PictureAddress, PictureError, Rect, TextPosition};
+use super::{body_paragraph, intersect_rects, page_rect, structurally_editable_paragraph, EngineDocument};
+use crate::{BodyParagraph, BodyPngPicture, EditDocumentError, PageLength, PagePicture, PictureAddress, PictureError, Rect, TextPosition};
 
 const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
+pub(super) const PAGE_PNG_BYTE_BUDGET: usize = 32 * 1024 * 1024;
 const MAX_PNG_SIDE: u32 = 4096;
 const MAX_DECODED_BYTES: usize = MAX_PNG_SIDE as usize * MAX_PNG_SIDE as usize * 4;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
@@ -202,6 +203,45 @@ fn body_picture(core: &DocumentCore, address: PictureAddress) -> Result<&Picture
         Some(Control::Picture(picture)) => Ok(picture),
         _ => Err(PictureError::PictureNotFound),
     }
+}
+
+pub(super) fn preview_picture(
+    core: &DocumentCore, node: &RenderNode, image: &ImageNode, clip: Rect, budget: &mut usize,
+) -> Option<PagePicture> {
+    let full_image = match image.crop {
+        None => true,
+        Some((0, 0, right, bottom)) if right > 0 && bottom > 0 => {
+            image.original_size_hu.is_none_or(|size| size == (right as u32, bottom as u32))
+        }
+        Some(_) => false,
+    };
+    if *budget == 0 || !full_image || image.fill_mode.is_some() || image.transform.has_transform()
+        || !matches!(image.effect, ImageEffect::RealPic) || image.opacity != 1.0
+        || image.brightness != 0 || image.contrast != 0 || image.header_footer_ref.is_some()
+        || image.cell_context.is_some() || image.cell_index.is_some() || image.external_path.is_some()
+    {
+        return None;
+    }
+    let address = PictureAddress {
+        anchor: BodyParagraph { section: image.section_index?, paragraph: image.para_index? },
+        control: image.control_index?,
+    };
+    let picture = body_picture(core, address).ok()?;
+    if !picture.common.treat_as_char || picture.image_attr.external_path.is_some() {
+        return None;
+    }
+    let bounds = page_rect(image.paint_bbox(&node.bbox));
+    let visible = intersect_rects(bounds, clip)?;
+    if (visible.width - bounds.width).abs() > 0.02 || (visible.height - bounds.height).abs() > 0.02 {
+        return None;
+    }
+    let asset = picture_asset(core, picture.image_attr.bin_data_id)?;
+    let data = asset.data.load_limited_shared((*budget).min(MAX_PNG_BYTES))?;
+    if !data.starts_with(PNG_SIGNATURE) {
+        return None;
+    }
+    *budget = budget.checked_sub(data.len())?;
+    Some(PagePicture { bounds, png: data.as_ref().to_vec() })
 }
 
 fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {

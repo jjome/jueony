@@ -11,4 +11,8 @@
 | `source-probe.log` | `2fc6cbc3d8fc2e85d3b902ff12fed911e37456c7a1761a251d9bbc3d15b662d7` |
 | `docinfo-probe.log` | `15bd662d655934fd294e2764e4881880c32e06a97930831df43aecbb2fcdd02b` |
 
-로그 위치는 `build/rhwp-wrap/body-png-qa`다. 앱 그림 표시·선택과 JPEG·다른 개체는 후속 범위다.
+로그 위치는 `build/rhwp-wrap/body-png-qa`다. 표시 계약은 아래에서 검증했다. 그림 선택과 JPEG·다른 개체는 후속 범위다.
+
+편집 메뉴의 **PNG 그림 넣기**는 인라인 정지 그림을 현재 본문 위치에 넣는다. 실제 Windows 창의 삽입 경로에서 64×32 DIP 결과, Undo/Redo와 원본 PNG 바이트를 확인했다. 별도 공개 API 시험은 HWP·HWPX 저장과 재열기 후 32×16 DIP 및 같은 PNG 자산을 확인했다. `build/rhwp-wrap/test-editor-inline-picture-verified.log` SHA-256은 `bfbfa3d954055f420a2f6d952177cf1571362836fc8ac3cf887d71ee55d67a38`다.
+
+별도 Direct2D 픽셀 회귀 7개는 반투명 합성, 2배 확대율, 용지 경계 클립, 손상 PNG 건너뛰기와 렌더 대상 재생성을 확인했다. `build/rhwp-wrap/test-editor-png-render.log` SHA-256은 `4219b524b32761d9952d90897d08457ea69d11f49ef3893634ba4e16ad53c456`다. [그림 삽입 입력](../../../apps/editor-native/.dosa/picture_input.md) · [Direct2D PNG](../../../apps/editor-native/.dosa/render/picture.md)

@@ -39,6 +39,7 @@ pub(crate) enum MenuCommand {
     ModelHyperClova,
     ModelRewrite,
     PageSetup,
+    InsertPng,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -66,6 +67,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),

@@ -22,6 +22,9 @@ use windows_numerics::Vector2;
 use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
 use crate::text_store::LocatedPreedit;
 
+mod picture;
+use self::picture::PictureCache;
+
 pub struct TextCaret {
     pub position: i32,
     pub source: BodyCaretRect,
@@ -104,6 +107,7 @@ struct Surface {
     shadow: ID2D1SolidColorBrush,
     status: ID2D1SolidColorBrush,
     text: ID2D1SolidColorBrush,
+    pictures: PictureCache,
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
     dpi: u32,
@@ -131,6 +135,7 @@ impl Surface {
                 shadow: target.CreateSolidColorBrush(&rgb(196, 205, 215), None)?,
                 status: target.CreateSolidColorBrush(&rgb(247, 249, 251), None)?,
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
+                pictures: PictureCache::default(),
                 target,
                 size,
                 dpi,
@@ -153,7 +158,7 @@ impl Surface {
     }
 
     fn paint(
-        &self,
+        &mut self,
         write: &IDWriteFactory,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
@@ -201,6 +206,12 @@ impl Surface {
                 right: size.width,
                 bottom: size.height,
             };
+            let pictures = self.pictures.prepare(
+                &self.target,
+                &page,
+                D2D_RECT_F { bottom: status.top, ..status },
+                frame.document_page.map_or(&[], |document| document.pictures.as_slice()),
+            )?;
             let mode = if page.fit { "쪽 맞춤 " } else { "" };
             let label: Vec<_> = match frame.notice {
                 Some(notice) => notice.encode_utf16().collect(),
@@ -217,6 +228,9 @@ impl Surface {
                 None::<&ID2D1StrokeStyle>,
             );
             self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            for picture in pictures {
+                picture.draw(&self.target);
+            }
             if let Some((selected, _)) = selected {
                 self.target.FillRectangle(&selected, &self.selection);
             }

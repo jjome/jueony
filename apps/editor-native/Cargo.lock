@@ -775,6 +775,7 @@ dependencies = [
 name = "jueony-editor-native"
 version = "0.1.0"
 dependencies = [
+ "png 0.18.1",
  "rhwp-wrap",
  "serde",
  "serde_json",

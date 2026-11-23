@@ -2,7 +2,7 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation,
-    FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
+    FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
     PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -324,6 +324,22 @@ impl DocumentEngine for RhwpWrap {
         Ok(addresses.into_iter().map(app_table).collect())
     }
 
+    fn insert_inline_png(
+        &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
+    ) -> Result<(), DocumentError> {
+        use rhwp_wrap::PictureError;
+        document.insert_inline_png(engine_position(at), rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0), png)
+            .map(|_| ())
+            .map_err(|error| match error {
+                PictureError::ParagraphNotFound | PictureError::PictureNotFound | PictureError::InvalidPosition => DocumentError::InvalidRange,
+                PictureError::InvalidPng | PictureError::ImageLoadFailed => DocumentError::InvalidImage,
+                PictureError::ImageLimit => DocumentError::ImageLimit,
+                PictureError::InvalidSize => DocumentError::InvalidPageGeometry,
+                PictureError::UnsupportedContent => DocumentError::Unsupported,
+                PictureError::UpdateFailed | PictureError::RecoveryFailed => DocumentError::EngineFailure,
+            })
+    }
+
     fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {
         document.cell_paragraph_text(engine_cell(address)).map_err(read_error)
     }
@@ -372,6 +388,9 @@ impl DocumentEngine for RhwpWrap {
                 row: cell.row,
                 column: cell.column,
                 bounds: page_rect(cell.bounds),
+            }).collect(),
+            pictures: page.pictures.into_iter().map(|picture| PagePicture {
+                bounds: page_rect(picture.bounds), png: picture.png,
             }).collect(),
         }).collect();
         Ok(PageLayout { total_pages: layout.total_pages, pages })

@@ -529,9 +529,11 @@ impl EngineDocument {
                 text: Vec::new(),
                 tables: Vec::new(),
                 table_cells: Vec::new(),
+                pictures: Vec::new(),
             };
             let page_bounds = page.size;
-            collect_preview(&tree.root, &self.core, &mut page, Some(page_bounds));
+            let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
+            collect_preview(&tree.root, &self.core, &mut page, Some(page_bounds), &mut picture_budget);
             pages.push(page);
         }
         Ok(PageLayout { total_pages, pages })
@@ -1103,7 +1105,9 @@ fn collect_table_cells(
     }
 }
 
-fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut hit_clip: Option<Rect>) {
+fn collect_preview(
+    node: &RenderNode, core: &DocumentCore, page: &mut Page, mut hit_clip: Option<Rect>, picture_budget: &mut usize,
+) {
     if !node.visible || node.editor_only {
         return;
     }
@@ -1130,6 +1134,13 @@ fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut 
                 collect_table_cells(core, node, table, page, clip);
             }
         }
+        RenderNodeType::Image(image) => {
+            if let Some(picture) = hit_clip.filter(|_| page.pictures.len() < 32).and_then(|clip| {
+                pictures::preview_picture(core, node, image, clip, picture_budget)
+            }) {
+                page.pictures.push(picture);
+            }
+        }
         RenderNodeType::Body { clip_rect: Some(clip) } => {
             hit_clip = hit_clip.and_then(|bounds| intersect_rects(bounds, page_rect(*clip)));
         }
@@ -1143,7 +1154,7 @@ fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut 
         _ => {}
     }
     for child in &node.children {
-        collect_preview(child, core, page, hit_clip);
+        collect_preview(child, core, page, hit_clip, picture_budget);
     }
 }
 

@@ -25,6 +25,8 @@ mod page;
 #[cfg(windows)]
 mod page_setup_dialog;
 #[cfg(windows)]
+mod picture_input;
+#[cfg(windows)]
 mod pointer;
 #[cfg(windows)]
 mod preview;

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
-    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony, Paragraph, ReplaceCellText,
+    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony, PageLength, Paragraph, ReplaceCellText,
     ReplaceText, SaveReceipt, SectionPageSetup, TextPosition, TextRange, open,
 };
 
@@ -118,6 +118,26 @@ impl Preview {
 
     fn active_section(&self) -> usize {
         self.cell_focus.map_or(self.caret.paragraph.section, |cell| cell.caret.paragraph.table.anchor.section)
+    }
+
+    pub(crate) fn picture_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
+        if self.cell_focus.is_some() || self.selected_bytes()?.is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let snapshot = self.text_snapshot()?;
+        let setup = self.editor.section_page_setup(self.version, self.caret.paragraph.section)?;
+        Ok((snapshot.version, self.caret, setup))
+    }
+
+    pub(crate) fn insert_picture(
+        &mut self, version: DocumentVersion, at: TextPosition, size: (PageLength, PageLength), png: &[u8],
+    ) -> Result<(), DocumentError> {
+        if version != self.version || self.cell_focus.is_some() || self.caret != at || self.selected_bytes()?.is_some() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(())
     }
 
     pub fn notice(&self) -> Option<&str> {

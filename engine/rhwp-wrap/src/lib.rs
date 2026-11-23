@@ -293,6 +293,14 @@ pub struct Page {
     pub tables: Vec<Rect>,
     /// Visible regions of unmerged cells in top-level body tables.
     pub table_cells: Vec<TableCellRegion>,
+    /// Bounded embedded inline PNGs with directly representable page geometry.
+    pub pictures: Vec<PagePicture>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PagePicture {
+    pub bounds: Rect,
+    pub png: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

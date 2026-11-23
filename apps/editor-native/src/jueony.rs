@@ -5,7 +5,7 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
-    FormatBodyText, PageCaretRect, PageLayout, Paragraph,
+    FormatBodyText, PageCaretRect, PageLayout, PageLength, Paragraph,
     ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -106,6 +106,13 @@ impl Jueony {
 
     pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         self.host.tables(version, anchor)
+    }
+
+    /// Inserts one static PNG in editable body text and records one undo step.
+    pub fn insert_inline_png(
+        &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.insert_inline_png(version, at, width, height, png)
     }
 
     /// Inserts a blank row before the given index, or appends it at the old row count.

@@ -201,6 +201,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.tables(&document.document, anchor)
     }
 
+    pub(crate) fn insert_inline_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+        width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.insert_inline_png(document, at, width, height, png))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn insert_table_row(
         &self,
         document: &mut EngineDocument<E>,
@@ -488,6 +499,12 @@ mod tests {
         }
 
         fn insert_table(&self, _: &mut String, _: TextPosition, _: u16, _: u16) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_inline_png(
+            &self, _: &mut String, _: TextPosition, _: crate::model::PageLength, _: crate::model::PageLength, _: &[u8],
+        ) -> Result<(), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

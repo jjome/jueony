@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, PageCaretRect, PageLayout, Paragraph,
+    CharacterFormat, DocumentSourceLocation, PageCaretRect, PageLayout, PageLength, Paragraph,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -22,6 +22,8 @@ pub enum DocumentError {
     InvalidPoint,
     Unsupported,
     InvalidDocument,
+    InvalidImage,
+    ImageLimit,
     ProtectedDocument,
     EngineFailure,
     HistoryUnavailable,
@@ -100,6 +102,10 @@ pub(crate) trait DocumentEngine {
         at: TextPosition,
         rows: u16,
         columns: u16,
+    ) -> Result<(), DocumentError>;
+
+    fn insert_inline_png(
+        &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError>;
 
     fn tables(

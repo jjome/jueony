@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, FileError};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, SectionPageSetup, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ProviderId};
 use jueony_editor_native::workspaces::WorkspaceStore;
 use windows::Win32::Foundation::{
@@ -47,6 +47,7 @@ use crate::{
     document_menu::{MenuCommand, install_document_menu},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
+    image_file_dialog::open_png,
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
         show_model_response,
@@ -54,6 +55,7 @@ use crate::{
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
+    picture_input::{inline_dimensions, read_png},
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::select_printer,
@@ -86,6 +88,7 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    InsertPng,
     ExportPdf,
     Print,
     Recover,
@@ -415,6 +418,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
@@ -1232,6 +1236,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
@@ -1300,6 +1305,38 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        }
+    }
+
+    fn insert_png(&self, hwnd: HWND) {
+        let insertion = self.preview.borrow().picture_insertion();
+        let Ok((version, at, setup)) = insertion else {
+            return self.set_notice(hwnd, "본문에 캐럿을 놓고 그림을 넣으세요.");
+        };
+        let path = match open_png(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        self.apply_png_path(hwnd, (version, at, setup), &path);
+    }
+
+    fn apply_png_path(
+        &self, hwnd: HWND, insertion: (DocumentVersion, TextPosition, SectionPageSetup), path: &std::path::Path,
+    ) {
+        let (version, at, setup) = insertion;
+        let inserted = read_png(path).and_then(|png| {
+            let size = inline_dimensions(&png, setup)?;
+            self.preview.borrow_mut().insert_picture(version, at, size, &png)
+        });
+        match inserted {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(DocumentError::ImageLimit) => self.set_notice(hwnd, "PNG는 16MB 이하이고 가로·세로가 4096픽셀 이하여야 합니다."),
+            Err(DocumentError::InvalidImage) => self.set_notice(hwnd, "PNG 그림 파일을 읽을 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 PNG 그림을 넣을 수 없습니다."),
         }
     }
 
@@ -1711,6 +1748,40 @@ mod tests {
         verify_page_setup_command(&window);
         verify_character_format_commands(&window);
         verify_cell_input(&window);
+        verify_picture_input(&window);
+    }
+
+    fn verify_picture_input(window: &Window) {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("그림 원본.PNG");
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 64, 32);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[160, 30, 250, 170].repeat(64 * 32)).unwrap();
+        writer.finish().unwrap();
+        std::fs::write(&path, &png).unwrap();
+
+        window.state.preview.borrow_mut().new_document().unwrap();
+        let insertion = window.state.preview.borrow().picture_insertion().unwrap();
+        window.state.apply_png_path(window.hwnd, insertion, &path);
+        {
+            let preview = window.state.preview.borrow();
+            let picture = &preview.page().unwrap().pictures[0];
+            assert_eq!(picture.png, png);
+            assert!((picture.bounds.width - 64.0).abs() < 0.02);
+            assert!((picture.bounds.height - 32.0).abs() < 0.02);
+            assert!(preview.has_unsaved_changes());
+        }
+        window.draw_initial_frame().unwrap();
+        let undo = |command| unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
+        };
+        undo(MenuCommand::Undo);
+        assert!(window.state.preview.borrow().page().unwrap().pictures.is_empty());
+        undo(MenuCommand::Redo);
+        assert_eq!(window.state.preview.borrow().page().unwrap().pictures[0].png, png);
+        assert_eq!(std::fs::read(&path).unwrap(), png);
     }
 
     fn verify_cell_input(window: &Window) {

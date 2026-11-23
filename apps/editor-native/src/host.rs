@@ -151,6 +151,14 @@ impl Host {
         self.editing.tables(self.current_document(version)?, anchor)
     }
 
+    pub(crate) fn insert_inline_png(
+        &mut self, version: DocumentVersion, at: TextPosition, width: crate::model::PageLength,
+        height: crate::model::PageLength, png: &[u8],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_inline_png(doc, version, at, width, height, png)
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         version: DocumentVersion,

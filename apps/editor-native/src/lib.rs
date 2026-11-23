@@ -36,6 +36,6 @@ pub use model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, PageCaretRect, PageLayout, PageLength,
-    PageMargins, PageOrientation, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceText,
+    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };

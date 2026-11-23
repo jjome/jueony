@@ -250,6 +250,13 @@ pub struct DocumentPage {
     pub text: Vec<PageTextRun>,
     pub tables: Vec<PageRect>,
     pub table_cells: Vec<TableCellRegion>,
+    pub pictures: Vec<PagePicture>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePicture {
+    pub bounds: PageRect,
+    pub png: Vec<u8>,
 }
 
 impl DocumentPage {

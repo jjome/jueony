@@ -8,15 +8,17 @@
 
 같은 줄에서 선택한 범위는 엔진이 계산한 두 캐럿 사이를 칠한다. 영역 좌우의 순서는 선택 방향과 별도로 계산한다. TSF로 넘기는 위치에는 화면에 표시된 범위의 두 끝점이 포함된다. [본문 선택](selection.md)
 
+표시하는 쪽에 투영된 PNG 그림은 쪽 기준 배치 좌표에 보기 배율을 적용해 표시한다. 그리기는 종이 테두리에서 잘리고 본문 선택·글자·캐럿은 그림 위에 그린다. 이미지 검사와 비트맵 생성·캐시는 렌더 대상에 귀속된다. [PNG 비트맵](render/picture.md)
+
 ## 로컬 IPR
 
 | 의도 | 의사 코드 | 구현 |
 | --- | --- | --- |
 | 창 상태에 맞는 대상을 사용한다 | 첫 표시 때 대상을 생성한다. 픽셀 크기와 DPI가 달라진 경우에만 대상을 조정한다. | `Renderer::draw_once`, `Surface::resize` |
-| 현재 문서 쪽을 표시한다 | DIP 보기 크기로 쪽 좌표를 계산한다. 본문·표를 쪽 배율로 변환해 종이, 포커스 테두리, 배율과 함께 표시한다. | `Surface::paint`, `TextSpan::new` |
+| 현재 문서 쪽을 표시한다 | DIP 보기 크기로 쪽 좌표를 계산한다. 본문·표·PNG 그림을 쪽 배율로 변환해 종이, 포커스 테두리, 배율과 함께 표시한다. | `Surface::paint`, `TextSpan::new`, `PictureCache::prepare` |
 | 본문 런의 글자 모양을 표시한다 | 엔진이 제공한 굵기와 기울임의 조합으로 DirectWrite 레이아웃을 만든다. 레이아웃의 글자 기준선을 엔진이 지정한 쪽 기준선에 맞춘다. | `TextSpan::new`, `native_text_layout` |
 | 표시된 캐럿 위치를 넘긴다 | 엔진에서 받은 쪽·좌표를 현재 배율에 맞춘다. 조합 글자의 UTF-16 경계는 DirectWrite 레이아웃에서 얻는다. 표시 영역 밖의 쪽 위치는 제외한다. | `page_body_caret`, `CompositionLayout`, `composition_hit` |
-| 대상 손실에서 회복한다 | `D2DERR_RECREATE_TARGET`을 받으면 대상과 브러시를 새로 만들고 한 번 다시 그린다. 재시도 실패는 창 소유자에게 전달한다. | `Renderer::draw` |
+| 대상 손실에서 회복한다 | `D2DERR_RECREATE_TARGET`을 받으면 대상·브러시·비트맵을 새로 만들고 한 번 다시 그린다. 재시도 실패는 창 소유자에게 전달한다. | `Renderer::draw` |
 
 [보기 모델](page.md) · [Direct2D 시작하기](https://learn.microsoft.com/en-us/windows/win32/direct2d/getting-started-with-direct2d)
 

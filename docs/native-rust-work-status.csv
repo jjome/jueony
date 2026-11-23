@@ -22,6 +22,6 @@ NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Window
 NR-21,Agent 도구 실행·승인·되돌리기,PARTIAL,PARTIAL,PARTIAL,[Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md),"본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중."
 NR-22,자료 첨부·검색·인용·RAG,PARTIAL,PARTIAL,PLANNED,[Windows 본문·표 주소](evidence/native-rust/nr-22-source-address.md) · [Windows 업무 자료 문자열 검색](evidence/native-rust/nr-22-reference-index.md),명시한 업무·자료의 본문·표 문자열 검색과 갱신 뒤 인용 만료 검증. 화면·형식 확대·순위·모델 연동 진행 중.
 NR-23,반복 작업·매크로·기관 양식,PARTIAL,PARTIAL,PLANNED,[Windows 반복 본문 치환](evidence/native-rust/nr-23-macro-recipe.md),변수 치환 미리보기·승인·한 번 적용과 두 형식 재열기/Undo 확인. 목록·저장·화면·기관 양식 진행 중.
-NR-24,보안·권한·검토,PARTIAL,PARTIAL,PLANNED,[선택 인용문 전송 승인 계약](../apps/editor-native/.dosa/reference_transfer.md),선택한 자료·위치·원문·모델·주소를 확인하고 현재 업무·자료 및 내용과 재대조한 뒤 원문을 구조화한 데이터로 반환. 창·공급자 요청 연결과 문서 보안·검토 회귀 미완료.
+NR-24,보안·권한·검토,PARTIAL,PARTIAL,PLANNED,[선택 인용문 전송 승인 계약](../apps/editor-native/.dosa/reference_transfer.md) · [Windows 참고 자료 검토 창](../apps/editor-native/.dosa/reference_review_dialog.md),선택 자료와 원문·모델·공식 주소를 검토하는 실제 Windows 모달 및 현재 업무·버전·주소 재검증. 공급자 요청의 자료와 문서 보안·검토 실제 연결은 진행 중.
 NR-25,Windows 설치·오프라인 배포,PARTIAL,PARTIAL,NA,[Windows x64 휴대 패키지](native-editor-portable-package.md),공식 release 바이너리와 고지·잠금·엔진 영수증의 원자적 패키지 및 SHA-256 검증. 컴파일러 경로 없이 실제 패키지 CLI의 HWP/HWPX 조회 통과. 클린 Windows GUI·설치·서명·연결·업데이트 미검증.
 NR-26,전체 기능·한글·Agent 출시 검수,PARTIAL,PARTIAL,PLANNED,[Windows 릴리스 자동 검수](native-editor-release-check.md),"정상 휴대 패키지 CLI로 HWP/HWPX 검사와 쪽 PDF, 독립 PDF 쪽수, 같은 경로 거절·원본 유지 확인. 한글 2024·오프라인 실환경·실계정·물리 인쇄·클린 설치는 남음."

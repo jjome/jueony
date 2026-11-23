@@ -17,6 +17,7 @@
 | `Document::header_footer_text(HeaderFooterAddress)` · `replace_header_footer_text(HeaderFooterAddress, Range<usize>, &str)` | 단일 일반 문단인 기존 머리말·꼬리말의 UTF-8 문자열을 읽고, 교체가 끝난 바이트 위치를 반환한다. | 다문단, 개체, 주석, 제어 문자와 잘못된 주소·범위를 거절한다. 선택 범위 밖의 서식과 다른 선언을 보존한다. |
 | `Document::replace_body_text_ranges(&[TextRange], &str)` | 편집 전 문단의 겹치지 않는 UTF-8 범위들을 한 번에 교체하고 실제 변경 건수를 반환한다. | 빈 범위, 잘못된 경계, 중복·겹침과 지원하지 않는 문단은 적용 전에 거절한다. 실패 시 앞서 바꾼 문단도 복원한다. |
 | `Document::apply(DocumentEdit) -> Result<AppliedEdit, EditDocumentError>` | 본문 텍스트 교체, 문단 나누기·합치기 또는 기본 표 삽입을 완료하고 영향 문단을 반환 | 대상·범위·지원 여부와 엔진 실패를 구별한다. 엔진 실패 시 스냅샷을 복원하고 복원 실패는 별도로 전달한다. |
+| `Document::insert_table_with_width(TextPosition, u16, u16, PageLength)` | 명시한 폭과 합이 정확히 일치하는 열로 빈 표를 만들고 표 주소와 결과 행·열 수, 폭을 반환한다. | 일반 가로쓰기 한 단에서 표 전체가 한 쪽 본문에 들어갈 때 적용한다. 잘못된 폭, 배치 변경과 편집 오류를 구분한다. [명시 너비의 표 생성](table_creation.md) |
 | `Document::tables_in_paragraph(BodyParagraph)`, `cell_paragraph_text(CellParagraph)`, `read_cell_text(CellTextRange)` | 본문 직속 표의 주소, 단일 셀 문단 전체 또는 요청 범위의 텍스트를 반환 | 없는 주소, 병합 영역과 개체가 든 셀 문단은 조회할 수 없다. 범위는 UTF-8 경계에서 확인한다. |
 | `Document::insert_table_row(TableAddress, u16)` | 본문 표의 0부터 시작하는 삽입 위치에 빈 행을 추가하고 삽입 위치와 결과 행·열 수를 반환한다. 현재 행 수는 끝에 추가하는 위치다. | 일반 단일 쪽 표만 변경한다. 기존 표 주소와 셀의 내용·서식을 보존하고 삽입 위치 이후의 셀은 한 행씩 이동한다. |
 | `Document::insert_table_column(TableAddress, u16, TableColumnSide)` | 본문 표의 0부터 시작하는 기준 열 왼쪽 또는 오른쪽에 같은 너비의 빈 열을 삽입한다. 삽입 열과 결과 행·열 수를 반환한다. | 기존 열 너비와 셀 내용·서식을 보존한다. 표가 원래 본문 영역을 넘거나 다른 배치를 바꾸면 복원하고 `WouldChangeLayout`을 반환한다. [표 열 삽입](table_columns.md) |

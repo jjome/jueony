@@ -159,6 +159,15 @@ pub struct AppliedTableColumnInsertion {
     pub columns: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedTableCreation {
+    pub table: TableAddress,
+    pub rows: u16,
+    pub columns: u16,
+    /// The exact combined width of all columns, excluding the table's outer margins.
+    pub width: PageLength,
+}
+
 /// A top-level picture control in a body paragraph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureAddress {
@@ -398,6 +407,38 @@ pub enum TableColumnInsertionError {
     WouldChangeLayout,
     UpdateFailed,
     RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableCreationError {
+    InvalidWidth,
+    WouldChangeLayout,
+    Edit(EditDocumentError),
+}
+
+impl From<EditDocumentError> for TableCreationError {
+    fn from(error: EditDocumentError) -> Self {
+        Self::Edit(error)
+    }
+}
+
+impl fmt::Display for TableCreationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidWidth => formatter.write_str("The requested table width cannot fit these columns within the body"),
+            Self::WouldChangeLayout => formatter.write_str("The new table would not fit entirely in one page body"),
+            Self::Edit(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for TableCreationError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Edit(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -722,6 +763,18 @@ impl Document {
         side: TableColumnSide,
     ) -> Result<AppliedTableColumnInsertion, TableColumnInsertionError> {
         self.inner.insert_table_column(table, selected_column, side)
+    }
+
+    /// Creates a plain body table with equal-as-possible columns whose widths sum
+    /// to the requested physical width. The entire table must fit in one page body.
+    pub fn insert_table_with_width(
+        &mut self,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<AppliedTableCreation, TableCreationError> {
+        self.inner.insert_table_with_width(at, rows, columns, width)
     }
 
     /// List direct picture controls in one body paragraph in control order.

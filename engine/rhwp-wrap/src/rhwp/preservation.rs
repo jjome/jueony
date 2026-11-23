@@ -4,7 +4,9 @@ use ::rhwp::model::{
     paragraph::Paragraph,
     raw_provenance::{bytes_digest, doc_info_model_digest, section_model_digest, SectionSeal},
 };
+use ::rhwp::parser::tags::HWPTAG_DOCUMENT_PROPERTIES;
 use ::rhwp::serializer::body_text::serialize_section;
+use ::rhwp::serializer::doc_info::serialize_doc_info;
 
 pub(super) type Digest = [u8; 32];
 
@@ -19,6 +21,32 @@ pub(super) fn copy_section_model(section: &Section) -> Section {
 /// A native structural setter invalidates the original BodyText stream.
 pub(super) fn raw_section_can_rebuild(original: &Section, model: &Section) -> bool {
     original.raw_stream.as_deref().is_none_or(|raw| raw == serialize_section(model))
+}
+
+pub(super) fn doc_info_can_rebuild(document: &EngineModel) -> bool {
+    let original = &document.doc_info;
+    if original.raw_stream.is_none() {
+        return true;
+    }
+    let mut regenerated = original.clone();
+    regenerated.raw_stream = None;
+    let before = serialize_doc_info(original, &document.doc_properties);
+    let after = serialize_doc_info(&regenerated, &document.doc_properties);
+    if before == after {
+        return true;
+    }
+
+    // A body edit updates the typed caret independently of the original raw
+    // DocInfo. Its first standard record holds 14 bytes of document fields
+    // then 12 bytes of caret coordinates. Only that cached caret may differ.
+    const PROPERTIES_HEADER_BYTES: usize = 4;
+    const PROPERTIES_CARET_OFFSET: usize = PROPERTIES_HEADER_BYTES + 14;
+    const PROPERTIES_END: usize = PROPERTIES_HEADER_BYTES + 26;
+    let properties_header = ((26u32 << 20) | u32::from(HWPTAG_DOCUMENT_PROPERTIES)).to_le_bytes();
+    before.len() >= PROPERTIES_END && before.len() == after.len()
+        && before.starts_with(&properties_header)
+        && before[..PROPERTIES_CARET_OFFSET] == after[..PROPERTIES_CARET_OFFSET]
+        && before[PROPERTIES_END..] == after[PROPERTIES_END..]
 }
 
 pub(super) fn other_section_state(document: &EngineModel, target: usize) -> Vec<(Digest, Option<Digest>, Option<SectionSeal>)> {

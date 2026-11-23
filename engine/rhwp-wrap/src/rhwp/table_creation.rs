@@ -1,0 +1,438 @@
+use ::rhwp::document_core::{TableColumnWidths, TableCreationOptions};
+use ::rhwp::model::{
+    control::Control,
+    document::{Document as EngineModel, Section},
+    page::PageAreas,
+    paragraph::{ColumnBreakType, Paragraph},
+    raw_provenance::{record_digest, section_model_digest},
+    style::{BorderFill, BorderLineType},
+};
+use ::rhwp::renderer::render_tree::RenderNodeType;
+use ::rhwp::DocumentCore;
+
+use super::preservation::{
+    ResourceState, copy_section_model, doc_info_can_rebuild, document_resource_state,
+    document_resource_state_with_doc_info, other_section_state, raw_section_can_rebuild,
+};
+use super::table_rows::{complete_table_fragment, supports_simple_table};
+use super::{EngineDocument, body_table, scalar_json_field, structurally_editable_paragraph};
+use crate::{AppliedTableCreation, EditDocumentError, PageLength, TableAddress, TableCreationError, TextPosition};
+
+const MAX_AXIS: u16 = 256;
+const MAX_CELLS: u32 = 4096;
+// Defaults used by the pinned native creation primitive, in HWPUNITs.
+const OUTER_HORIZONTAL_MARGIN: u32 = 283 * 2;
+const INNER_HORIZONTAL_PADDING: u32 = 510 * 2;
+
+impl EngineDocument {
+    pub(crate) fn insert_table_with_width(
+        &mut self,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<AppliedTableCreation, TableCreationError> {
+        use EditDocumentError::{EditFailed, InvalidRange, InvalidTableSize, RecoveryFailed, UnsupportedContent};
+        use TableCreationError::{InvalidWidth, WouldChangeLayout};
+
+        if !(1..=MAX_AXIS).contains(&rows) || !(1..=MAX_AXIS).contains(&columns)
+            || u32::from(rows) * u32::from(columns) > MAX_CELLS
+        {
+            return Err(InvalidTableSize.into());
+        }
+        let source = structurally_editable_paragraph(&self.core, at.paragraph)?;
+        let scalar = source.text.get(..at.byte).ok_or(InvalidRange)?.chars().count();
+        let section_index = at.paragraph.section;
+        let document = self.core.document();
+        let section = &document.sections[section_index];
+        let settings = self.section_page_setup(section_index).map_err(|_| UnsupportedContent)?;
+        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0
+            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
+                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
+            })
+        {
+            return Err(UnsupportedContent.into());
+        }
+        let available = PageAreas::from_page_def(&section.section_def.page_def).body_area.width() as u32;
+        let lengths = distribute_width(width.0, columns, available).ok_or(InvalidWidth)?;
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(UnsupportedContent.into());
+        }
+        let placement = prepare_body(&mut expected, at, scalar)?;
+        let border = BorderResource::prepare(document)?;
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+        let mut would_change_layout = false;
+        let options = TableCreationOptions {
+            column_widths: Some(TableColumnWidths::Absolute(lengths.clone())),
+            ..TableCreationOptions::default()
+        };
+
+        self.atomic_edit(|core| {
+            let reply = core.create_table_with_options_native(
+                section_index, at.paragraph.paragraph, scalar, rows, columns, &options,
+            ).map_err(|_| EditFailed)?;
+            let address = placement.address;
+            let document = core.document();
+            let actual = document.sections.get(section_index).ok_or(EditFailed)?;
+            let table = body_table(core, address).ok_or(EditFailed)?;
+            if !reply_matches(&reply, address) || !new_table_matches(table, rows, &lengths, width, border.id)
+                || !matches_section(expected, actual, &placement)
+                || other_section_state(document, section_index) != neighbors
+                || !border.preserves_other_resources(document, &resources)
+            {
+                return Err(EditFailed);
+            }
+            if !fits_body(core, address, rows, &lengths, width)? {
+                would_change_layout = true;
+                return Err(EditFailed);
+            }
+            Ok(AppliedTableCreation { table: address, rows, columns, width })
+        }).map_err(|error| match error {
+            RecoveryFailed => TableCreationError::Edit(RecoveryFailed),
+            _ if would_change_layout => WouldChangeLayout,
+            error => error.into(),
+        })
+    }
+}
+
+fn distribute_width(width: u32, columns: u16, available: u32) -> Option<Vec<u32>> {
+    let count = u32::from(columns);
+    let base = width / count;
+    if base <= INNER_HORIZONTAL_PADDING || width > available.saturating_sub(OUTER_HORIZONTAL_MARGIN) {
+        return None;
+    }
+    let remainder = width % count;
+    Some((0..count).map(|column| base + u32::from(column < remainder)).collect())
+}
+
+struct BodyPlacement {
+    address: TableAddress,
+    replaces_empty: bool,
+}
+
+fn prepare_body(expected: &mut Section, at: TextPosition, scalar: usize) -> Result<BodyPlacement, EditDocumentError> {
+    let index = at.paragraph.paragraph;
+    let source = &mut expected.paragraphs[index];
+    let table_index;
+    let control;
+    let replaces_empty = source.text.is_empty();
+    if replaces_empty {
+        if source.style_id != 0 || source.numbering_restart.is_some()
+            || source.raw_header_extra.get(10..).is_some_and(|tail| tail.iter().any(|&byte| byte != 0))
+            || (!source.controls.is_empty() && (source.raw_break_type & !0x03 != 0
+                || matches!(source.column_type, ColumnBreakType::Page | ColumnBreakType::Column)
+                || source.page_break_synthesized))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        table_index = index;
+        control = source.controls.len();
+        source.align_ctrl_data_records();
+    } else {
+        table_index = index + usize::from(scalar != 0 || !source.controls.is_empty());
+        control = 0;
+        if scalar != 0 {
+            let offsets = source.char_offsets.iter().copied();
+            if source.char_offsets.len() != source.text.chars().count()
+                || !source.char_offsets.is_sorted()
+                || !offsets.zip(source.text.chars()).all(|(offset, ch)| offset.checked_add(ch.len_utf16() as u32).is_some())
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            let original = source.text.clone();
+            let tail = source.split_at(scalar);
+            if source.text != original[..at.byte] || tail.text != original[at.byte..] {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            expected.paragraphs.insert(index + 1, tail);
+        }
+    }
+    Ok(BodyPlacement {
+        address: TableAddress { anchor: crate::BodyParagraph { paragraph: table_index, ..at.paragraph }, control },
+        replaces_empty,
+    })
+}
+
+fn reply_matches(reply: &str, address: TableAddress) -> bool {
+    let Some(fields) = reply.trim().strip_prefix("{\"ok\":true,").and_then(|reply| reply.strip_suffix('}')) else {
+        return false;
+    };
+    let mut fields = fields.split(',');
+    fields.next().and_then(|field| scalar_json_field(field, "\"paraIdx\"")) == Some(address.anchor.paragraph)
+        && fields.next().and_then(|field| scalar_json_field(field, "\"controlIdx\"")) == Some(address.control)
+        && fields.next().is_none()
+}
+
+fn matches_section(mut expected: Section, actual: &Section, placement: &BodyPlacement) -> bool {
+    let mut previous = copy_section_model(actual);
+    let table_index = placement.address.anchor.paragraph;
+    let extra_paragraphs = if placement.replaces_empty { 1 } else { 2 };
+    if previous.paragraphs.len() != expected.paragraphs.len() + extra_paragraphs
+        || previous.paragraphs.get(table_index + 1).is_none_or(|neighbor| !plain_empty(neighbor))
+    {
+        return false;
+    }
+    previous.paragraphs.remove(table_index + 1);
+    if placement.replaces_empty {
+        let original = &expected.paragraphs[table_index];
+        let host = &mut previous.paragraphs[table_index];
+        if !host.text.is_empty() || host.para_shape_id != original.para_shape_id
+            || host.style_id != original.style_id || original.controls.len() + 1 != host.controls.len()
+            || host.ctrl_data_records.len() != host.controls.len()
+            || record_digest(&original.controls.as_slice()) != record_digest(&&host.controls[..placement.address.control])
+            || original.ctrl_data_records != host.ctrl_data_records[..placement.address.control]
+            || (original.controls.is_empty() && (original.column_type != host.column_type
+                || original.raw_break_type != host.raw_break_type
+                || original.page_break_synthesized != host.page_break_synthesized))
+        {
+            return false;
+        }
+        *host = original.clone();
+    } else {
+        let host = previous.paragraphs.remove(table_index);
+        if !host.text.is_empty() || host.controls.len() != 1 {
+            return false;
+        }
+    }
+    for (before, after) in expected.paragraphs.iter_mut().zip(&previous.paragraphs) {
+        // The new table introduces normal paragraph flow and can regenerate cached rows.
+        before.line_segs.clone_from(&after.line_segs);
+        before.layout_only_fill_lines = after.layout_only_fill_lines;
+        before.hwpx_axis_shift = after.hwpx_axis_shift;
+    }
+    section_model_digest(&expected) == section_model_digest(&previous)
+}
+
+fn plain_empty(paragraph: &Paragraph) -> bool {
+    paragraph.text.is_empty() && paragraph.controls.is_empty()
+        && paragraph.column_type == ColumnBreakType::None && paragraph.numbering_restart.is_none()
+        && !super::has_unmapped_annotations(paragraph)
+}
+
+fn new_table_matches(
+    table: &::rhwp::model::table::Table, rows: u16, lengths: &[u32], width: PageLength, border_id: u16,
+) -> bool {
+    table.row_count == rows && usize::from(table.col_count) == lengths.len()
+        && table.common.width == width.0 && table.get_column_widths() == lengths
+        && table.raw_ctrl_data.get(12..16) == Some(&width.0.to_le_bytes())
+        && table.border_fill_id == border_id && supports_simple_table(table)
+        && table.cells.iter().all(|cell| {
+            cell.border_fill_id == border_id && cell.paragraphs.len() == 1 && plain_empty(&cell.paragraphs[0])
+        })
+}
+
+struct BorderResource {
+    id: u16,
+    appended: bool,
+}
+
+impl BorderResource {
+    fn prepare(document: &EngineModel) -> Result<Self, EditDocumentError> {
+        let borders = &document.doc_info.border_fills;
+        let existing = borders.iter().position(solid_border);
+        if existing.is_none() && !doc_info_can_rebuild(document) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = u16::try_from(existing.unwrap_or(borders.len()) + 1)
+            .map_err(|_| EditDocumentError::UnsupportedContent)?;
+        Ok(Self { id, appended: existing.is_none() })
+    }
+
+    fn preserves_other_resources(&self, document: &EngineModel, expected: &ResourceState) -> bool {
+        if !self.appended {
+            return &document_resource_state(document) == expected;
+        }
+        let mut doc_info = document.doc_info.clone();
+        if doc_info.border_fills.len() != usize::from(self.id) || !doc_info.border_fills.pop().as_ref().is_some_and(solid_border) {
+            return false;
+        }
+        &document_resource_state_with_doc_info(document, &doc_info) == expected
+    }
+}
+
+fn solid_border(border: &BorderFill) -> bool {
+    border.borders.iter().all(|edge| edge.line_type == BorderLineType::Solid && edge.width >= 1)
+}
+
+fn fits_body(
+    core: &DocumentCore, address: TableAddress, rows: u16, lengths: &[u32], width: PageLength,
+) -> Result<bool, EditDocumentError> {
+    // One HWPUNIT at the native renderer's 96 DPI is 1/75 DIP.
+    let close = |rendered: f64, expected: u32| (rendered - f64::from(expected) / 75.0).abs() <= 0.02;
+    let mut found = false;
+    for page in 0..core.page_count() {
+        let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
+        match complete_table_fragment(&tree.root, address, rows, lengths.len() as u16) {
+            Ok(None) => (),
+            Ok(Some(node)) if !found && close(node.bbox.width, width.0) => {
+                found = true;
+                if !node.children.iter().all(|child| match &child.node_type {
+                    RenderNodeType::TableCell(cell) => close(child.bbox.width, lengths[usize::from(cell.col)]),
+                    _ => true,
+                }) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BodyParagraph, CellParagraph, Document, DocumentEdit, DocumentFormat, FontWeight,
+        NewDocument, PageOrientation, PageRange, TableColumnSide, new_document, open_document,
+    };
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+    const CUSTOM: PageLength = PageLength(21_501);
+
+    fn encodings(document: &Document) -> [Vec<u8>; 2] {
+        FORMATS.map(|format| document.encode(format).unwrap())
+    }
+
+    fn assert_widths(document: &Document, address: TableAddress, widths: &[u32], page: u32) {
+        let table = body_table(&document.inner.core, address).unwrap();
+        assert_eq!(table.get_column_widths(), widths);
+        assert_eq!(table.common.width, widths.iter().sum::<u32>());
+        let layout = document.layout(PageRange(page..page + 1)).unwrap();
+        for cell in layout.pages[0].table_cells.iter().filter(|cell| cell.table == address) {
+            let width = f64::from(widths[usize::from(cell.column)]) / 75.0;
+            assert!((cell.bounds.width - width).abs() < 0.02);
+        }
+        assert_eq!(layout.pages[0].table_cells.iter().filter(|cell| cell.table == address).count(), usize::from(table.row_count) * widths.len());
+    }
+
+    #[test]
+    fn sized_creation_keeps_exact_odd_width_and_existing_content_in_both_formats() {
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let core = &mut source.inner.core;
+        core.insert_text_native(0, 0, 0, "앞🙂뒤😀").unwrap();
+        core.apply_char_format_native(0, 0, 2, 4, r#"{"bold":true}"#).unwrap();
+        core.insert_section_break_native(0, 0, 4).unwrap();
+        core.create_table_native(1, 0, 0, 1, 2).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        for format in FORMATS {
+            let original = source.encode(format).unwrap();
+            let mut styled = open_document(&original).unwrap();
+            let mut standard = open_document(&original).unwrap();
+            let other_address = styled.tables_in_paragraph(BodyParagraph { section: 1, paragraph: 0 }).unwrap()[0];
+            let other = styled.layout(PageRange(1..2)).unwrap();
+            let original_widths = body_table(&styled.inner.core, other_address).unwrap().get_column_widths();
+            let receipt = styled.insert_table_with_width(at, 2, 2, CUSTOM).unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            let address = receipt.table;
+            assert_eq!(receipt.width, CUSTOM);
+            assert_eq!((receipt.rows, receipt.columns), (2, 2));
+            assert_eq!(address.anchor.paragraph, 1);
+            assert_eq!(styled.paragraph_text(FIRST).unwrap(), "앞🙂");
+            assert_widths(&styled, address, &[10_751, 10_750], 0);
+            assert_widths(&styled, other_address, &original_widths, 1);
+            assert_eq!(styled.layout(PageRange(1..2)).unwrap(), other);
+
+            standard.apply(DocumentEdit::InsertTable { at, rows: 2, columns: 2 }).unwrap();
+            assert_eq!(body_table(&standard.inner.core, address).unwrap().get_column_widths(), original_widths);
+            assert!(body_table(&standard.inner.core, address).unwrap().common.width > CUSTOM.0);
+
+            let mut reopened = open_document(&styled.encode(format).unwrap()).unwrap();
+            assert_widths(&reopened, address, &[10_751, 10_750], 0);
+            assert_widths(&reopened, other_address, &original_widths, 1);
+            let following = BodyParagraph { section: 0, paragraph: 3 };
+            assert_eq!(reopened.paragraph_text(following).unwrap(), "뒤😀");
+            let layout = reopened.layout(PageRange(0..1)).unwrap();
+            let bold = layout.pages[0].text.iter().filter(|run| run.font_weight == FontWeight::Bold)
+                .map(|run| run.text.as_str()).collect::<String>();
+            assert_eq!(bold, "뒤😀");
+            let added = reopened.insert_table_column(address, 0, TableColumnSide::Right).unwrap();
+            assert_eq!(added.inserted_column, 1);
+            let output = open_document(&reopened.encode(format).unwrap()).unwrap();
+            assert_widths(&output, address, &[10_751, 10_751, 10_750], 0);
+            assert_widths(&output, other_address, &original_widths, 1);
+        }
+    }
+
+    #[test]
+    fn blank_document_anchor_remains_usable_in_both_formats() {
+        let blank = new_document(NewDocument::default()).unwrap();
+        for input in encodings(&blank) {
+            let mut opened = open_document(&input).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            let receipt = opened.insert_table_with_width(at, 1, 2, CUSTOM).unwrap();
+            assert_eq!(receipt.table.anchor, FIRST);
+            assert_widths(&opened, receipt.table, &[10_751, 10_750], 0);
+            let cell = CellParagraph { table: receipt.table, row: 0, column: 1, paragraph: 0 };
+            assert_eq!(opened.cell_paragraph_text(cell).unwrap(), "");
+        }
+    }
+
+    #[test]
+    fn available_width_uses_the_physical_paper_orientation() {
+        let mut portrait = new_document(NewDocument::default()).unwrap();
+        let at = TextPosition { paragraph: FIRST, byte: 0 };
+        let width = PageLength(55_001);
+        let before = encodings(&portrait);
+        assert_eq!(portrait.insert_table_with_width(at, 1, 2, width), Err(TableCreationError::InvalidWidth));
+        assert_eq!(encodings(&portrait), before);
+
+        let mut landscape = portrait.section_page_setup(0).unwrap();
+        landscape.orientation = PageOrientation::Landscape;
+        portrait.set_section_page_setup(0, landscape).unwrap();
+        for (format, input) in FORMATS.into_iter().zip(encodings(&portrait)) {
+            let mut document = open_document(&input).unwrap();
+            let result = document.insert_table_with_width(at, 1, 2, width).unwrap();
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.section_page_setup(0).unwrap(), landscape);
+            assert_widths(&reopened, result.table, &[27_501, 27_500], 0);
+        }
+    }
+
+    #[test]
+    fn invalid_utf8_boundary_and_opaque_body_streams_are_rejected_before_editing() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.inner.core.insert_text_native(0, 0, 0, "가📝나").unwrap();
+        let before = encodings(&document);
+        let invalid = TextPosition { paragraph: FIRST, byte: "가".len() + 1 };
+        assert_eq!(document.insert_table_with_width(invalid, 2, 2, CUSTOM),
+            Err(TableCreationError::Edit(EditDocumentError::InvalidRange)));
+        assert_eq!(encodings(&document), before);
+
+        let mut imported = open_document(&before[0]).unwrap();
+        let section = &mut imported.inner.core.document_mut().sections[0];
+        section.raw_stream.as_mut().unwrap().extend_from_slice(&[0x44, 0x51, 0x5A]);
+        section.seal_raw_provenance();
+        let sealed = encodings(&imported);
+        let valid = TextPosition { paragraph: FIRST, byte: "가📝".len() };
+        assert_eq!(imported.insert_table_with_width(valid, 2, 2, CUSTOM),
+            Err(TableCreationError::Edit(EditDocumentError::UnsupportedContent)));
+        assert_eq!(encodings(&imported), sealed);
+    }
+
+    #[test]
+    fn rejects_invalid_width_and_rolls_back_a_too_tall_table() {
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let mut settings = source.section_page_setup(0).unwrap();
+        settings.margins.bottom = PageLength(settings.paper_height.0 - settings.margins.top.0
+            - settings.margins.header.0 - settings.margins.footer.0 - 3_400);
+        source.set_section_page_setup(0, settings).unwrap();
+        for input in encodings(&source) {
+            let mut opened = open_document(&input).unwrap();
+            let before = encodings(&opened);
+            let layout = opened.layout(PageRange(0..1)).unwrap();
+            let at = TextPosition { paragraph: FIRST, byte: 0 };
+            for invalid in [PageLength(0), PageLength(2_040), PageLength(100_000)] {
+                assert_eq!(opened.insert_table_with_width(at, 2, 2, invalid), Err(TableCreationError::InvalidWidth));
+            }
+            assert_eq!(opened.insert_table_with_width(at, 256, 17, CUSTOM),
+                Err(TableCreationError::Edit(EditDocumentError::InvalidTableSize)));
+            assert_eq!(opened.insert_table_with_width(at, 4, 2, CUSTOM), Err(TableCreationError::WouldChangeLayout));
+            assert!(opened.tables_in_paragraph(FIRST).unwrap().is_empty());
+            assert_eq!(opened.layout(PageRange(0..1)).unwrap(), layout);
+            assert_eq!(encodings(&opened), before);
+        }
+    }
+}

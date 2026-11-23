@@ -7,6 +7,7 @@ mod preservation;
 mod sources;
 mod table_rows;
 mod table_columns;
+mod table_creation;
 
 use ::rhwp::model::{
     control::Control,
@@ -455,10 +456,10 @@ impl EngineDocument {
         })
     }
 
-    fn atomic_edit(
+    fn atomic_edit<Outcome>(
         &mut self,
-        apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
-    ) -> Result<(), EditDocumentError> {
+        apply: impl FnOnce(&mut DocumentCore) -> Result<Outcome, EditDocumentError>,
+    ) -> Result<Outcome, EditDocumentError> {
         self.prune_checkpoints();
         let snapshot = self.core.save_snapshot_native();
         let mut result = apply(&mut self.core);

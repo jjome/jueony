@@ -1,19 +1,17 @@
 use ::rhwp::model::{
     bin_data::BinDataType,
     control::Control,
-    document::{Document as EngineModel, Section},
+    document::Section,
     image::{ImageEffect, Picture},
     page::PageAreas,
     raw_provenance::section_model_digest,
 };
-use ::rhwp::parser::tags::HWPTAG_DOCUMENT_PROPERTIES;
 use ::rhwp::renderer::render_tree::{ImageNode, RenderNode, RenderNodeType};
-use ::rhwp::serializer::doc_info::serialize_doc_info;
 use ::rhwp::DocumentCore;
 use std::io::Cursor;
 
 use super::preservation::{
-    character_shapes, copy_section_model, document_resource_state, other_section_state,
+    character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state, other_section_state,
     raw_section_can_rebuild, resource_state_without_new_asset,
 };
 use super::{body_paragraph, intersect_rects, page_rect, structurally_editable_paragraph, EngineDocument};
@@ -126,32 +124,6 @@ impl EngineDocument {
         })?;
         address.ok_or(PictureError::UpdateFailed)
     }
-}
-
-fn doc_info_can_rebuild(document: &EngineModel) -> bool {
-    let original = &document.doc_info;
-    if original.raw_stream.is_none() {
-        return true;
-    }
-    let mut regenerated = original.clone();
-    regenerated.raw_stream = None;
-    let before = serialize_doc_info(original, &document.doc_properties);
-    let after = serialize_doc_info(&regenerated, &document.doc_properties);
-    if before == after {
-        return true;
-    }
-
-    // A body edit updates the typed caret independently of the original raw
-    // DocInfo. Its first standard record holds 14 bytes of document fields
-    // then 12 bytes of caret coordinates. Only that cached caret may differ.
-    const PROPERTIES_HEADER_BYTES: usize = 4;
-    const PROPERTIES_CARET_OFFSET: usize = PROPERTIES_HEADER_BYTES + 14;
-    const PROPERTIES_END: usize = PROPERTIES_HEADER_BYTES + 26;
-    let properties_header = ((26u32 << 20) | u32::from(HWPTAG_DOCUMENT_PROPERTIES)).to_le_bytes();
-    before.len() >= PROPERTIES_END && before.len() == after.len()
-        && before.starts_with(&properties_header)
-        && before[..PROPERTIES_CARET_OFFSET] == after[..PROPERTIES_CARET_OFFSET]
-        && before[PROPERTIES_END..] == after[PROPERTIES_END..]
 }
 
 fn validate_static_png(bytes: &[u8]) -> Result<(u32, u32), PictureError> {

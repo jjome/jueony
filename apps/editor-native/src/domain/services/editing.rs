@@ -305,6 +305,18 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn merge_section_boundary(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.merge_section_boundary(document, right_section)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_table(
         &self,
         document: &mut EngineDocument<E>,
@@ -842,6 +854,10 @@ mod tests {
         }
 
         fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn merge_section_boundary(&self, _: &mut String, _: usize) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

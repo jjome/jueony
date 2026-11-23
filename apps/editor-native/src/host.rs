@@ -199,6 +199,13 @@ impl Host {
         self.editing.insert_section_break(document, version, at)
     }
 
+    pub(crate) fn merge_section_boundary(
+        &mut self, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.merge_section_boundary(document, version, right_section)
+    }
+
     pub(crate) fn insert_table(
         &mut self,
         version: DocumentVersion,

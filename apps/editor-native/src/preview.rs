@@ -283,6 +283,27 @@ impl Preview {
         }
     }
 
+    pub(crate) fn merge_current_body_section(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문에 캐럿을 놓고 이전 구역과 합치세요.");
+            return false;
+        };
+        if at.paragraph.section == 0 {
+            self.show_notice("첫 구역 앞에는 합칠 구역이 없습니다.");
+            return false;
+        }
+        match self.editor.merge_section_boundary(version, at.paragraph.section) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(_) => {
+                self.show_notice("현재 구역을 이전 구역과 합칠 수 없습니다.");
+                false
+            }
+        }
+    }
+
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);

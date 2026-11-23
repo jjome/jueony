@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
-    DocumentPage, DocumentSourceLocation,
+    DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
     PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
@@ -22,6 +22,45 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
 
 fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
+}
+
+fn footer_address(address: rhwp_wrap::HeaderFooterAddress) -> HeaderFooterAddress {
+    HeaderFooterAddress {
+        anchor: app_paragraph(address.anchor), control: address.control,
+        kind: match address.kind {
+            rhwp_wrap::HeaderFooterKind::Header => HeaderFooterKind::Header,
+            rhwp_wrap::HeaderFooterKind::Footer => HeaderFooterKind::Footer,
+        },
+        pages: match address.pages {
+            rhwp_wrap::HeaderFooterPages::All => HeaderFooterPages::All,
+            rhwp_wrap::HeaderFooterPages::Even => HeaderFooterPages::Even,
+            rhwp_wrap::HeaderFooterPages::Odd => HeaderFooterPages::Odd,
+        },
+    }
+}
+
+fn engine_footer(address: HeaderFooterAddress) -> rhwp_wrap::HeaderFooterAddress {
+    rhwp_wrap::HeaderFooterAddress {
+        anchor: body_paragraph(address.anchor), control: address.control,
+        kind: match address.kind {
+            HeaderFooterKind::Header => rhwp_wrap::HeaderFooterKind::Header,
+            HeaderFooterKind::Footer => rhwp_wrap::HeaderFooterKind::Footer,
+        },
+        pages: match address.pages {
+            HeaderFooterPages::All => rhwp_wrap::HeaderFooterPages::All,
+            HeaderFooterPages::Even => rhwp_wrap::HeaderFooterPages::Even,
+            HeaderFooterPages::Odd => rhwp_wrap::HeaderFooterPages::Odd,
+        },
+    }
+}
+
+fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
+    use rhwp_wrap::HeaderFooterError::*;
+    match error {
+        SectionNotFound | StoryNotFound | InvalidRange => DocumentError::InvalidRange,
+        AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
 }
 
 fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
@@ -338,6 +377,22 @@ impl DocumentEngine for RhwpWrap {
                 PictureError::UnsupportedContent => DocumentError::Unsupported,
                 PictureError::UpdateFailed | PictureError::RecoveryFailed => DocumentError::EngineFailure,
             })
+    }
+
+    fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+        document.section_header_footers(section).map_err(footer_error)
+            .map(|addresses| addresses.into_iter().map(footer_address).collect())
+    }
+
+    fn header_footer_text<'a>(&self, document: &'a Document, address: HeaderFooterAddress) -> Result<&'a str, DocumentError> {
+        document.header_footer_text(engine_footer(address)).map_err(footer_error)
+    }
+
+    fn replace_header_footer_text(
+        &self, document: &mut Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        document.replace_header_footer_text(engine_footer(address), bytes, replacement)
+            .map_err(footer_error).map(|edit| edit.changed)
     }
 
     fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {

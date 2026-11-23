@@ -32,6 +32,35 @@ pub struct Paragraph {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeaderFooterKind {
+    Header,
+    Footer,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeaderFooterPages {
+    All,
+    Even,
+    Odd,
+}
+
+/// A single header or footer declared directly by the body section.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeaderFooterAddress {
+    pub anchor: Paragraph,
+    pub control: usize,
+    pub kind: HeaderFooterKind,
+    pub pages: HeaderFooterPages,
+}
+
+pub struct ReplaceHeaderFooterText<'a> {
+    pub version: DocumentVersion,
+    pub address: HeaderFooterAddress,
+    pub bytes: Range<usize>,
+    pub replacement: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TextPosition {
     pub paragraph: Paragraph,
     pub byte: usize,

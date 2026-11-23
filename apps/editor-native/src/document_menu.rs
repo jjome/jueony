@@ -50,6 +50,8 @@ pub(crate) enum MenuCommand {
     InsertRowAbove,
     InsertRowBelow,
     MacroLibrary,
+    EditHeader,
+    EditFooter,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -84,6 +86,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
+        (MenuCommand::EditHeader, w!("머리말 편집")),
+        (MenuCommand::EditFooter, w!("꼬리말 편집")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),

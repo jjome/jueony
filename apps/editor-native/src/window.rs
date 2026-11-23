@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, SectionPageSetup, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, HeaderFooterKind, SectionPageSetup, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -79,6 +79,7 @@ use crate::{
     reference_selection_dialog::{SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
+    story_dialog::edit_story_text,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
@@ -112,6 +113,7 @@ enum FileCommand {
     MacroReplace,
     CompareBody,
     MacroLibrary,
+    EditStory(HeaderFooterKind),
     Close,
 }
 
@@ -472,6 +474,8 @@ impl WindowState {
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
+            MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
+            MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
@@ -1369,6 +1373,7 @@ impl WindowState {
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
+            FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1427,6 +1432,29 @@ impl WindowState {
         let (before, after) = comparison_text(&compared);
         if let Err(error) = show_document_comparison(hwnd, &before, &after) {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let captured = self.preview.borrow().header_footer_for_edit(kind);
+        let (version, address, original) = match captured {
+            Ok(Some(captured)) => captured,
+            Ok(None) => return self.set_notice(hwnd, "현재 구역에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
+        };
+        let edited = match edit_story_text(hwnd, kind, address.pages, &original) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let result = self.preview.borrow_mut().apply_header_footer_text(version, address, &original, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 변경을 적용할 수 없습니다."),
         }
     }
 
@@ -2171,6 +2199,26 @@ mod tests {
         verify_picture_input(&window);
         verify_explicit_document_launch(&window);
         verify_recent_documents(&window);
+        verify_story_edit(&window);
+    }
+
+    fn verify_story_edit(window: &Window) {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("머리말 회귀.hwpx");
+        let fixture = include_bytes!("../tests/fixtures/story.hwpx");
+        std::fs::write(&path, fixture).unwrap();
+        let hwnd = window.hwnd;
+        window.state.open_document_path(hwnd, path.clone());
+        let timer = unsafe { SetTimer(Some(hwnd), 0x342, 30, Some(crate::story_dialog::apply_sample_story)) };
+        assert_ne!(timer, 0);
+        let menu = |command| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0))) };
+        menu(MenuCommand::EditHeader);
+        let read_header = || window.state.preview.borrow().header_footer_for_edit(HeaderFooterKind::Header).unwrap().unwrap().2;
+        assert_eq!(read_header(), "가새 머리말📝다");
+        assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, "본문 유지");
+        menu(MenuCommand::Undo);
+        assert_eq!(read_header(), "가😀다");
+        assert_eq!(std::fs::read(path).unwrap(), fixture);
     }
 
     fn verify_recent_documents(window: &Window) {

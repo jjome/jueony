@@ -67,6 +67,8 @@ mod render;
 #[cfg(windows)]
 mod selection;
 #[cfg(windows)]
+mod story_dialog;
+#[cfg(windows)]
 mod text_store;
 #[cfg(windows)]
 mod tsf;

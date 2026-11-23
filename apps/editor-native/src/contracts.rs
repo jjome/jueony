@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, PageCaretRect, PageLayout, PageLength, Paragraph,
+    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -107,6 +107,16 @@ pub(crate) trait DocumentEngine {
     fn insert_inline_png(
         &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError>;
+
+    fn header_footers(&self, document: &Self::Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError>;
+
+    fn header_footer_text<'a>(
+        &self, document: &'a Self::Document, address: HeaderFooterAddress,
+    ) -> Result<&'a str, DocumentError>;
+
+    fn replace_header_footer_text(
+        &self, document: &mut Self::Document, address: HeaderFooterAddress, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, DocumentError>;
 
     fn tables(
         &self,

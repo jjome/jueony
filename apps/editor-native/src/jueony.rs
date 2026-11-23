@@ -5,8 +5,8 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
-    FormatBodyText, PageCaretRect, PageLayout, PageLength, Paragraph,
-    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
+    FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph,
+    ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -113,6 +113,19 @@ impl Jueony {
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_inline_png(version, at, width, height, png)
+    }
+
+    pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+        self.host.header_footers(version, section)
+    }
+
+    pub fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
+        self.host.header_footer_text(version, address)
+    }
+
+    /// Replaces one existing direct header or footer and records one history entry if it changes.
+    pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_header_footer_text(request)
     }
 
     /// Inserts a blank row before the given index, or appends it at the old row count.

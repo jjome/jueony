@@ -3,7 +3,8 @@ use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, PageCaretRect, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, Paragraph, ReplaceCellText,
+    ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -210,6 +211,30 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_change(document, |engine, document| engine.insert_inline_png(document, at, width, height, png))
             .map(|(version, ())| version)
+    }
+
+    pub(crate) fn header_footers(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+        self.engine.header_footers(&document.document, section)
+    }
+
+    pub(crate) fn header_footer_text<'a>(
+        &self, document: &'a EngineDocument<E>, address: HeaderFooterAddress,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.header_footer_text(&document.document, address)
+    }
+
+    pub(crate) fn replace_header_footer_text(
+        &self, document: &mut EngineDocument<E>, request: ReplaceHeaderFooterText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_header_footer_text(document, request.address, request.bytes, request.replacement)
+                .map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn insert_table_row(
@@ -505,6 +530,20 @@ mod tests {
         fn insert_inline_png(
             &self, _: &mut String, _: TextPosition, _: crate::model::PageLength, _: crate::model::PageLength, _: &[u8],
         ) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn header_footers(&self, _: &String, _: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn header_footer_text<'a>(&self, _: &'a String, _: HeaderFooterAddress) -> Result<&'a str, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn replace_header_footer_text(
+            &self, _: &mut String, _: HeaderFooterAddress, _: Range<usize>, _: &str,
+        ) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

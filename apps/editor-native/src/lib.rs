@@ -39,7 +39,8 @@ pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 pub use model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage, DocumentSourceLocation,
-    DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, PageCaretRect, PageLayout, PageLength,
-    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceText,
+    DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
+    HeaderFooterPages, PageCaretRect, PageLayout, PageLength,
+    PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };

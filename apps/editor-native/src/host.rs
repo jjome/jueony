@@ -8,8 +8,8 @@ use crate::history::Direction;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, PageCaretRect, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout,
+    Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -157,6 +157,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_inline_png(doc, version, at, width, height, png)
+    }
+
+    pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
+        self.editing.header_footers(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn header_footer_text(&self, version: DocumentVersion, address: HeaderFooterAddress) -> Result<&str, DocumentError> {
+        self.editing.header_footer_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_header_footer_text(doc, request)
     }
 
     pub(crate) fn insert_table_row(

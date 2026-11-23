@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
-    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony, PageLength, Paragraph, ReplaceCellText,
-    ReplaceText, SaveReceipt, SectionPageSetup, TableDimensions, TextPosition, TextRange, open,
+    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, Jueony,
+    PageLength, Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
+    TableDimensions, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -121,6 +122,41 @@ impl Preview {
 
     fn active_section(&self) -> usize {
         self.cell_focus.map_or(self.caret.paragraph.section, |cell| cell.caret.paragraph.table.anchor.section)
+    }
+
+    pub(crate) fn header_footer_for_edit(
+        &self, kind: HeaderFooterKind,
+    ) -> Result<Option<(DocumentVersion, HeaderFooterAddress, String)>, DocumentError> {
+        let addresses = self.editor.header_footers(self.version, self.active_section())?;
+        let mut matching = addresses.into_iter().filter(|address| address.kind == kind);
+        let Some(address) = matching.next() else { return Ok(None) };
+        if matching.next().is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        let original = self.editor.header_footer_text(self.version, address)?.to_owned();
+        Ok(Some((self.version, address, original)))
+    }
+
+    pub(crate) fn apply_header_footer_text(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.active_section() != address.anchor.section
+            || self.editor.header_footer_text(version, address)? != original
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if original == edited {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(original, edited);
+        let updated = self.editor.replace_header_footer_text(ReplaceHeaderFooterText {
+            version, address, bytes, replacement,
+        })?;
+        let index = self.page().map_or(0, |page| page.index);
+        self.version = updated;
+        self.page = document_page(&self.editor, updated, index).or_else(|_| first_page(&self.editor, updated)).ok();
+        self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+        Ok(updated != version)
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
@@ -985,6 +1021,15 @@ impl Preview {
 
 fn body_order(position: TextPosition) -> (usize, usize, usize) {
     (position.paragraph.section, position.paragraph.index, position.byte)
+}
+
+fn story_difference<'a>(old: &str, edited: &'a str) -> (Range<usize>, &'a str) {
+    let matching_bytes = |characters: &mut dyn Iterator<Item = (char, char)>| {
+        characters.take_while(|(left, right)| left == right).map(|(left, _)| left.len_utf8()).sum::<usize>()
+    };
+    let start = matching_bytes(&mut old.chars().zip(edited.chars()));
+    let tail = matching_bytes(&mut old[start..].chars().rev().zip(edited[start..].chars().rev()));
+    (start..old.len() - tail, &edited[start..edited.len() - tail])
 }
 
 fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage, DocumentError> {

@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 2/246 · 부분 41 · 검증 2/246 · 부분 40 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 2/246 · 부분 42 · 검증 2/246 · 부분 41 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -30,7 +30,7 @@
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 2 | 0/25 · 부분 2 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 4 | 0/43 · 부분 4 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
-| [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 | 0/9 | 0/8 | [NR-14](#nr-14) |
+| [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 · 부분 1 | 0/9 · 부분 1 | 0/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#native-feature-objects) | 18 | 0/1 | 0/1 | — | [NR-15](#nr-15) |
 | [화면·메뉴·작업 창·단축키](#native-feature-ui) | 30 | 0/11 · 부분 3 | 0/11 · 부분 3 | 0/1 | [NR-16](#nr-16) |
 | [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
@@ -66,7 +66,7 @@
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 굵게·기울임·밑줄 Windows 연결과 rhwp-wrap의 여섯 정렬 조회·적용. 정렬의 HWP·HWPX 재열기와 실패 원복 검증. 앱 정렬 메뉴·스타일 진행 중. · [Windows 본문 글자 서식](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 한 쪽 단순 표에서 선택 셀의 위·아래 행 삽입, 기존 입력 위치와 내용 유지 및 구조 Undo에서 대상 재선택. 양형식 재열기 확인. 열·병합·복합 표는 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
-| <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
+| <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 직접 선언한 한 문단 머리말·꼬리말의 적용 쪽 표시와 Windows 편집 창, 유니코드 변경·Undo/Redo와 두 형식 재열기 확인. 삽입·상속 범위·각주·책갈피·필드는 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [실제 HWND와 그림 픽셀](../apps/editor-native/.dosa/render.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. · [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md) |
@@ -349,7 +349,7 @@
 | [A022](<features/10-headers-notes-fields.md#a022>) 단순 머리말/꼬리말 삭제 | [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A023](<features/10-headers-notes-fields.md#a023>) 머리말/꼬리말 문단 서식 | [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A024](<features/10-headers-notes-fields.md#a024>) 머리말/꼬리말 글자 서식 | [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [A025](<features/10-headers-notes-fields.md#a025>) 머리말/꼬리말 내용 변경 | [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A025](<features/10-headers-notes-fields.md#a025>) 머리말/꼬리말 내용 변경 | [NR-14](#nr-14) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [현재 구역 머리말·꼬리말 Windows 편집](evidence/native-rust/nr-14-header-footer.md) |
 | [G100](<features/10-headers-notes-fields.md#g100>) 새 각주의 고정 스타일 인덱스 참조 오류 수정 | [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | — | — |
 
 </details>

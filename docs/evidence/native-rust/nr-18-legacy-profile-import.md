@@ -72,3 +72,9 @@ pwsh -NoProfile -File scripts/Test-NativeWorkspaceExport.ps1 -Executable <jueony
 독립 PowerShell 검사기는 메모리에서 구형 레코드를 만들고, 공개 형식의 지원 필드만 골라 UTF-8 JSON으로 쓴다. 같은 실행기로 `preview`, `import`, 새 프로세스의 `inspect`를 호출한다. PowerShell에서 계산한 원본 SHA-256과 미리 보기의 값, 새 프로세스의 업무 요약, 메시지 소유 관계, 별도 프로필 격리와 원본 보존을 검사한다. 실제 테스트는 통과했다. 로그는 `build/rhwp-wrap/nr18-synthetic-export.log`이며 생성된 합성 파일은 로그의 `evidenceDirectory`에 남는다.
 
 이 검사기는 합성 파일만 만든다. 기존 WebView 설치에서 실제 사용자 레코드를 추출하는 내보내기 기능은 지원되지 않는다.
+
+### Windows 편집기에서 가져오기
+
+업무 및 채팅 창의 **이전 업무 가져오기**에서 v1 JSON 파일을 선택한다. 미리 보기 대화상자는 업무·채팅·메시지 수와 최대 6개 업무의 이름을 보여 준다. 기본 버튼은 취소다. 확인하면 미리 보기에서 계산한 해시로 같은 파일을 검증한 뒤 현재 네이티브 프로필에 게시한다. 저장 파일이 이미 있거나 승인 전에 원본이 달라졌으면 업무 창에 오류가 표시된다.
+
+Win32 회귀 검사 `legacy_import_native_preview_cancel_approve_and_conflict`는 임시 JSON 경로로 실제 미리 보기 대화상자를 열어 취소·확인·기존 저장 파일 거절을 시험한다. 원본과 기존 스냅샷 바이트를 비교하고 다시 연 업무의 채팅 격리를 확인한다. 파일 선택기 조작은 이 테스트에서 생략하고 합성 경로를 직접 전달한다.

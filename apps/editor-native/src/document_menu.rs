@@ -98,6 +98,7 @@ pub(crate) enum MenuCommand {
     ParagraphSpacingAfter = 1512,
     EditObjectCaption = 1513,
     SectionOneColumn = 1514,
+    ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
 }
 
@@ -157,6 +158,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),

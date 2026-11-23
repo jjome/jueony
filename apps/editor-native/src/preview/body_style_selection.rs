@@ -21,6 +21,17 @@ impl BodyStyleSelection {
 }
 
 impl Preview {
+    pub(crate) fn import_body_style(
+        &mut self, version: DocumentVersion, source: &[u8], id: u8, name: &str,
+    ) -> Result<(), DocumentError> {
+        if self.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, _) = self.editor.import_paragraph_style(version, source, id, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn capture_body_style_selection(&self) -> Result<BodyStyleSelection, DocumentError> {
         if self.cell_view_active() {
             return Err(DocumentError::Unsupported);

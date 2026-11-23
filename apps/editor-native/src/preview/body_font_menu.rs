@@ -96,7 +96,7 @@ impl BodyFontMenu {
     }
 }
 
-pub(super) fn choose_declaration<Id: Copy + Into<u16>>(
+pub(crate) fn choose_declaration<Id: Copy + Into<u16>>(
     window: HWND, screen_x: i32, screen_y: i32, declarations: &[(Id, String)], current: Option<u16>,
 ) -> WinResult<Option<Id>> {
     if declarations.is_empty() {

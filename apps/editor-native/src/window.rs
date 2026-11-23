@@ -52,6 +52,7 @@ use crate::{
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     image_file_dialog::open_png,
+    insert_table_dialog::insert_table_dimensions,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
@@ -99,6 +100,7 @@ enum FileCommand {
     SaveNew,
     PageSetup,
     InsertPng,
+    InsertTable,
     ExportPdf,
     Print,
     Recover,
@@ -460,6 +462,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
+            MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
@@ -1326,6 +1329,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
+            FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
@@ -1471,6 +1475,24 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         self.apply_png_path(hwnd, (version, at, setup), &path);
+    }
+
+    fn insert_table(&self, hwnd: HWND) {
+        let base = self.preview.borrow().body_insertion();
+        let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
+        let dimensions = match insert_table_dimensions(hwnd) {
+            Ok(Some(dimensions)) => dimensions,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let result = self.preview.borrow_mut().insert_table(base, dimensions);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 표를 만들 수 없습니다."),
+        }
     }
 
     fn apply_png_path(

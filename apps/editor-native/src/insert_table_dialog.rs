@@ -1,0 +1,393 @@
+use std::cell::{Cell, RefCell};
+use std::fmt;
+
+use jueony_editor_native::TableDimensions;
+use windows::Win32::Foundation::{E_UNEXPECTED, HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
+    ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+    WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
+    WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+};
+use windows::core::{Error, PCWSTR, Result as WinResult, w};
+
+const ROWS: u16 = 580;
+const COLUMNS: u16 = 581;
+const STATUS: u16 = 582;
+const ACCEPT: u16 = IDOK.0 as u16;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const FAILED: isize = 3;
+const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+const MAX_FIELD_LENGTH: usize = 16;
+// Keep the existing explicit table dialog's bounds on synchronous cell creation.
+const MAX_AXIS: u16 = 256;
+const MAX_CELLS: u32 = 4096;
+
+#[derive(Debug)]
+pub(crate) enum InsertTableDialogError {
+    InvalidOwner,
+    Windows(Error),
+}
+
+impl fmt::Display for InsertTableDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str("표 만들기 대화상자를 열 수 없습니다.")
+    }
+}
+
+impl std::error::Error for InsertTableDialogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidOwner => None,
+            Self::Windows(error) => Some(error),
+        }
+    }
+}
+
+/// Prompts for dimensions using a modal owned by a window on this UI thread.
+pub(crate) fn insert_table_dimensions(owner: HWND) -> Result<Option<TableDimensions>, InsertTableDialogError> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    let mut process = 0;
+    let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
+    if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
+        return Err(InsertTableDialogError::InvalidOwner);
+    }
+    let state = DialogState::default();
+    let template = native_template();
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(InsertTableDialogError::Windows)?;
+    // The aligned template and its state both live through the synchronous modal call.
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const DialogState) as isize),
+        )
+    };
+    if let Some(error) = state.failure.into_inner() {
+        return Err(InsertTableDialogError::Windows(error));
+    }
+    match result {
+        result if result == ACCEPT as isize => state.accepted.get().map(Some)
+            .ok_or_else(|| InsertTableDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+        result if result == CANCEL as isize => Ok(None),
+        _ => Err(InsertTableDialogError::Windows(Error::from_thread())),
+    }
+}
+
+#[derive(Default)]
+struct DialogState {
+    accepted: Cell<Option<TableDimensions>>,
+    failure: RefCell<Option<Error>>,
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        let state = unsafe { &*(parameter.0 as *const DialogState) };
+        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        if let Err(error) = initialize(window) {
+            fail(window, state, error);
+        }
+        return 1;
+    }
+    let command = (message == WM_COMMAND && word.0 >> 16 == 0).then_some(word.0 as u16);
+    if command == Some(CANCEL) || message == WM_CLOSE {
+        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if command != Some(ACCEPT) {
+        return 0;
+    }
+    let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const DialogState).as_ref() };
+    let Some(state) = state else { return 0 };
+    if let Err(error) = accept(window, state) {
+        fail(window, state, error);
+    }
+    1
+}
+
+fn initialize(window: HWND) -> WinResult<()> {
+    for id in [ROWS, COLUMNS] {
+        let field = unsafe { GetDlgItem(Some(window), id.into())? };
+        unsafe {
+            SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_LENGTH)), None);
+            SetDlgItemTextW(window, id.into(), w!("2"))?;
+        }
+    }
+    Ok(())
+}
+
+fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
+    match dimensions(read_axis(window, ROWS)?, read_axis(window, COLUMNS)?) {
+        Ok(result) => {
+            state.accepted.set(Some(result));
+            unsafe { EndDialog(window, ACCEPT as isize) }
+        }
+        Err((id, message)) => unsafe {
+            SetDlgItemTextW(window, STATUS.into(), message)?;
+            let field = GetDlgItem(Some(window), id.into())?;
+            let _ = SetFocus(Some(field));
+            SendMessageW(field, EM_SETSEL, None, Some(LPARAM(-1)));
+            Ok(())
+        },
+    }
+}
+
+fn read_axis(window: HWND, id: u16) -> WinResult<Option<u16>> {
+    let field = unsafe { GetDlgItem(Some(window), id.into())? };
+    let length = unsafe { GetWindowTextLengthW(field) } as usize;
+    if !(1..=MAX_FIELD_LENGTH).contains(&length) {
+        return Ok(None);
+    }
+    let mut text = [0; MAX_FIELD_LENGTH + 1];
+    let read = unsafe { GetWindowTextW(field, &mut text) } as usize;
+    if read != length {
+        return Ok(None);
+    }
+    Ok(String::from_utf16(&text[..read]).ok().and_then(|text| parse_axis(&text)))
+}
+
+fn parse_axis(text: &str) -> Option<u16> {
+    let text = text.trim();
+    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok().filter(|count| (1..=MAX_AXIS).contains(count))
+}
+
+fn dimensions(rows: Option<u16>, columns: Option<u16>) -> Result<TableDimensions, (u16, PCWSTR)> {
+    let rows = rows.ok_or((ROWS, w!("줄 수에 1~256 사이의 정수를 입력하세요.")))?;
+    let columns = columns.ok_or((COLUMNS, w!("칸 수에 1~256 사이의 정수를 입력하세요.")))?;
+    if u32::from(rows) * u32::from(columns) > MAX_CELLS {
+        return Err((COLUMNS, w!("한 표에는 4,096칸까지 만들 수 있습니다. 줄 수나 칸 수를 줄여 주세요.")));
+    }
+    Ok(TableDimensions { rows, columns })
+}
+
+fn fail(window: HWND, state: &DialogState, error: Error) {
+    *state.failure.borrow_mut() = Some(error);
+    let _ = unsafe { EndDialog(window, FAILED) };
+}
+
+fn native_template() -> Vec<u32> {
+    const STATIC: u16 = 0x0082;
+    const EDIT: u16 = 0x0081;
+    const BUTTON: u16 = 0x0080;
+    const LABEL: u16 = u16::MAX;
+    const TAB: u32 = WS_TABSTOP.0;
+    const NUMBER: u32 = TAB | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
+    let controls = [
+        (LABEL, STATIC, [12, 14, 45, 12], 0, "줄 수"),
+        (ROWS, EDIT, [58, 11, 54, 15], NUMBER, ""),
+        (LABEL, STATIC, [122, 14, 45, 12], 0, "칸 수"),
+        (COLUMNS, EDIT, [170, 11, 54, 15], NUMBER, ""),
+        (LABEL, STATIC, [12, 34, 212, 22], 0, "줄과 칸은 각각 1~256, 전체 칸은 4,096개까지 만들 수 있습니다."),
+        (STATUS, STATIC, [12, 59, 212, 24], 0, ""),
+        (ACCEPT, BUTTON, [88, 91, 64, 18], TAB | BS_DEFPUSHBUTTON as u32, "만들기"),
+        (CANCEL, BUTTON, [160, 91, 64, 18], TAB, "취소"),
+    ];
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 236, 120, 0, 0];
+    units.extend("표 만들기".encode_utf16().chain([0, 9]));
+    units.extend("Segoe UI".encode_utf16().chain([0]));
+    for (id, class, bounds, style, text) in controls {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        let style = style | (WS_CHILD | WS_VISIBLE).0;
+        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        units.extend(bounds);
+        units.extend([id, 0xffff, class]);
+        units.extend(text.encode_utf16().chain([0, 0]));
+    }
+    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItemTextW,
+        GetWindow, IsDialogMessageW, KillTimer, MSG, PostQuitMessage, SetTimer, WINDOW_EX_STYLE,
+        WM_KEYDOWN, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::BOOL;
+
+    #[test]
+    fn table_axes_and_total_are_bounded() {
+        assert_eq!(parse_axis(" 2 "), Some(2));
+        for invalid in ["", "0", "-1", "+1", "1.5", "한", "２", "257", "9999999999999999"] {
+            assert_eq!(parse_axis(invalid), None, "{invalid:?}");
+        }
+        assert_eq!(dimensions(Some(1), Some(1)).unwrap(), TableDimensions { rows: 1, columns: 1 });
+        assert_eq!(dimensions(parse_axis("256"), parse_axis("16")).unwrap(), TableDimensions { rows: 256, columns: 16 });
+        assert_eq!(dimensions(parse_axis("256"), parse_axis("17")).unwrap_err().0, COLUMNS);
+        assert_eq!(dimensions(parse_axis("257"), parse_axis("1")).unwrap_err().0, ROWS);
+        assert_eq!(dimensions(parse_axis("1"), parse_axis("257")).unwrap_err().0, COLUMNS);
+    }
+
+    #[test]
+    fn rejects_a_missing_owner() {
+        assert!(matches!(insert_table_dimensions(HWND::default()), Err(InsertTableDialogError::InvalidOwner)));
+    }
+
+    #[test]
+    #[ignore = "requires Windows permission to create an inactive test desktop"]
+    fn owned_modal_accepts_only_valid_values_and_handles_native_cancel_keys() {
+        on_test_desktop(|| {
+            assert_eq!(fixture(Action::Key(VK_RETURN), check_defaults), Some(TableDimensions { rows: 2, columns: 2 }));
+            assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_input), Some(TableDimensions { rows: 256, columns: 16 }));
+            assert_eq!(fixture(Action::Key(VK_ESCAPE), set_nine_rows), None);
+            assert_eq!(fixture(Action::Cancel, set_nine_rows), None);
+            assert_eq!(fixture(Action::Close, set_nine_rows), None);
+        });
+    }
+
+    fn on_test_desktop(exercise: impl FnOnce() + Send + 'static) {
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+            mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> BOOL);
+        // DESKTOP_READOBJECTS | CREATEWINDOW | CREATEMENU | WRITEOBJECTS.
+        const DIALOG_ACCESS: u32 = 0x0087;
+        let (address, result) = std::thread::spawn(move || {
+            let name: Vec<_> = format!("Jueony-Table-Dialog-{}", std::process::id()).encode_utf16().chain([0]).collect();
+            // CreateDesktop associates this thread with the test desktop without displaying it.
+            let desktop = unsafe {
+                CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, DIALOG_ACCESS, null())
+            };
+            assert!(!desktop.is_invalid(), "{}", Error::from_thread());
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(exercise));
+            (desktop.0.addr(), result)
+        }).join().unwrap();
+        // The UI thread, including any Windows-owned helper windows, has exited.
+        assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool(), "{}", Error::from_thread());
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+
+    #[derive(Clone, Copy)]
+    enum Action {
+        Key(VIRTUAL_KEY),
+        Cancel,
+        Close,
+    }
+
+    struct Driver {
+        action: Action,
+        prepare: fn(HWND) -> Result<(), String>,
+        attempts: Cell<u16>,
+        result: RefCell<Option<Result<(), String>>>,
+    }
+
+    fn fixture(action: Action, prepare: fn(HWND) -> Result<(), String>) -> Option<TableDimensions> {
+        let driver = Driver { action, prepare, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Table sizing fixture"), WS_OVERLAPPEDWINDOW,
+                0, 0, 320, 180, None, None, Some(HINSTANCE(GetModuleHandleW(None).unwrap().0)), None,
+            ).unwrap()
+        };
+        let result = unsafe {
+            SetWindowLongPtrW(owner, GWLP_USERDATA, (&raw const driver) as isize);
+            assert_ne!(SetTimer(Some(owner), 1, 25, Some(drive)), 0);
+            let result = insert_table_dimensions(owner);
+            let _ = KillTimer(Some(owner), 1);
+            let enabled = IsWindowEnabled(owner).as_bool();
+            DestroyWindow(owner).unwrap();
+            assert!(enabled);
+            result
+        };
+        driver.result.into_inner().expect("the modal fixture ran").unwrap();
+        result.unwrap()
+    }
+
+    unsafe extern "system" fn drive(owner: HWND, _message: u32, timer: usize, _tick: u32) {
+        let driver = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const Driver).as_ref() };
+        let Some(driver) = driver else { return };
+        let dialog = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&dialog| {
+            dialog != owner && unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner)
+        });
+        driver.attempts.set(driver.attempts.get() + 1);
+        if driver.attempts.get() >= 120 {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                *driver.result.borrow_mut() = Some(Err("owned modal fixture timed out".into()));
+                if let Some(dialog) = dialog {
+                    SendMessageW(dialog, WM_CLOSE, None, None);
+                } else {
+                    PostQuitMessage(1);
+                }
+            }
+            return;
+        }
+        let Some(dialog) = dialog else { return };
+        if driver.result.borrow().is_some() {
+            return;
+        }
+        let result = if unsafe { IsWindowEnabled(owner) }.as_bool() {
+            Err("the modal did not disable its owner".into())
+        } else {
+            (driver.prepare)(dialog).and_then(|()| match driver.action {
+                Action::Key(key) => press(dialog, key),
+                Action::Cancel => {
+                    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(CANCEL.into())), None) };
+                    Ok(())
+                }
+                Action::Close => {
+                    unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
+                    Ok(())
+                }
+            })
+        };
+        if result.is_err() {
+            unsafe { SendMessageW(dialog, WM_CLOSE, None, None) };
+        }
+        *driver.result.borrow_mut() = Some(result);
+    }
+
+    fn check_defaults(dialog: HWND) -> Result<(), String> {
+        let counts = [ROWS, COLUMNS].map(|id| read_axis(dialog, id).ok().flatten());
+        (counts == [Some(2), Some(2)]).then_some(()).ok_or_else(|| format!("unexpected initial values {counts:?}"))
+    }
+
+    fn correct_invalid_input(dialog: HWND) -> Result<(), String> {
+        set_value(dialog, ROWS, w!("-1"))?;
+        press(dialog, VK_RETURN)?;
+        if !status_text(dialog).contains("줄 수") {
+            return Err("invalid row count did not report a row error".into());
+        }
+        set_value(dialog, ROWS, w!("256"))?;
+        set_value(dialog, COLUMNS, w!("17"))?;
+        press(dialog, VK_RETURN)?;
+        if !status_text(dialog).contains("4,096") {
+            return Err("the invalid cell product did not report the cap".into());
+        }
+        set_value(dialog, COLUMNS, w!("16"))
+    }
+
+    fn set_nine_rows(dialog: HWND) -> Result<(), String> {
+        set_value(dialog, ROWS, w!("9"))
+    }
+
+    fn set_value(dialog: HWND, id: u16, value: PCWSTR) -> Result<(), String> {
+        unsafe { SetDlgItemTextW(dialog, id.into(), value) }.map_err(|error| error.to_string())
+    }
+
+    fn status_text(dialog: HWND) -> String {
+        let mut text = [0; 128];
+        let size = unsafe { GetDlgItemTextW(dialog, STATUS.into(), &mut text) } as usize;
+        String::from_utf16_lossy(&text[..size])
+    }
+
+    fn press(dialog: HWND, key: VIRTUAL_KEY) -> Result<(), String> {
+        let field = unsafe { GetDlgItem(Some(dialog), ROWS.into()) }.map_err(|error| error.to_string())?;
+        let message = MSG { hwnd: field, message: WM_KEYDOWN, wParam: WPARAM(key.0.into()), ..Default::default() };
+        unsafe { IsDialogMessageW(dialog, &message) }.as_bool().then_some(())
+            .ok_or_else(|| format!("dialog manager rejected virtual key {}", key.0))
+    }
+}

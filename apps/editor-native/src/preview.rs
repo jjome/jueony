@@ -2,10 +2,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    BodyCaretRect, BodyUnderline, CellEditReceipt, CellTextPosition, CellTextRange, CharacterFormat,
+    BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony, PageLength, Paragraph, ReplaceCellText,
-    ReplaceText, SaveReceipt, SectionPageSetup, TextPosition, TextRange, open,
+    ReplaceText, SaveReceipt, SectionPageSetup, TableDimensions, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -120,19 +120,46 @@ impl Preview {
         self.cell_focus.map_or(self.caret.paragraph.section, |cell| cell.caret.paragraph.table.anchor.section)
     }
 
-    pub(crate) fn picture_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
+    pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         if self.cell_focus.is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);
         }
         let snapshot = self.text_snapshot()?;
+        Ok((snapshot.version, self.caret))
+    }
+
+    pub(crate) fn picture_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
+        let (version, caret) = self.body_insertion()?;
         let setup = self.editor.section_page_setup(self.version, self.caret.paragraph.section)?;
-        Ok((snapshot.version, self.caret, setup))
+        Ok((version, caret, setup))
+    }
+
+    pub(crate) fn insert_table(
+        &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != base {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, at) = base;
+        let version = self.editor.insert_table(version, at, dimensions.rows, dimensions.columns)?;
+        let cell = self.editor.tables(version, at.paragraph).ok().and_then(|tables| {
+            let [table] = tables.as_slice() else { return None };
+            let paragraph = CellParagraph { table: *table, row: 0, column: 0, paragraph: 0 };
+            let cell = CellTextPosition { paragraph, byte: 0 };
+            self.editor.cell_caret_rect(version, cell).ok().map(|_| cell)
+        });
+        if let Some(cell) = cell {
+            self.publish_cell_caret(version, cell);
+        } else {
+            self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        }
+        Ok(())
     }
 
     pub(crate) fn insert_picture(
         &mut self, version: DocumentVersion, at: TextPosition, size: (PageLength, PageLength), png: &[u8],
     ) -> Result<(), DocumentError> {
-        if version != self.version || self.cell_focus.is_some() || self.caret != at || self.selected_bytes()?.is_some() {
+        if self.body_insertion()? != (version, at) {
             return Err(DocumentError::StaleVersion);
         }
         let version = self.editor.insert_inline_png(version, at, size.0, size.1, png)?;
@@ -1017,6 +1044,34 @@ mod tests {
         let mut clipboard = TestClipboard { text: Some(" 새".into()), reject_writes: false };
         preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
         assert!(preview.text_snapshot().unwrap().text.contains(" 새"));
+    }
+
+    #[test]
+    fn new_simple_table_activates_a_blank_cell_and_is_undoable() {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        let size = TableDimensions { rows: 2, columns: 3 };
+        preview.insert_table(base, size).unwrap();
+        assert_eq!(preview.page().unwrap().table_cells.len(), 6);
+        assert!(matches!(preview.text_snapshot().unwrap().paragraph,
+            DocumentSourceLocation::Cell(address) if address.row == 0 && address.column == 0));
+        let inserted = preview.version;
+        assert!(preview.committed_unit('한' as u16));
+        assert_eq!(preview.text_snapshot().unwrap().text, "한");
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = preview.editor.encode_document(preview.version, format).unwrap();
+            let opened = preview.editor.open_document(&bytes).unwrap();
+            let table = preview.editor.tables(opened, START.paragraph).unwrap()[0];
+            let at = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            assert_eq!(preview.editor.cell_paragraph(opened, at).unwrap(), "한");
+            assert_eq!(preview.editor.page_layout(opened, 0..1).unwrap().pages[0].table_cells.len(), 6);
+        }
+        preview.restore_history(false);
+        assert_eq!(preview.text_snapshot().unwrap().text, "");
+        assert!(preview.version.revision > inserted.revision);
+        preview.restore_history(false);
+        assert!(preview.page().unwrap().table_cells.is_empty());
+        assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Body(START.paragraph));
     }
 
     #[test]

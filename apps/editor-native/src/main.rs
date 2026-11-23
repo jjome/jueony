@@ -19,6 +19,8 @@ mod folder_picker;
 #[cfg(windows)]
 mod image_file_dialog;
 #[cfg(windows)]
+mod insert_table_dialog;
+#[cfg(windows)]
 mod launch_arguments;
 #[cfg(windows)]
 mod model_dialog;

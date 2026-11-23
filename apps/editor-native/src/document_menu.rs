@@ -44,6 +44,7 @@ pub(crate) enum MenuCommand {
     InsertPng,
     ModelWithReference,
     WorkspaceChat,
+    InsertTable,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -74,6 +75,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
+        (MenuCommand::InsertTable, w!("표 만들기")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),

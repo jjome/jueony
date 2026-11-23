@@ -52,6 +52,22 @@ AUTO 시료는 HWP 변환의 `docInfo/paraShape/0/textDir` 손실을 보고한�
 
 시료는 `apps/editor-native/tests/fixtures/nr17-page-overlap*.hwpx`에 있다. 테스트와 직렬화 보고 로그는 `build/nr-17/overlap-corpus/cargo-overlap-final.log`와 `build/nr-17/overlap-corpus/serializer-report.log`다.
 
+## N001 행 단위 페이지 분할
+
+합성 HWPX의 첫 표에 `pageBreak="CELL"`과 본문 흐름을 지정하고, 39,000 HWPUNIT 행 두 개와 짧은 후속 문단을 넣었다. 기존 단락 글줄 지표를 제거해 엔진이 이 크기로 조판하도록 했다. 첫 행은 첫 쪽에, 둘째 행과 후속 본문은 다음 쪽에 표시된다. 다음 쪽 표 프레임의 원점과 크기를 첫 쪽 프레임과 대조해 분할 원점이 밀리는 경우를 검출한다. 시료는 `apps/editor-native/tests/fixtures/nr17-page-split-table.hwpx`에 있다.
+
+HWP와 HWPX 모두 원본 파일 재열기, 복구본 게시와 복원, 같은 형식과 반대 형식의 사본 저장·일반 저장·재열기를 검사한다. 두 쪽의 표·셀 구조와 페이지별 텍스트 순서를 비교한다. 이미 채워진 대상의 `TargetExists`와 원본·기존 대상 바이트 보존도 확인한다. 준비 엔진의 직렬화 손실 보고는 두 형식 모두 비어 있다.
+
+고정 기준은 `6f4eed9a41ea7ab6de0c52b6d09370e91e3f21ac`이다. 구조 SHA-256은 `3c1ed9f08cfe412d5b968a4a7451dd0fb0ab00c6b106feee61555166abd41429`이다. Windows GNU 오프라인 `native_multipage_storage`에서 분할 사례와 기존 다쪽 회귀를 함께 검증했다. 실행 및 손실 보고 로그는 `build/nr-17/split-table`에 있다.
+
+## NR-17 기본 자동 검증 마감 기준
+
+- 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다.
+- 비표시 Windows 데스크톱에서 두 형식의 강제 종료 후 시작 모달, 원본 연결 없는 복구, 새 사본 저장·재열기를 확인한다. 게시 실패 후 기존 초안 유지와 같은 ID 재시도 회귀는 `580915e7`에서 확인했으며 마감 후보에 포함해 재실행한다.
+- 중첩·겹침·행 단위 분할의 합성 시료에서 허용된 사본은 구조 지문을 유지하고, 알려진 손실은 typed 오류와 사용자 안내로 거절하며 원본과 기존 대상을 보호한다.
+
+NR-17 전체 완료까지는 독립 한글에서 실제 복합 문서의 조판을 대조하는 검사와 실제 권한 조합, G104의 복구본 폐기 실패 시 열린 문서 상태, G129의 Word·PDF 입력 HWPX 변환이 남아 있다.
+
 ## 재현
 
 준비된 엔진은 기준 `1a76570e833917d15817415a53c09ad61ab3203f`, 소스 ID `1bf746d86ab660f6`이다. 시작 전에 준비 매니페스트의 기준과 패치 253개 해시를 확인했다. 기존 Windows GNU 도구 환경에서 Cargo 출력과 임시 프로필 경로를 이 worktree의 `build/nr-17` 아래로 설정한다.

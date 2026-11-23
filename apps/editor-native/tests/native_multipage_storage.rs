@@ -156,6 +156,8 @@ const NESTED_TEXT: &str = "중첩 셀 🧩";
 const OVERLAP: &[u8] = include_bytes!("fixtures/nr17-page-overlap.hwpx");
 const OVERLAP_AUTO: &[u8] = include_bytes!("fixtures/nr17-page-overlap-auto.hwpx");
 const OVERLAP_SHA256: &str = "03ea6061e0bc8f0c215c7f109e4e04bfb347c4ba8d3b700b9b450dd322951c61";
+const SPLIT_TABLE: &[u8] = include_bytes!("fixtures/nr17-page-split-table.hwpx");
+const SPLIT_SHA256: &str = "3c1ed9f08cfe412d5b968a4a7451dd0fb0ab00c6b106feee61555166abd41429";
 const NESTED_SHA256: &str = "3286a72ab5a64a52be064c443adbdb77b5775e156d1ffa22a4a68512a453aa0b";
 
 fn reopen_structure(path: &Path) -> Vec<PageStructure> {
@@ -331,8 +333,6 @@ fn assert_page_overlap(structure: &[PageStructure]) {
 
 #[test]
 fn page_crossing_overlaps_preserve_frame_ownership_in_both_formats() {
-    let scratch = tempfile::tempdir().unwrap();
-    let store = DraftRecovery::open(scratch.path()).unwrap();
     let mut author = open();
     let authored = author.open_document(OVERLAP).unwrap();
     let expected = document_structure(&author, authored);
@@ -340,35 +340,64 @@ fn page_crossing_overlaps_preserve_frame_ownership_in_both_formats() {
     let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
     assert_eq!(format!("{fingerprint:x}"), OVERLAP_SHA256);
     eprintln!("Page-crossing overlap SHA-256 {fingerprint:x}");
+    assert_multipage_copy_roundtrips(OVERLAP, &expected);
+}
 
+#[test]
+fn row_split_preserves_fragment_origin_and_following_body_in_both_formats() {
+    let mut author = open();
+    let authored = author.open_document(SPLIT_TABLE).unwrap();
+    let expected = document_structure(&author, authored);
+    assert_eq!(expected.len(), 2);
+    assert_eq!(expected[0].text, "분할 첫 행");
+    assert_eq!(expected[1].text, "분할 다음 행분할 표 뒤 본문");
+    assert_eq!(expected[0].tables.len(), 1);
+    assert_eq!(expected[1].tables, expected[0].tables);
+    let [_, top, _, height] = expected[0].tables[0];
+    assert!(top > 0 && height > 0 && top + height < expected[0].size[3]);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(format!("{fingerprint:x}"), SPLIT_SHA256);
+    eprintln!("Row-split structure SHA-256 {fingerprint:x}");
+    assert_multipage_copy_roundtrips(SPLIT_TABLE, &expected);
+}
+
+fn assert_multipage_copy_roundtrips(hwpx: &[u8], expected: &[PageStructure]) {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let mut author = open();
+    let authored = author.open_document(hwpx).unwrap();
     for (format, extension, other, other_extension) in [
         (DocumentFormat::Hwp, "hwp", DocumentFormat::Hwpx, "hwpx"),
         (DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwp, "hwp"),
     ] {
         let input = if format == DocumentFormat::Hwpx {
-            OVERLAP.to_vec()
+            hwpx.to_vec()
         } else {
             author.encode_document(authored, format).unwrap()
         };
-        let source = scratch.path().join(format!("overlap-source.{extension}"));
+        let source = scratch.path().join(format!("source.{extension}"));
         fs::write(&source, &input).unwrap();
         let mut editor = open();
         let opened = editor.open_file(source.clone()).unwrap();
-        assert_eq!(document_structure(&editor, opened), expected, "{format:?} input");
+        assert_eq!(document_structure(&editor, opened).as_slice(), expected, "{format:?} input");
         let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
         let id = store.publish(None, &snapshot).unwrap();
         let restored = DraftRecovery::open(scratch.path()).unwrap().read(&id).unwrap().unwrap()
             .restore(&mut editor).unwrap();
-        assert_eq!(document_structure(&editor, restored), expected, "{format:?} recovery");
+        assert_eq!(document_structure(&editor, restored).as_slice(), expected, "{format:?} recovery");
         assert_eq!(editor.save_document(restored), Err(FileError::NoFileBinding));
 
+        let occupied = scratch.path().join(format!("occupied.{extension}"));
+        fs::write(&occupied, &input).unwrap();
+        assert_eq!(editor.save_new_file(restored, occupied.clone()), Err(FileError::TargetExists));
         for (output_format, ext) in [(format, extension), (other, other_extension)] {
-            let target = scratch.path().join(format!("overlap-copy-{extension}.{ext}"));
+            let target = scratch.path().join(format!("copy-{extension}.{ext}"));
             assert_eq!(editor.save_new_file(restored, target.clone()).unwrap().format, output_format);
             assert_eq!(editor.save_document(restored).unwrap().path, target);
-            assert_eq!(reopen_structure(&target), expected, "{format:?} to {output_format:?}");
+            assert_eq!(reopen_structure(&target).as_slice(), expected, "{format:?} to {output_format:?}");
         }
         assert_eq!(fs::read(source).unwrap(), input);
+        assert_eq!(fs::read(occupied).unwrap(), input);
     }
 }
 

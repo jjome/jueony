@@ -69,10 +69,22 @@ fn main() {
         assert_eq!(caret.page_index, 0);
         assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
         let end_snapshot = StoredCellSelection::capture(fingerprint, path.clone(), end, &resolver).unwrap();
-        assert_eq!(end_snapshot.restore(fingerprint, &resolver).unwrap(), (&path, end));
+        store.save_document_cell_state(&loaded, ViewPreferences::FitPage, None, end_snapshot).unwrap();
+        editor.close_document(reopened).unwrap();
+        let reopened = editor.open_file(file.clone()).unwrap();
+        let resolver = editor.cell_view_resolver(reopened).unwrap();
+        let store = ViewPreferencesStore::open_document(&root, workspace, &file).unwrap();
+        let loaded = store.load().unwrap();
+        assert_eq!(loaded.cell_selection().unwrap().restore(fingerprint, &resolver).unwrap(), (&path, end));
         let end_geometry = resolver.caret(&path, end);
         println!("{name}: final emoji boundary geometry available={}", end_geometry.is_some());
-        if end_geometry.is_none() {
+        if let Some(rect) = end_geometry {
+            assert_eq!(rect.page_index, 0);
+            assert!(rect.x.is_finite() && rect.y.is_finite() && rect.height.is_finite() && rect.height > 0.0);
+            println!("{name}: interior ({:.3}, {:.3}), end ({:.3}, {:.3}), height={:.3} DIP",
+                caret.x, caret.y, rect.x, rect.y, rect.height);
+            assert!(rect.y > caret.y || (rect.y == caret.y && rect.x > caret.x));
+        } else {
             missing_end_carets.push(name);
         }
         let block = CellViewLocation::Block { anchor, focus };

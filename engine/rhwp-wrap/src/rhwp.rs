@@ -3,6 +3,7 @@ mod header_footer;
 mod page_setup;
 mod paragraph_alignment;
 mod pictures;
+mod objects;
 mod preservation;
 mod sources;
 mod table_rows;

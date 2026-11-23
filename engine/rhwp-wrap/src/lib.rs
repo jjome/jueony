@@ -337,6 +337,41 @@ pub struct PagePicture {
     pub png: Vec<u8>,
 }
 
+/// Direct body object identity within the current document state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyObjectAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyObjectKind {
+    Table,
+    Picture,
+    Shape,
+    TextBox,
+    Group,
+    Equation,
+    Chart,
+    Ole,
+}
+
+/// Stored object dimensions and offsets, in HWPUNIT.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyObject {
+    pub address: BodyObjectAddress,
+    pub kind: BodyObjectKind,
+    pub width: PageLength,
+    pub height: PageLength,
+    pub horizontal_offset: PageLength,
+    pub vertical_offset: PageLength,
+    pub z_order: i32,
+    pub inline: bool,
+    pub locked: bool,
+    pub caption_paragraphs: Option<usize>,
+    pub text_box_paragraphs: Option<usize>,
+}
+
 impl Page {
     /// Find the topmost visible PNG at a page-local point in DIPs.
     pub fn picture_at(&self, x: f64, y: f64) -> Option<PictureAddress> {
@@ -787,6 +822,11 @@ impl Document {
         width: PageLength,
     ) -> Result<AppliedTableCreation, TableCreationError> {
         self.inner.insert_table_with_width(at, rows, columns, width)
+    }
+
+    /// List direct body objects and their stored properties in control order.
+    pub fn body_objects(&self, paragraph: BodyParagraph) -> Option<Vec<BodyObject>> {
+        self.inner.body_objects(paragraph)
     }
 
     /// List direct picture controls in one body paragraph in control order.

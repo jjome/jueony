@@ -48,9 +48,9 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
-        let approval = dialog::approve_calculation(hwnd, &|formula| {
+        let approval = dialog::approve_calculation(hwnd, &|formula, format| {
             self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
-                .preview_calculation(target, formula).map_err(|error| match error {
+                .preview_calculation(target, formula, format).map_err(|error| match error {
                 DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 계산하세요.",
                 DocumentError::InvalidTableFormula => "수식과 참조 셀을 확인하세요.",
                 _ => "선택한 셀을 계산할 수 없습니다.",
@@ -65,7 +65,7 @@ impl WindowState {
             return;
         }
         self.run_edit_key(hwnd, |preview| {
-            match preview.apply_calculation(target, &approval.formula, &approval.value) {
+            match preview.apply_calculation(target, &approval.formula, approval.format, &approval.value) {
                 Ok(()) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
                 Err(_) => preview.show_notice("계산 결과를 적용할 수 없습니다."),
@@ -87,7 +87,7 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Mode { Apply, Stale, FormulaApply, FormulaCancel }
+    enum Mode { Apply, Stale, Integer, GroupedDecimal, FormulaApply, FormulaCancel }
 
     struct Driver {
         preview: *const RefCell<Preview>,
@@ -123,7 +123,12 @@ mod tests {
         windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread_id: u32) -> HANDLE);
         windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+        windows::core::link!("kernel32.dll" "system" fn GetThreadLocale() -> u32);
+        windows::core::link!("kernel32.dll" "system" fn SetThreadLocale(locale: u32) -> windows::core::BOOL);
         std::thread::spawn(|| {
+            let initial_locale = unsafe { GetThreadLocale() };
+            let test_locale = 0x040c; // French (France) uses a decimal comma.
+            assert!(unsafe { SetThreadLocale(test_locale) }.as_bool());
             // Establish the process's default UI desktop before opening a private one.
             let default_owner = create_owner();
             let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
@@ -134,14 +139,16 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
             let result = std::panic::catch_unwind(|| {
                 for extension in ["hwp", "hwpx"] {
-                    for mode in [Mode::Apply, Mode::Stale] {
+                    for mode in [Mode::Apply, Mode::Stale, Mode::Integer, Mode::GroupedDecimal] {
                         exercise(extension, mode);
+                        assert_eq!(unsafe { GetThreadLocale() }, test_locale);
                         let mut message = MSG::default();
                         unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
                     }
                 }
             });
             assert!(unsafe { SetThreadDesktop(previous) }.as_bool(), "failed to restore desktop: {}", Error::from_thread());
+            assert!(unsafe { SetThreadLocale(initial_locale) }.as_bool());
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
             if !unsafe { CloseDesktop(desktop) }.as_bool() {
                 let error = Error::from_thread();
@@ -275,23 +282,29 @@ mod tests {
 
         DRIVER.with(|driver| driver.replace(Some(Driver { preview: &preview, mode, attempts: 0, observed: false })));
         assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
-        let approval = dialog::approve_calculation(owner, &|formula| {
-            preview.borrow().preview_calculation(target, formula).map_err(|_| "계산할 수 없습니다.")
+        let approval = dialog::approve_calculation(owner, &|formula, format| {
+            preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
         }).unwrap().unwrap();
         let _ = unsafe { KillTimer(Some(owner), 221) };
         assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
 
         let mut preview = preview.borrow_mut();
-        let apply = preview.apply_calculation(target, &approval.formula, &approval.value);
+        let apply = preview.apply_calculation(target, &approval.formula, approval.format, &approval.value);
         let current = preview.page_with_version().unwrap().0;
+        let expected = match mode {
+            Mode::Apply => "3.00",
+            Mode::Integer => "1234",
+            Mode::GroupedDecimal => "1,234.5",
+            _ => "old",
+        };
         match mode {
-            Mode::Apply => {
+            Mode::Apply | Mode::Integer | Mode::GroupedDecimal => {
                 apply.unwrap();
                 assert_eq!(current.revision, original.revision + 1);
                 preview.restore_history(false);
                 assert_eq!(preview.text_snapshot().unwrap().text, "old");
                 preview.restore_history(true);
-                assert_eq!(preview.text_snapshot().unwrap().text, "3.00");
+                assert_eq!(preview.text_snapshot().unwrap().text, expected);
             }
             Mode::Stale => {
                 assert_eq!(apply, Err(DocumentError::StaleVersion));
@@ -306,7 +319,6 @@ mod tests {
         let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
         let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
         assert_eq!(editor.cell_paragraph(reopened, cell(0)).unwrap(), "2");
-        let expected = if matches!(mode, Mode::Apply) { "3.00" } else { "old" };
         assert_eq!(editor.cell_paragraph(reopened, cell(1)).unwrap(), expected);
         assert_eq!(editor.cell_paragraph(reopened, cell(2)).unwrap(), "");
     }
@@ -343,15 +355,32 @@ mod tests {
         let owner_disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
         let mode = DRIVER.with(|driver| driver.borrow().as_ref().map(|driver| driver.mode));
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
-        let (expression, expected) = if formula {
-            (w!("=A1+$A$1"), "=A2+A1")
-        } else {
-            (w!("=A1+1"), "3.00")
+        let (expression, expected) = match mode {
+            Some(Mode::Integer) => (w!("=1234.4"), "1234"),
+            Some(Mode::GroupedDecimal) => (w!("=1234.5"), "1,234.5"),
+            _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
+            _ => (w!("=A1+1"), "3.00"),
+        };
+        let click = |id: u16| {
+            let Ok(button) = (unsafe { GetDlgItem(Some(dialog), id.into()) }) else { return false };
+            unsafe { SendMessageW(button, windows::Win32::UI::WindowsAndMessaging::BM_CLICK, None, None) };
+            true
         };
         let observed = (|| {
+            match mode {
+                Some(Mode::Integer) if !click(dialog::INTEGER) => return false,
+                Some(Mode::GroupedDecimal) if !click(dialog::ONE_DECIMAL) || !click(dialog::GROUP_THOUSANDS) => return false,
+                _ => {}
+            }
             if !set(expression) { return false; }
             press(dialog::PREVIEW.into());
             if !label().is_some_and(|text| text.contains(expected)) { return false; }
+            if !formula {
+                if !click(dialog::GROUP_THOUSANDS) { return false; }
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+                if !click(dialog::GROUP_THOUSANDS) { return false; }
+            }
             if !set(w!("=A1+2")) { return false; }
             press(IDOK.0 as usize);
             if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }

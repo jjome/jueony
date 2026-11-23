@@ -36,6 +36,7 @@ use crate::text_store::ParagraphSnapshot;
 
 #[path = "preview_table_calculation.rs"]
 mod table_calculation;
+pub(crate) use table_calculation::CalculationFormat;
 
 
 #[path = "preview_table_formula_fill.rs"]

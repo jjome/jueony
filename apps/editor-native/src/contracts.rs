@@ -33,6 +33,8 @@ pub enum DocumentError {
     TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
+    /// Encoding in the requested format would discard document content.
+    ContentLoss,
     EngineFailure,
     HistoryUnavailable,
     DocumentIdExhausted,

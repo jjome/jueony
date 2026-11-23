@@ -8,7 +8,7 @@ use crate::model::{
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
-    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
+    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, EncodeDocumentError, NewDocument, OpenDocumentError,
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
@@ -744,7 +744,10 @@ impl DocumentEngine for RhwpWrap {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        document.encode(format).map_err(|_| DocumentError::EngineFailure)
+        document.encode(format).map_err(|error| match error {
+            EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+            EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+        })
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {

@@ -108,6 +108,68 @@ const CHILD_MARKER: &str = "synthetic-test-profile.txt";
 const CHILD_MARKER_BYTES: &[u8] = b"temporary view preferences subprocess fixture";
 
 #[test]
+fn document_views_follow_workspace_and_document_after_restart() {
+    use crate::workspaces::{MessageRole, WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+    const PROFILE: &str = "JUEONY_DOCUMENT_VIEW_RESTART_TEST_PROFILE";
+    let check = |directory: &Path| {
+        let workspaces = WorkspaceStore::open(directory).unwrap();
+        let workspaces = workspaces.state().workspaces();
+        assert_eq!(workspaces.len(), 2);
+        let document = fs::canonicalize(directory.join("공유 문서.hwp")).unwrap();
+        let other_document = fs::canonicalize(directory.join("다른 문서.hwp")).unwrap();
+        for (workspace, value) in workspaces.iter().zip([percent(125), ViewPreferences::ActualSize]) {
+            let chat = workspace.threads().iter().find(|thread| thread.id() == workspace.active_thread()).unwrap();
+            assert_eq!(chat.title(), workspace.name());
+            assert_eq!(chat.messages()[0].text(), workspace.name());
+            assert!(workspace.threads()[0].messages().is_empty());
+            let store = ViewPreferencesStore::open_document(directory, workspace.id(), &document).unwrap();
+            assert_eq!(store.load().unwrap().value(), Some(value));
+            let other = ViewPreferencesStore::open_document(directory, workspace.id(), &other_document).unwrap();
+            assert_eq!(other.load().unwrap().value(), None);
+        }
+        assert_eq!(ViewPreferencesStore::open(directory).unwrap().load().unwrap().value(), Some(ViewPreferences::FitPage));
+    };
+    if let Some(directory) = env::var_os(PROFILE) {
+        let directory = Path::new(&directory);
+        assert_eq!(fs::read(directory.join(CHILD_MARKER)).unwrap(), CHILD_MARKER_BYTES);
+        check(directory);
+        return;
+    }
+
+    let profile = tempfile::tempdir().unwrap();
+    let directory = fs::canonicalize(profile.path()).unwrap();
+    fs::write(directory.join(CHILD_MARKER), CHILD_MARKER_BYTES).unwrap();
+    let startup = ViewPreferencesStore::open(&directory).unwrap();
+    let startup_revision = startup.save(&startup.load().unwrap(), ViewPreferences::FitPage).unwrap();
+    let mut workspaces = WorkspaceStore::open(&directory).unwrap();
+    fs::write(directory.join("공유 문서.hwp"), b"document identity fixture").unwrap();
+    fs::write(directory.join("다른 문서.hwp"), b"other document identity fixture").unwrap();
+    let document = fs::canonicalize(directory.join("공유 문서.hwp")).unwrap();
+    for (name, value) in [("회계", percent(125)), ("총무", ViewPreferences::ActualSize)] {
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() else {
+            panic!("workspace must be created");
+        };
+        let WorkspaceChange::ThreadCreated(thread) = workspaces.apply(WorkspaceCommand::CreateThread { workspace, title: name }).unwrap() else {
+            panic!("chat must be created");
+        };
+        workspaces.apply(WorkspaceCommand::AppendMessage { workspace, thread, role: MessageRole::User, text: name }).unwrap();
+        let store = ViewPreferencesStore::open_document(&directory, workspace, &document).unwrap();
+        let initial = store.load().unwrap();
+        assert!(matches!(store.save(&startup_revision, value), Err(ViewPreferencesError::Conflict)));
+        store.save(&initial, value).unwrap();
+        assert!(matches!(store.save(&initial, percent(200)), Err(ViewPreferencesError::Conflict)));
+    }
+    drop(workspaces);
+    drop(startup);
+    let output = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "view_preferences::tests::document_views_follow_workspace_and_document_after_restart"])
+        .env(PROFILE, &directory).output().unwrap();
+    assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
 fn a_separate_process_saves_and_an_older_generation_cannot_overwrite_it() {
     let scratch = tempfile::tempdir().unwrap();
     fs::write(scratch.path().join(CHILD_MARKER), CHILD_MARKER_BYTES).unwrap();

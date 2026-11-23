@@ -6,9 +6,10 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::workspaces::{CheckedDirectory, LinkedFolderError};
+use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 const SCHEMA: u32 = 1;
 const SNAPSHOT_FILE: &str = "view-preferences.json";
@@ -81,7 +82,7 @@ impl From<ViewPreferences> for StoredView {
 
 #[derive(Clone)]
 pub struct VersionedViewPreferences {
-    directory: PathBuf,
+    target: PathBuf,
     current: Option<Snapshot>,
     bytes: Option<Vec<u8>>,
 }
@@ -160,6 +161,8 @@ struct Snapshot {
 
 pub struct ViewPreferencesStore {
     directory: PathBuf,
+    target: PathBuf,
+    lock: PathBuf,
 }
 
 impl ViewPreferencesStore {
@@ -167,13 +170,37 @@ impl ViewPreferencesStore {
     pub fn open(directory: &Path) -> Result<Self, ViewPreferencesError> {
         let checked = checked_directory(directory)?;
         let directory = checked.canonical_path().map_err(directory_error)?;
-        Ok(Self { directory })
+        Ok(Self { target: directory.join(SNAPSHOT_FILE), lock: directory.join(LOCK_FILE), directory })
+    }
+
+    /// Uses a separate snapshot for a document in a workspace. The caller supplies
+    /// the canonical document path used by the editor for that open document.
+    pub fn open_document(
+        directory: &Path,
+        workspace: WorkspaceId,
+        canonical_document: &Path,
+    ) -> Result<Self, ViewPreferencesError> {
+        use std::os::windows::ffi::OsStrExt;
+
+        if !canonical_document.is_absolute() || canonical_document.file_name().is_none() {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let mut store = Self::open(directory)?;
+        let mut digest = Sha256::new();
+        digest.update(workspace.get().to_le_bytes());
+        for unit in canonical_document.as_os_str().encode_wide() {
+            digest.update(unit.to_le_bytes());
+        }
+        let key = format!("document-view-{:x}", digest.finalize());
+        store.target = store.directory.join(format!("{key}.json"));
+        store.lock = store.directory.join(format!("{key}.lock"));
+        Ok(store)
     }
 
     /// Reads a preference and its revision without creating any files.
     pub fn load(&self) -> Result<VersionedViewPreferences, ViewPreferencesError> {
         let _directory = checked_directory(&self.directory)?;
-        self.observe(&self.directory.join(SNAPSHOT_FILE))
+        self.observe()
     }
 
     /// Saves the selected setting if the loaded revision is still current.
@@ -182,12 +209,12 @@ impl ViewPreferencesStore {
         expected: &VersionedViewPreferences,
         value: ViewPreferences,
     ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
-        if expected.directory != self.directory {
+        if expected.target != self.target {
             return Err(ViewPreferencesError::Conflict);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.directory.join(SNAPSHOT_FILE);
-        let observed = self.observe(&target)?;
+        let target = &self.target;
+        let observed = self.observe()?;
         if expected.bytes != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
@@ -201,7 +228,7 @@ impl ViewPreferencesStore {
         };
         let updated = Snapshot { schema: SCHEMA, generation, view: value };
         let bytes = serde_json::to_vec(&updated).map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-        let _writer = lock_writers(&self.directory.join(LOCK_FILE))?;
+        let _writer = lock_writers(&self.lock)?;
         let mut stage = NamedTempFile::new_in(&self.directory)?;
         let file = stage.as_file_mut();
         file.write_all(&bytes)?;
@@ -212,26 +239,26 @@ impl ViewPreferencesStore {
             return Err(ViewPreferencesError::CorruptSnapshot);
         }
 
-        if snapshot_bytes(&target)? != observed.bytes {
+        if snapshot_bytes(target)? != observed.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
         if observed.bytes.is_some() {
-            stage.persist(&target).map_err(|error| error.error)?;
+            stage.persist(target).map_err(|error| error.error)?;
         } else {
-            stage.persist_noclobber(&target).map_err(|error| {
+            stage.persist_noclobber(target).map_err(|error| {
                 match error.error.kind() {
                     io::ErrorKind::AlreadyExists => ViewPreferencesError::Conflict,
                     _ => error.error.into(),
                 }
             })?;
         }
-        Ok(VersionedViewPreferences { directory: self.directory.clone(), current: Some(updated), bytes: Some(bytes) })
+        Ok(VersionedViewPreferences { target: self.target.clone(), current: Some(updated), bytes: Some(bytes) })
     }
 
-    fn observe(&self, target: &Path) -> Result<VersionedViewPreferences, ViewPreferencesError> {
-        let bytes = snapshot_bytes(target)?;
+    fn observe(&self) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        let bytes = snapshot_bytes(&self.target)?;
         let current = bytes.as_deref().map(decode).transpose()?;
-        Ok(VersionedViewPreferences { directory: self.directory.clone(), current, bytes })
+        Ok(VersionedViewPreferences { target: self.target.clone(), current, bytes })
     }
 }
 

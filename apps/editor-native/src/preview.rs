@@ -11,7 +11,9 @@ use jueony_editor_native::{
     TableAddress, TableColumnSide, TableDimensions, TableSpanEdit, TextPosition, TextRange, open,
 };
 
-use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
+use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview};
+#[cfg(test)]
+use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::view_preferences::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
 };
@@ -44,7 +46,11 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+    cell_search: Option<cell_search::CellSearch>,
 }
+
+#[path = "preview_cell_search.rs"]
+mod cell_search;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
@@ -102,6 +108,7 @@ impl Preview {
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
+            cell_search: None,
         })
     }
 
@@ -124,6 +131,27 @@ impl Preview {
         let section = self.active_section();
         let setup = self.editor.section_page_setup(self.version, section)?;
         Ok((self.version, section, setup))
+    }
+
+    pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let section = self.active_section();
+        Ok((self.version, section, self.editor.section_default_tab_spacing(self.version, section)?))
+    }
+
+    pub(crate) fn apply_section_tabs(
+        &mut self, captured: (DocumentVersion, usize, PageLength), spacing: PageLength,
+    ) -> Result<(), DocumentError> {
+        if self.current_section_tabs()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_default_tab_spacing(captured.0, captured.1, spacing)?;
+        if version != self.version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_page_setup(
@@ -740,6 +768,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn current_paragraph_tabs(
+        &self,
+    ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((self.version, paragraph, self.editor.paragraph_tabs(self.version, paragraph)?))
+    }
+
+    pub(crate) fn apply_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: jueony_editor_native::ParagraphTabs,
+    ) -> Result<(), DocumentError> {
+        if self.version != version || self.caret.paragraph != paragraph
+            || self.cell_focus.is_some() || self.cell_view_active()
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_tabs(version, paragraph, tabs)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     fn refresh_formatted_body(&mut self, version: DocumentVersion) {
         self.version = version;
         let current = self.page().map_or(0, |page| page.index);
@@ -828,6 +881,7 @@ impl Preview {
         self.selection = selection;
         self.caret = caret;
         self.cell_focus = None;
+        self.cell_view = None;
         self.cancel_pending_input();
         Ok([start_rect, end_rect])
     }
@@ -989,6 +1043,29 @@ impl Preview {
         self.saved_version != Some(self.version)
     }
 
+    fn agent_selection(&self) -> Result<Option<TextRange>, DocumentError> {
+        Ok(self.selected_bytes()?.map(|bytes| TextRange { paragraph: self.caret.paragraph, bytes }))
+    }
+
+    pub(crate) fn capture_agent_tool_review(
+        &self, slots: Option<Vec<TextRange>>,
+    ) -> Result<WindowAgentReview, AgentToolPortError> {
+        let selection = self.agent_selection().map_err(|error| AgentToolPortError::Edit(AgentEditError::Engine(error)))?
+            .ok_or(AgentToolPortError::Edit(AgentEditError::InvalidRange))?;
+        WindowAgentReview::capture(&self.editor, self.version, selection, slots)
+    }
+
+    pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
+        let selection = self.agent_selection().ok().flatten();
+        let receipt = review.apply(&mut self.editor, self.version, selection)?;
+        if receipt.version == self.version {
+            return Ok(false);
+        }
+        self.apply_edit(Ok(receipt));
+        Ok(true)
+    }
+
+    #[cfg(test)]
     pub fn capture_agent_edit(&self) -> Result<AgentEditCapture, AgentEditError> {
         let bytes = self.selected_bytes().map_err(AgentEditError::Engine)?
             .ok_or(AgentEditError::InvalidRange)?;
@@ -1003,6 +1080,7 @@ impl Preview {
         compare_documents(&self.editor, self.version, other, version)
     }
 
+    #[cfg(test)]
     pub fn apply_agent_edit(&mut self, edit: ApprovedAgentEdit) -> Result<bool, AgentEditError> {
         match edit.apply(&mut self.editor, self.version)? {
             AgentEditOutcome::Applied(receipt) => {

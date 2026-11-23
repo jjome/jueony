@@ -50,6 +50,14 @@ use window_tabs::WindowTabs;
 #[path = "window_document_view.rs"]
 mod window_document_view;
 use window_document_view::DocumentViewBinding;
+#[path = "window_paragraph_tabs.rs"]
+mod window_paragraph_tabs;
+#[path = "window_agent_review.rs"]
+mod window_agent_review;
+use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_model_agent_test.rs"]
+mod window_model_agent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
@@ -59,21 +67,21 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
-    agent_review::AgentEditCapture,
+    agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
-    chat_record::ChatRecording,
+    chat_record::{ChatModelContext, ChatRecording},
     clipboard::{ClipboardCommand, WindowsClipboard},
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
-    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
+    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindScope},
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
-        ApprovedModelRequest, confirm_agent_edit, confirm_macro_edit, confirm_model_request,
+        ApprovedModelRequest, confirm_macro_edit, confirm_model_request,
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
@@ -102,6 +110,10 @@ use crate::{
     workspace_dialog::show_workspace_dialog,
 };
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_cell_find_test.rs"]
+mod cell_find_test;
+
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
 const MK_LBUTTON: usize = 0x0001;
@@ -124,6 +136,8 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    SectionDefaultTabs,
+    ParagraphTabs,
     InsertPng,
     InsertSymbol,
     InsertTable,
@@ -222,7 +236,7 @@ struct ModelPreferences {
 
 struct PendingModelRequest {
     worker: ModelJob,
-    edit: Option<AgentEditCapture>,
+    edit: Option<WindowAgentReview>,
     recording: Option<ChatRecording>,
 }
 
@@ -230,6 +244,7 @@ struct PendingModelRequest {
 struct FindInputs {
     query: String,
     replacement: String,
+    scope: FindScope,
 }
 
 struct WindowState {
@@ -258,6 +273,7 @@ struct WindowState {
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_job: RefCell<Option<PendingModelRequest>>,
+    agent_review: RefCell<Option<QueuedAgentReview>>,
 }
 
 struct Window {
@@ -347,6 +363,7 @@ impl Window {
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_job: RefCell::new(None),
+            agent_review: RefCell::new(None),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -485,12 +502,14 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
+        AGENT_APPLY_MESSAGE => state.apply_queued_agent_review(hwnd, wparam.0),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_TIMER if wparam.0 == MODEL_TIMER => state.finish_model_if_ready(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
+            state.cancel_agent_review();
             if let Ok(job) = state.model_job.try_borrow() {
                 if let Some(job) = job.as_ref() {
                     job.worker.cancel();
@@ -529,6 +548,8 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
@@ -578,13 +599,13 @@ impl WindowState {
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
-            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
-            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
-            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
-            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::GeminiGenerateContent),
-            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::HyperClovaChatCompletions),
-            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, self.last_provider.get()),
-            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, self.last_provider.get()),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
+            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
+            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
     }
@@ -596,7 +617,7 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
-                let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?;
+                let directory = workspace_menu_directory()?;
                 let mut store = WorkspaceStore::open(&directory)?;
                 show_workspace_dialog(hwnd, &mut store)?;
                 let state = store.state();
@@ -618,19 +639,20 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         if self.file_prompt.replace(true) {
             return;
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let busy = self.model_job.borrow().is_some();
+            let busy = self.model_job.borrow().is_some() || self.agent_review.borrow().is_some();
             if busy {
                 let answer = unsafe {
                     MessageBoxW(Some(hwnd), w!("진행 중인 AI 요청을 취소할까요?"),
                         w!("AI 요청 취소"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
                 };
                 if answer == IDYES {
+                    self.cancel_agent_review();
                     if let Some(job) = self.model_job.borrow().as_ref() {
                         job.worker.cancel();
                         self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
@@ -646,11 +668,11 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
-                let captured = self.preview.borrow().capture_agent_edit();
+                let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
                     Ok(edit) => Some(edit),
                     Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -666,13 +688,27 @@ impl WindowState {
         } else {
             None
         };
-        let (preferred, key) = {
+        let mut chat = match open_chat_model_context() {
+            Ok(chat) => chat,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let fallback = self.last_provider.get();
+        let (provider, chat_model) = chat.as_ref().map_or_else(
+            || (provider.unwrap_or(fallback), None),
+            |chat| chat.preferred_model(provider, fallback),
+        );
+        let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
                 (None, None), |saved| (Some(saved.model.clone()), Some(Arc::clone(&saved.key))),
             )
         };
-        let key = key.or_else(|| match load_saved_key(provider) {
+        let preferred = if chat.is_some() {
+            chat_model
+        } else {
+            session_model.as_deref()
+        };
+        let key = key.or_else(|| match load_window_model_key(provider) {
             Ok(key) => key.map(Arc::new),
             Err(error) => {
                 self.set_notice(hwnd, error.to_string());
@@ -685,9 +721,9 @@ impl WindowState {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
                     edit.selected_text(),
                 );
-                confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), Some(&prompt))
+                confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
-            None => confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), None),
+            None => confirm_model_request(hwnd, provider, preferred, key.is_some(), None),
         };
         let approved = match request {
             Ok(Some(request)) => request,
@@ -716,7 +752,6 @@ impl WindowState {
                 None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
-        let recording = if edit.is_none() { capture_chat_recording(&prompt) } else { None };
         let references = if let Some((mut store, source)) = source {
             match approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
@@ -726,14 +761,19 @@ impl WindowState {
         } else {
             None
         };
+        let (selection, consent) = match chat.as_mut() {
+            Some(chat) => match chat.confirm(selection) {
+                Ok(verified) => verified,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            },
+            None => (selection, consent),
+        };
+        let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
         if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        let worker = match references {
-            Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, Arc::clone(&key), data),
-            None => ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)),
-        };
+        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references);
         match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
@@ -763,7 +803,11 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match worker.finish() {
             Ok(Ok(result)) => match edit {
-                Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
+                Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
+                    // The existing rewrite provider returns a literal paragraph for the one selected slot.
+                    id: "rewrite".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
+                    replacement: result.text,
+                }]),
                 None => self.present_model_response(hwnd, &result.selection, &result.text, recording),
             },
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
@@ -792,39 +836,6 @@ impl WindowState {
             }
         }
         self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(model.provider())));
-    }
-
-    fn review_agent_edit(&self, hwnd: HWND, capture: AgentEditCapture, replacement: String) {
-        let proposal = match capture.propose(replacement) {
-            Ok(proposal) => proposal,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let review = proposal.preview();
-        if !self.preview.borrow().is_current_version(review.version) {
-            return self.set_notice(hwnd, "응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.");
-        }
-        match confirm_agent_edit(hwnd, review.before, review.after) {
-            Ok(true) => {
-                let notice = {
-                    let mut preview = self.preview.borrow_mut();
-                    match preview.apply_agent_edit(proposal.approve()) {
-                        Ok(true) => {
-                            self.sync_active_tsf(&mut preview);
-                            preview.page().is_some().then(|| "AI 제안을 본문에 적용했습니다.".to_owned())
-                        }
-                        Ok(false) => Some("변경 전과 변경 후가 같습니다.".to_owned()),
-                        Err(error) => Some(error.to_string()),
-                    }
-                };
-                if let Some(notice) = notice {
-                    self.set_notice(hwnd, notice);
-                } else {
-                    invalidate(hwnd);
-                }
-            }
-            Ok(false) => self.set_notice(hwnd, "AI 제안 적용을 취소했습니다."),
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
     }
 
     fn restore_on_startup(&self, hwnd: HWND) {
@@ -958,15 +969,24 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
-            Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
+            Ok(dialog) => {
+                dialog.set_scope(inputs.scope);
+                *self.find_dialog.borrow_mut() = Some(dialog);
+            }
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
     fn close_find_dialog(&self) -> bool {
-        self.find_dialog.try_borrow().is_ok_and(|slot| {
+        let closed = self.find_dialog.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())
-        })
+        });
+        if closed {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+            }
+        }
+        closed
     }
 
     fn find_input_ready(&self, hwnd: HWND) -> bool {
@@ -986,10 +1006,18 @@ impl WindowState {
 
     fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
         let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
-            slot.as_ref()?.notification(message, lparam)
+            let dialog = slot.as_ref()?;
+            dialog.notification(message, lparam).map(|event| (event, dialog.scope()))
         });
-        let Some(event) = event else { return false };
-        if matches!(event, FindDialogEvent::Closed) || self.file_prompt.get() {
+        let Some((event, scope)) = event else { return false };
+        if matches!(event, FindDialogEvent::Closed) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+                invalidate(hwnd);
+            }
+            return true;
+        }
+        if self.file_prompt.get() {
             return true;
         }
         if !self.find_input_ready(hwnd) {
@@ -1001,15 +1029,16 @@ impl WindowState {
         let bounds = match event {
             FindDialogEvent::Find { query, direction } => {
                 inputs.query = query;
-                preview.find_body(&inputs.query, direction)
+                inputs.scope = scope;
+                preview.find_in_scope(scope, &inputs.query, direction)
             }
             FindDialogEvent::Replace { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_search_match(&inputs.query, &inputs.replacement)
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_in_scope(scope, &inputs.query, &inputs.replacement)
             }
             FindDialogEvent::ReplaceAll { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_all_search_matches(&inputs.query, &inputs.replacement);
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_all_in_scope(scope, &inputs.query, &inputs.replacement);
                 None
             }
             FindDialogEvent::InvalidText => {
@@ -1183,6 +1212,7 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
+                    search: preview.cell_search_fragments(),
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
@@ -1352,7 +1382,7 @@ impl WindowState {
         }
         if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_model_command(hwnd, command, self.last_provider.get());
+                self.run_model_command(hwnd, command, None);
             }
             return true;
         }
@@ -1539,6 +1569,9 @@ impl WindowState {
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        if command == FileCommand::Close {
+            self.cancel_agent_review();
+        }
         if command == FileCommand::Close && self.print_job.borrow().is_some() {
             self.preview.borrow_mut().show_notice("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
             invalidate(hwnd);
@@ -1568,6 +1601,8 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
+            FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
@@ -1899,6 +1934,30 @@ impl WindowState {
         }
     }
 
+    fn change_section_tabs(&self, hwnd: HWND) {
+        let Ok(captured) = self.preview.borrow().current_section_tabs() else {
+            return self.set_notice(hwnd, "구역 기본 탭 간격을 읽을 수 없습니다.");
+        };
+        let value = crate::story_dialog::edit_single_line(
+            hwnd, "구역 기본 탭 간격", "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string(),
+        );
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "구역 기본 탭 간격 창을 열 수 없습니다."),
+        };
+        let Ok(value) = value.trim().parse::<u32>() else {
+            return self.set_notice(hwnd, "탭 간격을 HWPUNIT 정수로 입력하세요.");
+        };
+        let result = self.preview.borrow_mut().apply_section_tabs(captured, jueony_editor_native::PageLength(value));
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
+        }
+    }
+
     fn insert_png(&self, hwnd: HWND) {
         let insertion = self.preview.borrow().picture_insertion();
         let Ok((version, at, setup)) = insertion else {
@@ -2216,9 +2275,44 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Ok(selected.map(|source| (store, source)))
 }
 
-fn capture_chat_recording(prompt: &str) -> Option<ChatRecording> {
-    let path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
-    ChatRecording::capture(&path, prompt).ok().flatten()
+fn workspace_menu_directory() -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(directory);
+    }
+    Ok(ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?)
+}
+fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if window_model_agent_test::fixture_active() {
+        return Ok(None);
+    }
+    load_saved_key(provider)
+}
+
+fn spawn_window_model(
+    selection: ModelSelection, prompt: String,
+    consent: jueony_editor_native::model_runtime::NetworkConsent,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(port) = window_model_agent_test::fixture_port() {
+        return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
+    }
+    match references {
+        Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
+        None => ModelJob::spawn(selection, prompt, consent, key),
+    }
+}
+
+fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(ChatModelContext::open(&directory)?);
+    }
+    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+    let Some(path) = profile.existing()? else { return Ok(None) };
+    Ok(ChatModelContext::open(&path)?)
 }
 
 fn current_macro_workspace(

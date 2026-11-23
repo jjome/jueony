@@ -1,0 +1,74 @@
+# NR-21 · NR-24 본문 도구 묶음 승인
+
+작업 14 · G081, G082, G083, N031, N032의 부분 범위
+
+호출자는 응답을 기다리기 전에 열려 있는 편집기와 미저장 본문 버전, 허용할 UTF-8 범위를 캡처한다. 합성 응답의 각 교체 요청은 허용 범위의 슬롯 번호와 교체 문자열을 제안한다. 사용자가 각 변경의 전후 값을 확인하고 묶음을 승인하면 한 번만 적용할 수 있다. 승인 전후 모두 값을 버리면 취소할 수 있다.
+
+현재 편집기, 활성 문서, 리비전, 범위 목록과 문단 지문을 다시 확인한다. 겹친 범위와 같은 슬롯을 반복 요청하면 심사를 거절한다. 실제 적용은 승인된 원본 좌표를 유지하기 위해 뒤쪽부터 진행한다. 네이티브 편집 중 오류가 발생하면 적용 전 체크포인트를 복원한다. 성공한 묶음은 Undo 한 번으로 복원된다.
+
+문서, 참고 자료 및 도구 출력의 문장은 데이터로 취급한다. 삽입할 문자열에 도구 호출처럼 보이는 내용이 있어도 본문 리터럴로만 사용한다. 어댑터에서 구조화된 응답을 연결할 때 지원 도구 이름과 인자를 검증하고, 호스트의 사용자 입력에서만 승인 값 생성을 호출해야 한다. 파일 경로, 자격 증명, 네트워크 대상은 이 모듈의 도구 입력에 포함되지 않는다.
+
+합성 검사는 본문 편집 권한의 로컬 경계를 다룬다. 실제 계정에서는 제공자의 도구 지원, 전송 승인 및 응답 매핑을 검증해야 한다. 기관 환경에서는 허용 endpoint, 망·계정 정책, 문서 전송 범위, 로그 및 토큰 보관, 모델이 자료 속 지시를 따르는 경우의 승인 흐름을 확인해야 한다. 실제 다중 도구 반복·재계획, Windows 승인 화면 연동과 대화형 취소도 후속 통합 조건이다.
+
+## 재현
+
+고정 rhwp 커밋은 `1a76570e833917d15817415a53c09ad61ab3203f`이며 준비 소스 ID는 `1bf746d86ab660f6`이다. `build/rhwp-wrap/pinned-rhwp/.jueony-prepared.json`의 SHA-256은 `817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe`다. 준비 매니페스트의 커밋과 패치 해시를 체크아웃과 비교한 뒤 복사했다.
+
+Git worktree의 무시 경로 `build/rhwp-wrap/agent-review-batch-probe`에서 독립 Cargo 프로브를 실행한다. 기존 `agent-review-probe`의 `Cargo.toml`, `Cargo.lock`, `src/lib.rs`, `verify.ps1`을 같은 깊이로 복사한다. 매니페스트의 의존성에 `tempfile = "=3.27.0"`을 추가한다. `verify.ps1`의 `.tools` 경로를 준비된 원래 작업 폴더에 연결하고 `--target-dir`와 `TEMP`를 프로브 디렉터리 아래에 둔다. 이 프로브는 `src/lib.rs`에서 앱의 `agent_review.rs`를 불러 `cargo test --offline --jobs 2 --target x86_64-pc-windows-gnu --manifest-path <probe>/Cargo.toml --target-dir <probe>/target`으로 실행한다. 이전 lock을 사용하면 오프라인 인덱스에서 yanked된 기존 고정 버전을 유지할 수 있다.
+
+## Windows 표적 검사
+
+Rust 1.93.1 Windows GNU에서 원래 작업 폴더의 Cargo fingerprint `jueony-editor-native-89f280583d51f834`에 기록된 의존성 아티팩트를 읽기 전용으로 재사용했다. `rustc --target x86_64-pc-windows-gnu --edition 2024 --crate-type rlib`로 현재 편집기 라이브러리를 컴파일한 뒤, 같은 도구로 `rustc --test` 프로브를 빌드해 실행했다. 기존 단일 요청 검사 5개와 새 묶음 검사 3개가 통과했다. HWP·HWPX의 임시 파일 저장·재열기, Undo/Redo, 취소·무변경, 오래된 리비전, 편집기 및 범위 변경, 권한 밖·중복·겹침과 중간 적용 실패를 검사했다. `git diff --check`도 통과했다.
+
+실행 로그는 `build/rhwp-wrap/agent-review-batch-probe/cache-test.log`에 있으며 SHA-256은 `e6d9d2650a55fba63db2f1ab679a5a7ded9db3e6b3b980018e4f8dc8e62f6ff3`이다.
+
+## 두 번째 점검과 메뉴 호출 계약
+
+1. 메뉴가 사용자 요청마다 `AgentToolPort`를 생성한다. 각 회차의 `begin`에 활성 편집기, 현재 미저장 버전, 사용자가 지정한 범위를 넘긴다. 반환된 `AgentToolRound`는 호스트의 응답 콜백과 승인 UI에 보관한다.
+2. 어댑터는 제공자의 구조화된 도구 호출 배열에서만 `AgentToolCall`을 구성한다. 도구 이름은 `replace_body_text`이고 인자는 허용 범위의 0부터 시작하는 슬롯 번호와 교체 문자열이다. 요청 ID는 영숫자, 밑줄, 하이픈으로 구성된 1~128바이트 값이다. 모델 응답의 일반 텍스트, 본문, 참고 자료 및 도구 결과에는 이 변환을 호출하지 않는다.
+3. UI 스레드에서 같은 회차를 `receive`에 전달한다. 이 호출에는 편집기 접근 권한이 없다. 잘못된 도구 이름·ID·슬롯, 회차 안이나 앞선 심사에서 사용된 ID가 있으면 묶음 전체를 거절한다. 올바른 응답을 접수하면 `previews`의 변경 전후를 표시한다. 늦거나 다른 실행에서 온 응답은 활성 회차를 소모하지 않는다.
+4. 실제 사용자가 미리보기를 확인한 이벤트에서만 같은 회차에 `confirm`을 호출한다. 이후의 적용 이벤트에서는 같은 회차로 `apply_confirmed`를 호출하고, 처리 시점에 창에서 다시 읽은 활성 편집기·문서 버전·허용 범위를 전달한다. 성공하면 반환된 버전으로 창 상태를 갱신한다. 후속 응답을 요청할 때는 새 회차에서 범위와 버전을 다시 캡처하고 같은 포트의 중복 검사 기록을 유지한다.
+5. 사용자가 취소하거나 창을 닫으면 포트를 `cancel`하고 제공자의 진행 중 요청도 별도로 취소한다. 전송 실패로 실행을 종료하는 경우에도 포트를 취소한다. 늦은 응답과 기존 승인 이벤트는 취소 이후 거절된다. 이미 완료된 적용은 문서 Undo로 되돌린다.
+
+한 실행에서 최대 32회, 회차마다 최대 32개 본문 교체를 검토한다. 공용 Window와 제공자 어댑터의 호출 연결은 이 점검 이후 통합 범위다.
+
+같은 Windows GNU `rustc --test` 프로브에서 10개 검사가 통과했다. 새 검사 2개는 도구 호출과 승인처럼 보이는 본문, 지원하지 않는 승인 도구, 허용 범위 밖 슬롯, 잘못된 ID, 회차 안과 회차 사이의 중복, 다른 실행의 회차, 취소 뒤 응답과 승인 이벤트를 검사했다. 로컬 승인 전까지 원문과 이력이 보존됨을 확인했다. `build/rhwp-wrap/agent-review-batch-probe/tool-port-test.log`의 SHA-256은 `10148bab4981e611b01ec09ca2d799a5e52f56e9cc489c2654153d29c89144f0`이다.
+
+## 세 번째 점검과 Win32 이벤트 연결
+
+메뉴는 요청당 포트를 UI 스레드에서 소유한다. 모달을 열기 전에 `previews`에서 표시용 범위와 전후 텍스트를 복사해 모달에 전달한다. 포트나 편집기의 참조를 모달 실행 사이에 보관하지 않는다. 확인 버튼의 결과로 `confirm`을 호출한 뒤, 큐에 넣는 적용 이벤트에는 회차 토큰만 담는다. 적용 이벤트는 살아 있는 창의 포트에서 `apply_confirmed`를 호출하며 현재 편집기, 버전과 범위를 새로 읽는다. 문서 전환과 모달 취소·Escape·닫기 이벤트에서는 `cancel`을 먼저 처리해 대기 중인 승인도 폐기한다. 캡처 당시의 문서 버전이나 선택으로 적용 시점의 값을 대신하면 안 된다.
+
+확인 상태에는 편집 권한을 외부로 넘기는 반환값이 없다. 시도가 끝나면 승인 상태가 소비된다. 성공한 편집은 기존 문서 Undo 명령으로 복원하고, 적용이 거절된 경우에는 창의 문서 상태를 갱신하지 않는다. 이 절차는 코디네이터의 상태 전이를 정의한다.
+
+고정 의존성 캐시를 사용하는 Windows GNU `rustc --test` 표적 프로브에서 12개 검사가 통과했다. 새 검사 2개는 HWP·HWPX에서 사용자 확인 후 수동 편집의 보존, 승인 재사용 거절, 취소 이벤트의 대기 승인 폐기, 성공한 두 편집의 한 단계 Undo를 확인했다. 취소와 적용은 합성 이벤트로 호출했다. `build/rhwp-wrap/agent-review-batch-probe/tool-events-test.log`의 SHA-256은 `25ca1e9d96bc502dfa806281948180abf06df85c67eb756db8d015d1837b11b9`이다.
+
+## 격리 Win32 모달 하니스
+
+새 UI 스레드가 `CreateDesktopW`로 비활성 데스크톱을 만들고 그 위에서 소유 창과 기존 `confirm_agent_edit` 모달을 연다. 입력 데스크톱을 전환하지 않으며, 창 메시지는 격리된 창에서만 처리한다. 하니스는 Escape를 `IsDialogMessageW`로 처리하고 닫기는 `WM_CLOSE`, 확인은 `WM_COMMAND(IDOK)`로 전달한다. 세 경로에서 소유 창 활성화와 원래 입력 컨트롤의 포커스 반환을 확인한다. 확인 후 실제 HWPX 본문을 변경해 승인 적용이 거절되는 경우와 정상 묶음 적용이 한 단계 Undo로 복원되는 경우를 다룬다.
+
+공용 앱 연결 시 현재 창과 포커스 대상의 생존 여부를 확인한 뒤 소유 모달을 열고, 표시용 스냅샷에는 변경 위치와 각 교체의 전후 값을 함께 적는다. Win32 모달 종료만으로는 이전 자식 컨트롤의 포커스가 복원되지 않았다. 모달 종료 후 소유 창이 여전히 활성 상태이고 이전 컨트롤이 같은 창에 속한 살아 있는 활성 컨트롤일 때 `SetFocus`로 복원한다. 다른 창이나 문서로 이미 이동한 경우 새 포커스를 유지한다. 모달이 `false`를 반환하거나 실패하면 포트를 취소한다. `true`에서만 회차를 확인하고, 적용 이벤트에서 현재 문서와 범위를 다시 읽는다.
+
+Windows 빌드 환경과 준비 엔진을 설정한 뒤 전체 검사 대신 아래 단일 표적을 실행할 수 있다. `TEMP`와 `TMP`는 현재 worktree의 무시 경로를 사용한다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-desktop-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact agent_review::desktop_tests::owned_agent_review_returns_focus_and_dispatches_only_live_confirmations --nocapture
+```
+
+실제 검증은 고정 의존성 캐시로 컴파일한 독립 `rustc --test` 하니스에서 수행했다. `build/rhwp-wrap/agent-review-batch-probe/verify-desktop.ps1`은 15초 실행 제한으로 해당 테스트만 실행한다. 기본 샌드박스에서 `CreateDesktopW`가 접근을 거절해 비활성 데스크톱 생성 권한이 있는 환경에서 재실행했다. Escape, 닫기, 문서 변경 후 적용 거절, 정상 적용·Undo의 네 시나리오가 하나의 테스트에서 통과했다. 실행 로그 `build/rhwp-wrap/agent-review-batch-probe/desktop-test.log`의 SHA-256은 `9c8e06026f88d78cf3d73485284520faab0a21bd78dd2cedf65131b65bd0f1e8`이다.
+
+## 04:29 편집기 통합 후보
+
+기준 main은 `0d3a8d4a`다. 본문 재작성은 전송 전에 사용자 선택을 캡처하고, 기존 제공자의 응답 전문을 단일 슬롯의 교체 문자열로 전달한다. 합성 다중 호출은 같은 `review_agent_tools` 경로를 사용한다. 제공자의 일반 응답 텍스트를 구조화된 도구 호출로 파싱하지 않는다.
+
+`WindowState`가 검토와 승인 상태를 소유한다. 기존 모달에는 위치와 교체 전후를 담은 표시용 문자열만 넘긴다. 확인 후 `PostMessageW`에 숫자 식별자만 담으며, 포인터나 편집기 상태를 메시지에 넣지 않는다. 창은 해당 식별자의 승인 상태를 한 번 소비한다. 처리할 때 현재 문서 버전과 선택을 사용한다. 메뉴 및 창 닫기 경로와 `WM_NCDESTROY`는 검토를 취소한다. 모달이 돌아왔을 때 검토 식별자가 이미 사라졌으면 적용을 예약할 수 없다. 포커스 복원은 활성 소유 창과 그 안의 유효한 컨트롤에 한정한다.
+
+독립 Windows 테스트는 실제 편집기 창을 비활성 데스크톱에 만들며 입력 데스크톱을 전환하지 않는다. 준비된 Windows GNU 도구와 엔진으로 아래 표적을 재현할 수 있다. 검증 시 `TEMP`·`TMP`는 현재 worktree 아래에 두고 비활성 데스크톱을 만들 수 있는 권한으로 실행한다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-window-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact window::window_tabs_test::window_agent_review_test::native_agent_review_queue_integration --nocapture
+```
+
+실제 실행에서 준비 엔진과 의존성 아티팩트를 재사용하고 병합 기준의 rhwp-wrap, 편집기 라이브러리, 편집기 테스트 바이너리를 다시 컴파일했다. 로컬 검증 명령은 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/build-window-agent.ps1`과 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/run-window-agent.ps1`이다.
+
+- 격리 데스크톱 테스트 1개가 통과했다. 실제 Win32 큐와 대화상자로 Escape, 모달 닫기, 수동 입력 뒤 적용 거절, 정상 적용 후 한 단계 Undo, 적용 대기 중 소유 창 닫기의 5가지 시나리오를 실행했다. 모달 종료마다 기존 자식 컨트롤의 포커스가 복원됐다. `window-agent-test.log`의 SHA-256은 `b6f624dd59c82a7d83341161b98d613f9479e73aa3e7f7a814ac2527ffd4be96`이다.
+- 같은 테스트 바이너리에서 `agent_review::tests::` 필터로 모듈 회귀 검사 12개가 통과했다. `window-agent-regression.log`의 SHA-256은 `b55cfeead80e8a37c7d1523fac7f6c6bc96756aabaa510d229a584472220b23f`이다. 두 로그 모두 `build/rhwp-wrap/agent-review-batch-probe` 아래에 있다.

@@ -47,6 +47,18 @@ impl std::error::Error for StoryDialogError {
 pub(crate) fn edit_story_text(
     owner: HWND, kind: HeaderFooterKind, pages: HeaderFooterPages, original: &str,
 ) -> Result<Option<String>, StoryDialogError> {
+    let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
+    let label = match pages {
+        HeaderFooterPages::All => "현재 구역의 모든 쪽에 적용",
+        HeaderFooterPages::Even => "현재 구역의 짝수 쪽에 적용",
+        HeaderFooterPages::Odd => "현재 구역의 홀수 쪽에 적용",
+    };
+    edit_single_line(owner, title, label, original)
+}
+
+pub(crate) fn edit_single_line(
+    owner: HWND, title: &str, label: &str, original: &str,
+) -> Result<Option<String>, StoryDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -56,12 +68,6 @@ pub(crate) fn edit_story_text(
     if !valid_text(original) {
         return Err(StoryDialogError::InvalidText);
     }
-    let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
-    let label = match pages {
-        HeaderFooterPages::All => "현재 구역의 모든 쪽에 적용",
-        HeaderFooterPages::Even => "현재 구역의 짝수 쪽에 적용",
-        HeaderFooterPages::Odd => "현재 구역의 홀수 쪽에 적용",
-    };
     let state = DialogState {
         initial: original.encode_utf16().chain([0]).collect(), applied: RefCell::new(None), failure: Cell::new(None),
     };

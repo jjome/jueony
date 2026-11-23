@@ -380,6 +380,7 @@ fn redirects_are_blocked_and_http_failures_do_not_expose_body_text() {
             ("401 Unauthorized", ModelFailure::Authentication),
             ("403 Forbidden", ModelFailure::Authentication),
             ("429 Too Many Requests", ModelFailure::RateLimited),
+            ("451 Unavailable For Legal Reasons", ModelFailure::HttpStatus(451)),
             ("503 Unavailable", ModelFailure::HttpStatus(503)),
         ] {
             let (port, server) = mock(move |_, mut stream| {
@@ -396,7 +397,7 @@ fn redirects_are_blocked_and_http_failures_do_not_expose_body_text() {
 
 #[test]
 #[ignore = "requires Windows loopback access"]
-fn response_refusal_incompleteness_and_invalid_protocol_are_typed() {
+fn openai_response_refusal_incompleteness_and_invalid_protocol_are_typed() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let model = selected("model-d");
     let refusal = completion(json!([{
@@ -418,6 +419,21 @@ fn response_refusal_incompleteness_and_invalid_protocol_are_typed() {
         assert_eq!(result, failure);
         server.join().unwrap();
     }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn claude_refusal_does_not_return_partial_text() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = ModelSelection::anthropic("claude-synthetic-refusal".to_owned()).unwrap();
+    let (port, server) = mock(|_, mut stream| {
+        let body = br#"{"type":"message","role":"assistant","stop_reason":"refusal","content":[{"type":"text","text":"unsanitized-provider-echo"}]}"#;
+        reply(&mut stream, "200 OK", "", body).unwrap();
+    });
+    let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT);
+    server.join().unwrap();
+    assert_eq!(result.unwrap_err(), ModelFailure::Refused);
     assert_released();
 }
 

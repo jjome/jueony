@@ -1,5 +1,6 @@
 use crate::model::{ParagraphTabs};
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
@@ -193,6 +194,24 @@ pub(crate) trait DocumentEngine {
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;
+
+    fn body_object_owners(
+        &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_object_text<'a>(
+        &self, _document: &'a Self::Document, _owner: BodyObjectAddress, _story: BodyObjectStory, _paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_body_object_text(
+        &self, _document: &mut Self::Document, _request: ReplaceBodyObjectText<'_>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn header_footer_text<'a>(
         &self, document: &'a Self::Document, address: HeaderFooterAddress,

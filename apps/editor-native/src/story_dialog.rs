@@ -32,8 +32,8 @@ pub(crate) enum StoryDialogError {
 impl fmt::Display for StoryDialogError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
-            Self::InvalidOwner | Self::Windows(_) => "머리말·꼬리말 창을 열 수 없습니다.",
-            Self::InvalidText => "한 줄의 머리말·꼬리말만 편집할 수 있습니다.",
+            Self::InvalidOwner | Self::Windows(_) => "텍스트 편집 창을 열 수 없습니다.",
+            Self::InvalidText => "한 줄의 텍스트만 편집할 수 있습니다.",
         })
     }
 }
@@ -54,6 +54,10 @@ pub(crate) fn edit_story_text(
         HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
     edit_single_line(owner, title, label, original)
+}
+
+pub(crate) fn edit_table_caption(owner: HWND, original: &str) -> Result<Option<String>, StoryDialogError> {
+    edit_single_line(owner, "표 캡션 마지막 문단 편집", "선택한 셀이 속한 표에 적용", original)
 }
 
 pub(crate) fn edit_single_line(

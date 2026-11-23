@@ -14,4 +14,4 @@
 2. 대화상자 옵션과 파일 유형을 적용한다. 최종 선택을 받은 경우에만 경로를 복사하고 COM 할당을 해제한다. 취소와 Windows 실패를 별도로 반환한다.
 3. 지원 경로인지 확인하고 새 파일 선택에서는 기존 항목이 있는지 검사한다. 정상 값은 열린 문서나 파일 내용을 바꾸기 전에 호출자에게 반환한다.
 
-경로 규칙과 파일 이름 충돌 시 원본 보존은 모듈 테스트로 확인한다. 실제 대화상자 표시와 사용자 취소, 창 연결, 저장 경합은 앱 통합 검수에서 확인한다. [Microsoft Windows Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog) · [IShellItem 경로 메모리 소유권](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitem-getdisplayname)
+경로 규칙과 파일 이름 충돌 시 원본 보존은 모듈 테스트로 확인한다. 대화상자 표시와 취소, 절대 경로 확인은 `-IncludeIgnored`의 [Windows 실측 테스트](../src/file_dialog/modal_test.rs)를 사용한다. 테스트는 임시 문서와 자신이 소유한 창만 사용하며 같은 테스트 실행 파일을 최대 40초 동안 실행한다. 저장 경합과 실제 파일 생성은 저장 어댑터 검수에서 확인한다. [Microsoft Windows Common Item Dialog](https://learn.microsoft.com/en-us/windows/win32/shell/common-file-dialog) · [IShellItem 경로 메모리 소유권](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-ishellitem-getdisplayname)

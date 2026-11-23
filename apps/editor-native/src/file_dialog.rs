@@ -52,6 +52,11 @@ impl From<Error> for FileDialogError {
 
 pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
+    let dialog = configured_open_dialog()?;
+    selected_path(&dialog, owner)
+}
+
+fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
     // The COM apartment stays alive until the dialog and returned Shell item are released.
     let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
     let filters = [COMDLG_FILTERSPEC {
@@ -65,7 +70,7 @@ pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogEr
         dialog.SetFileTypes(&filters)?;
         dialog.SetTitle(w!("문서 열기"))?;
     }
-    selected_path(&dialog, owner)
+    Ok(dialog)
 }
 
 pub(crate) fn save_new_document(
@@ -73,6 +78,11 @@ pub(crate) fn save_new_document(
     format: DocumentFormat,
 ) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
+    let dialog = configured_save_dialog(format)?;
+    selected_path(&dialog, owner)?.map(new_destination).transpose()
+}
+
+fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
     // The COM apartment stays alive until the dialog and returned Shell item are released.
     let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
     let filters = [
@@ -93,7 +103,7 @@ pub(crate) fn save_new_document(
         dialog.SetDefaultExtension(extension)?;
         dialog.SetTitle(w!("새 파일로 저장"))?;
     }
-    selected_path(&dialog, owner)?.map(new_destination).transpose()
+    Ok(dialog)
 }
 
 fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
@@ -157,6 +167,9 @@ impl Drop for DialogApartment {
         unsafe { CoUninitialize() };
     }
 }
+
+#[cfg(test)]
+mod modal_test;
 
 #[cfg(test)]
 mod tests {

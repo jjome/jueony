@@ -1,0 +1,189 @@
+use std::{
+    cell::Cell, env,
+    os::windows::ffi::OsStrExt,
+    process::Command,
+    rc::Rc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use super::*;
+use windows::{
+    Win32::{
+        Foundation::{E_FAIL, LPARAM, WPARAM},
+        System::Ole::IOleWindow,
+        UI::{
+            Shell::{
+                FDE_OVERWRITE_RESPONSE, FDE_SHAREVIOLATION_RESPONSE, FDEOR_REFUSE, FDESVR_REFUSE,
+                FOS_DONTADDTORECENT, IFileDialogEvents, IFileDialogEvents_Impl, IShellItem,
+                SHCreateItemFromParsingName,
+            },
+            WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, GW_OWNER, GetDlgItem, GetWindow,
+                GetWindowThreadProcessId, IDOK, PostMessageW, WINDOW_EX_STYLE, WM_COMMAND,
+                WS_OVERLAPPEDWINDOW,
+            },
+        },
+    },
+    core::{GUID, Interface, PCWSTR, Ref, Result as WinResult, implement},
+};
+
+const CHILD_PATH: &str = "JUEONY_NATIVE_FILE_DIALOG_SMOKE_CHILD_PATH";
+const OPEN_NAME: &str = "synthetic-open.hwp";
+const SAVE_NAME: &str = "synthetic-save.hwpx";
+
+#[test]
+#[ignore = "requires an interactive Windows desktop"]
+fn windows_dialog_cancel_and_absolute_paths() {
+    if let Some(folder) = env::var_os(CHILD_PATH) {
+        exercise_dialogs(Path::new(&folder));
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    fs::write(scratch.path().join(OPEN_NAME), b"synthetic file dialog test").unwrap();
+    // Run the one modal test in this exact executable. A Show failure must not hold the build guard.
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "file_dialog::modal_test::windows_dialog_cancel_and_absolute_paths",
+            "--ignored",
+        ])
+        .env(CHILD_PATH, scratch.path())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(40);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "Windows file dialog smoke failed: {status}");
+            return;
+        }
+        if Instant::now() >= deadline {
+            // Retain the handle returned by Command, never look up or terminate another process.
+            child.kill().expect("could not terminate the test-owned child");
+            panic!("Windows file dialog smoke timed out");
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn exercise_dialogs(scratch: &Path) {
+    let _apartment = DialogApartment::enter().unwrap();
+    let folder: Vec<u16> = scratch.as_os_str().encode_wide().chain([0]).collect();
+    let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
+    // A private, initially hidden top-level owner stays in this smoke process.
+    let owner = OwnerWindow(unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Jueony file dialog smoke owner"),
+            WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None,
+        ).unwrap()
+    });
+
+    for cancel in [true, false] {
+        check_dialog(
+            &configured_open_dialog().unwrap(), owner.0, &item, &scratch.join(OPEN_NAME), cancel,
+        );
+        let save_path = scratch.join(SAVE_NAME);
+        check_dialog(
+            &configured_save_dialog(DocumentFormat::Hwpx).unwrap(), owner.0, &item, &save_path, cancel,
+        );
+        assert_eq!(new_destination(save_path.clone()).unwrap(), save_path);
+        assert!(!save_path.exists());
+    }
+}
+
+struct OwnerWindow(HWND);
+
+impl Drop for OwnerWindow {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+fn check_dialog(dialog: &IFileDialog, owner: HWND, folder: &IShellItem, path: &Path, cancel: bool) {
+    let filename: Vec<u16> = path.file_name().unwrap().encode_wide().chain([0]).collect();
+    unsafe {
+        dialog.SetOptions(dialog.GetOptions().unwrap() | FOS_DONTADDTORECENT).unwrap();
+        dialog.SetClientGuid(&GUID::from_u128(0x8c0e1d8d_2b09_4ce4_9551_aba6e731fc00)).unwrap();
+        dialog.SetFolder(folder).unwrap();
+        dialog.SetFileName(PCWSTR(filename.as_ptr())).unwrap();
+    }
+    let folder_changed = Rc::new(Cell::new(false));
+    let file_accepted = Rc::new(Cell::new(false));
+    let driver: IFileDialogEvents = Driver {
+        owner,
+        cancel,
+        folder_changed: folder_changed.clone(),
+        file_accepted: file_accepted.clone(),
+    }.into();
+    let cookie = unsafe { dialog.Advise(&driver) }.unwrap();
+    let result = selected_path(dialog, owner);
+    unsafe {
+        dialog.Unadvise(cookie).unwrap();
+        // Some test hosts restrict Shell registry state. The smoke uses its own client GUID.
+        let _ = dialog.ClearClientData();
+    }
+    assert!(folder_changed.get());
+    assert_eq!(file_accepted.get(), !cancel);
+    let result = result.unwrap();
+    if cancel {
+        assert_eq!(result, None);
+    } else {
+        let selected = result.unwrap();
+        assert!(selected.is_absolute());
+        assert_eq!(selected.file_name(), path.file_name());
+        // The Shell can return canonical directory casing even when the caller's path used aliases.
+        assert_eq!(
+            fs::canonicalize(selected.parent().unwrap()).unwrap(),
+            fs::canonicalize(path.parent().unwrap()).unwrap(),
+        );
+    }
+}
+
+#[implement(IFileDialogEvents)]
+struct Driver {
+    owner: HWND,
+    cancel: bool,
+    folder_changed: Rc<Cell<bool>>,
+    file_accepted: Rc<Cell<bool>>,
+}
+
+#[allow(non_snake_case)]
+impl IFileDialogEvents_Impl for Driver_Impl {
+    fn OnFolderChange(&self, source: Ref<IFileDialog>) -> WinResult<()> {
+        if self.folder_changed.replace(true) {
+            return Ok(());
+        }
+        let dialog = source.ok()?;
+        if self.cancel {
+            return unsafe { dialog.Close(HRESULT::from_win32(ERROR_CANCELLED.0)) };
+        }
+        let native: IOleWindow = dialog.cast()?;
+        let hwnd = unsafe { native.GetWindow()? };
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
+        if process != std::process::id() || unsafe { GetWindow(hwnd, GW_OWNER)? } != self.owner {
+            return Err(Error::new(E_FAIL, "unexpected modal window owner"));
+        }
+        let button = unsafe { GetDlgItem(Some(hwnd), IDOK.0)? };
+        // The Shell performs its usual selection validation and invokes OnFileOk.
+        unsafe { PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(IDOK.0 as usize), LPARAM(button.0 as isize)) }
+    }
+
+    fn OnFileOk(&self, _: Ref<IFileDialog>) -> WinResult<()> {
+        self.file_accepted.set(true);
+        Ok(())
+    }
+
+    fn OnFolderChanging(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> WinResult<()> { Ok(()) }
+    fn OnSelectionChange(&self, _: Ref<IFileDialog>) -> WinResult<()> { Ok(()) }
+    fn OnTypeChange(&self, _: Ref<IFileDialog>) -> WinResult<()> { Ok(()) }
+
+    fn OnShareViolation(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> WinResult<FDE_SHAREVIOLATION_RESPONSE> {
+        Ok(FDESVR_REFUSE)
+    }
+
+    fn OnOverwrite(&self, _: Ref<IFileDialog>, _: Ref<IShellItem>) -> WinResult<FDE_OVERWRITE_RESPONSE> {
+        Ok(FDEOR_REFUSE)
+    }
+}

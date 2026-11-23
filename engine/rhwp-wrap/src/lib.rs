@@ -829,6 +829,21 @@ impl Document {
         self.inner.body_objects(paragraph)
     }
 
+    /// Read one paragraph in a direct body text box at the current owner address.
+    pub fn body_text_box_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        self.inner.body_text_box_text(owner, paragraph)
+    }
+
+    /// Replace a UTF-8 byte range inside one plain text-box paragraph atomically.
+    pub fn replace_body_text_box_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize,
+        bytes: std::ops::Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.replace_body_text_box_text(owner, paragraph, bytes, replacement)
+    }
+
     /// List direct picture controls in one body paragraph in control order.
     pub fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         self.inner.pictures_in_paragraph(paragraph)

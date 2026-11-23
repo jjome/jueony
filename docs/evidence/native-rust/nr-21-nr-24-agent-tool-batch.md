@@ -38,6 +38,20 @@ Rust 1.93.1 Windows GNU에서 원래 작업 폴더의 Cargo fingerprint `jueony-
 
 메뉴는 요청당 포트를 UI 스레드에서 소유한다. 모달을 열기 전에 `previews`에서 표시용 범위와 전후 텍스트를 복사해 모달에 전달한다. 포트나 편집기의 참조를 모달 실행 사이에 보관하지 않는다. 확인 버튼의 결과로 `confirm`을 호출한 뒤, 큐에 넣는 적용 이벤트에는 회차 토큰만 담는다. 적용 이벤트는 살아 있는 창의 포트에서 `apply_confirmed`를 호출하며 현재 편집기, 버전과 범위를 새로 읽는다. 문서 전환과 모달 취소·Escape·닫기 이벤트에서는 `cancel`을 먼저 처리해 대기 중인 승인도 폐기한다. 캡처 당시의 문서 버전이나 선택으로 적용 시점의 값을 대신하면 안 된다.
 
-확인 상태에는 편집 권한을 외부로 넘기는 반환값이 없다. 시도가 끝나면 승인 상태가 소비된다. 성공한 편집은 기존 문서 Undo 명령으로 복원하고, 적용이 거절된 경우에는 창의 문서 상태를 갱신하지 않는다. 이 절차는 코디네이터의 상태 전이를 정의한다. 실제 Win32 모달의 키보드·포커스와 메시지 큐 연결은 shell 통합 시 검증한다.
+확인 상태에는 편집 권한을 외부로 넘기는 반환값이 없다. 시도가 끝나면 승인 상태가 소비된다. 성공한 편집은 기존 문서 Undo 명령으로 복원하고, 적용이 거절된 경우에는 창의 문서 상태를 갱신하지 않는다. 이 절차는 코디네이터의 상태 전이를 정의한다.
 
 고정 의존성 캐시를 사용하는 Windows GNU `rustc --test` 표적 프로브에서 12개 검사가 통과했다. 새 검사 2개는 HWP·HWPX에서 사용자 확인 후 수동 편집의 보존, 승인 재사용 거절, 취소 이벤트의 대기 승인 폐기, 성공한 두 편집의 한 단계 Undo를 확인했다. 취소와 적용은 합성 이벤트로 호출했다. `build/rhwp-wrap/agent-review-batch-probe/tool-events-test.log`의 SHA-256은 `25ca1e9d96bc502dfa806281948180abf06df85c67eb756db8d015d1837b11b9`이다.
+
+## 격리 Win32 모달 하니스
+
+새 UI 스레드가 `CreateDesktopW`로 비활성 데스크톱을 만들고 그 위에서 소유 창과 기존 `confirm_agent_edit` 모달을 연다. 입력 데스크톱을 전환하지 않으며, 창 메시지는 격리된 창에서만 처리한다. 하니스는 Escape를 `IsDialogMessageW`로 처리하고 닫기는 `WM_CLOSE`, 확인은 `WM_COMMAND(IDOK)`로 전달한다. 세 경로에서 소유 창 활성화와 원래 입력 컨트롤의 포커스 반환을 확인한다. 확인 후 실제 HWPX 본문을 변경해 승인 적용이 거절되는 경우와 정상 묶음 적용이 한 단계 Undo로 복원되는 경우를 다룬다.
+
+공용 앱 연결 시 현재 창과 포커스 대상의 생존 여부를 확인한 뒤 소유 모달을 열고, 표시용 스냅샷에는 변경 위치와 각 교체의 전후 값을 함께 적는다. Win32 모달 종료만으로는 이전 자식 컨트롤의 포커스가 복원되지 않았다. 모달 종료 후 소유 창이 여전히 활성 상태이고 이전 컨트롤이 같은 창에 속한 살아 있는 활성 컨트롤일 때 `SetFocus`로 복원한다. 다른 창이나 문서로 이미 이동한 경우 새 포커스를 유지한다. 모달이 `false`를 반환하거나 실패하면 포트를 취소한다. `true`에서만 회차를 확인하고, 적용 이벤트에서 현재 문서와 범위를 다시 읽는다.
+
+Windows 빌드 환경과 준비 엔진을 설정한 뒤 전체 검사 대신 아래 단일 표적을 실행할 수 있다. `TEMP`와 `TMP`는 현재 worktree의 무시 경로를 사용한다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-desktop-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact agent_review::desktop_tests::owned_agent_review_returns_focus_and_dispatches_only_live_confirmations --nocapture
+```
+
+실제 검증은 고정 의존성 캐시로 컴파일한 독립 `rustc --test` 하니스에서 수행했다. `build/rhwp-wrap/agent-review-batch-probe/verify-desktop.ps1`은 15초 실행 제한으로 해당 테스트만 실행한다. 기본 샌드박스에서 `CreateDesktopW`가 접근을 거절해 비활성 데스크톱 생성 권한이 있는 환경에서 재실행했다. Escape, 닫기, 문서 변경 후 적용 거절, 정상 적용·Undo의 네 시나리오가 하나의 테스트에서 통과했다. 실행 로그 `build/rhwp-wrap/agent-review-batch-probe/desktop-test.log`의 SHA-256은 `9c8e06026f88d78cf3d73485284520faab0a21bd78dd2cedf65131b65bd0f1e8`이다.

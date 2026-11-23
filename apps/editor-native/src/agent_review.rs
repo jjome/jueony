@@ -6,6 +6,10 @@ use jueony_editor_native::{
 };
 use sha2::{Digest, Sha256};
 
+#[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
+#[path = "agent_review/desktop_tests.rs"]
+mod desktop_tests;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentEditError {
     StaleDocument,

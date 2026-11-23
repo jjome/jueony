@@ -6,7 +6,11 @@
 
 HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Windows 공유 잠금을 연다. 저장 실패 뒤 원본 바이트가 동일한지 확인한다. 잠금을 푼 다음 다른 편집기가 원본을 저장한다. 먼저 열었던 편집기의 저장은 외부 변경 오류를 반환한다. 저장소를 다시 열면 미저장 편집을 별도의 초안으로 복원할 수 있고, 디스크에는 외부 편집기의 파일이 남는다.
 
-데스크톱 회귀는 같은 순서를 두 프로세스로 실행한다. 자식 편집기가 실제 창 타이머로 복구본을 게시하고 잠금 상태에서 저장을 시도한다. 부모가 새 원본을 저장하면 자식이 충돌을 확인한다. 부모는 그 자식만 강제 종료하고 새 편집기의 시작 모달에서 복구를 선택한다. Windows 테스트 소스는 캐시 의존성을 사용한 `rustc --test --emit metadata` 타입 검사를 통과했다. 데스크톱 재실행은 통합 검증에서 진행한다.
+데스크톱 회귀는 같은 순서를 별도 프로세스로 실행한다. 자식 편집기가 실제 창 타이머로 복구본을 게시하고 잠금 상태에서 저장을 시도한다. 부모가 새 원본을 저장하면 자식이 충돌을 확인한다. 부모는 그 자식만 강제 종료한다. 재실행한 자식의 드라이버가 같은 프로세스 소유 시작 모달을 찾아 확인 명령을 전달한다. HWP·HWPX 모두 통과했다.
+
+테스트 전용 비표시 데스크톱에서 창을 만들고, 작성 자식에는 직접 `WM_CHAR`를 보내며 복구 자식에는 자기 모달의 `WM_COMMAND`를 게시한다. 기본 샌드박스에서는 `CreateDesktopW`가 `0x80070005`를 반환했다. 창 스테이션 권한이 있는 실행에서 사용자 입력과 포커스 전환 없이 검증했다. 통과 로그는 `build/nr-17/isolated-recovery-window-station.log`에 있다.
+
+실제 사용자 창 포커스와 한글 IME 조합 검사는 별도 대화형 검증 항목이다. [NR-04 실제 IME 검사](nr-04-tsf-caret-window.md)
 
 ## G093 · G094 · N002
 
@@ -21,6 +25,6 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --bin jueony-editor-native -- window::recovery_process_test::forced_editor_exit_restores_both_native_formats --exact --ignored --nocapture
 ```
 
-두 번째 명령은 대화형 Windows 데스크톱을 사용한다. `TEMP`와 `TMP`를 이 worktree의 `build/nr-17/test-profiles`의 절대 경로로 설정한다.
+두 번째 명령은 비표시 데스크톱을 생성할 수 있는 Windows 창 스테이션이 필요하다. `TEMP`와 `TMP`를 이 worktree의 `build/nr-17/test-profiles`의 절대 경로로 설정한다.
 
 캐시된 네이티브 편집기 라이브러리 `libjueony_editor_native-89f280583d51f834.rlib`에 이 worktree의 통합 테스트 소스를 링크한 실행에서 3개가 통과했다. 실행 로그는 `build/nr-17/cached-recovery-flow.log`, Windows 테스트 소스의 타입 검사 로그는 `build/nr-17/process-typecheck.log`에 있다.

@@ -132,6 +132,12 @@ fn native_claude_rewrite_winhttp_integration() {
 pub(super) fn serve_wire(
     request_line: &'static str, response: Value,
 ) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+    serve_wire_status(request_line, "200 OK", String::new(), response)
+}
+
+pub(super) fn serve_wire_status(
+    request_line: &'static str, status: &'static str, headers: String, response: Value,
+) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (send, receive) = mpsc::channel();
@@ -161,7 +167,7 @@ pub(super) fn serve_wire(
             serde_json::from_slice(&bytes).unwrap()
         };
         let bytes = serde_json::to_vec(&response).unwrap();
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
         stream.write_all(&bytes).unwrap();
         send.send(request).unwrap();
     });

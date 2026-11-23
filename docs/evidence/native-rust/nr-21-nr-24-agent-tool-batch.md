@@ -174,3 +174,22 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 `pwsh -File build/rhwp-wrap/four-provider-build.ps1`과 `-TestOnly`로 고정 Windows GNU 테스트 바이너리를 빌드했다. 첫 컴파일에서 기준 후보가 추가한 `pdf_tool` 테스트 필드를 보완했다. 첫 묶음 실행은 OpenAI 선택 본문 단언과 기존 메뉴의 모달 탐지에서 실패했다. 모달 드라이버를 소유 창의 활성 팝업 기준으로 변경하고 전송 직전 선택과 실제 전송 텍스트 진단을 추가했다. 실패가 재현된 원인은 확정하지 못했다. 최초 로그는 `four-provider-first.log`, `four-provider-first-stderr.log`에 보관했다.
 
 `pwsh -File build/rhwp-wrap/four-provider-separate.ps1`에서 6개를 개별 프로세스로 실행해 모두 통과했다. `pwsh -File build/rhwp-wrap/four-provider-run.ps1`로 최초와 같은 단일 프로세스 순차 묶음을 재실행해 OpenAI·Claude·Gemini·HyperCLOVA, 오래된 모델 거절이 포함된 기존 메뉴, XLSX 참고 자료 검사가 모두 통과했다. `four-provider-win32.log`의 SHA-256은 `133b721640596b5ac12cb0ca05d84b9faeb3411f6e694ad019a1009c0347311f`다. 승인·워커 회귀 검사 21개의 로그 `four-provider-regression.log` SHA-256은 `b059c4143587407366f1d99e056e2de47c5086e59e7f84b88fb44fc7cc03bd75`다. 경로는 모두 `build/rhwp-wrap` 아래다.
+
+## 07:29 구조 도구의 전송 및 명령 경계
+
+실제 앱에서 강제하는 정책은 제공자·모델에 묶인 전송 확인, 공식 HTTPS 주소 고정, 자동 리디렉션과 프록시 비활성화, 그리고 별도 로컬 편집 확인이다. 현재 구현에는 기관별 주소나 프록시 설정, 기관별 문서 분류 정책을 넣는 포트가 없다. 따라서 기관 주소를 승인 목록에 등록하거나 기관 프록시를 통과하는 구성은 이번 검사에 포함될 수 없다.
+
+비활성 Win32 앱은 HCX-005 재작성 메뉴로 전송 확인을 거절하고 대기 중인 로컬 리스너에 연결하지 않는지를 검사한다. 승인된 최초 목적지의 루프백 서버가 유효한 교체 제안을 담은 HTTP 302를 반환해도 두 번째 리스너는 연결을 받지 않는다. 앱은 HTTP 오류를 표시하고 편집 확인을 열지 않는다. 슬롯 0의 명령 두 개 또는 허용 명령과 미지원 명령이 섞인 응답도 묶음 전체를 거절한다. 기존 재작성 메뉴의 사용자 승인 범위는 선택 영역 슬롯 하나다. 독립 편집 포트에는 여러 개의 서로 겹치지 않는 범위를 위한 묶음 검사가 있지만, 이 메뉴는 다중 명령 실행을 제공하지 않는다.
+
+실계정 검증에는 Windows 호스트의 공식 DNS와 HTTPS 443 아웃바운드 직접 연결, 유효한 TLS 검증, 기관의 문서 전송 승인, 비민감 테스트 사본과 비용 한도가 필요하다. 실제 키는 사용자가 직접 해당 제공자의 승인된 앱 입력 경로로 제공한다.
+
+| 제공자 | 현재 직접 전송 주소 | 필요한 권한과 자격 증명 |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1/responses` | Responses와 선택한 도구 지원 모델을 사용할 수 있는 API 프로젝트의 Bearer 키 |
+| Claude | `https://api.anthropic.com/v1/messages` | 선택한 Messages 모델을 사용하는 단일 Workspace 범위 키. 앱은 `x-api-key`와 고정 `anthropic-version: 2026-10-21`을 보낸다. |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` | Generative Language API가 활성화된 프로젝트, 도구 지원 모델과 `x-goog-api-key` |
+| HyperCLOVA | `https://clovastudio.stream.ntruss.com/v3/chat-completions/{model}` | 해당 공식 주소와 모델을 사용할 수 있는 CLOVA Studio Bearer 키. 구조화 검증 후보의 모델은 HCX-005다. |
+
+프록시나 기관 전용 origin이 필수인 환경에서는 현재 앱의 직접 전송 조건을 충족하지 못한다. 실제 계정의 모델 가용성·자격 증명·과금, 기관 DNS·방화벽·TLS 및 DLP는 별도 확인 항목이다. 합성 테스트는 루프백과 메모리상의 합성 키만 사용한다.
+
+`pwsh -File build/rhwp-wrap/institutional-policy-build.ps1 -TestOnly`로 동일 고정 라이브러리에 Win32 테스트를 다시 연결한 뒤 `pwsh -File build/rhwp-wrap/institutional-policy-run.ps1`을 실행했다. 확장한 HCX-005 앱 테스트 1개가 통과했다. 거절 경로의 원본 파일, 편집 버전, Undo 이력이 보존됐고, 허용된 단일 제안은 기존 메뉴 Undo 한 번으로 돌아왔다. `institutional-policy-win32.log` SHA-256은 `d85dbc9c10ffbde57462825b6c668be356a56a3d086a1cb549385ee6168fad0f`이다. `institutional-policy-tests.exe agent_review::tests:: model_job::tests::`의 회귀 검사 21개도 통과했으며 `institutional-policy-regression.log` SHA-256은 `6973c37fc5c035b04c04ef9c8690fc24b1f793eaec2f7d65816448527b9094f6`이다. Cargo 재현은 위 HCX-005 Win32 표적과 동일하다.

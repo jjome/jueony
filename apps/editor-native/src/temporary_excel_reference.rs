@@ -8,7 +8,7 @@ use crate::{
 
 #[path = "excel_workbook.rs"]
 mod workbook;
-use workbook::{Sheet, valid_address};
+use workbook::{Sheet, address_position, valid_address};
 
 const MAX_MATCHES: usize = 64;
 
@@ -139,7 +139,9 @@ impl ExcelReference {
         self.verified_bytes(store)?;
         let mut hits = Vec::new();
         for (sheet, cells) in &self.sheets {
-            for (cell, value) in cells {
+            let mut matching: Vec<_> = cells.iter().filter(|(_, value)| value.contains(needle)).collect();
+            matching.sort_unstable_by_key(|(cell, _)| address_position(cell));
+            for (cell, value) in matching {
                 for (start, excerpt) in value.match_indices(needle) {
                     if hits.len() == MAX_MATCHES {
                         return Ok((hits, true));

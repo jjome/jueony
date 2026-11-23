@@ -45,7 +45,8 @@ fn exercise_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 1, selection: 0, expected_rows: &[], needle: "48000", label: "sample.xlsx", location: "현행!B1",
+        files: 1, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
+        needle: "48000", label: "sample.xlsx", location: "현행!B1",
         excluded: &["숨김", "이전", "48000.00", "미선택"],
     };
 
@@ -89,7 +90,9 @@ fn exercise_dispatch() {
         if case == Approved {
             let pending = state.model_job.borrow_mut().take().expect("approved Excel worker");
             unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            assert_eq!(pending.worker.finish().unwrap().unwrap().text, "합성 참고 응답");
+            let crate::model_job::ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            else { panic!("expected reference text response") };
+            assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
                 (model.clone(), "합성 질문".to_owned()));
         } else {

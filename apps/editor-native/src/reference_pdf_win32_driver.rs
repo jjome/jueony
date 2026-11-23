@@ -20,6 +20,7 @@ pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'sta
         hits: if multiple { 2 } else { 1 },
         selection: if multiple { 1 } else { 0 },
         expected_rows: &[],
+        verify_stale_query: false,
         needle: "둘째 쪽 한글",
         label: "sample.pdf",
         location: "2쪽",
@@ -33,6 +34,7 @@ pub struct Scenario {
     pub hits: isize,
     pub selection: usize,
     pub expected_rows: &'static [&'static str],
+    pub verify_stale_query: bool,
     pub needle: &'static str,
     pub label: &'static str,
     pub location: &'static str,
@@ -93,6 +95,11 @@ fn row_text(list: HWND, index: usize) -> Option<String> {
     (count == size).then(|| String::from_utf16_lossy(&row[..size as usize]))
 }
 
+fn put_query(dialog: HWND, value: &str) -> bool {
+    let query: Vec<_> = value.encode_utf16().chain([0]).collect();
+    unsafe { SetDlgItemTextW(dialog, 107, PCWSTR(query.as_ptr())) }.is_ok()
+}
+
 fn exercise(dialog: HWND) -> bool {
     let title = text(dialog);
     let scenario = DRIVE.with_borrow(|driver| driver.as_ref().unwrap().0);
@@ -104,12 +111,29 @@ fn exercise(dialog: HWND) -> bool {
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };
         command(dialog, 103, LBN_SELCHANGE);
     } else if title == "참고 자료 인용문 선택" {
-        let query: Vec<_> = scenario.needle.encode_utf16().chain([0]).collect();
-        if unsafe { SetDlgItemTextW(dialog, 107, PCWSTR(query.as_ptr())) }.is_err() {
+        if !put_query(dialog, scenario.needle) {
             return false;
         }
         command(dialog, 108, 0);
         let matches = control(dialog, 109);
+        if scenario.verify_stale_query {
+            use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+            unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(scenario.selection)), None) };
+            command(dialog, 109, LBN_SELCHANGE);
+            if text(control(dialog, 110)) != scenario.needle || !put_query(dialog, "missing-from-corpus") {
+                return false;
+            }
+            if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != 0
+                || !text(control(dialog, 110)).is_empty()
+                || unsafe { IsWindowEnabled(control(dialog, IDOK.0)) }.as_bool() {
+                return false;
+            }
+            command(dialog, IDOK.0, 0);
+            if !put_query(dialog, scenario.needle) {
+                return false;
+            }
+            command(dialog, 108, 0);
+        }
         let expected = scenario.hits;
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
             return false;

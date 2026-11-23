@@ -54,12 +54,16 @@ pub(super) fn take_claude_loopback_port() -> Option<u16> {
 pub(super) fn spawn_openai_fixture(
     selection: ModelSelection, prompt: String, consent: NetworkConsent,
 ) -> std::io::Result<ModelJob> {
-    let port = OPENAI_WIRE.take()
+    let port = take_openai_loopback_port()
         .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
     let key = ApiKey::new("synthetic-only".into()).map_err(std::io::Error::other)?;
     ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
         OpenAiResponses::loopback(port).generate_body_tools(request, &key, cancellation, Duration::from_secs(5))
     })
+}
+
+pub(super) fn take_openai_loopback_port() -> Option<u16> {
+    OPENAI_WIRE.take()
 }
 
 fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
@@ -325,7 +329,8 @@ fn exercise_word_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 2, selection: 1, expected_rows: &[], needle: "예산 & 😀", label: "sample.docx",
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false,
+        needle: "예산 & 😀", label: "sample.docx",
         location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
     };
 

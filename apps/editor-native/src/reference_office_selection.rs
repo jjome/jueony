@@ -34,7 +34,7 @@ struct Sources {
 
 impl Sources {
     fn attach(
-        store: &mut WorkspaceStore, folder: FolderId, paths: Vec<FolderRelativePath>,
+        store: &mut WorkspaceStore, folder: FolderId, mut paths: Vec<FolderRelativePath>,
         extractor: Option<&PopplerPdfExtractor>, revision: u64,
     ) -> Result<Self, TemporaryReferenceError> {
         if paths.len() > MAX_SOURCES {
@@ -44,6 +44,7 @@ impl Sources {
         if paths.iter().any(|path| !seen.insert(path.as_path())) {
             return Err(TemporaryReferenceError::Transfer(ReferenceTransferError::DuplicateCitation));
         }
+        paths.sort_unstable_by(|left, right| left.as_path().cmp(right.as_path()));
         let mut documents = Vec::new();
         let mut pdfs = None;
         let mut remaining = MAX_OFFICE_TEXT_BYTES;

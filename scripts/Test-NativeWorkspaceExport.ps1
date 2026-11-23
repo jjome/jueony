@@ -73,6 +73,10 @@ $export = [ordered]@{
     }
 }
 $export | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $source -Encoding utf8NoBOM
+$helpText = Invoke-WorkspaceCli @('--help')
+foreach ($contract in @($export.format, "exportVersion $($export.exportVersion)", "state.version $($export.state.version)", 'preview-sha256')) {
+    if (!$helpText.Contains($contract)) { throw "CLI help does not describe $contract." }
+}
 if ((Get-Content -LiteralPath $source -Raw).Contains($omitted)) { throw 'Unsupported fields reached the export.' }
 $digest = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()
 $previewText = Invoke-WorkspaceCli @('preview', $source)

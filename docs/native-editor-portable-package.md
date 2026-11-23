@@ -6,6 +6,8 @@ Windows x64 릴리스 파일을 새 폴더에 모은다. PowerShell 7을 실행�
 
 ## 재현
 
+구형 업무는 편집기의 **업무 및 채팅 → 이전 업무 가져오기**에서 사용자가 지정한 UTF-8 v1 JSON으로 가져온다. 공개 형식 식별자는 `jueony-webview-workspace-export`다. 오프라인 검증용 `jueony-workspace.exe`는 별도 빌드 대상이며, 현재 패키지의 `-IncludeCommandLine`은 문서용 `jueony-doc.exe`를 포함한다. [구형 업무 파일 형식과 CLI 도움말](evidence/native-rust/nr-18-legacy-profile-import.md)
+
 저장소 루트에서 같은 체크아웃의 잠금 파일과 릴리스 산출물을 사용한다. `-OutputDirectory`의 부모는 기존 로컬 폴더, 출력은 비어 있는 새 이름이어야 한다. `-Version`에는 릴리스 기록의 버전을 넘긴다. CLI를 포함하려면 같은 빌드의 `jueony-doc.exe`가 있어야 한다.
 
 ```powershell

@@ -6,6 +6,7 @@ use jueony_editor_native::{
     TextRange, open,
 };
 use sha2::{Digest, Sha256};
+use jueony_editor_native::view_preferences::DocumentContentFingerprint;
 use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
@@ -200,6 +201,9 @@ fn nested_table_layout_survives_disk_and_recovery_in_both_formats() {
         fs::write(&source, &bytes).unwrap();
         let mut editor = open();
         let opened = editor.open_file(source.clone()).unwrap();
+        assert_eq!(editor.view_source(opened).unwrap(), (
+            source.canonicalize().unwrap(), DocumentContentFingerprint::of(&bytes),
+        ));
         assert_eq!(document_structure(&editor, opened), expected, "{format:?} source");
         let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
         let id = store.publish(None, &snapshot).unwrap();
@@ -207,6 +211,7 @@ fn nested_table_layout_survives_disk_and_recovery_in_both_formats() {
         let restored_version = restarted.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
         assert_eq!(document_structure(&editor, restored_version), expected, "{format:?} recovery");
         assert_eq!(editor.save_document(restored_version), Err(FileError::NoFileBinding));
+        assert_eq!(editor.view_source(restored_version), Err(FileError::NoFileBinding));
 
         for (extension, output_format) in [(ext, format), (other_ext, other_format)] {
             let target = dir.path().join(format!("{ext}-copy.{extension}"));
@@ -218,6 +223,9 @@ fn nested_table_layout_survives_disk_and_recovery_in_both_formats() {
             assert_eq!(fs::read(&target).unwrap(), written);
             drop(lock);
             assert_eq!(editor.save_document(restored_version).unwrap().path, target);
+            assert_eq!(editor.view_source(restored_version).unwrap(), (
+                target.canonicalize().unwrap(), DocumentContentFingerprint::of(&fs::read(&target).unwrap()),
+            ));
             assert_eq!(reopen_structure(&target), expected, "{}", target.display());
         }
         assert_eq!(fs::read(source).unwrap(), bytes);
@@ -232,6 +240,8 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     fs::write(&source, NESTED_AUTO).unwrap();
     let mut editor = open();
     let version = editor.open_file(source.clone()).unwrap();
+    let binding = (source.canonicalize().unwrap(), DocumentContentFingerprint::of(NESTED_AUTO));
+    assert_eq!(editor.view_source(version).unwrap(), binding);
     let expected = document_structure(&editor, version);
     assert_nested_page(&expected);
 
@@ -241,10 +251,13 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     assert!(matches!(DraftSnapshot::capture(&editor, version, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
 
     let occupied = dir.path().join("occupied.hwp");
-    fs::write(&occupied, b"existing target").unwrap();
+    let existing = b"existing target";
+    let target_hash = Sha256::digest(existing);
+    fs::write(&occupied, existing).unwrap();
     assert_eq!(editor.save_new_file(version, occupied.clone()), Err(FileError::TargetExists));
-    assert_eq!(fs::read(occupied).unwrap(), b"existing target");
+    assert_eq!(Sha256::digest(fs::read(occupied).unwrap()), target_hash);
     assert_eq!(fs::read(&source).unwrap(), NESTED_AUTO);
+    assert_eq!(editor.view_source(version).unwrap(), binding);
 
     let store = DraftRecovery::open(dir.path()).unwrap();
     let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx).unwrap();

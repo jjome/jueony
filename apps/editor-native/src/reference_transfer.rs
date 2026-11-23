@@ -5,9 +5,9 @@ use crate::model_runtime::ModelSelection;
 use crate::reference_index::{Citation, ReferenceError, ReferenceIndex};
 use crate::workspaces::WorkspaceId;
 
-const MAX_CITATIONS: usize = 8;
-const MAX_EXCERPT_BYTES: usize = 4 * 1024;
-const MAX_TEXT_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_CITATIONS: usize = 8;
+pub(crate) const MAX_EXCERPT_BYTES: usize = 4 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReferenceTransferError {

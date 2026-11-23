@@ -1,0 +1,350 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+index 63f4dbd4..b23fe45e 100644
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -1621,7 +1621,7 @@ impl DocumentCore {
+         struct TextBoxBboxInfo {
+             section_index: usize,
+             parent_para_index: usize,
+-            control_index: usize,
++            path: Vec<CellPathEntry>,
+             x: f64,
+             y: f64,
+             w: f64,
+@@ -1757,35 +1757,44 @@ impl DocumentCore {
+             // 노드가 layout_textbox_content 로 자식에 텍스트를 가진 경우. 외곽 도형 노드의
+             // section/para/control 메타 + bbox 가 모두 채워져 있으므로 그대로 사용.
+             // (글상자 안 빈 영역 클릭 시 첫 paragraph 진입에 사용)
+-            let textbox_meta: Option<(usize, usize, usize)> = match &node.node_type {
+-                RenderNodeType::Rectangle(r) => {
+-                    match (r.section_index, r.para_index, r.control_index) {
+-                        (Some(si), Some(pi), Some(ci)) => Some((si, pi, ci)),
+-                        _ => None,
+-                    }
+-                }
+-                RenderNodeType::Ellipse(e) => {
+-                    match (e.section_index, e.para_index, e.control_index) {
+-                        (Some(si), Some(pi), Some(ci)) => Some((si, pi, ci)),
+-                        _ => None,
+-                    }
+-                }
+-                RenderNodeType::Path(p) => match (p.section_index, p.para_index, p.control_index) {
+-                    (Some(si), Some(pi), Some(ci)) => Some((si, pi, ci)),
+-                    _ => None,
+-                },
++            let textbox_meta = match &node.node_type {
++                RenderNodeType::Rectangle(r) =>
++                    r.section_index.zip(r.para_index).zip(r.control_index).map(|((si, pi), ci)| (si, pi, ci, r.cell_para_index)),
++                RenderNodeType::Ellipse(e) =>
++                    e.section_index.zip(e.para_index).zip(e.control_index).map(|((si, pi), ci)| (si, pi, ci, e.cell_para_index)),
++                RenderNodeType::Path(p) =>
++                    p.section_index.zip(p.para_index).zip(p.control_index).map(|((si, pi), ci)| (si, pi, ci, p.cell_para_index)),
+                 _ => None,
+             };
+-            if let Some((si, pi, ci)) = textbox_meta {
+-                textbox_bboxes.push(TextBoxBboxInfo {
+-                    section_index: si,
+-                    parent_para_index: pi,
+-                    control_index: ci,
+-                    x: node.bbox.x,
+-                    y: node.bbox.y,
+-                    w: node.bbox.width,
+-                    h: node.bbox.height,
+-                });
++            if let Some((si, pi, ci, owner_paragraph)) = textbox_meta {
++                let owner = match (owner_paragraph, current_cell_ctx.as_ref()) {
++                    (None, _) => Some((pi, Vec::new())),
++                    (Some(paragraph), Some(ctx))
++                        if !ctx.path.is_empty() && node.children.iter().any(|child| matches!(child.node_type, RenderNodeType::TextBox)) =>
++                    {
++                        let mut path = ctx.path.clone();
++                        path.last_mut().unwrap().cell_para_index = paragraph;
++                        Some((ctx.parent_para_index, path))
++                    }
++                    _ => None,
++                };
++                if let Some((parent_para_index, mut path)) = owner {
++                    path.push(CellPathEntry {
++                        control_index: ci,
++                        cell_index: 0,
++                        cell_para_index: 0,
++                        text_direction: 0,
++                    });
++                    textbox_bboxes.push(TextBoxBboxInfo {
++                        section_index: si,
++                        parent_para_index,
++                        path,
++                        x: node.bbox.x,
++                        y: node.bbox.y,
++                        w: node.bbox.width,
++                        h: node.bbox.height,
++                    });
++                }
+             }
+             // TableCell 노드의 bbox 수집
+             if let RenderNodeType::TableCell(ref tc) = node.node_type {
+@@ -1947,25 +1956,30 @@ impl DocumentCore {
+         /// [Task #919] 글상자 빈 영역 클릭 시 글상자 첫 paragraph (cellParaIndex=0)
+         /// 시작 위치로 진입 응답을 만든다. table-in-tbox.hwp 의 글상자 안 표 셀
+         /// 빈 영역 등을 한컴 UX 정합으로 처리.
+-        fn format_textbox_entry(tb: &TextBoxBboxInfo, page_num: u32) -> String {
+-            // cell_index=0 (글상자 외곽 자체), cellParaIndex=0 (글상자 첫 paragraph)
+-            // 캐럿: 글상자 좌상단 + 약간 안쪽 패딩.
+-            let caret_h = (tb.h - 4.0).max(12.0).min(20.0);
+-            format!(
++        fn format_textbox_entry(core: &DocumentCore, tb: &TextBoxBboxInfo, page_num: u32) -> Option<String> {
++            let path = format!(
++                "[{}]",
++                tb.path.iter().map(|entry| format!(
++                    "{{\"controlIndex\":{},\"cellIndex\":{},\"cellParaIndex\":{}}}",
++                    entry.control_index, entry.cell_index, entry.cell_para_index,
++                )).collect::<Vec<_>>().join(","),
++            );
++            let cursor_rect = if tb.path.len() > 1 {
++                core.get_cursor_rect_by_path_with_hint(tb.section_index, tb.parent_para_index, &path, 0, Some(page_num)).ok()?
++            } else {
++                format!(
++                    "{{\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1},\"height\":{:.1}}}",
++                    page_num, tb.x + 2.0, tb.y + 2.0, (tb.h - 4.0).max(12.0).min(20.0),
++                )
++            };
++            let outer = &tb.path[0];
++            Some(format!(
+                 "{{\"sectionIndex\":{},\"paragraphIndex\":0,\"charOffset\":0,\
+-                 \"parentParaIndex\":{},\"controlIndex\":{},\"cellIndex\":0,\"cellParaIndex\":0,\
+-                 \"cellPath\":[{{\"controlIndex\":{},\"cellIndex\":0,\"cellParaIndex\":0}}],\
+-                 \"isTextBox\":true,\
+-                 \"cursorRect\":{{\"pageIndex\":{},\"x\":{:.1},\"y\":{:.1},\"height\":{:.1}}}}}",
+-                tb.section_index,
+-                tb.parent_para_index,
+-                tb.control_index,
+-                tb.control_index,
+-                page_num,
+-                tb.x + 2.0,
+-                tb.y + 2.0,
+-                caret_h
+-            )
++                 \"parentParaIndex\":{},\"controlIndex\":{},\"cellIndex\":{},\"cellParaIndex\":{},\
++                 \"cellPath\":{},\"isTextBox\":true,\"cursorRect\":{}}}",
++                tb.section_index, tb.parent_para_index, outer.control_index,
++                outer.cell_index, outer.cell_para_index, path, cursor_rect,
++            ))
+         }
+ 
+         fn text_run_hit_allowed_by_textbox_bbox(
+@@ -1980,13 +1994,15 @@ impl DocumentCore {
+             let Some(ctx) = run.cell_context.as_ref() else {
+                 return false;
+             };
+-            let Some(outer) = ctx.path.first() else {
+-                return false;
+-            };
+             textbox_bboxes.iter().any(|tb| {
+                 tb.section_index == run.section_index
+                     && tb.parent_para_index == ctx.parent_para_index
+-                    && tb.control_index == outer.control_index
++                    && tb.path.len() <= ctx.path.len()
++                    && tb.path.iter().zip(&ctx.path).enumerate().all(|(index, (owner, run))| {
++                        owner.control_index == run.control_index
++                            && owner.cell_index == run.cell_index
++                            && (index + 1 == tb.path.len() || owner.cell_para_index == run.cell_para_index)
++                    })
+                     && x >= tb.x
+                     && x <= tb.x + tb.w
+                     && y >= tb.y
+@@ -2136,27 +2152,36 @@ impl DocumentCore {
+ 
+         // is_textbox 정확 판별: document의 실제 컨트롤 타입으로 재확인
+         for run in &mut runs {
+-            if let Some(ref ctx) = run.cell_context {
+-                let Some(outer) = ctx.path.first() else {
+-                    run.is_textbox = false;
+-                    continue;
++            run.is_textbox = run.cell_context.as_ref().is_some_and(|ctx| {
++                let Some((leaf, parents)) = ctx.path.split_last() else {
++                    return false;
+                 };
+-                if outer.cell_index == 0 {
+-                    let is_shape = self
+-                        .document
+-                        .sections
+-                        .get(run.section_index)
+-                        .and_then(|s| s.paragraphs.get(ctx.parent_para_index))
+-                        .and_then(|p| p.controls.get(outer.control_index))
+-                        .map(|c| matches!(c, Control::Shape(_)))
+-                        .unwrap_or(false);
+-                    run.is_textbox = is_shape;
+-                } else {
+-                    run.is_textbox = false;
++                // Preserve the existing outer text-box marker for a table inside
++                // a root text box. The leaf check adds the inverse arrangement.
++                if let Some(outer) = ctx.path.first() {
++                    if outer.cell_index == 0
++                        && self.resolve_control_para(run.section_index, ctx.parent_para_index, &[])
++                            .ok()
++                            .and_then(|paragraph| paragraph.controls.get(outer.control_index))
++                            .is_some_and(|control| matches!(control, Control::Shape(_)))
++                    {
++                        return true;
++                    }
+                 }
+-            } else {
+-                run.is_textbox = false;
+-            }
++                if !ctx.in_textbox || leaf.cell_index != 0 {
++                    return false;
++                }
++                let parents: Vec<_> = parents.iter().map(|entry|
++                    (entry.control_index, entry.cell_index, entry.cell_para_index)).collect();
++                self.resolve_control_para(run.section_index, ctx.parent_para_index, &parents)
++                    .ok()
++                    .and_then(|paragraph| paragraph.controls.get(leaf.control_index))
++                    .and_then(|control| match control {
++                        Control::Shape(shape) => crate::document_core::helpers::get_textbox_from_shape(shape),
++                        _ => None,
++                    })
++                    .is_some_and(|textbox| leaf.cell_para_index < textbox.paragraphs.len())
++            });
+         }
+ 
+         for run in &mut runs {
+@@ -2481,8 +2506,28 @@ impl DocumentCore {
+             }
+         });
+ 
++        let textbox_hit: Option<&TextBoxBboxInfo> = textbox_bboxes
++            .iter()
++            .filter(|tb| x >= tb.x && x <= tb.x + tb.w && y >= tb.y && y <= tb.y + tb.h)
++            .min_by_key(|tb| ((tb.w.max(0.0) * tb.h.max(0.0)) * 1000.0) as i64);
++
++        // A table-cell placeholder can cover the entire shape. The nested textbox
++        // owns the hit within that cell, while a table inside the textbox keeps priority.
++        let nested_textbox_hit = textbox_hit.filter(|tb| {
++            clicked_cell.and_then(|cell| cell.cell_context.as_ref()).is_some_and(|ctx| {
++                ctx.parent_para_index == tb.parent_para_index
++                    && ctx.path.len() < tb.path.len()
++                    && ctx.path.iter().zip(&tb.path).all(|(cell, owner)|
++                        cell.control_index == owner.control_index && cell.cell_index == owner.cell_index)
++            })
++        });
+         if let Some((idx, offset)) = hit_cell {
+-            return Ok(format_hit(&runs[idx], offset, page_num));
++            if nested_textbox_hit.is_none() || runs[idx].is_textbox {
++                return Ok(format_hit(&runs[idx], offset, page_num));
++            }
++        }
++        if let Some(hit) = nested_textbox_hit.and_then(|tb| format_textbox_entry(self, tb, page_num)) {
++            return Ok(hit);
+         }
+ 
+         // 클릭 좌표가 속한 칼럼 결정 (다단 지원)
+@@ -2583,12 +2628,8 @@ impl DocumentCore {
+         // [Task #919] 글상자 빈 영역 매칭 — clicked_cell 매칭 안 됐으면 글상자 시도.
+         // 글상자 안 표 셀은 위쪽 clicked_cell 분기에서 이미 처리됨.
+         // 후보 여럿이면 가장 작은 (가장 specific) 것 선택.
+-        let textbox_hit: Option<&TextBoxBboxInfo> = textbox_bboxes
+-            .iter()
+-            .filter(|tb| x >= tb.x && x <= tb.x + tb.w && y >= tb.y && y <= tb.y + tb.h)
+-            .min_by_key(|tb| ((tb.w.max(0.0) * tb.h.max(0.0)) * 1000.0) as i64);
+-        if let Some(tb) = textbox_hit {
+-            return Ok(format_textbox_entry(tb, page_num));
++        if let Some(hit) = textbox_hit.and_then(|tb| format_textbox_entry(self, tb, page_num)) {
++            return Ok(hit);
+         }
+ 
+         // 본문 hit (1차 hit 검사에서 발견된 본문 paragraph)
+diff --git a/src/renderer/layout/table_cell_content.rs b/src/renderer/layout/table_cell_content.rs
+index f79bbe1a..d109dfb8 100644
+--- a/src/renderer/layout/table_cell_content.rs
++++ b/src/renderer/layout/table_cell_content.rs
+@@ -645,40 +645,9 @@ impl LayoutEngine {
+         }
+     }
+ 
+-    /// 테이블 셀 내 도형(Shape) 컨트롤을 레이아웃한다.
++    /// Lay out a shape using the parent table cell's complete cursor path.
+     #[allow(clippy::too_many_arguments)]
+     pub(crate) fn layout_cell_shape(
+-        &self,
+-        tree: &mut PageLayoutContext,
+-        cell_node: &mut RenderNode,
+-        shape: &crate::model::shape::ShapeObject,
+-        inner_area: &LayoutRect,
+-        para_y: f64,
+-        para_alignment: Alignment,
+-        styles: &ResolvedStyleSet,
+-        bin_data_content: &[BinDataContent],
+-        clamp_header_negative_para_offset: bool,
+-        // [Task #1138] 표 셀 컨텍스트: (section_idx, outer_para_idx, outer_table_ctrl_idx, cell_idx, cell_para_idx, inner_control_idx)
+-        table_cell_ctx: Option<(usize, usize, usize, usize, usize, usize)>,
+-    ) {
+-        self.layout_cell_shape_with_parent_path(
+-            tree,
+-            cell_node,
+-            shape,
+-            inner_area,
+-            para_y,
+-            para_alignment,
+-            styles,
+-            bin_data_content,
+-            clamp_header_negative_para_offset,
+-            table_cell_ctx,
+-            &[],
+-        );
+-    }
+-
+-    /// 글상자/중첩 표 경로까지 가진 셀 도형을 레이아웃한다.
+-    #[allow(clippy::too_many_arguments)]
+-    fn layout_cell_shape_with_parent_path(
+         &self,
+         tree: &mut PageLayoutContext,
+         cell_node: &mut RenderNode,
+@@ -1408,7 +1377,7 @@ impl LayoutEngine {
+                                 }
+                                 None => (None, Vec::new()),
+                             };
+-                            self.layout_cell_shape_with_parent_path(
++                            self.layout_cell_shape(
+                                 tree,
+                                 &mut cell_node,
+                                 shape,
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index 13981d6e..7e86e820 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -7433,6 +7433,7 @@ impl LayoutEngine {
+                                 bin_data_content,
+                                 clamp_header_negative_para_offset,
+                                 table_cell_ctx,
++                                cell_context.as_ref().map_or(&[], |ctx| ctx.path.as_slice()),
+                             );
+                             inline_x += shape_w;
+                         } else {
+@@ -7483,6 +7484,7 @@ impl LayoutEngine {
+                                 bin_data_content,
+                                 clamp_header_negative_para_offset,
+                                 table_cell_ctx,
++                                cell_context.as_ref().map_or(&[], |ctx| ctx.path.as_slice()),
+                             );
+                             if matches!(shape.common().text_wrap, TextWrap::TopAndBottom) {
+                                 rendered_top_and_bottom_non_inline = true;
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index b367b019..e0afebb8 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -3321,6 +3321,7 @@ impl LayoutEngine {
+                                         bin_data_content,
+                                         clamp_header_negative_para_offset,
+                                         table_cell_ctx,
++                                        &cell_context.path,
+                                     );
+                                     inline_x += shape_w;
+                                 } else {
+@@ -3374,6 +3375,7 @@ impl LayoutEngine {
+                                         bin_data_content,
+                                         clamp_header_negative_para_offset,
+                                         table_cell_ctx,
++                                        &cell_context.path,
+                                     );
+                                     let is_top_and_bottom_shape = matches!(
+                                         shape.common().text_wrap,

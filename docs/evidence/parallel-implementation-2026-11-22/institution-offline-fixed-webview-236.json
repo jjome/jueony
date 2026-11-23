@@ -1,0 +1,46 @@
+{
+  "task": "N045",
+  "appSourceSha256": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "institutionOffline": true,
+  "sourceSha256": "ce3baa72da536635f523e6aa13a07a0dc3cf39618b9d6439f6868d1d7ee6f4e5",
+  "webView2": "158.0.4370.33",
+  "editorStartup": true,
+  "hwpxCellRead": true,
+  "externalModelBlocked": true,
+  "browserOAuthDisabled": true,
+  "externalWebRequests": 0,
+  "staticFilesScanned": 304,
+  "runtime": {
+    "version": "158.0.4370.33",
+    "architecture": "x64",
+    "distributionMode": "offline",
+    "manifest": {
+      "path": "runtime/webview2/fixed-runtime.manifest.json",
+      "bytes": 755,
+      "sha256": "db133f571d0a100fda33949aa7a5e94291cd705e0ae91ea9f856e207f2111fc3"
+    },
+    "artifact": {
+      "path": "runtime/webview2/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64.cab",
+      "bytes": 437849994,
+      "sha256": "835da387df67797f710881f553bb6934d98f24d08e370456f48d38ed4e072b62"
+    },
+    "license": {
+      "path": "runtime/webview2/LICENSE.txt",
+      "bytes": 16444,
+      "sha256": "3d89d50462c54d1e2c9970069bb5dfcb39bc33090af39562dab5b91bb910a98d"
+    },
+    "notice": {
+      "path": "runtime/webview2/THIRD_PARTY_NOTICES.txt",
+      "bytes": 2004528,
+      "sha256": "830a0329762dce033e7d5a2c728109a4a1db11c863ad62ddfbba1abcf5807538"
+    }
+  },
+  "endpointPolicy": {
+    "configuredEntries": 0,
+    "defaultExternalRequestAllowed": false
+  },
+  "localAssetAuditSha256": "1fa64c4511b409b09f8b4f86ea85514ac95dd5f7e4473229e0ced810b52a404b",
+  "rawFixedHostReportSha256": "22e9e1b3276b12302c473ce3419622dea0c3a1ed2418bac8b1cd4d84f294e574",
+  "typescriptDiagnostics": 0
+}

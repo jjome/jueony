@@ -56,15 +56,7 @@ const chromeState={ribbon:ids.map(id=>Boolean(document.querySelector('#jueony-ri
 globalThis.__n019={menuState,direct,contextState,chromeState,counters:()=>({writes,executeCalls,dispatchCalls,commandStateEvents})};
 `;
 
-async function removeWithRetry(path: string): Promise<void> {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try { await rm(path, { recursive: true, force: true }); return; }
-    catch (error: any) {
-      if (!['EBUSY', 'ENOTEMPTY', 'EPERM'].includes(error?.code) || attempt === 4) throw error;
-      await new Promise(resolveDelay => setTimeout(resolveDelay, 100 * (attempt + 1)));
-    }
-  }
-}
+const removeWithRetry = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 });
 
 test('N019 Studio surfaces and dispatcher keep unsupported insert placeholders disabled', { timeout: 60_000 }, async () => {
   await access(edge); await access(resolve(studio, 'src/command/commands/insert.ts'));

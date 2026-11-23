@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "595b9146d509d05f49f1be9304682a5501b15bb6fdd9aeccf5fe7ce51c5a79c8",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "d601445556b95c92df64126f757f318bf1fd67f67c3065c51bb4ae9fa2feebe8"
+  },
+  "editor": {
+    "tests": 2476,
+    "pass": 2475,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "0b3c81ea86adedb332a3afd1921eb566f39d3af635b84b8fc1939e75ddedf509",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 158,
+    "pass": 158,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "e0d10a841740c0185a0cd0e3f1fb0a9a54f66386ad22ddca3931499032909d2b"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 656,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r30-regression.json", "plain-merged-cell-canvas-width-253.json", "last-repeated-title-row-insertion-253.json"]
+}

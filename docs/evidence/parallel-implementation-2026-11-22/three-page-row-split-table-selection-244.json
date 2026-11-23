@@ -1,0 +1,128 @@
+{
+  "checklist": [
+    "N015"
+  ],
+  "date": "2026-11-23",
+  "browser": "Windows Chrome",
+  "build": {
+    "app": "ff24348b56a8889bbdb3d032383c2b5287ace00acfdd1f45921ed0349f93dfd2",
+    "wasm": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+    "engine": "678d1c9b138e5917"
+  },
+  "reportSha256": "8fbea67cb14e2b1176ff6067b602b8a4f661046edb5624f662eea2375d0b25f5",
+  "reference243": "95f0220eb1f59db9987e52cce9d9cda922df3cbfa14b45087e26ea8df37a8fce",
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "4f9e5f57087337b427a02d43dcac1b497953484527c99ce3d1d210684f7bb14d",
+      "afterInitialSaveSha256": "4f9e5f57087337b427a02d43dcac1b497953484527c99ce3d1d210684f7bb14d",
+      "afterRestartSha256": "4f9e5f57087337b427a02d43dcac1b497953484527c99ce3d1d210684f7bb14d",
+      "cellsPerPage": [
+        12,
+        12,
+        4
+      ],
+      "visibleFragmentsRestored": 3,
+      "owner": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "fingerprint": "8a4b6354669e31dfeace9db0895e6ae94252d5e666dedfc65c1a5b896e190cee",
+      "rejected": [
+        {
+          "type": "fill",
+          "changedCells": [
+            25,
+            26,
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "7a747c04acbf5b39c3eb2ec83bd59f26fbc01d92d6d1fd582a4211fd8ffd2f12",
+          "afterFileSha256": "7a747c04acbf5b39c3eb2ec83bd59f26fbc01d92d6d1fd582a4211fd8ffd2f12"
+        },
+        {
+          "type": "text",
+          "changedCells": [
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "85afb03e81670e44b4ee80927de26d4126667df955a9833536d617c3c88b7a85",
+          "afterFileSha256": "85afb03e81670e44b4ee80927de26d4126667df955a9833536d617c3c88b7a85"
+        },
+        {
+          "type": "protect",
+          "changedCells": [
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "a782c7685d0f46d65c2d899df83e118391d1ca70753e537301def009eecca8da",
+          "afterFileSha256": "a782c7685d0f46d65c2d899df83e118391d1ca70753e537301def009eecca8da"
+        },
+        {
+          "type": "legacy",
+          "changedCells": [],
+          "focusPreserved": true,
+          "beforeFileSha256": "4f9e5f57087337b427a02d43dcac1b497953484527c99ce3d1d210684f7bb14d",
+          "afterFileSha256": "4f9e5f57087337b427a02d43dcac1b497953484527c99ce3d1d210684f7bb14d"
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "baa90a88be70a3d16c91cac11757f2ccf9c2c89967339199611795b9ff4fdccf",
+      "afterInitialSaveSha256": "3bb9e0112754add3484582a05338b9a15940c9ba6e5704f50a24218d5eff74b9",
+      "afterRestartSha256": "3bb9e0112754add3484582a05338b9a15940c9ba6e5704f50a24218d5eff74b9",
+      "cellsPerPage": [
+        12,
+        12,
+        4
+      ],
+      "visibleFragmentsRestored": 3,
+      "owner": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "fingerprint": "d519a1836a2655c03b31af61ffb1cb1d9423b2ff82e43c690ba32db6fc89fd2c",
+      "rejected": [
+        {
+          "type": "fill",
+          "changedCells": [
+            25,
+            26,
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "53ba94ec5952574666e2d5754145a004cb515e0ef747b0ebb5aa3d7ca51dba14",
+          "afterFileSha256": "53ba94ec5952574666e2d5754145a004cb515e0ef747b0ebb5aa3d7ca51dba14"
+        },
+        {
+          "type": "text",
+          "changedCells": [
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "c4b317a3e00bfb7bd5aa91f94f92737b57bd9e948b732cd32c91bfa7f7cd4440",
+          "afterFileSha256": "c4b317a3e00bfb7bd5aa91f94f92737b57bd9e948b732cd32c91bfa7f7cd4440"
+        },
+        {
+          "type": "protect",
+          "changedCells": [
+            27
+          ],
+          "focusPreserved": true,
+          "beforeFileSha256": "a7966f670130d104244bfff78b173b7efc84ba656caab36e3d49375cdaf2d3e8",
+          "afterFileSha256": "a7966f670130d104244bfff78b173b7efc84ba656caab36e3d49375cdaf2d3e8"
+        },
+        {
+          "type": "legacy",
+          "changedCells": [],
+          "focusPreserved": true,
+          "beforeFileSha256": "baa90a88be70a3d16c91cac11757f2ccf9c2c89967339199611795b9ff4fdccf",
+          "afterFileSha256": "baa90a88be70a3d16c91cac11757f2ccf9c2c89967339199611795b9ff4fdccf"
+        }
+      ]
+    }
+  ]
+}

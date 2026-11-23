@@ -16,6 +16,11 @@ const target = (controlIndex = 0) => ({
   cellPath: [{ controlIndex, cellIndex: 0, cellParaIndex: 0 }],
   isTextBox: true as const,
 });
+const captionTarget = (cellIndex: number) => ({
+  ...target(),
+  cellIndex,
+  cellPath: [{ controlIndex: 0, cellIndex, cellParaIndex: 0 }],
+});
 
 function fixture(overrides: Record<string, unknown> = {}) {
   const controls = [{ ctrlId: 'gso', list: 0, para: 1, controlIndex: 0, props: { Lock: 0 } }];
@@ -61,29 +66,35 @@ test('only an exact root story with geometry and the Studio callback is restorab
   }
 });
 
-test('caption, nested path, nested story and group-like inventory fail closed with exact blockers', () => {
+test('caption addresses and ambiguous caption owner inventories fail closed', () => {
   const caption = fixture();
   caption.lists.push({
     ...caption.lists[0],
     listId: 3,
     cellIndex: 1,
   });
-  const captionResult = auditTextBoxOwnerCapabilityN014({
+  const document = {
     ...caption,
     getShapeProperties: () => JSON.stringify({ roundRate: 0, hasCaption: true }),
-  }, restore, target());
-  assert.equal(captionResult.complete, true);
-  if (captionResult.complete) {
-    assert.equal(captionResult.capability.scope, 'captioned-textbox');
-    assert.equal(captionResult.capability.geometryAddressable, false);
-    assert.equal(captionResult.capability.restorationAddressable, false);
-    assert.deepEqual(captionResult.capability.blockers, [
-      'caption-story-role-ambiguous',
-      'caption-geometry-address-unavailable',
-      'studio-restore-address-is-root-only',
-    ]);
+  };
+  assert.equal(auditTextBoxOwnerCapabilityN014(document, restore, target()).capability?.restorationAddressable, true);
+  for (const address of [captionTarget(1), captionTarget(65534)]) {
+    const result = auditTextBoxOwnerCapabilityN014(document, restore, address);
+    assert.equal(result.capability?.scope, 'captioned-textbox');
+    assert.equal(result.capability?.geometryAddressable, false);
+    assert.equal(result.capability?.restorationAddressable, false);
   }
+  for (const entry of [{ cellIndex: 0 }, { listId: 2 }, { isCell: true }, { paraCount: 0 }]) {
+    const original = caption.lists[1];
+    caption.lists[1] = { ...original, ...entry };
+    const result = auditTextBoxOwnerCapabilityN014(document, restore, target());
+    assert.equal(result.capability?.restorationAddressable, false);
+    assert.ok(result.capability?.blockers.includes('caption-story-role-ambiguous'));
+    caption.lists[1] = original;
+  }
+});
 
+test('nested path, nested story and group-like inventory fail closed with exact blockers', () => {
   const nestedPath = {
     ...target(),
     paragraphIndex: 2,
@@ -198,7 +209,7 @@ test('actual public engine proves the root owner and geometry across HWP and HWP
   }
 });
 
-test('actual public engine exposes caption role ambiguity and hides grouped child ownership after reopen', () => {
+test('actual public engine distinguishes the captioned body and hides grouped child ownership after reopen', () => {
   const captioned = createRootTextBox();
   try {
     assert.equal(JSON.parse(captioned.setShapeProperties(0, 1, 0, JSON.stringify({
@@ -212,9 +223,13 @@ test('actual public engine exposes caption role ambiguity and hides grouped chil
         const result = auditTextBoxOwnerCapabilityN014(reopened, restore, target());
         assert.equal(result.complete, true, format);
         if (!result.complete) continue;
-        assert.equal(result.capability.scope, 'captioned-textbox', format);
-        assert.equal(result.capability.restorationAddressable, false, format);
-        assert.equal(result.capability.blockers[0], 'caption-story-role-ambiguous', format);
+        assert.equal(result.capability.scope, 'root-textbox', format);
+        assert.equal(result.capability.restorationAddressable, true, format);
+        for (const address of [captionTarget(1), captionTarget(65534)]) {
+          const captionResult = auditTextBoxOwnerCapabilityN014(reopened, restore, address);
+          assert.equal(captionResult.capability?.geometryAddressable, false, format);
+          assert.equal(captionResult.capability?.restorationAddressable, false, format);
+        }
       } finally {
         reopened.free();
       }

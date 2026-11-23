@@ -1,0 +1,642 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "scope": "Split the selected cell in the last of three ordinary root tables on one page, with all other table and body positions preserved across same-format save and reopen",
+  "baseline249R2": {
+    "applicationSourceSha256": "6a4d66df000c91b53d8589c11ed00b66f6e2171bf1551971430dc82cfb9d6e20",
+    "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+    "patchCount": 249,
+    "method": "Synthetic documents, direct native WASM and editor/launcher paths without starting Chrome or Qwen",
+    "hwp": "The full three-table snapshot had no subdivision capability. An isolated native diagnostic passed the existing targeted frame and HWP5 round-trip checks.",
+    "hwpx": "The unchanged editor could execute the plain three-table split through its generic route. The compact launcher only recognized one or two tables.",
+    "cases": [
+      {
+        "format": "hwp",
+        "scenario": "plain",
+        "target": "s0p5t0",
+        "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "originalRouting": "general",
+        "originalEditAccepted": false,
+        "reason": "원본 형식의 저장 재열기가 가능한 표를 다시 조회하세요.",
+        "sameFormatNativeRoundTrip": true,
+        "otherTablesAndBodyPreserved": true,
+        "undoRedoByteExact": true
+      },
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "target": "s0p5t0",
+        "inputSha256": "c8175ab990bfeed62f1d78ae5207560ae3fb5bce9e239f8f96e6a5a46f6bf4b5",
+        "originalRouting": "unavailable",
+        "originalEditAccepted": false,
+        "reason": "원본 형식의 저장 재열기가 가능한 표를 다시 조회하세요."
+      },
+      {
+        "format": "hwp",
+        "scenario": "tail-displacement",
+        "target": "s0p5t0",
+        "inputSha256": "1be5910309c4839e44f93f7eb27897b4fc48ef958e75c96574a4894c3ba7ad2c",
+        "originalRouting": "general",
+        "originalEditAccepted": false,
+        "reason": "원본 형식의 저장 재열기가 가능한 표를 다시 조회하세요.",
+        "nativeProbeTrailingTextY": [
+          650.9,
+          816.7
+        ],
+        "originalFrameProofRejected": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "plain",
+        "target": "s0p5t0",
+        "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "originalRouting": "general",
+        "originalEditAccepted": true,
+        "sameFormatNativeRoundTrip": true,
+        "otherTablesAndBodyPreserved": true,
+        "undoRedoByteExact": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "target": "s0p5t0",
+        "inputSha256": "f95f396ede4d7e1ae1f0c7a842e08b5387849352398ff2a51210bccc08b4d521",
+        "originalRouting": "unavailable",
+        "originalEditAccepted": false,
+        "reason": "원본 형식의 저장 재열기가 가능한 표를 다시 조회하세요."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "tail-displacement",
+        "target": "s0p5t0",
+        "inputSha256": "0aa3a1454c403dd586f0f56e8004565d00aa390318856d4a97a53e28c65b351f",
+        "originalRouting": "general",
+        "originalEditAccepted": false,
+        "reason": "표의 전체 셀과 원래 높이를 확인하지 못했습니다.",
+        "nativeProbeTrailingTextY": [
+          650.9,
+          816.7
+        ],
+        "originalFrameProofRejected": true
+      }
+    ],
+    "rawReport": {
+      "path": "build/completion-final/n005-third-root-split-249-r2/result.json",
+      "sha256": "85747b2357590c3ffe3464709e8125248578c1a8cd03e86e66fdcaa313beac73"
+    }
+  },
+  "isolatedCandidate249R2": {
+    "build": {
+      "source": "5e45986422f913afd0d9824d6e9394fab2ded22ca7696e89f323a3b3f5218053",
+      "baseSource": "6a4d66df000c91b53d8589c11ed00b66f6e2171bf1551971430dc82cfb9d6e20",
+      "baseManifest": "b80589836ff27aa9c57b35dc46d1a844ab8031bfc07ffbb1187a97c7db58a2ad",
+      "engine": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+      "patches": 249,
+      "patch": "2e05e38851424174bdae9d84409395ad16e41c9d11335400d5b29a5fc5e9cd75",
+      "manifest": "fa11b01d0f4dbbc3177798242e53ce564a97015ac54c0d2dfb923af81abcaa4d",
+      "stage": "cb51944156da82f0c44900952613185c4ff738eb43813c5f5a79a4319c6a5694",
+      "providers": {
+        "apps/launcher/providers/local-table-pagination.mjs": "76dbca694920067ed8ac7129a3be991da013b42fce3e7dd71f37fef4241e2f16",
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+        "apps/launcher/providers/generation-contract.mjs": "c98d0e8acf74190d3ae5597c717850201bfb3cdbfae4eac02de861679afcba8d"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "browserChecks": 10,
+    "externalBrowserRequests": 0,
+    "chromeAndLauncherStopped": true,
+    "nativeFocused": {
+      "passed": 22,
+      "log": {
+        "path": "build/n005-third-root-subdivision-candidate-249-r2/focused.log",
+        "sha256": "4dd073f89612d2044a5059bcd4a6f8057a92503c2f3866ac34163b546f1bd5e1"
+      }
+    },
+    "existingNative": {
+      "passed": 27,
+      "log": {
+        "path": "build/n005-third-root-subdivision-candidate-249-r2/existing-native.log",
+        "sha256": "9b6d60aac4490eb3d2e2f53153703f80290ddb1d9a1a873385116e454d76e538"
+      }
+    },
+    "studioTypecheck": "passed",
+    "actualLocalQwen": {
+      "model": "qwen35-review",
+      "requests": [
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        },
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        },
+        {
+          "format": "hwp",
+          "scenario": "tail-displacement",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        },
+        {
+          "format": "hwpx",
+          "scenario": "tail-displacement",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204,
+          "completionTokens": 34
+        }
+      ],
+      "payloadFields": [
+        "instruction",
+        "sources",
+        "target"
+      ]
+    },
+    "controlledProviderReplies": {
+      "modelWasCalled": false,
+      "requests": [
+        {
+          "format": "hwp",
+          "scenario": "wrong-table",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "requestedTable": 3,
+          "returnedTable": 2,
+          "rejected": true
+        },
+        {
+          "format": "hwpx",
+          "scenario": "wrong-table",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "requestedTable": 3,
+          "returnedTable": 2,
+          "rejected": true
+        }
+      ]
+    },
+    "approved": [
+      {
+        "format": "hwp",
+        "target": "s0p5t0",
+        "cell": {
+          "row": 2,
+          "column": 2
+        },
+        "split": {
+          "rows": 2,
+          "columns": 3
+        },
+        "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "savedSha256": "5a65390463414b748706e6f08b6b2c2ca5a38f7491d77ce0f1b87e9685ff8582",
+        "reviewWaitAndCancelUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true,
+        "otherTablesAndBodyUnchanged": true,
+        "exactSlotTextAndFormat": true,
+        "canvasMetricsActive": false
+      },
+      {
+        "format": "hwpx",
+        "target": "s0p5t0",
+        "cell": {
+          "row": 2,
+          "column": 2
+        },
+        "split": {
+          "rows": 2,
+          "columns": 3
+        },
+        "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "savedSha256": "017b65223d13b968a5df168bdfd8086bf5e115b6c5ef6f41ffde1e724b789016",
+        "reviewWaitAndCancelUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true,
+        "otherTablesAndBodyUnchanged": true,
+        "exactSlotTextAndFormat": true,
+        "canvasMetricsActive": false
+      }
+    ],
+    "rejections": [
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "target": "s0p5t0",
+        "inputSha256": "c8175ab990bfeed62f1d78ae5207560ae3fb5bce9e239f8f96e6a5a46f6bf4b5",
+        "providerCalls": 0,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwp",
+        "scenario": "wrong-table",
+        "target": "s0p5t0",
+        "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "providerCalls": 1,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwp",
+        "scenario": "mixed-references",
+        "target": "s0p5t0",
+        "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "providerCalls": 0,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwp",
+        "scenario": "tail-displacement",
+        "target": "s0p5t0",
+        "inputSha256": "1be5910309c4839e44f93f7eb27897b4fc48ef958e75c96574a4894c3ba7ad2c",
+        "providerCalls": 1,
+        "reason": "분할 뒤 다른 표와 본문의 쪽 배치가 달라졌습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "target": "s0p5t0",
+        "inputSha256": "f95f396ede4d7e1ae1f0c7a842e08b5387849352398ff2a51210bccc08b4d521",
+        "providerCalls": 0,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "wrong-table",
+        "target": "s0p5t0",
+        "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "providerCalls": 1,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "mixed-references",
+        "target": "s0p5t0",
+        "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "providerCalls": 0,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "tail-displacement",
+        "target": "s0p5t0",
+        "inputSha256": "0aa3a1454c403dd586f0f56e8004565d00aa390318856d4a97a53e28c65b351f",
+        "providerCalls": 1,
+        "reason": "분할 뒤 다른 표와 본문의 쪽 배치가 달라졌습니다.",
+        "rejectedBeforeReview": true,
+        "unchanged": true
+      }
+    ],
+    "fixtures": [
+      {
+        "format": "hwp",
+        "scenario": "plain",
+        "sha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b"
+      },
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "sha256": "c8175ab990bfeed62f1d78ae5207560ae3fb5bce9e239f8f96e6a5a46f6bf4b5"
+      },
+      {
+        "format": "hwp",
+        "scenario": "wrong-table",
+        "sha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b"
+      },
+      {
+        "format": "hwp",
+        "scenario": "mixed-references",
+        "sha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b"
+      },
+      {
+        "format": "hwp",
+        "scenario": "tail-displacement",
+        "sha256": "1be5910309c4839e44f93f7eb27897b4fc48ef958e75c96574a4894c3ba7ad2c"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "plain",
+        "sha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "sha256": "f95f396ede4d7e1ae1f0c7a842e08b5387849352398ff2a51210bccc08b4d521"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "wrong-table",
+        "sha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "mixed-references",
+        "sha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "tail-displacement",
+        "sha256": "0aa3a1454c403dd586f0f56e8004565d00aa390318856d4a97a53e28c65b351f"
+      }
+    ],
+    "rawReport": {
+      "path": "build/completion-final/n005-third-root-subdivision-249-r2/candidate-qwen-verified/result.json",
+      "sha256": "07f1ec0102f0b016cdaa6e3676088d150265d327fdb4b1ad46130dc73fc0ac4c"
+    },
+    "harness": {
+      "path": "build/n005-third-root-subdivision-browser-249-r2.mjs",
+      "sha256": "54a8c01baef6b01a351b643a77d055c00aeca09ff178a6a1945faf62c08de5ea"
+    },
+    "shutdown": {
+      "path": "build/completion-final/n005-third-root-subdivision-249-r2/shutdown.json",
+      "sha256": "a2e1232479a62deda5c1e246835b425ef02f32290c0ddf67cd5f1f927fc03582"
+    }
+  },
+  "harnessCorrections": {
+    "productionCodeChangedDuringBrowserRuns": false,
+    "diagnosticAttemptsExcludedFromVerifiedCounts": [
+      {
+        "rawReport": {
+          "path": "build/completion-final/n005-third-root-subdivision-249-r2/candidate-qwen/result.json",
+          "sha256": "4318ccda700a57bce8c4e6446a8a217ce2881c6f8558b26d937c1d080969f7bc"
+        },
+        "realModelRequests": 1,
+        "correction": "Accept the existing cancellation status and separately verify unchanged state."
+      },
+      {
+        "rawReport": {
+          "path": "build/completion-final/n005-third-root-subdivision-249-r2/candidate-qwen-final/result.json",
+          "sha256": "f7f0a140e854eae1e0821bca0b7f85b46de0cbadeb46be204914660f97206f93"
+        },
+        "realModelRequests": 2,
+        "correction": "Compare the undo state and recovery bytes independently of the editor dirty flag."
+      }
+    ]
+  },
+  "official251": {
+    "status": "passed",
+    "build": {
+      "source": "1cbcbcf315beda173f2dd9abe4d7781b92079026f25b4776a0b4abb7d33b1ecb",
+      "engine": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "engineSourceId": "ac6e09cc41e1a41d",
+      "patches": 251,
+      "patchSetSha256": "338c63d0373b070601fb4562c0b25dff28aefcc1a41b6989a38b84e7e77724b4",
+      "manifest": "cdc8e42db7598de3461a867cb279b4877e9aeca84e4e521997626f8fd1801512",
+      "stage": "3891eba123bf611c381b3293cbad11e7cfe5c0f4fbf46decebe4502bbbf4b263",
+      "frozen": "79a887e515a158ab4289b18bb4de874925eab447c43914d7525e08276c8609d7",
+      "providers": {
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/local-table-pagination.mjs": "76dbca694920067ed8ac7129a3be991da013b42fce3e7dd71f37fef4241e2f16",
+        "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+        "apps/launcher/providers/generation-contract.mjs": "d42433bfa21c23c89e4b4ce36c4b646e7248195aa23eec4aac03340fab67a989"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "browserChecks": 10,
+    "externalBrowserRequests": 0,
+    "actualLocalQwen": {
+      "model": "qwen35-review",
+      "modelRequests": 6,
+      "calls": [
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        },
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        },
+        {
+          "format": "hwp",
+          "scenario": "tail-displacement",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        },
+        {
+          "format": "hwpx",
+          "scenario": "tail-displacement",
+          "status": 200,
+          "wireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "promptTokens": 204
+        }
+      ]
+    },
+    "controlledProviderReplies": {
+      "requests": 2,
+      "modelCalls": 0,
+      "returnedTable": 2,
+      "requestedTable": 3
+    },
+    "verifiedOriginalAndFrozenTrees": {
+      "trees": {
+        "dist": {
+          "original": "db0aee11e1a48ff30666e675be95b238066dbd8c84c3d02a91999a224250d05d",
+          "frozen": "db0aee11e1a48ff30666e675be95b238066dbd8c84c3d02a91999a224250d05d",
+          "files": 300
+        },
+        "launcher": {
+          "original": "1727b1cf17ba36d749a29880180b58bba3e6b696a8d74231d38d05e783592fe3",
+          "frozen": "1727b1cf17ba36d749a29880180b58bba3e6b696a8d74231d38d05e783592fe3",
+          "files": 36
+        },
+        "editorSource": {
+          "original": "aca3de224c78fbcb11c871fd2dd6e03166f0e10eb81118cf633813b7b9fc2506",
+          "frozen": "aca3de224c78fbcb11c871fd2dd6e03166f0e10eb81118cf633813b7b9fc2506",
+          "files": 647
+        }
+      },
+      "filesVerified": 14,
+      "launcherFilesVerified": 4
+    },
+    "approved": [
+      {
+        "format": "hwp",
+        "target": "s0p5t0",
+        "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "savedSha256": "5a65390463414b748706e6f08b6b2c2ca5a38f7491d77ce0f1b87e9685ff8582",
+        "savedBytesMatch249R2Candidate": true,
+        "otherTablesAndBodyUnchanged": true,
+        "approveCancelUndoRedoAndReopen": true,
+        "canvasMetricsActive": false
+      },
+      {
+        "format": "hwpx",
+        "target": "s0p5t0",
+        "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "savedSha256": "017b65223d13b968a5df168bdfd8086bf5e115b6c5ef6f41ffde1e724b789016",
+        "savedBytesMatch249R2Candidate": true,
+        "otherTablesAndBodyUnchanged": true,
+        "approveCancelUndoRedoAndReopen": true,
+        "canvasMetricsActive": false
+      }
+    ],
+    "rejections": [
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "sourceSha256": "c8175ab990bfeed62f1d78ae5207560ae3fb5bce9e239f8f96e6a5a46f6bf4b5",
+        "providerCalls": 0,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "wrong-table",
+        "sourceSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "providerCalls": 1,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "mixed-references",
+        "sourceSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+        "providerCalls": 0,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "tail-displacement",
+        "sourceSha256": "1be5910309c4839e44f93f7eb27897b4fc48ef958e75c96574a4894c3ba7ad2c",
+        "providerCalls": 1,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "분할 뒤 다른 표와 본문의 쪽 배치가 달라졌습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "sourceSha256": "f95f396ede4d7e1ae1f0c7a842e08b5387849352398ff2a51210bccc08b4d521",
+        "providerCalls": 0,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "wrong-table",
+        "sourceSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "providerCalls": 1,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "mixed-references",
+        "sourceSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+        "providerCalls": 0,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "tail-displacement",
+        "sourceSha256": "0aa3a1454c403dd586f0f56e8004565d00aa390318856d4a97a53e28c65b351f",
+        "providerCalls": 1,
+        "rejectedBeforeReview": true,
+        "unchanged": true,
+        "reason": "분할 뒤 다른 표와 본문의 쪽 배치가 달라졌습니다."
+      }
+    ],
+    "verificationProcessesStopped": {
+      "confirmedByRunner": true,
+      "launcherPort": 5592,
+      "chromePid": 47648,
+      "launcherPid": 46292
+    },
+    "rawReport": {
+      "path": "build/completion-final/n005-trailing-root-subdivision-official-251/official-qwen-verified-251-r2/result.json",
+      "sha256": "05c8a196f9b1a0fd462231c41964b9c4e02b46d9046b1fabda7b57ebd31c416e"
+    },
+    "verifiedRunLog": {
+      "path": "build/fifteenth-n005-251-official-chrome-r2.log",
+      "sha256": "65a25a41f45d7430fe9578d96b33a3a1a3c12a227fca7c9831906e3908e61cd0"
+    },
+    "frozenManifest": {
+      "path": "build/completion-final/n005-trailing-root-subdivision-official-251/frozen-official.json",
+      "sha256": "79a887e515a158ab4289b18bb4de874925eab447c43914d7525e08276c8609d7"
+    },
+    "initialHarnessFailure": {
+      "scope": "The runtime working directory was not bound from the verified manifest before launcher spawn.",
+      "correctedInHarnessOnly": true,
+      "browserStarted": false,
+      "modelRequests": 0,
+      "log": {
+        "path": "build/fifteenth-n005-251-official-chrome.log",
+        "sha256": "f84fc8c5adeeead16034f29c53e52b5bd45eec63d6df21f23104586783a018bc"
+      },
+      "frozenManifest": {
+        "path": "build/completion-final/n005-trailing-root-subdivision-official-251/frozen-before-runtime-binding.json",
+        "sha256": "45702d7284a83642c441f7d867bfad65b785babae2a4f32b972c13f85d585af6"
+      }
+    }
+  }
+}

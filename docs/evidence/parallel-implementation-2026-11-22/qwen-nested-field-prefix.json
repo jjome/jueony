@@ -1,0 +1,107 @@
+{
+  "prefix": {
+    "build": {
+      "customSourceSha256": "180f2273c448bb69ee8b9e76e8e44ebc34de7a8272c389fe24ab3ee19517f604",
+      "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698"
+    },
+    "scope": "one same-length ordinary prefix before two filled inline fields in the same vertically merged nested cell",
+    "model": "qwen35-review",
+    "results": [
+      {
+        "format": "hwp",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "초안😀B우😀et결재a END",
+          "text": "검토📝B우😀et결재a END"
+        },
+        "editableFrom": 11,
+        "editablePrefixEnd": 3,
+        "rejectedGuardFieldAndInteriorChanges": true,
+        "protectedCellRefused": true,
+        "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "초안😀B우😀et결재a END",
+          "text": "검토📝B우😀et결재a END"
+        },
+        "editableFrom": 11,
+        "editablePrefixEnd": 3,
+        "rejectedGuardFieldAndInteriorChanges": true,
+        "protectedCellRefused": true,
+        "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      }
+    ],
+    "errors": [],
+    "externalRequests": [],
+    "browser": "Chrome/158.0.8127.37"
+  },
+  "suffix": {
+    "build": {
+      "customSourceSha256": "180f2273c448bb69ee8b9e76e8e44ebc34de7a8272c389fe24ab3ee19517f604",
+      "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698"
+    },
+    "model": "qwen35-review",
+    "results": [
+      {
+        "format": "hwp",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "B우😀et결재a END",
+          "text": "B우😀et결재a 승인됨😀"
+        },
+        "editableFrom": 8,
+        "rejectedGuardChange": true,
+        "fieldDefinitionsAndValuesUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "B우😀et결재a END",
+          "text": "B우😀et결재a 승인됨😀"
+        },
+        "editableFrom": 8,
+        "rejectedGuardChange": true,
+        "fieldDefinitionsAndValuesUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      }
+    ],
+    "errors": [],
+    "externalRequests": [],
+    "browser": "Chrome/158.0.8127.37"
+  }
+}

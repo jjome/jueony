@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N044"],
+  "status": "integrated-focused-tests-passed",
+  "scope": "Production WorkspaceStore, workspace navigation and recovery controller with an isolated simulated IndexedDB checkpoint transaction abort.",
+  "baseline": "Aborting the first strict checkpoint token transaction kept the record intact but visiting another workspace and returning never retried its open.",
+  "checks": ["Only the document whose open failed before creating a tab is retried on the next visit", "The retry uses the latest checkpoint record", "Recovery bytes, original-file link and legacy data remain unchanged", "Existing tabs, recorded error tabs and invalid checkpoints are not opened twice"],
+  "baselineReport": {
+    "path": "build/completion-final/n044-workspace-checkpoint-retry/baseline.tap",
+    "sha256": "fb8484cbc8ebbe94ed87a85162f0eb8253ddb4ae9b3185604aa2e1ba7fa738f5",
+    "failed": 1
+  },
+  "candidateReport": {
+    "path": "build/completion-final/n044-workspace-checkpoint-retry/candidate.tap",
+    "sha256": "65589712e01da40e5c14ec63feb09e4c0a1cafe278a26c95da1704e7b4feebd3",
+    "passed": 7
+  },
+  "integratedReport": {
+    "path": "build/n044-workspace-checkpoint-retry-253-integrated.tap",
+    "sha256": "09f4ac40be5b738392441780afc711646ec2051fb020ed2cb789ab2e2d23aacf",
+    "passed": 33,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedExternalRequests": 0
+}

@@ -1,0 +1,39 @@
+{
+  "checklist": ["N007"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "baselineNativeReportSha256": "02906e1e8f089cc35992dc9c0115ecc5180deadda096178b7d9fd8e54206f270",
+  "candidateNativeReportSha256": "309a827cab08ddd893b5048ad6a165380a4ca3069e9ff2eeaec4f89ba167ab95",
+  "integratedR25NativeReportSha256": "309a827cab08ddd893b5048ad6a165380a4ca3069e9ff2eeaec4f89ba167ab95",
+  "approvedOrCancelledCases": 8,
+  "rejectedLayoutCases": 2,
+  "otherRejections": 12,
+  "focusedSharedReportSha256": "e32489b9083543cbffae1742b41056d7cb88cf6761cfc63fb37b76ddd45ba6b4",
+  "focusedSharedTestsPassed": 65,
+  "firstTitleBoundaryNativeAuditR25": {
+    "reportSha256": "6ed1baf44b560f051f07dc3a616402c31034469943967f95d7bbdff5f5a45811",
+    "nativeCases": 20,
+    "samePageCountOneOrTwo": 14,
+    "firstTitleInsertGrowingFromTwoToThreePages": 2,
+    "scope": "Native generic first-title insertion and deletion. First-title Agent routing was not tested in this audit."
+  },
+  "actualLocalModelR25": {
+    "browser": "Chrome/158.0.8127.37",
+    "model": "Qwen3.5-0.8B-Q8_0",
+    "modelSha256": "37ae482d336108d23516fa35e8e0c4126688d81018b87178a18d752a1357814f",
+    "applicationSourceSha256": "38b02a5308e74d187cad14fad5f08c75b53138c0f132b3faeeea9b53ffbf3f33",
+    "reportSha256": "cd2568fabbec0f9793f62ed0c73fb644f7090915cb17fd8563489098e67504ae",
+    "successfulLocalResponses": 6,
+    "externalRequests": 0,
+    "positiveCases": "HWP and HWPX with fifteen original rows. Cancel, approval, one undo and redo, actual save and both native and browser reopen preserved both title copies.",
+    "rejectedCases": "HWP and HWPX with seventeen original rows. Real model selection was valid and the editor stopped before approval because the copy did not preserve the required layout."
+  },
+  "verified": [
+    "A reference-assisted insert before the first body row preserves both repeated titles and all original rows and cell formatting in unmerged, uncaptained tables.",
+    "Thirteen to sixteen original rows were tested across both formats with cancellation, approval, save and reopen and exact undo and redo.",
+    "If the approval copy cannot prove both repeated headers after inserting into a seventeen-row fixture, the editor ends the operation before showing approval."
+  ],
+  "limit": "Native matrices used mock model responses. The real Qwen Chrome validation covers fifteen and seventeen original rows. Separate Hancom validation remains open.",
+  "relatedFirstTitleEvidence": "first-repeated-title-row-agent-253.json"
+}

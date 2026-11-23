@@ -1,0 +1,96 @@
+{
+  "checklist": [
+    "R13"
+  ],
+  "date": "2026-11-23",
+  "scope": "Release a fresh document tab whose same-origin Studio frame failed before initialization. Restore the existing active editor only when its focus was lost to the provisional frame.",
+  "patches": {
+    "fullPatch": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/r13-failed-fresh-frame-capacity.patch",
+      "sha256": "5986bbfc831c2c749aa99de41938492bf48df7c2fa0fbe42d329dc1b61c66cd6"
+    },
+    "appliedPatch": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/r13-failed-fresh-frame-capacity-r1.patch",
+      "sha256": "b6347d93697dce4f297c801db3b1c1086543bd13b1f52afb60fcbb5b2d49f9fb"
+    },
+    "followupPatch": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/r13-failed-fresh-frame-capacity-followup.patch",
+      "sha256": "b637cc2aece37a1c005e0cbd2faadfd46d8ddfd4b50b82ccf7dd67e1b7c6d04e"
+    }
+  },
+  "baseline": {
+    "retainedFailedTabs": 29,
+    "unchangedActiveDocumentCount": 1,
+    "countAgainstThirtyTabLimit": true,
+    "failedTabCannotBeClosed": true,
+    "healthyNextAttemptRejectedBeforeFrameAllocation": true,
+    "rawResult": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/result.json",
+      "sha256": "3b53832ad01ebd6f50e8a4bb16658219954eae8fbaa156174a602f4901706d09"
+    }
+  },
+  "localVerification": {
+    "status": "passed",
+    "scope": "Production iframe adapter and workbench tab composition with deterministic stand-ins for DOM, Studio initialization, storage and focus.",
+    "attemptedFailedOpens": 30,
+    "persistentRegressionTests": 24,
+    "passedTests": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/related-tests.log",
+      "sha256": "e07277782fe15f5c0f6e2f101ca7223507793e76f206b806fb0d3d420b3fe646"
+    },
+    "oldImplementationFailsNewTest": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/baseline-focus.log",
+      "sha256": "ce10d741f7bfdd1cff723ec1184f953eec3926a78b5056b833d0934bcec3c54a"
+    },
+    "studioTypeDiagnostics": 0,
+    "typecheck": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/candidate-typecheck.log",
+      "sha256": "2095d5302e465922147e220c0389f7a923ea0c1509a23097f04b3c220798aef8"
+    },
+    "observations": {
+      "attemptsWithoutRetainedProvisionalTabs": 30,
+      "nextReadyTabOpens": true,
+      "priorDocumentRemainsActive": true,
+      "priorEditorFocusAndRevisionAndRecoveryBytesPreserved": true,
+      "noCheckpointDeletion": true,
+      "separatelyChosenChatFocusPreserved": true,
+      "authorizedFailureCleanupBypassesInteractiveNavigationGuard": true,
+      "existingInteractivePendingCancelStillHonorsNavigationGuard": true,
+      "lateFailureAndDetachedCloseIgnoredAfterUserClose": true,
+      "savedRecoveryFailureRowAndBytesPreserved": true
+    },
+    "rawCandidateReport": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/candidate-result.json",
+      "sha256": "72e00b4dd2b6ac18534799a0845f93b864bc0a492b347f37d58283eaa1940f85"
+    }
+  },
+  "runtime": {
+    "status": "official-253-r4-frozen-browser-awaits-user-approval",
+    "officialAppSha256": "e58fe6951025c3f9faf0647e59c8133e499035f79c74d0c4650cdcd5bc7c9541",
+    "applicationManifestSha256": "14fae50135e69d6ff85bc98d82445270897eb84f41d170775e25b02ccd4b4fe5",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "stage": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/official-253-r4/stage.json",
+      "sha256": "a6c0b07a12cd9540124ddfeec76675200aad1c801a5774b1df0afa941219f9d9"
+    },
+    "harness": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/probe-official-browser.mjs",
+      "sha256": "effc9ab91667d4fbac2547b82dd44849ca6fcbe1d42bbbe0f5f48024f2a6341c"
+    },
+    "noGuiPreflight": {
+      "path": "build/completion-final/r13-failed-fresh-frame-capacity/official-r4-preflight.log",
+      "sha256": "ff1655f92248c06d84de984f21a6e951b75d4fe27cccfb3bd0ae3968b4747edf"
+    },
+    "officialSourceNodeRegression": {
+      "passed": 24,
+      "report": {
+        "path": "build/completion-final/r13-failed-fresh-frame-capacity/official-r4-node.log",
+        "sha256": "109da434b24066e144cff11573cc4cefdb399389d6ac37cb1ee5e717e79fdf5e"
+      }
+    },
+    "realChromeRuns": 0,
+    "actualModelRequests": 0,
+    "externalNetworkRequests": 0,
+    "automatedReviewRejectedBeforeStartup": true
+  }
+}

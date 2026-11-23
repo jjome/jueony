@@ -1,0 +1,322 @@
+{
+  "checklist": [
+    "N015"
+  ],
+  "date": "2026-11-23",
+  "scope": "Restore selection of a single unprotected 14 by 2 top-level row-split table on exactly four pages. Compare the same native owner, page fragments, logical cells, cell properties, and serialized contents.",
+  "patch": {
+    "path": "build/completion-final/n015-four-page-table-253/n015-four-page-table-selection.patch",
+    "sha256": "a110651d4f9c9e5c649608edbae34173ebe505f0744024b547149254ee2004ca"
+  },
+  "proof253": {
+    "status": "passed",
+    "baseOfficialAppSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "enginePatchCount": 253,
+    "actualSyntheticNativeHwpAndHwpx": true,
+    "selectionCallbackWasTestDouble": true,
+    "rawReport": {
+      "path": "build/completion-final/n015-four-page-table-253/result.json",
+      "sha256": "6eb322d0cbbd4ec54f02c99c05b1393d39dd85941e7b71496405687500e4957c"
+    },
+    "cases": [
+      {
+        "format": "hwp",
+        "source": {
+          "path": "build/completion-final/n015-three-page-table-243/native/four-page-table.hwp",
+          "sha256": "8499ad9725bcc9492e964b84a424cad53296fda6db98f0fa6ed0652569057c8d"
+        },
+        "owner": [
+          0,
+          1,
+          0
+        ],
+        "cellsPerPage": [
+          8,
+          8,
+          8,
+          4
+        ],
+        "globalCellIndicesByPage": [
+          [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          [
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23
+          ],
+          [
+            24,
+            25,
+            26,
+            27
+          ]
+        ],
+        "fourPageFingerprint": "d0f8fb9f33e5201338e8f74a6a762ef158af467f45c8c2e2ab16a6f2315a835e",
+        "legacyBookmarkRejected": true,
+        "fingerprintAndFragmentsUnchangedAfterSameFormatReopen": true,
+        "negatives": [
+          {
+            "type": "text",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/text.hwp",
+              "sha256": "0733f62d1cd6735a562fc7f5f61c9187bd4154931273513f01e413c93cf5d949"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": false,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "fill",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/fill.hwp",
+              "sha256": "0aad182580d368f08613fafc436d4033c38dc10598274dddaf3d35429028f8c8"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "protected",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/protected.hwp",
+              "sha256": "790e82a85f69c16330a39970ef91a303ba72f9a5ee4b0e5517dd92076ebc9a4c"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "geometry",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/geometry.hwp",
+              "sha256": "6511647fb01a7160c99933d87fa25539346978f71929cf6eb5e082482cd34586"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "relocated-owner",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/relocated-owner.hwp",
+              "sha256": "3c7e3ce23d5c398dc3edcf4984668e32ba1ad61b76ff677a1f75aad5ec477abc"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": false,
+            "v4RejectedBeforeSelectionCallback": true,
+            "movedOwner": [
+              0,
+              2,
+              0
+            ]
+          }
+        ],
+        "missingOrConflictingReaderDataRejected": [
+          "missing-fourth-fragment",
+          "wrong-fourth-owner",
+          "duplicated-fourth-cell-coordinate",
+          "fourth-fragment-independent-rectangle-disagrees",
+          "fourth-cell-assigned-to-wrong-page"
+        ]
+      },
+      {
+        "format": "hwpx",
+        "source": {
+          "path": "build/completion-final/n015-three-page-table-243/native/four-page-table.hwpx",
+          "sha256": "1c9d823d1c3f4c06acd10ea9eba4140113b41bc8c2b94bcba1db8f89e2799e09"
+        },
+        "owner": [
+          0,
+          1,
+          0
+        ],
+        "cellsPerPage": [
+          8,
+          8,
+          8,
+          4
+        ],
+        "globalCellIndicesByPage": [
+          [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15
+          ],
+          [
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23
+          ],
+          [
+            24,
+            25,
+            26,
+            27
+          ]
+        ],
+        "fourPageFingerprint": "40bed0ba28345981a3cacdc57048cb651f22e1cf8c25ed1455b136c395030051",
+        "legacyBookmarkRejected": true,
+        "fingerprintAndFragmentsUnchangedAfterSameFormatReopen": true,
+        "negatives": [
+          {
+            "type": "text",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/text.hwpx",
+              "sha256": "cb6e66fe4514411994e3b24bf3b5e733c02cf40af7a94e1725cf6fc719c5c706"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": false,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "fill",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/fill.hwpx",
+              "sha256": "3f36181463a10f3de128149395d90ad6e72dc2acb81d5026c265b7c14d885b13"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "protected",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/protected.hwpx",
+              "sha256": "28517be88c0bae2aa861f640017f7919763da77043d8b88d76dc8785e9335ff1"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "geometry",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/geometry.hwpx",
+              "sha256": "4e6033c325ec5419bbb08147590a3194ff366f5271507f38adfa39395961a3fa"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": true,
+            "v4RejectedBeforeSelectionCallback": true,
+            "firstThreeFragmentsUnchanged": true
+          },
+          {
+            "type": "relocated-owner",
+            "fixture": {
+              "path": "build/completion-final/n015-four-page-table-253/fixtures/relocated-owner.hwpx",
+              "sha256": "ad03cdc232f5915b7dab3abf8cdf3a0fffc48dfb20b9ce07d71109331f7b856a"
+            },
+            "oldCharacterBookmarkTriggeredSelectionCallback": false,
+            "v4RejectedBeforeSelectionCallback": true,
+            "movedOwner": [
+              0,
+              2,
+              0
+            ]
+          }
+        ],
+        "missingOrConflictingReaderDataRejected": [
+          "missing-fourth-fragment",
+          "wrong-fourth-owner",
+          "duplicated-fourth-cell-coordinate",
+          "fourth-fragment-independent-rectangle-disagrees",
+          "fourth-cell-assigned-to-wrong-page"
+        ]
+      }
+    ],
+    "verifiedThreePageV3DigestUnchanged": true,
+    "actualModelRequests": 0,
+    "browserRuns": 0
+  },
+  "persistentRegression": {
+    "typescript": {
+      "diagnostics": 0,
+      "rawLog": {
+        "path": "build/completion-final/n015-four-page-table-253/candidate-typecheck.log",
+        "sha256": "2095d5302e465922147e220c0389f7a923ea0c1509a23097f04b3c220798aef8"
+      }
+    },
+    "focusedTests": {
+      "passed": 10,
+      "rawLog": {
+        "path": "build/completion-final/n015-four-page-table-253/candidate-focused.log",
+        "sha256": "5f9cb696c9cfcb2516e446e186020db7a65be6617eed55a41e07ae688220a64d"
+      }
+    },
+    "olderTwoAndThreePagePathsVerified": true,
+    "fivePageLegacyBehaviorPreserved": true,
+    "v4BookmarkRejectedOnFivePages": true
+  },
+  "official253R3": {
+    "status": "frozen-browser-awaits-user-approval",
+    "appSha256": "8a51d86fe995be074aa27ce8a0a29a258827f3ef7b0f63b00422144faea5d411",
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "officialManifestSha256": "e302c2cfa8675867d952969d79eeddf41f4d2a6140e6e398aa874fe405b1eaf5",
+    "stage": {
+      "path": "build/completion-final/n015-four-page-table-official-253-r3/stage.json",
+      "sha256": "530e576b27a539c87eb3397194da7ca7ec08eab090416a6e1e5b4bb89c86fbd9"
+    },
+    "harness": {
+      "path": "build/n015-four-page-table-browser-official-253-r3.mjs",
+      "sha256": "5bc4b635cb851ca4d738413a98b76c15d515d47f95dd59ce60b23046bffc5a41"
+    },
+    "noGuiPreflight": {
+      "matchedNativeSyntheticFixtures": 12,
+      "rawLog": {
+        "path": "build/completion-final/n015-four-page-table-253/official-253-r3-preflight.log",
+        "sha256": "3de533382cae1176069e57145d32ae33944b994c1bb847c368c960942d6de450"
+      }
+    },
+    "integratedNativeRegression": {
+      "passed": 10,
+      "rawLog": {
+        "path": "build/completion-final/n015-four-page-table-253/official-253-r3-native-focused.log",
+        "sha256": "705b14ed95dac02a07b594364de7d26b8266fd7564978a37e4db9ec0939c8fa2"
+      }
+    },
+    "browserRuns": 0,
+    "actualModelRequests": 0,
+    "automatedReviewRejectedBeforeStartup": true
+  }
+}

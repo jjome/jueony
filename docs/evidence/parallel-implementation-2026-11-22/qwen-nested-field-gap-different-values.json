@@ -1,0 +1,538 @@
+{
+  "chrome": {
+    "build": {
+      "customSourceSha256": "7226c5c34dc5dbc9eaf3a9fceebcae2884a34c5b36a215711f1a50f05b6dba40",
+      "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "patchCount": 236,
+      "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273"
+    },
+    "scope": "one same-length ordinary interval between two same-named fields with different nonempty values in one vertically merged nested cell",
+    "model": "qwen35-review",
+    "results": [
+      {
+        "format": "hwp",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "B승인😀e초안😀t재검토🧾필요a END",
+          "text": "B승인😀e검토📝t재검토🧾필요a END"
+        },
+        "fieldValues": [
+          "승인😀",
+          "재검토🧾필요"
+        ],
+        "editableFrom": 16,
+        "editableBetweenFields": {
+          "start": 5,
+          "end": 8
+        },
+        "rejectedBothGuardsFieldsSizeAndCombinedChanges": true,
+        "protectedCellRefused": true,
+        "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "httpStatus": 200,
+        "operation": {
+          "kind": "set_table_cell",
+          "target": "s0p1t0c1p1t0",
+          "row": 0,
+          "column": 1,
+          "paragraph": 0,
+          "originalText": "B승인😀e초안😀t재검토🧾필요a END",
+          "text": "B승인😀e검토📝t재검토🧾필요a END"
+        },
+        "fieldValues": [
+          "승인😀",
+          "재검토🧾필요"
+        ],
+        "editableFrom": 16,
+        "editableBetweenFields": {
+          "start": 5,
+          "end": 8
+        },
+        "rejectedBothGuardsFieldsSizeAndCombinedChanges": true,
+        "protectedCellRefused": true,
+        "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+        "siblingUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      }
+    ],
+    "errors": [],
+    "externalRequests": [],
+    "browser": "Chrome/158.0.8127.37"
+  },
+  "native": {
+    "mode": "product",
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "patchCount": 236,
+    "results": [
+      {
+        "format": "hwp",
+        "label": "same-width",
+        "values": [
+          "승인😀",
+          "반려🧾"
+        ],
+        "scalarLengths": [
+          3,
+          3
+        ],
+        "utf16Lengths": [
+          4,
+          4
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              12
+            ],
+            "nativeRange": [
+              33,
+              36
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldControlRecords": 7,
+          "exactParagraphBytesExceptGap": true,
+          "fieldControlsSha256": "a45246f7ff2c85882d91cb64df37e4b63cbb7727424c7d59a805ad2f04dde125"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "945b9ac404654633b32575cbf320a2ccbeebdb443983744e6d68e643076bf4ae",
+        "savedSha256": "bc353605ae1e600f773a0e458a5326d7372243f0eaf4175b1586c7709136985a"
+      },
+      {
+        "format": "hwpx",
+        "label": "same-width",
+        "values": [
+          "승인😀",
+          "반려🧾"
+        ],
+        "scalarLengths": [
+          3,
+          3
+        ],
+        "utf16Lengths": [
+          4,
+          4
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              12
+            ],
+            "nativeRange": [
+              33,
+              36
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldMarkers": 14,
+          "exactParagraphBytesExceptGap": true,
+          "fieldMarkersSha256": "020ffaf63fc5c51a1d32f04da689632c76e42d2eb5ad01413747a6f3854c962b"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "c1a9a449ec8eee8288d08946febd8bbd6694c394db5ba4fed622c4a6ad01ba23",
+        "savedSha256": "9f548dc90eb407ffc9498fec698bea56f155c3ad50b80ca316e7562cfa92084f"
+      },
+      {
+        "format": "hwp",
+        "label": "longer-right",
+        "values": [
+          "승인😀",
+          "재검토🧾필요"
+        ],
+        "scalarLengths": [
+          3,
+          6
+        ],
+        "utf16Lengths": [
+          4,
+          7
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              15
+            ],
+            "nativeRange": [
+              33,
+              39
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldControlRecords": 7,
+          "exactParagraphBytesExceptGap": true,
+          "fieldControlsSha256": "a45246f7ff2c85882d91cb64df37e4b63cbb7727424c7d59a805ad2f04dde125"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "0c50c7b5fe141a49952c9725bd293a57ad44352378b991ceba3efc0c1547acd5",
+        "savedSha256": "98b8452abbab03dd6de1bed54bdeb0e028939165a27a915cec91c45c846643db"
+      },
+      {
+        "format": "hwpx",
+        "label": "longer-right",
+        "values": [
+          "승인😀",
+          "재검토🧾필요"
+        ],
+        "scalarLengths": [
+          3,
+          6
+        ],
+        "utf16Lengths": [
+          4,
+          7
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              15
+            ],
+            "nativeRange": [
+              33,
+              39
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldMarkers": 14,
+          "exactParagraphBytesExceptGap": true,
+          "fieldMarkersSha256": "020ffaf63fc5c51a1d32f04da689632c76e42d2eb5ad01413747a6f3854c962b"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "330cc062468e8819bf926675d42124dcf6983725f98e0ad4d6316384b6acc29e",
+        "savedSha256": "8348db9e075717f3904a17ff3bb814e68cfa792e38b8d746eaf9700b68053568"
+      },
+      {
+        "format": "hwp",
+        "label": "longer-left",
+        "values": [
+          "재검토🧾필요",
+          "예😀"
+        ],
+        "scalarLengths": [
+          6,
+          2
+        ],
+        "utf16Lengths": [
+          7,
+          3
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              7
+            ],
+            "nativeRange": [
+              9,
+              15
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              12,
+              14
+            ],
+            "nativeRange": [
+              36,
+              38
+            ]
+          }
+        ],
+        "gap": {
+          "start": 8,
+          "end": 11,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldControlRecords": 7,
+          "exactParagraphBytesExceptGap": true,
+          "fieldControlsSha256": "a45246f7ff2c85882d91cb64df37e4b63cbb7727424c7d59a805ad2f04dde125"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "7225244c3b091ba025280d5b07ca1c5519e4a39b905ad2b14ded75e99757bc04",
+        "savedSha256": "79f20951a816459caf1367470f7a78e71ee9de9dda8fe05bf0b7196a7d7d235b"
+      },
+      {
+        "format": "hwpx",
+        "label": "longer-left",
+        "values": [
+          "재검토🧾필요",
+          "예😀"
+        ],
+        "scalarLengths": [
+          6,
+          2
+        ],
+        "utf16Lengths": [
+          7,
+          3
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              7
+            ],
+            "nativeRange": [
+              9,
+              15
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              12,
+              14
+            ],
+            "nativeRange": [
+              36,
+              38
+            ]
+          }
+        ],
+        "gap": {
+          "start": 8,
+          "end": 11,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldMarkers": 14,
+          "exactParagraphBytesExceptGap": true,
+          "fieldMarkersSha256": "020ffaf63fc5c51a1d32f04da689632c76e42d2eb5ad01413747a6f3854c962b"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "2db9d365516255dde5c938af77a32a2063c626edace91ff434c3696280bdd770",
+        "savedSha256": "42918dbbcefe16576b167dcf9421253577445ea10c57e487730dfed1b2248584"
+      },
+      {
+        "format": "hwp",
+        "label": "same-scalar-different-utf16",
+        "values": [
+          "승인😀",
+          "검토필"
+        ],
+        "scalarLengths": [
+          3,
+          3
+        ],
+        "utf16Lengths": [
+          4,
+          3
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              12
+            ],
+            "nativeRange": [
+              33,
+              36
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldControlRecords": 7,
+          "exactParagraphBytesExceptGap": true,
+          "fieldControlsSha256": "a45246f7ff2c85882d91cb64df37e4b63cbb7727424c7d59a805ad2f04dde125"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "3e745496b8f8d1476e678dfbd41700e68db362289851e5ea63fc984590721aa9",
+        "savedSha256": "67d3bfd15506f79133a20e319790e1e07d76b587632eafadb634220c564dde42"
+      },
+      {
+        "format": "hwpx",
+        "label": "same-scalar-different-utf16",
+        "values": [
+          "승인😀",
+          "검토필"
+        ],
+        "scalarLengths": [
+          3,
+          3
+        ],
+        "utf16Lengths": [
+          4,
+          3
+        ],
+        "fieldRanges": [
+          {
+            "id": 5,
+            "range": [
+              1,
+              4
+            ],
+            "nativeRange": [
+              9,
+              12
+            ]
+          },
+          {
+            "id": 7,
+            "range": [
+              9,
+              12
+            ],
+            "nativeRange": [
+              33,
+              36
+            ]
+          }
+        ],
+        "gap": {
+          "start": 5,
+          "end": 8,
+          "before": "초안😀",
+          "after": "검토📝"
+        },
+        "style": 7,
+        "fieldAndControlRecordsUnchanged": true,
+        "bytesProof": {
+          "unchangedFieldMarkers": 14,
+          "exactParagraphBytesExceptGap": true,
+          "fieldMarkersSha256": "020ffaf63fc5c51a1d32f04da689632c76e42d2eb5ad01413747a6f3854c962b"
+        },
+        "undoRedoExact": true,
+        "reopened": true,
+        "sourceSha256": "108e70f76c34515639c6cb26dc4a7a1c054ad3960bb8a59a41558309e63abdb5",
+        "savedSha256": "65bcacef08b577ddd5f4507d5da486c79dc16c338d92840165be86b8cfdeb363"
+      }
+    ]
+  },
+  "chromeReportSha256": "3a84c70fc47e455d977eaaa4a67ae9f9743e0d8722498ae92cd3bb8417da6937",
+  "nativeReportSha256": "991171a95a10793d4869a19b227befdbc90670bd3a1dd9a5130bffab044ccee7"
+}

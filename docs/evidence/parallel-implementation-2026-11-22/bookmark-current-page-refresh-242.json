@@ -1,0 +1,37 @@
+{
+  "checklist": [
+    "B093"
+  ],
+  "date": "2026-11-23",
+  "applicationSourceSha256": "910778e19ad83d76c96bb699acbf7172cae4a35542e776b5ecd3837b5d830906",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "browser": "Chrome/158.0.8127.37",
+  "rawReportSha256": "c1dccd29baac3971d9097b989a89323ef7e341cb49d7d1da190b756e1f391951",
+  "narrowViewportReportSha256": "d3a8a0610ccf732de21d1e30f8fc4fbe0fca5a0917f0cf49e516f7df08c39ee4",
+  "nativeLogSha256": "c5492881e5fd902bde4a48292d8e6a901a62633e620b73684d2cf810fccf0438",
+  "nativeTestsPassed": 9,
+  "reflowedTargetRejectedWithExactRollback": true,
+  "manualUpdateCases": 2,
+  "insertionCases": 2,
+  "narrowViewportCases": 4,
+  "refreshCases": [
+    {
+      "format": "hwp",
+      "oldPage": "27",
+      "actualPage": "1",
+      "cancelPreserved": true,
+      "undoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "b1a9f200c8ffbc2c77729bf54de2267ee2b67363b276e14546bd1ef93378117c"
+    },
+    {
+      "format": "hwpx",
+      "oldPage": "27",
+      "actualPage": "1",
+      "cancelPreserved": true,
+      "undoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "ae3d4375ffd2cc53e4500e7fdf5c8a8424327df0256be4d3103ae31ebf62a83c"
+    }
+  ]
+}

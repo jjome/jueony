@@ -1,0 +1,42 @@
+{
+  "build": {
+    "customSourceSha256": "7d536750ae2abc53c3fb6f6772a3d68a09f12333dbdd5ca992eb69da2f5a8f5c",
+    "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+  },
+  "model": "local-table-size-review",
+  "results": [
+    {
+      "format": "hwp",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "접수 설명",
+        "text": "검😀 내용"
+      },
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "nestedCellsUnchanged": true,
+      "siblingCaptionUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "접수 설명",
+        "text": "검😀 내용"
+      },
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "nestedCellsUnchanged": true,
+      "siblingCaptionUnchanged": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "browser": "Chrome/158.0.8127.37"
+}

@@ -1,0 +1,171 @@
+{
+  "checklist": [
+    "N006"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "55d64ca189f86d6985e2f394a8959567392fda46766b2503025c48a7358d6cef",
+    "wasmSha256": "5e363155300b099dfd1e9c83d9bd7ef48be62db679cefcc6a82d19167bbd0eb7",
+    "patches": 243
+  },
+  "model": "qwen35-review",
+  "manualReportSha256": "9636cd0022ea639cb60b0e51b57265623f2dd6c301e0384fffd7566a63f43a81",
+  "qwenReportSha256": "ec3ce3d760b44227a7248e5eddd6f050e1abfe11929fa0da792637a70a57b791",
+  "actualQwenCalls": 9,
+  "localRequestOnly": true,
+  "browserErrors": 0,
+  "externalBrowserRequests": 0,
+  "manual": [
+    {
+      "mode": "debug",
+      "format": "hwp",
+      "undoRedo": true,
+      "saveAndReopen": true,
+      "savedSha256": "dd2f9b6e26471bb49f29603bcefc0a8edeca30693e983d7b71e8ae175d1a4e91"
+    },
+    {
+      "mode": "debug",
+      "format": "hwpx",
+      "undoRedo": true,
+      "saveAndReopen": true,
+      "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb"
+    },
+    {
+      "mode": "menu",
+      "format": "hwp",
+      "undoRedo": true,
+      "saveAndReopen": true,
+      "savedSha256": "dd2f9b6e26471bb49f29603bcefc0a8edeca30693e983d7b71e8ae175d1a4e91"
+    },
+    {
+      "mode": "menu",
+      "format": "hwpx",
+      "undoRedo": true,
+      "saveAndReopen": true,
+      "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb"
+    }
+  ],
+  "ai": [
+    {
+      "case": "physical-overlap",
+      "format": "hwp",
+      "error": "렌더링 오류: 새 캡션을 붙일 중첩 표의 소유 경로와 한 쪽 배치를 확인할 수 없습니다.",
+      "exactDocumentAndFileUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "id": "s0p0t2c0p1t0",
+      "neighborId": "s0p0t2c1p1t0",
+      "protectedRejectedBeforeModel": true,
+      "existingCaptionRejectedBeforeModel": true,
+      "modelDriftRejectedBeforeReview": true,
+      "approvalUntouchedUntilClick": true,
+      "cancelUntouched": true,
+      "undoExactBytes": true,
+      "exactSurroundingLayoutAndContent": true,
+      "persistedNativeReopen": true,
+      "originalFixtureUnchanged": true,
+      "initialSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+      "savedSha256": "73364a2d4ee6f85f26bd33afcb5cdd828228b133057ea439dbcc0b9b09ead2a6",
+      "approvedCaption": {
+        "align": "Top",
+        "direction": "Bottom",
+        "includeMargin": false,
+        "kind": "plain",
+        "lines": [
+          {
+            "baseline_distance": 850,
+            "column_start": 0,
+            "line_height": 1000,
+            "line_spacing": 600,
+            "segment_width": 8200,
+            "tag": 393216,
+            "text_height": 1000,
+            "text_start": 0,
+            "vertical_pos": 0
+          }
+        ],
+        "maxWidth": 8200,
+        "paragraphShape": 0,
+        "runs": [
+          {
+            "char_shape_id": 0,
+            "start_pos": 0
+          }
+        ],
+        "spacing": 283,
+        "style": 0,
+        "text": "새 표 제목",
+        "width": 8200
+      },
+      "initialRevision": "4:0",
+      "appliedRevision": "4:1",
+      "revertedRevision": "4:2"
+    },
+    {
+      "case": "physical-overlap",
+      "format": "hwpx",
+      "error": "렌더링 오류: 새 캡션을 붙일 중첩 표의 소유 경로와 한 쪽 배치를 확인할 수 없습니다.",
+      "exactDocumentAndFileUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "id": "s0p0t2c0p1t0",
+      "neighborId": "s0p0t2c1p1t0",
+      "protectedRejectedBeforeModel": true,
+      "existingCaptionRejectedBeforeModel": true,
+      "modelDriftRejectedBeforeReview": true,
+      "approvalUntouchedUntilClick": true,
+      "cancelUntouched": true,
+      "undoExactBytes": true,
+      "exactSurroundingLayoutAndContent": true,
+      "persistedNativeReopen": true,
+      "originalFixtureUnchanged": true,
+      "initialSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+      "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb",
+      "approvedCaption": {
+        "align": "Top",
+        "direction": "Bottom",
+        "includeMargin": false,
+        "kind": "plain",
+        "lines": [
+          {
+            "baseline_distance": 850,
+            "column_start": 0,
+            "line_height": 1000,
+            "line_spacing": 600,
+            "segment_width": 8200,
+            "tag": 393216,
+            "text_height": 1000,
+            "text_start": 0,
+            "vertical_pos": 0
+          }
+        ],
+        "maxWidth": 8200,
+        "paragraphShape": 0,
+        "runs": [
+          {
+            "char_shape_id": 0,
+            "start_pos": 0
+          }
+        ],
+        "spacing": 283,
+        "style": 0,
+        "text": "새 표 제목",
+        "width": 8200
+      },
+      "initialRevision": "7:2",
+      "appliedRevision": "7:3",
+      "revertedRevision": "7:4"
+    },
+    {
+      "case": "stale-approved-revision",
+      "format": "hwpx",
+      "error": "요청 후 문서가 변경되었습니다. 최신 문서로 다시 요청해 주세요.",
+      "baseRevision": "8:4",
+      "currentRevision": "8:5",
+      "concurrentBytesUnchanged": true,
+      "approvedCaptionNotAttached": true
+    }
+  ]
+}

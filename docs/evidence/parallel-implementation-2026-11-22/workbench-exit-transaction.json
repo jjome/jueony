@@ -1,0 +1,53 @@
+{
+  "results": [
+    "closing a stalled new tab reactivates the prior document and preserves its checkpoint",
+    "dirty close cancellation preserves tab, dirty, undo, exact recovery, checkpoint and source",
+    "sync-throw: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "transaction-abort: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "password Save As removes a previous plaintext checkpoint with automatic recovery disabled",
+    "concurrent file picks reuse one tab and a failed open removes only its provisional tab",
+    "desktop discard commits recovery for all tabs together and compensates both changes on IPC denial",
+    "desktop close bridge preserves dirty encrypted files and closes a saved encrypted file without plaintext recovery",
+    "no page/console errors or external requests"
+  ],
+  "observations": [
+    {
+      "stalledNewTabClosed": true,
+      "previousTabReactivated": true,
+      "checkpointContentAndViewUnchanged": true
+    },
+    {
+      "mode": "sync-throw",
+      "failurePreservedExactState": true,
+      "undoRedo": true,
+      "saveRecovered": true,
+      "deletedCheckpointId": "50759258-13e0-4475-ad4e-c931275ef8b0",
+      "lastTabReplaced": true,
+      "originalBeforeFailureSha256": "dbdb7bbc349a5576abc7c63f905714661bb43b8d826184be1dd36f5a4211f50d",
+      "savedSha256": "8976a585693dba1236069135f086aab26f493076804d4544f011114619e9c379"
+    },
+    {
+      "mode": "transaction-abort",
+      "failurePreservedExactState": true,
+      "undoRedo": true,
+      "saveRecovered": true,
+      "deletedCheckpointId": "6c501157-4a55-4cdc-bda4-f3f9fdc6442f",
+      "lastTabReplaced": true,
+      "originalBeforeFailureSha256": "dbdb7bbc349a5576abc7c63f905714661bb43b8d826184be1dd36f5a4211f50d",
+      "savedSha256": "8976a585693dba1236069135f086aab26f493076804d4544f011114619e9c379"
+    },
+    {
+      "mode": "desktop-discard-ipc-denied",
+      "cancelPreservedHostFocus": true,
+      "atomicChangesObservedBeforeIpc": true,
+      "exactRecoveryRollback": true,
+      "editorFocusRestored": true
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "e221e6af30fc8d9b8f6f33cdf5e8ccf32c6b2d4816f6923475c4c4c11f58df3c",
+  "engineWasmSha256": "2429102f5d038417a0bcaff9f64eddc135d6d2a59158dba5726ef9c24792dbc1"
+}

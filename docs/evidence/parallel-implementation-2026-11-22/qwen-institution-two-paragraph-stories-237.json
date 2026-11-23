@@ -1,0 +1,346 @@
+{
+  "checklist": [
+    "N040"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "6de90b410b894026b2ed456fb1c14c7aee29293c9f5f9568be9d3fa6e99f2732",
+    "engineWasmSha256": "e7fed9fc2461823c2a5a2b09b5342474a5d8512fe81a9385e64acca468e09dfe",
+    "patchCount": 237,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273"
+  },
+  "model": "qwen35-review",
+  "originalChromeReportSha256": "42a701b9ba61d70fb8a6c8e3c974e6988f2e6ed9735bf3d605d8bf022783b1fd",
+  "nativeResultSha256": "c1cd758239321f3625455f2c481fd26421538c259c1d84c8ea1f3ca4596913a1",
+  "nativeTests": {
+    "passed": 41,
+    "failed": 0,
+    "skipped": 0
+  },
+  "typeErrors": 0,
+  "cases": [
+    {
+      "format": "hwp",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "paragraphs": [
+            {
+              "text": "발신 (지원😀과) · 문서 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "등록 (내부 12547) · 사본 번호",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "paragraphs": [
+            {
+              "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 홀수 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "다시 (지원😀과) · 부서명 확인",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "c3b20ee20d3db2307d02c50bdf573bb56caf000b7ca9b2624d05cd6242431954",
+      "savedSha256": "8f2f5d6fbd3a5558ed9bc741ab825d68f6728f33d8c0c95c6ec9a5714fb4343b",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    },
+    {
+      "format": "hwpx",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "paragraphs": [
+            {
+              "text": "발신 (지원😀과) · 문서 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "등록 (내부 12547) · 사본 번호",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "paragraphs": [
+            {
+              "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 홀수 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "다시 (지원😀과) · 부서명 확인",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "a502021ea4037833df98fb1a68229f4d182857d248c3f600afa7cc6573802949",
+      "savedSha256": "52f87f24b9acdd44e13dbf422a4cb3404fc3b320fe00843568436ae465c5700e",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    }
+  ],
+  "requests": [
+    {
+      "input": {
+        "fields": [
+          "안내"
+        ],
+        "notes": "회의 전에 주간 서류를 확인해 주세요."
+      },
+      "schema": "jueony_form_draft",
+      "httpStatus": 200
+    },
+    {
+      "input": {
+        "fields": [
+          "안내"
+        ],
+        "notes": "회의 전에 주간 서류를 확인해 주세요."
+      },
+      "schema": "jueony_form_draft",
+      "httpStatus": 200
+    }
+  ],
+  "preserved": [
+    "source bytes",
+    "body text",
+    "each paragraph and character shape",
+    "different footer parity"
+  ],
+  "remaining": [
+    "more than two paragraphs in one marked story",
+    "complex or protected stories",
+    "independent Hancom comparison"
+  ],
+  "errors": [],
+  "externalRequests": []
+}

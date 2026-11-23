@@ -1,0 +1,162 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -5706,6 +5706,20 @@
+         char_offset: usize,
+         allow_fallback: bool,
+     ) -> Result<Option<String>, HwpError> {
++        let tree = self.build_page_tree(page_num)?;
++        Self::cursor_rect_for_render_paragraph_in_tree(
++            &tree, page_num, section_idx, para_idx, char_offset, allow_fallback,
++        )
++    }
++
++    fn cursor_rect_for_render_paragraph_in_tree(
++        tree: &crate::renderer::render_tree::PageRenderTree,
++        page_num: u32,
++        section_idx: usize,
++        para_idx: usize,
++        char_offset: usize,
++        allow_fallback: bool,
++    ) -> Result<Option<String>, HwpError> {
+         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
+ 
+         struct CursorRun {
+@@ -5745,7 +5759,6 @@
+             }
+         }
+ 
+-        let tree = self.build_page_tree(page_num)?;
+         let mut runs = Vec::new();
+         collect_runs(&tree.root, section_idx, para_idx, &mut runs);
+         runs.sort_by(|a, b| {
+diff --git a/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+--- a/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
++++ b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+@@ -198,33 +198,55 @@
+     Ok(())
+ }
+ 
++fn note_render_pages(pagination: &PaginationResult, paragraph: usize) -> impl Iterator<Item = usize> + '_ {
++    pagination.pages.iter().enumerate().filter_map(move |(index, page)| {
++        page.column_contents.iter().flat_map(|column| &column.items)
++            .any(|item| item.para_index() == paragraph).then_some(index)
++    })
++}
++
+ impl DocumentCore {
++    fn range_page_tree<'a>(
++        &self,
++        trees: &'a mut BTreeMap<u32, PageRenderTree>,
++        page: u32,
++    ) -> Result<&'a PageRenderTree, HwpError> {
++        if !trees.contains_key(&page) && trees.len() >= MAX_PAGES {
++            return Err(unavailable());
++        }
++        if let Entry::Vacant(entry) = trees.entry(page) {
++            entry.insert(self.build_page_tree_cached(page)?);
++        }
++        Ok(&trees[&page])
++    }
++
+     fn verify_range_endpoint_in_page(
+         &self,
+-        section: usize,
+-        parent: usize,
+-        path: &[(usize, usize, usize)],
+-        control: usize,
+-        point: (usize, usize),
++        address: &RenderAddress,
++        pagination: &PaginationResult,
++        render_offset: usize,
++        trees: &mut BTreeMap<u32, PageRenderTree>,
+     ) -> Result<(), HwpError> {
+-        let response = self.table_cell_endnote_caret(
+-            section, parent, path, control, point.0, point.1,
+-        )?;
+-        let caret = &response["caret"];
+-        let page = caret["pageIndex"].as_u64().and_then(|page| u32::try_from(page).ok())
+-            .ok_or_else(unavailable)?;
+-        let (render_section, local_page) = self.find_section_for_page(page);
+-        let content = self.pagination.get(render_section).and_then(|pagination| pagination.pages.get(local_page))
+-            .ok_or_else(unavailable)?;
+-        let coord = |key| {
+-            caret[key].as_f64().filter(|coord| coord.is_finite()).ok_or_else(unavailable)
+-        };
+-        let (x, y, height) = (coord("x")?, coord("y")?, coord("height")?);
+-        let page = BoundingBox::new(0.0, 0.0, content.layout.page_width, content.layout.page_height);
+-        if height <= 0.0 || !page.contains(&BoundingBox::new(x, y, 0.0, height)) {
+-            return Err(unavailable());
+-        }
+-        Ok(())
++        let base = self.global_page_base_for_section(address.section);
++        for index in note_render_pages(pagination, address.paragraph) {
++            let page = base + index as u32;
++            let tree = self.range_page_tree(trees, page)?;
++            let Some(rect) = Self::cursor_rect_for_render_paragraph_in_tree(
++                tree, page, address.section, address.paragraph, render_offset, false,
++            )? else {
++                continue;
++            };
++            let caret: Value = serde_json::from_str(&rect).map_err(|_| unavailable())?;
++            let coord = |key| {
++                caret[key].as_f64().filter(|coord| coord.is_finite()).ok_or_else(unavailable)
++            };
++            let (x, y, height) = (coord("x")?, coord("y")?, coord("height")?);
++            if height <= 0.0 || !tree.root.bbox.contains(&BoundingBox::new(x, y, 0.0, height)) {
++                return Err(unavailable());
++            }
++            return Ok(());
++        }
++        Err(unavailable())
+     }
+ 
+     fn range_render_address(
+@@ -285,36 +307,31 @@
+                 return Err(unavailable());
+             }
+             total = total.checked_add(hi - lo).filter(|count| *count <= MAX_SCALARS).ok_or_else(unavailable)?;
++            let (address, pagination) =
++                self.range_render_address(section, parent, path, control, paragraph).ok_or_else(unavailable)?;
++            if paragraph == start.0 {
++                self.verify_range_endpoint_in_page(&address, pagination, lo - trim + prefix, &mut trees)?;
++            }
++            if paragraph == end.0 {
++                self.verify_range_endpoint_in_page(&address, pagination, hi - trim + prefix, &mut trees)?;
++            }
+             if lo == hi {
+                 continue;
+             }
+             let selected: Vec<_> = source.text.chars().skip(lo).take(hi - lo).collect();
+             let span = Span { paragraph, selected: &selected, start: lo, render_start: lo - trim + prefix };
+-            let (address, pagination) =
+-                self.range_render_address(section, parent, path, control, paragraph).ok_or_else(unavailable)?;
+             let base = self.global_page_base_for_section(address.section);
+             let mut covered = vec![None; hi - lo];
+-            for (index, page) in pagination.pages.iter().enumerate() {
+-                if !page.column_contents.iter().flat_map(|column| &column.items)
+-                    .any(|item| item.para_index() == address.paragraph) {
+-                    continue;
+-                }
++            for index in note_render_pages(pagination, address.paragraph) {
+                 let page_index = base + index as u32;
+-                if !trees.contains_key(&page_index) && trees.len() >= MAX_PAGES {
+-                    return Err(unavailable());
+-                }
+-                if let Entry::Vacant(entry) = trees.entry(page_index) {
+-                    entry.insert(self.build_page_tree_cached(page_index)?);
+-                }
+-                cover_page(&trees[&page_index], page_index, &address, &span, &mut covered)?;
++                let tree = self.range_page_tree(&mut trees, page_index)?;
++                cover_page(tree, page_index, &address, &span, &mut covered)?;
+             }
+             append_fragments(&mut result, covered)?;
+         }
+         if result.is_empty() {
+             return Err(unavailable());
+         }
+-        self.verify_range_endpoint_in_page(section, parent, path, control, start)?;
+-        self.verify_range_endpoint_in_page(section, parent, path, control, end)?;
+         Ok(serde_json::json!(result))
+     }
+ }

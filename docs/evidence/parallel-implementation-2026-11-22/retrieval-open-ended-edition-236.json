@@ -1,0 +1,509 @@
+{
+  "before": {
+    "build": {
+      "customSourceSha256": "814f422333c8dd97275d1fdc5efefdde71d04dc306112d67ae3c7d9efe85e810",
+      "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c"
+    },
+    "provider": "local deterministic capture",
+    "registeredSourceNames": [
+      "자전거 기준 v1.txt",
+      "자전거 기준 v2.txt",
+      "버스 기준.txt"
+    ],
+    "overlap": true,
+    "exclude": false,
+    "cases": [
+      {
+        "mode": "full",
+        "question": "gap",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "missing",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "current",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "archive",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "lexical",
+        "question": "gap",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [],
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "missing",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "current",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+            "characters": 92
+          }
+        ],
+        "summary": "자료 검색: 1개 구간 · 92자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "archive",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "gap",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "missing",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "current",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+            "characters": 92
+          }
+        ],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 1개 구간 · 92자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "archive",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      }
+    ],
+    "errors": [],
+    "externalRequests": [],
+    "browser": "Chrome/158.0.8127.37",
+    "reportSha256": "c2b613a5bc35c17f15937903eeadbc7e9195f31c44011dd033c98a3e01921451"
+  },
+  "after": {
+    "build": {
+      "customSourceSha256": "5aee49e04d7fe7ec2179c08751645b6512ceef4a2b770993725dd6248249a7cf",
+      "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c"
+    },
+    "provider": "local deterministic capture",
+    "registeredSourceNames": [
+      "자전거 기준 v1.txt",
+      "자전거 기준 v2.txt",
+      "버스 기준.txt"
+    ],
+    "overlap": true,
+    "exclude": true,
+    "cases": [
+      {
+        "mode": "full",
+        "question": "gap",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "missing",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "current",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "full",
+        "question": "archive",
+        "toggles": {
+          "retrieve": false,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/버스 기준.txt",
+            "characters": 55
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+            "characters": 48
+          },
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+            "characters": 92
+          }
+        ],
+        "summary": null
+      },
+      {
+        "mode": "lexical",
+        "question": "gap",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [],
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "missing",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [],
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "current",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+            "characters": 92
+          }
+        ],
+        "summary": "자료 검색: 1개 구간 · 92자 전달"
+      },
+      {
+        "mode": "lexical",
+        "question": "archive",
+        "toggles": {
+          "retrieve": true,
+          "ranked": false
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "gap",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "missing",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 0개 구간 · 0자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "current",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+            "characters": 92
+          }
+        ],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 1개 구간 · 92자 전달"
+      },
+      {
+        "mode": "bm25",
+        "question": "archive",
+        "toggles": {
+          "retrieve": true,
+          "ranked": true
+        },
+        "sent": [
+          {
+            "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+            "characters": 48
+          }
+        ],
+        "fts": {
+          "candidateCount": 3,
+          "hitCount": 3
+        },
+        "summary": "자료 검색: 1개 구간 · 48자 전달"
+      }
+    ],
+    "errors": [],
+    "externalRequests": [],
+    "browser": "Chrome/158.0.8127.37",
+    "reportSha256": "a55d5b6df8030c9e29e365450dc5d3a61b309390e7f40c711d1b42c0d312d78f"
+  },
+  "corpus": {
+    "provenance": {
+      "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "engineJsSha256": "540b30305e0cd34893b4ac0842a25afe673d24bd0daadfc4fe3ebe2d42a55ffa",
+      "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+      "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+      "evaluationScriptSha256": "fbb8de742fe7488fdae31f7f1f8599a6265ffe351246161f3c924e3d9df21b49"
+    },
+    "contractChecks": {
+      "passed": 69,
+      "failed": 0
+    },
+    "metrics": {
+      "queryCount": 22,
+      "answerableCount": 18,
+      "unanswerableCount": 4,
+      "sourceRecallAt1": 0.2777777777777778,
+      "sourceRecallAt3": 0.8888888888888888,
+      "sourceRecallAt8": 1,
+      "sourcePrecisionAt1": 0.2777777777777778,
+      "sourcePrecisionAt3": 0.2962962962962962,
+      "sourcePrecisionAt8": 0.16732804232804233,
+      "meanReciprocalRank": 0.5740740740740741,
+      "answerSpanMacroRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithQualityIssues": 13,
+      "meanExtractionMilliseconds": 46.28501363636362,
+      "meanIndexMilliseconds": 0.40869545454550216,
+      "meanSearchMilliseconds": 1.263640909090906,
+      "meanContextMilliseconds": 0.9575181818181797
+    },
+    "bm25": {
+      "sourceRecallAt1": 1,
+      "sourceRecallAt8": 1,
+      "meanReciprocalRank": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "meanSearchMilliseconds": 2.646413636363687,
+      "passesAdoptionGate": false
+    },
+    "reportSha256": "a0a47f0888521a2a0d3d0a7c9d46e1179f64063b4c34da8fbabc9762c731577c"
+  }
+}

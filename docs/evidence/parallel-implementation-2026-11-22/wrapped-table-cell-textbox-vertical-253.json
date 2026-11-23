@@ -1,0 +1,108 @@
+{
+  "item": "N021",
+  "date": "2026-11-23",
+  "scope": "Plain Up and Down within adjacent rendered lines of one ordinary horizontal table-cell textbox paragraph",
+  "status": "passed",
+  "engine": {
+    "patchCount": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "nativePatchAdded": false
+  },
+  "nativeDiagnosis": {
+    "status": "reproduced",
+    "report": "build/completion-final/n021-wrapped-vertical-253/baseline.json",
+    "reportSha256": "69a504b0c74a1bfd8f051a443a61883f8593c6b186e69b352a47d2c8f43385e5",
+    "attemptsRejected": 32,
+    "reason": "The current vertical navigation resolves the final member of the table-cell-to-textbox path as a Table. Resolving the terminal textbox reports an error and leaves the caret in place.",
+    "proof": "Both formats expose the same exact textbox paths and rendered adjacent caret hits. Ordinary body and table cells still have their native movement path, and the fixture bytes and event logs are unchanged."
+  },
+  "patches": {
+    "application": {
+      "path": "build/n021-wrapped-textbox-vertical.patch",
+      "sha256": "9b62ce7745621c35bbfec19d11a6f85bb267ec2fae138ff4385314707e21ba46"
+    },
+    "focusedTest": {
+      "path": "build/n021-wrapped-textbox-vertical-test.patch",
+      "sha256": "2a29b198d6f34b780cdaec32337c8a970113b865941dc8671bb74a879e89ff12",
+      "tap": "build/n021-wrapped-textbox-vertical-regression.tap",
+      "tapSha256": "1bff22132cd26f44deca515f59f15f9c96d1a713e005165975b2d99c6162d8cd",
+      "passes": 6
+    }
+  },
+  "candidateNode": {
+    "status": "passed",
+    "appSha256": "a68b98f5a268be5e8c4f6fba05bb757da057313d214d2034fc41dccc05c2012b",
+    "report": "build/completion-final/n021-wrapped-vertical-253/candidate-node.json",
+    "reportSha256": "cd2056c8a38c4f9c4daf584b11347dd3b5ded626e03e7800460855fa994f0338",
+    "focusedChecks": 38,
+    "proofs": [
+      "The generated Studio cursor and arrow-key case run on actual HWP/HWPX WASM and verify both directions, the same owner path, preferred X and Unicode scalar offsets.",
+      "Clipping, a different textbox paragraph, and merged or nested owners cannot use the new movement. Body, ordinary table, modified keys and active composition retain the established route.",
+      "Both formats keep their loaded file bytes, event log and controls."
+    ]
+  },
+  "excludedHarnessAttempts": [
+    {
+      "port": 4753,
+      "report": "build/completion-final/n021-wrapped-vertical-253/chrome-baseline/result.json",
+      "reportSha256": "8cdc895d88884d287dc09fee8b6bca0e72a40b6e50dfe489bd415ef677f7aaee",
+      "status": "baseline-harness-failed",
+      "observation": "The test assumed the HWP recovery snapshot stayed byte-identical during a modified key and attempted to read a recovery snapshot during the HWPX composition interval, when the editor returned none. The candidate run in this pair was skipped."
+    },
+    {
+      "port": 4755,
+      "report": "build/completion-final/n021-wrapped-vertical-253/chrome-baseline-r2/result.json",
+      "reportSha256": "7edee085deea39abfc97c0ec466a5cf3db0455160b8847cc7bc2e9d4fa808be3",
+      "status": "baseline-harness-failed",
+      "observation": "The composition check used the live composition state, but the HWP ordinary-body control still assumed the temporary recovery representation was invariant after navigation. The candidate run in this pair was skipped."
+    }
+  ],
+  "isolatedChrome": {
+    "status": "passed",
+    "baselinePort": 4757,
+    "candidatePort": 4758,
+    "baselineAppSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+    "candidateAppSha256": "a68b98f5a268be5e8c4f6fba05bb757da057313d214d2034fc41dccc05c2012b",
+    "baselineReport": "build/completion-final/n021-wrapped-vertical-253/chrome-baseline-r3/result.json",
+    "baselineReportSha256": "905b0ae6e4f415bb643771b6ddd699bf8d0b2c462bcd31ad8cc21459ceeff3de",
+    "candidateReport": "build/completion-final/n021-wrapped-vertical-253/chrome-candidate-r3/result.json",
+    "candidateReportSha256": "e0b8bf0bffd86be0ffd86a45c16d232d39ee48029654e4eafcbc006335a1abb9",
+    "comparison": "build/completion-final/n021-wrapped-vertical-253/chrome-comparison.json",
+    "comparisonSha256": "d4d01498d399fda01ced72270a69a070e434c0786e751b1d6a67a83e5db50863",
+    "scenarios": {"baseline": 4, "candidate": 4},
+    "bothFormats": {
+      "middleLineY": 205.7,
+      "up": {"y": 184.4, "scalar": 0},
+      "down": {"y": 227, "scalar": 19},
+      "preferredX": {"start": 498, "clampedOnShortLine": 474.7, "returned": 498}
+    },
+    "proofs": [
+      "Trusted pointer and key events move between exact rendered lines in both formats while preserving the textbox path and input file bytes. The old build retains its original caret on the same attempts.",
+      "Both clipped fixtures and the first and last line guards keep the caret from crossing its scope. Home, End, Left, Right, an emoji, Control, Shift and Alt match the baseline.",
+      "During synthetic composition the comparison uses the actual composition flag, caret and native event log. Recovery bytes are checked after composition ends. The body control compares the caret, dirty state, saved file bytes and native event log."
+    ]
+  },
+  "official253r3": {
+    "status": "passed",
+    "stage": "build/completion-final/default-253-r3/stage.json",
+    "frozenStage": "build/completion-final/n021-wrapped-vertical-253/official-8a51d86fe995/stage.json",
+    "appSha256": "8a51d86fe995be074aa27ce8a0a29a258827f3ef7b0f63b00422144faea5d411",
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "customEngineManifestSha256": "e302c2cfa8675867d952969d79eeddf41f4d2a6140e6e398aa874fe405b1eaf5",
+    "port": 4759,
+    "report": "build/completion-final/n021-wrapped-vertical-253/official-8a51d86fe995/chrome-4759/result.json",
+    "reportSha256": "07e8ef4d818c564b29e1d6f43064a98d8dfe8b6ad74d78f4b9b1db4fd646a554",
+    "comparison": "build/completion-final/n021-wrapped-vertical-253/official-8a51d86fe995/chrome-4759/isolated-comparison.json",
+    "comparisonSha256": "a5589b301b359c35a344d381fa95a78e3c8b342883defc8cdf414106069e1428",
+    "scenarios": {"passed": 4, "failed": 0, "wrappedFormats": ["hwp", "hwpx"], "clippedFormats": ["hwp", "hwpx"]},
+    "bothFormats": {
+      "middleLineY": 205.7,
+      "up": {"y": 184.4, "scalar": 0},
+      "down": {"y": 227, "scalar": 19},
+      "preferredX": {"start": 498, "clampedOnShortLine": 474.7, "returned": 498}
+    },
+    "launcherExitCode": 0,
+    "modelCalls": 0,
+    "proof": "The official build reproduces all four isolated scenarios with trusted key input, matching observed caret movement, owner, clipping, fixture bytes and existing key controls. The parity comparison excludes only session-dependent composition key counts."
+  }
+}

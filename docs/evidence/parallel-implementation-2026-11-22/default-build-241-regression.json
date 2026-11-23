@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-23",
+  "patchCount": 241,
+  "engineSourceId": "51367a3818bb6bcc",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "applicationSourceSha256": "b8eb3029f4d1eaf20c7651ac6f25957532c094856db1fe2c6b0a601213e9a3f3",
+  "buildManifestSha256": "5e542cf105ea4beead6dc6bbe30959cebb5b6f8c71eca0a61409286cfa36824e",
+  "editor": {
+    "tests": 2280,
+    "pass": 2279,
+    "fail": 0,
+    "skipped": 1,
+    "logSha256": "9cf5aeb8a6070c17c92a814ada3c1e9dd30ce449392a83127daa96bb639d16b2"
+  },
+  "launcher": {
+    "tests": 122,
+    "pass": 122,
+    "fail": 0,
+    "skipped": 0,
+    "logSha256": "3d73e24a2448e2cf060cb7b3a239ec31ee24d278c4d8389aa79495bfc2059874"
+  },
+  "typeCheckDiagnostics": 0,
+  "moduleBoundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "windowsFileProtectionBuild": {
+    "applicationSourceSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+    "buildManifestSha256": "e4c16761832e7996622f917d5799e83e1ed5a34ae06a2ba92bb0dc3ae66e2724",
+    "editor": {
+      "tests": 2281,
+      "pass": 2280,
+      "fail": 0,
+      "skipped": 1,
+      "logSha256": "61385eda28c30fac38cec9b0bab38c31e9b702383424bc908c348d2b6f4916c0"
+    },
+    "typeCheckDiagnostics": 0,
+    "moduleBoundaryDiagnostics": 0,
+    "windowsBrowserCases": 2
+  },
+  "explicitCellSubdivisionLauncher": {
+    "tests": 126,
+    "pass": 126,
+    "fail": 0,
+    "skipped": 0,
+    "logSha256": "b76ff4e0318b3505008a4d12c7c7c1438b9f3f6036e46f1f0f371b8e0f12ab70"
+  }
+}

@@ -1,0 +1,74 @@
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -514,6 +514,27 @@
+         }
+     }
+ 
++    fn finish_root_note_content_edit(&mut self, section_idx: usize, para_idx: usize, control_idx: usize) {
++        use crate::model::footnote::FootnotePlacement;
++
++        let section = &self.document.sections[section_idx];
++        let control = &section.paragraphs[para_idx].controls[control_idx];
++        let render_section = if matches!(control, Control::Endnote(_))
++            && matches!(section.section_def.endnote_shape.placement, FootnotePlacement::EachColumn)
++        {
++            self.document.sections.len() - 1
++        } else {
++            section_idx
++        };
++
++        self.document.sections[section_idx].raw_stream = None;
++        self.mark_section_dirty(section_idx);
++        if render_section != section_idx {
++            self.mark_section_dirty(render_section);
++        }
++        self.paginate_if_needed();
++    }
++
+     /// 각주 내 텍스트 삽입
+     pub fn insert_text_in_footnote_native(
+         &mut self,
+@@ -531,9 +552,7 @@
+ 
+         self.reflow_footnote_paragraph(section_idx, para_idx, control_idx, fn_para_idx);
+ 
+-        self.document.sections[section_idx].raw_stream = None;
+-        self.mark_section_dirty(section_idx);
+-        self.paginate_if_needed();
++        self.finish_root_note_content_edit(section_idx, para_idx, control_idx);
+ 
+         let new_offset = char_offset + new_chars_count;
+         self.event_log.push(DocumentEvent::TextInserted {
+@@ -567,9 +586,7 @@
+ 
+         self.reflow_footnote_paragraph(section_idx, para_idx, control_idx, fn_para_idx);
+ 
+-        self.document.sections[section_idx].raw_stream = None;
+-        self.mark_section_dirty(section_idx);
+-        self.paginate_if_needed();
++        self.finish_root_note_content_edit(section_idx, para_idx, control_idx);
+ 
+         self.event_log.push(DocumentEvent::TextDeleted {
+             section: section_idx,
+@@ -651,9 +668,7 @@
+         self.reflow_footnote_paragraph(section_idx, para_idx, control_idx, fn_para_idx);
+         self.reflow_footnote_paragraph(section_idx, para_idx, control_idx, new_para_idx);
+ 
+-        self.document.sections[section_idx].raw_stream = None;
+-        self.mark_section_dirty(section_idx);
+-        self.paginate_if_needed();
++        self.finish_root_note_content_edit(section_idx, para_idx, control_idx);
+ 
+         self.event_log.push(DocumentEvent::ParagraphSplit {
+             section: section_idx,
+@@ -730,9 +745,7 @@
+         let prev_idx = fn_para_idx - 1;
+         self.reflow_footnote_paragraph(section_idx, para_idx, control_idx, prev_idx);
+ 
+-        self.document.sections[section_idx].raw_stream = None;
+-        self.mark_section_dirty(section_idx);
+-        self.paginate_if_needed();
++        self.finish_root_note_content_edit(section_idx, para_idx, control_idx);
+ 
+         self.event_log.push(DocumentEvent::ParagraphMerged {
+             section: section_idx,

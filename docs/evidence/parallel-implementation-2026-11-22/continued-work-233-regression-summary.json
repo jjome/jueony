@@ -1,0 +1,37 @@
+{
+  "applicationSourceSha256": "465556d9ca90d29ef44cdde519c68905958fe61252389f865d2a4d03d3e3e75b",
+  "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+  "enginePatchCount": 233,
+  "editor": {
+    "tests": 2195,
+    "pass": 2194,
+    "fail": 0,
+    "skipped": 1,
+    "cancelled": 0,
+    "logSha256": "9a2b608e4765b97e481070ddc61fc722ea7c57d7805a920d519a8b811925c977"
+  },
+  "launcher": {
+    "tests": 100,
+    "pass": 100,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "958f18902e2988a544b1ba1599485b9f88a6f937ed6098fb9066e2c694e48140"
+  },
+  "editorUnpatchedEngineGuard": {
+    "tests": 1,
+    "pass": 1,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "e90f3225e88d22f51ab3ffb71d2274e10d0c7ccbb00a97897d7acd94c126efbb"
+  },
+  "typeCheckPassed": true,
+  "cellEndnoteEditDragAndReopen": [
+    "endnote-section-end.hwp",
+    "endnote-section-end.hwpx",
+    "endnote-document-end.hwp",
+    "endnote-document-end.hwpx"
+  ],
+  "unsupportedBinaryHwpRejected": "three-column-section-end.hwp"
+}

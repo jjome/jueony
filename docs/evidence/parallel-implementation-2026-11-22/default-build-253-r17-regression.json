@@ -1,0 +1,37 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "58f797ded46affbf9350065649eabbe45a012b64bb39a56efc40c8db9172e1b8",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "2b212a56bc9198e7b6d3ac96f3a7fa9dbbfd74bda504d9db40b436b3d9dd700b"
+  },
+  "editor": {
+    "tests": 2432,
+    "pass": 2431,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "fedab54c338d61662d532711addbc17556d64e47ab1b563029f4687ad5c54d99",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "0861e02f78027e75a817125bb5e1421920f14eab835aacefc9ddc0caacc66c42"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": [
+    "default-build-253-r16-regression.json",
+    "table-formula-menu-routing-253.json",
+    "section-review-protected-cell-gemini-253.json"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "checklist": ["N012"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "One ordinary body paragraph with mixed original character shapes and a stored character style",
+  "baselineReportSha256": "945f9985887a5b353bbb77d73be1c933fcd5a86dcdb737d2070878878e2775de",
+  "isolatedReportSha256": "2e429a4db79aca0100a89177b5e59557f06aa64a887ac95461b2e0ece55ae764",
+  "integratedR23ReportSha256": "0ee38cf25c3e1af74811dffa564da71a025e8fc5647c65bfa5dd388b6d20f4dd",
+  "historyScenariosPassed": 8,
+  "comparatorsPassed": 8,
+  "focused": {"pass": 19, "fail": 0, "reportSha256": "05ebc2704d6b926f1976e510d6f672662be2245755eaf6b05cc74d99f62e8c5c"},
+  "verified": [
+    "Forward and reverse selection endpoints and F3 phase survive both undo and redo",
+    "Stored style identity, original mixed character styles, neighbor text and saved text round trips survive",
+    "Multi-paragraph style apply, paste, regular snapshots and format-copy selection behavior are preserved"
+  ],
+  "limit": "The actual generated registry, history handlers and WASM ran in Node against synthetic documents. Separate Hancom comparison remains open."
+}

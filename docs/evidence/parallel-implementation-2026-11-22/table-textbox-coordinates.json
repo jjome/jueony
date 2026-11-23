@@ -1,0 +1,733 @@
+{
+  "results": [
+    {
+      "label": "A table inside a root textbox retains its existing textbox hit marker"
+    },
+    {
+      "label": "HWP textbox in cell paragraph 0",
+      "geometryPoints": [
+        {
+          "paragraph": 0,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 417.2,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 5,
+          "rect": {
+            "pageIndex": 0,
+            "x": 446.1,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 414.1,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 4,
+          "rect": {
+            "pageIndex": 0,
+            "x": 436.3,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        }
+      ],
+      "selectionRects": 2,
+      "documentSha256": "87c9363baa81b3c24dd1efbb324720c3fa0ba853113bf1260b3a7bfbca640d8d"
+    },
+    {
+      "label": "HWP textbox in cell paragraph 1",
+      "geometryPoints": [
+        {
+          "paragraph": 0,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 417.2,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 5,
+          "rect": {
+            "pageIndex": 0,
+            "x": 446.1,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 414.1,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 4,
+          "rect": {
+            "pageIndex": 0,
+            "x": 436.3,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        }
+      ],
+      "selectionRects": 2,
+      "documentSha256": "e967c48eafc1746bd2e566ef3012732876feaf4311e44a8f5199f8955e89add0"
+    },
+    {
+      "label": "HWPX textbox in cell paragraph 0",
+      "geometryPoints": [
+        {
+          "paragraph": 0,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 417.2,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 5,
+          "rect": {
+            "pageIndex": 0,
+            "x": 446.1,
+            "y": 163,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 414.1,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 4,
+          "rect": {
+            "pageIndex": 0,
+            "x": 436.3,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 90.4
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        }
+      ],
+      "selectionRects": 2,
+      "documentSha256": "f019c24d662ba87c3a4a6a0025443698bf7c4717e66b146aa69e85d7004b741a"
+    },
+    {
+      "label": "HWPX textbox in cell paragraph 1",
+      "geometryPoints": [
+        {
+          "paragraph": 0,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 417.2,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 0,
+          "offset": 5,
+          "rect": {
+            "pageIndex": 0,
+            "x": 446.1,
+            "y": 184.4,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 0,
+          "rect": {
+            "pageIndex": 0,
+            "x": 407.4,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 1,
+          "rect": {
+            "pageIndex": 0,
+            "x": 414.1,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        },
+        {
+          "paragraph": 1,
+          "offset": 4,
+          "rect": {
+            "pageIndex": 0,
+            "x": 436.3,
+            "y": 205.7,
+            "height": 13.3,
+            "cellBounds": {
+              "x": 396.9,
+              "y": 157.4,
+              "w": 279.7,
+              "h": 111.8
+            },
+            "cellOverflowed": false
+          },
+          "hitPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ]
+        }
+      ],
+      "selectionRects": 2,
+      "documentSha256": "6698f75d9d6ae57e820f2bf2da510f96dae470564052914c2cb2ed5c3e7c99f1"
+    }
+  ],
+  "failures": [],
+  "engineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec"
+}

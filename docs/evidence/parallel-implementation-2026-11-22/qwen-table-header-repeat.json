@@ -1,0 +1,86 @@
+{
+  "model": "qwen35-review",
+  "browser": "Chrome/158.0.8127.37",
+  "build": {
+    "customSourceSha256": "814f422333c8dd97275d1fdc5efefdde71d04dc306112d67ae3c7d9efe85e810",
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+    "patchCount": 233,
+    "launcherEntry": "C:\\Users\\jjome\\Documents\\work\\projects\\jueony\\jueony\\apps\\launcher\\server.mjs",
+    "launcherFiles": {
+      "server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+      "providers/openai-compatible.mjs": "003f304f6190666c2d52485827a6bd65f1235c9cd6c2504c6bf60558a2634447",
+      "providers/local-table-pagination.mjs": "07067bd6d2cbd40d16d10a0014577f51df919bcc36d4d82bf9627bc3e958b8c2"
+    },
+    "servedManifestMatched": true
+  },
+  "instruction": "첨부 자료를 근거로 첫 번째 표의 제목 행을 1행으로 지정하고, 쪽마다 제목 반복을 켜고, 쪽 나눔을 행 단위로 설정해 주세요. 두 번째 표와 본문은 그대로 둬 주세요.",
+  "results": [
+    {
+      "reportSha256": "91c21d91a01466c70d15cb8fa26cebf9e9c137ff9c818db27a31962aae33a521",
+      "modelCalls": 1,
+      "format": "hwp",
+      "source": "s0p1t0",
+      "selected": "s0p2t0",
+      "manualTargetAndApproval": true,
+      "saveBeforeUndo": true,
+      "aiReviewUnchangedBeforeApproval": true,
+      "cancelUnchanged": true,
+      "noSecondModelCall": true,
+      "originalBytesAfterOneUndo": true,
+      "refusedChangedHeaderOnReplay": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "280d7005a9bfa6898243c4503b441aa7014f676405c014171cac6f4a5c2bb36c",
+      "savedSha256": "a483eea77cfa51b7fc2dd718d674eea05eb3468a12294c86459e346a3e093e6f",
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 243,
+        "total_tokens": 292,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "headerRows": 1,
+        "repeatHeader": true,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      }
+    },
+    {
+      "reportSha256": "b78ee30d018731643a83c105df928200f35b812ba30ef0c792b4457d79534ab6",
+      "modelCalls": 1,
+      "format": "hwpx",
+      "source": "s0p1t0",
+      "selected": "s0p2t0",
+      "manualTargetAndApproval": true,
+      "saveBeforeUndo": true,
+      "aiReviewUnchangedBeforeApproval": true,
+      "cancelUnchanged": true,
+      "noSecondModelCall": true,
+      "originalBytesAfterOneUndo": true,
+      "refusedChangedHeaderOnReplay": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "5f55b8e191378078f5ad92eb625169ccc59f6242843f71a8e414f5494ba25cd5",
+      "savedSha256": "f85b7f601768b6ede074c556a51810009052cf071b97ccf3dc47b68c708a44a8",
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 243,
+        "total_tokens": 292,
+        "prompt_tokens_details": {
+          "cached_tokens": 239
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "headerRows": 1,
+        "repeatHeader": true,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      }
+    }
+  ],
+  "sourceReportSha256": "2a1176e9a6928da47a84bda013a8c72056791d23de4c3a2f97f1ddfa53f13cb3"
+}

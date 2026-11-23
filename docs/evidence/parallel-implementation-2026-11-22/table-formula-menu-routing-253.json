@@ -1,0 +1,49 @@
+{
+  "checklist": ["N019"],
+  "date": "2026-11-23",
+  "engine": {
+    "patches": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "command": "table:formula",
+  "surfaces": ["context-menu", "table-menu", "ribbon"],
+  "independentBlockFormulaMenuRetained": true,
+  "native": {
+    "runtime": "Node with generated Studio Registry, AutomationHost, Dispatcher and FormulaDialog",
+    "formats": ["hwp", "hwpx"],
+    "resultAfterReopen": "12.00",
+    "baselineSha256": "fb1c5967ce25744d43d12065f43a4112dc3b7ed242f1990360584ec033d5b270",
+    "candidateSha256": "ed81028008b5a65db7cd6a2ff594d1e9fd20ee43e06e297b2df14ab2d92ec20c",
+    "verified": [
+      "Neighbor cells and body paragraphs survive application and save",
+      "Cancel does not mutate the document",
+      "Stale cell, stale document revision and protected cell cannot apply",
+      "Body and forms context cannot open the command",
+      "One undo step and redo work before save and reopen"
+    ]
+  },
+  "focused": {
+    "pass": 15,
+    "fail": 0,
+    "studioTypeErrors": 0,
+    "reportSha256": "6867ea6a2ab56f58c83cea47b2add417da5a7e6f4ab943473ce5e46959bdb6c2"
+  },
+  "officialChromeR16": {
+    "version": "Chrome/158.0.8127.37",
+    "isolatedProfile": true,
+    "formatsPassed": ["hwp", "hwpx"],
+    "trustedMenuClicks": 8,
+    "reportSha256": "1ef5d54e2573cc045fcdd0d6047a17da3738fc67d14bcf011b01e6b979ddbd0d",
+    "distributionTreeSha256": "a31aa8f73de9776ec11945b4837b64e12481f33fbd70218cc3959f14df126f4e",
+    "externalRequests": 0,
+    "modelCalls": 0,
+    "verified": [
+      "Both menu commands are disabled in body text and enabled in an ordinary cell",
+      "The existing block formula opens from the table menu",
+      "Cancel preserves editor bytes, original OPFS bytes and undo history",
+      "Applying the direct command stores 12.00 in C1 and preserves neighbors and body text",
+      "One undo, redo and OPFS save and reopen succeed"
+    ]
+  },
+  "limit": "The Chrome run covers the default workbench table menu. The standalone Studio ribbon was covered by the generated command audit."
+}

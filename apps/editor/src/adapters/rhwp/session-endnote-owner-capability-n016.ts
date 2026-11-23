@@ -1,4 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2.js';
+import type {TableCellPathStep} from '../../modules/document/public/types.ts';
 
 export type EndnoteOwnerScope =
   | 'root-body'
@@ -12,7 +13,9 @@ export type NestedEndnoteBlocker =
   | 'owner-list-cycle'
   | 'shape-list-kind-ambiguous'
   | 'story-owner-address-is-root-only'
+  | 'cell-note-story-unverified'
   | 'note-layout-address-is-root-only'
+  | 'cell-note-layout-unverified'
   | 'studio-selection-address-is-root-only';
 
 export type EndnoteOwnerAddress = Readonly<{
@@ -45,6 +48,8 @@ export type EndnoteOwnerAuditResult =
 export type EndnoteOwnerAuditPort = Readonly<{
   getControls?: () => unknown;
   getCursorModel?: () => unknown;
+  getTableCellEndnoteCaret?: (section:number,parent:number,path:string,control:number,paragraph:number,offset:number) => unknown;
+  getTableCellEndnoteStoryEvidence?: (section:number,parent:number,path:string,control:number) => unknown;
 }>;
 
 type ControlEntry = Readonly<{
@@ -145,6 +150,7 @@ function blocked(
   scope: EndnoteOwnerScope,
   lineage: readonly ListEntry[],
   extra: readonly NestedEndnoteBlocker[] = [],
+  capability: readonly NestedEndnoteBlocker[] = ['story-owner-address-is-root-only','note-layout-address-is-root-only'],
 ): EndnoteOwnerAudit {
   const owner = {
     list: control.list,
@@ -154,8 +160,7 @@ function blocked(
   };
   const blockers: NestedEndnoteBlocker[] = [
     ...extra,
-    'story-owner-address-is-root-only',
-    'note-layout-address-is-root-only',
+    ...capability,
     'studio-selection-address-is-root-only',
   ];
   return {
@@ -173,15 +178,52 @@ function blocked(
   };
 }
 
+function cellNoteBlockers(document:EndnoteOwnerAuditPort,control:ControlEntry,lineage:readonly ListEntry[]):NestedEndnoteBlocker[] {
+  const story=document.getTableCellEndnoteStoryEvidence,layout=document.getTableCellEndnoteCaret;
+  const storyBlocker:NestedEndnoteBlocker=story?'cell-note-story-unverified':'story-owner-address-is-root-only';
+  const layoutBlocker:NestedEndnoteBlocker=layout?'cell-note-layout-unverified':'note-layout-address-is-root-only';
+  const section=lineage[0].sectionIndex,parent=lineage.at(-1)!.hostPara;
+  const path:TableCellPathStep[]=lineage.map((entry,depth)=>({controlIndex:entry.controlIndex,cellIndex:entry.cellIndex,
+    cellParaIndex:depth===0?control.para:lineage[depth-1].hostPara})).reverse();
+  if(path.length>8||lineage.some((entry,depth)=>entry.sectionIndex!==section||path[path.length-depth-1].cellParaIndex>=entry.paraCount))
+    return [storyBlocker,layoutBlocker];
+  const encoded=JSON.stringify(path),args=[section,parent,encoded,control.controlIndex] as const;
+  const matches=(value:unknown):value is Record<string,unknown>=>record(value)&&value.section===section&&value.parent===parent&&
+    value.control===control.controlIndex&&Array.isArray(value.path)&&value.path.length===path.length&&value.path.every((step,i)=>
+      record(step)&&step.controlIndex===path[i].controlIndex&&step.cellIndex===path[i].cellIndex&&step.cellParaIndex===path[i].cellParaIndex);
+  const verifiedStory=()=>{
+    if(!story)return false;
+    try{
+      const value=parseWire(story.call(document,...args));
+      return matches(value)&&value.version===1&&value.complete===true&&value.identityKnown===true&&value.kind==='endnote'&&
+        value.scope==='table-cell-endnote-owner-chain'&&record(value.owner)&&record(value.owner.Endnote)&&
+        Array.isArray(value.context)&&value.context.length===path.length&&Array.isArray(value.paragraphs)&&value.paragraphs.length>0;
+    }catch{return false;}
+  };
+  const verifiedLayout=()=>{
+    if(!layout)return false;
+    // The endnote number and the separator may occupy leading native offsets.
+    return [2,0].some(offset=>{
+      try{
+        const value=parseWire(layout.call(document,...args,0,offset));
+        return matches(value)&&value.paragraph===0&&value.offset===offset&&integer(value.renderSection)&&integer(value.virtualParagraph)&&
+          record(value.caret)&&integer(value.caret.pageIndex)&&Number.isFinite(value.caret.x)&&Number.isFinite(value.caret.y)&&
+          typeof value.caret.height==='number'&&Number.isFinite(value.caret.height)&&value.caret.height>0;
+      }catch{return false;}
+    });
+  };
+  const missing:NestedEndnoteBlocker[]=[];
+  if(!verifiedStory())missing.push(storyBlocker);
+  if(!verifiedLayout())missing.push(layoutBlocker);
+  return missing;
+}
+
 /**
  * Audits every endnote owner exposed by the public cursor/control inventory.
  *
- * The current engine can identify nested owners through `getControls()` and
- * `getCursorModel()`, but all three ports needed for safe selection restore
- * still accept only root `(section, paragraph, control)` addresses. This gate
- * therefore delegates only root-body owners to the existing N016 adapter and
- * returns explicit, non-restorable evidence for every nested owner. It never
- * guesses a root address from a nested list.
+ * Table-cell readers must confirm the whole path before removing a missing
+ * layout or story diagnostic. Studio selection restoration is still limited
+ * to root-body endnotes.
  */
 export function auditEndnoteOwnerCapabilities(
   document: EndnoteOwnerAuditPort | undefined,
@@ -284,14 +326,14 @@ export function auditEndnoteOwnerCapabilities(
     const current = lineage[0];
     if (!current) {
       owners.push(blocked(control, 'unknown-list', lineage, ['owner-list-unresolvable']));
-    } else if (!current.isCell) {
+    } else if (lineage.some(entry=>!entry.isCell)) {
       owners.push(blocked(control, 'shape-list', lineage, ['shape-list-kind-ambiguous']));
     } else {
-      const cellDepth = lineage.filter(entry => entry.isCell).length;
       owners.push(blocked(
         control,
-        cellDepth > 1 ? 'nested-table-cell' : 'table-cell',
+        lineage.length > 1 ? 'nested-table-cell' : 'table-cell',
         lineage,
+        [],cellNoteBlockers(document,control,lineage),
       ));
     }
   }

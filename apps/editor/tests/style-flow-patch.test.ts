@@ -8,7 +8,7 @@ const repo=resolve(import.meta.dirname,'../../..');
 
 test('Studio style patch stores and consumes a character-style reference at the UI boundary',async()=>{
   const root=await mkdtemp(resolve(repo,'build/style-flow-contract-'));
-  const files=['engine/input-handler.ts','engine/command.ts','command/commands/format.ts'];
+  const files=['engine/input-handler.ts','engine/input-handler-mouse.ts','engine/command.ts','command/commands/format.ts'];
   for(const file of files){
     const target=join(root,'src',file);
     await mkdir(resolve(target,'..'),{recursive:true});
@@ -21,5 +21,9 @@ test('Studio style patch stores and consumes a character-style reference at the 
   assert.match(source,/consumeCharacterStyleUiSelectionN012\(this,this\.wasm,token\)/);
   assert.match(source,/if\(result\.status==='rejected'\)throw new Error/);
   assert.doesNotMatch(source,/applySelectedCharacterStyle\(this,this\.wasm,styleId\)/);
+  assert.match(source,/fnHit && fnHit\.pageIdx !== this\.cursor\.fnPageNum/);
+  const mouse=await readFile(join(root,'src/engine/input-handler-mouse.ts'),'utf8');
+  assert.match(mouse,/inFnHit\.footnoteIndex !== this\.cursor\.fnFootnoteIndex/);
+  assert.match(mouse,/this\.cursor\.enterFootnoteMode\(next\.sectionIdx, next\.paraIdx, next\.controlIdx, index, pageIdx\)/);
   await assert.rejects(applyStyleFlowPatches({root}),/drift/);
 });

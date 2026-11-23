@@ -1,0 +1,123 @@
+{
+  "task": "N041",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "a942ff67c5afb3afdf626b807217024c9e6e52cff87cf8df43b2a7b12e877c90",
+  "rawNativeReportSha256": "8134433ddb83f5d11825f5edbff0d3b8db4749785ff58a23bcc529b7884b2a94",
+  "rawBrowserReportSha256": "cb7652fbd366a4efc7a0abb5b082e69a60b38ede0f43493ea609bfb0b15624aa",
+  "rawSourceManifestSha256": "97b5197cf2bf8abe6f57317c6d576e062a4172931abf8fb32243a832581a0045",
+  "sourcesDownloaded": 6,
+  "nativeSaveReopenComparisons": 12,
+  "chromeOpenCases": 6,
+  "chromeEditAndUndoCases": 4,
+  "chromeSafeRejections": 1,
+  "chromeNoSupportedSimpleCell": 1,
+  "cases": [
+    {
+      "id": "mcst-bid-2026",
+      "format": "hwp",
+      "source": "https://www.mcst.go.kr/site/s_notice/notice/bidView.jsp?pSeq=18649",
+      "originalSha256": "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2",
+      "nativePages": 15,
+      "nativeTableCount": 11,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "blocked",
+      "browserRecoveryBytesRestored": true,
+      "browserReason": "PreservationError: 저장 후 문서 보존 검사에 실패했습니다 (whole-document-published-layout/pages/length: 저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/length). 원본 파일은 쓰지 않습니다.). 원본과 기존 복구본은 유지됩니다."
+    },
+    {
+      "id": "acrc-recruit-2026",
+      "format": "hwpx",
+      "source": "https://www.acrc.go.kr/board.es?act=view&bid=2B&list_no=103353&mid=a10401020000",
+      "originalSha256": "2defe5692d27170d89e4b679974414216ab942fd358b4317d3937c1aa1254ec9",
+      "nativePages": 41,
+      "nativeTableCount": 60,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "applied",
+      "browserRecoveryBytesRestored": true,
+      "browserReason": null
+    },
+    {
+      "id": "python-hwpx-0",
+      "format": "hwpx",
+      "source": "https://github.com/airmang/python-hwpx/blob/839562b87f54923c1a0317c22b1f2d4863f3c658/examples/FormattingShowcase.hwpx",
+      "originalSha256": "aa6d85118875bb07b47f2f8d766dcd049a22820636384ed12b1e0fdd208fc6fb",
+      "nativePages": 1,
+      "nativeTableCount": 1,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "applied",
+      "browserRecoveryBytesRestored": true,
+      "browserReason": null
+    },
+    {
+      "id": "python-hwpx-1",
+      "format": "hwpx",
+      "source": "https://github.com/airmang/python-hwpx/blob/839562b87f54923c1a0317c22b1f2d4863f3c658/examples/note_example.hwpx",
+      "originalSha256": "e353969fefeebb041d51549f5019a0df23a99bab89b18f10bf937274418bfa21",
+      "nativePages": 1,
+      "nativeTableCount": 1,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "applied",
+      "browserRecoveryBytesRestored": true,
+      "browserReason": null
+    },
+    {
+      "id": "python-hwpx-2",
+      "format": "hwpx",
+      "source": "https://github.com/airmang/python-hwpx/blob/839562b87f54923c1a0317c22b1f2d4863f3c658/tests/fixtures/equation_preview/equation_p0.hwpx",
+      "originalSha256": "02a3a6defefb73df29081f1415e96cdf14dab20b6f20c2ab5dd881a601bdc757",
+      "nativePages": 1,
+      "nativeTableCount": 0,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "not applicable",
+      "browserRecoveryBytesRestored": null,
+      "browserReason": null
+    },
+    {
+      "id": "python-hwpx-3",
+      "format": "hwpx",
+      "source": "https://github.com/airmang/python-hwpx/blob/839562b87f54923c1a0317c22b1f2d4863f3c658/tests/fixtures/exam/A_form.hwpx",
+      "originalSha256": "c11c90b48eb8b709cdeb91f5a2c7ecae1b89d0d1390dfc1db32865b902d0dd0f",
+      "nativePages": 3,
+      "nativeTableCount": 10,
+      "exportFormats": [
+        "hwp",
+        "hwpx"
+      ],
+      "browserOpenPassed": true,
+      "browserEditOutcome": "applied",
+      "browserRecoveryBytesRestored": true,
+      "browserReason": null
+    }
+  ],
+  "unavailableSources": [
+    {
+      "id": "moj-recruit-2023",
+      "page": "https://www.moj.go.kr/bbs/moj/186/453045/download.do",
+      "error": "fetch failed"
+    }
+  ],
+  "sourceBytesPreserved": true,
+  "pageErrors": [],
+  "externalRequests": [],
+  "independentHancomRun": false
+}

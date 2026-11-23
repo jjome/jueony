@@ -1,0 +1,55 @@
+{
+  "checklist": ["N018", "G125", "N032"],
+  "date": "2026-11-23",
+  "engine": {
+    "patches": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "strictRenderRedo": {
+    "formats": ["hwp", "hwpx"],
+    "baselineReportSha256": "2d3634da0ff19c01829312b2b020d6a67254433b5984e08c7da250837eaa5b8b",
+    "isolatedReportSha256": "8e353029020df6b95706fdafa6c8bbb158312dfe3e839a3dba260b41f0daea71",
+    "integratedR19ReportSha256": "15b3888fc04f83172b8fa252d3918e63b61680ea15ea4a62f0f686f07b275db2",
+    "verified": [
+      "The same Redo command survives save-frame preparation followed by strict render failure",
+      "Applying Redo recreates the expected exported bytes after reopening both formats",
+      "Successful preparation retains the existing Undo-absorption policy",
+      "A stale initial render success or failure cannot move the new document's caret or publish a commit"
+    ],
+    "limit": "The generated Studio and native engine ran with a Node render-failure seam before writing an OS file."
+  },
+  "repeatedTitleOverflow": {
+    "formats": ["hwp", "hwpx"],
+    "nativeScenarios": 12,
+    "confirmedOnReportedPage": 4,
+    "unverifiableJumpDeclined": 2,
+    "baselineReportSha256": "85ba3add974b1f519b12b1263c75099ce832d8a4e82eef9ff9fe72de1b5df261",
+    "isolatedReportSha256": "f1cad1ccdfcf694cae15edbdc612a4b7a27752cdc7da7bac728d8961b7b3661e",
+    "verified": ["A visible repeated title on page two resolves to the same cell and text offset on that page", "A clipped target without a matching visible hit is declined", "Normal, first-page and non-repeating controls and serialized file bytes are preserved"],
+    "officialChromeR19": {
+      "version": "Chrome/158.0.8127.37",
+      "isolatedProfile": true,
+      "casesPassed": 8,
+      "trustedReportClicks": 10,
+      "pageTwoScrollPx": [0, 451],
+      "distributionTreeSha256": "a795dab228c4fbd827c95a008f6e986947b87dcea1cf0539c30459a33cc54274",
+      "reportSha256": "d2a93a1ee21fda117fc5c6c4a14e702066216f3cb952c557d686c5517da32243",
+      "externalRequests": 0,
+      "unexpectedApiRequests": 0,
+      "browserErrors": 0
+    }
+  },
+  "draftOutcome": {
+    "runtime": "Agent run and workspace outcome recorder with a synthetic provider, tab and document ports",
+    "baselineReportSha256": "ec67a1bd9db0b7c0abbae2a55589a97308b58d985ad720d9bbdd46884ba4c432",
+    "integratedReportSha256": "4edf96a0cd2be80c2f6659647c1762458da88bb2c1ec41e928307c3da23bc3d3",
+    "verified": [
+      "Abort or write failure after a new tab initialized is recorded against the new tab as partial",
+      "An open failure before tab initialization keeps the original run owner",
+      "The initialized tab remains identifiable after its first checkpoint fails",
+      "Failure does not trigger a second model call, tab opening, write or success checkpoint"
+    ],
+    "actualModelCalls": 0
+  },
+  "focused": {"pass": 68, "fail": 0, "reportSha256": "eb950c09ffa54cc5c2995ca1879cc8be2d4803b48b337637161f4f39eef173ae"}
+}

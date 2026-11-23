@@ -1,0 +1,11 @@
+--- a/src/document_core/commands/agent_header_footer.rs
++++ b/src/document_core/commands/agent_header_footer.rs
+@@ -41,7 +41,7 @@
+     }
+     /// Returns the exact plain paragraph text and stored style links used by an institution form.
+     pub fn institution_hf_paragraphs(&self,section:usize,header:bool,apply:u8)->Result<String,HwpError> {
+-        let (_, _, paras) = self.agent_hf_plain_source(section,header,apply,true,2)?;
++        let (_, _, paras) = self.agent_hf_plain_source(section,header,apply,true,3)?;
+         let rows: Vec<_> = paras.iter().enumerate().map(|(index,p)| {
+             let length = p.text.chars().count();
+             let links: Vec<_> = (0..length).map(|i| p.char_shape_id_at(i).unwrap_or(0)).collect();

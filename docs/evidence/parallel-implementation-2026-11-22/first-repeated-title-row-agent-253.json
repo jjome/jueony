@@ -1,0 +1,33 @@
+{
+  "checklist": ["N007"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "nativeBaselineSha256": "6ed1baf44b560f051f07dc3a616402c31034469943967f95d7bbdff5f5a45811",
+  "nativeCandidateSha256": "9a529230894564827bb47aee2527cac3d3253314068632e718aaaa33e0bca03a",
+  "nativeIntegratedR27Sha256": "9a529230894564827bb47aee2527cac3d3253314068632e718aaaa33e0bca03a",
+  "focusedSharedReportSha256": "a470d858117fe2cdc2a103d7845cd4fedfb1ff9dcd7ceeb3ef007e361a3bce06",
+  "focusedSharedTestsPassed": 65,
+  "actualLocalModel": {
+    "initialDeletionUnknownReportsSha256": [
+      "7ec502efc979cd4e18447ca5018e2771aaac3212dabddd8b0e272824194cb8cc",
+      "84f67b8fafcae8da78efb3c8c224534b90fa12dc5482dcef681259b510d04222"
+    ],
+    "candidateChromeSha256": "a3ad2d56b9801d6a0797a65f18a6ebd8ce8d185bd4e15171717cb5e2160eae86",
+    "modelCalls": 18,
+    "externalRequests": 0,
+    "positiveCases": 8,
+    "rejectedBeforeApproval": 2,
+    "rejectedBeforeModel": 2,
+    "focusedReportSha256": "3ad2903e5b4afeb15e6909e20e8adaa8afb8a37e8c22f24d352fee45b34bca11",
+    "integratedProviderNormalizedSourceSha256": "f8f3cde7318df88453b0def5ba870d843dffab3f0a0f86bd4c717e6ecdba61d2",
+    "change": "The prompt and structured action choices match the requested direction. Unknown and mismatched results remain rejected."
+  },
+  "verified": [
+    "Explicit request and one selected source agree on the first repeating title row, action and values. A local model proposes the same existing table row operation.",
+    "Fourteen native cases for stable one- and two-page plain tables verify cancellation, approval, surviving title lines and cell formatting, exact undo and redo, and save and reopen.",
+    "Two inserts expanding the document from two pages to three are refused before approval. Four already three-page cases are refused before invoking the model.",
+    "A protected or captioned table, a single title row, table or value mismatch, and contradictory source wording are refused."
+  ],
+  "limit": "The native matrix used synthetic files and mock model responses. The routed scope covers one plain uncaptained top-level table with a continuous title band on one or two pages."
+}

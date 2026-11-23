@@ -1,0 +1,150 @@
+{
+  "tasks": [
+    "N033",
+    "N034"
+  ],
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "baseline": {
+    "appSourceSha256": "9ec109da404fe4618442d467a89134096438ee038be774f964d6687ce78e971d",
+    "rawReportSha256": "e91d033bbe9aed1736982c15a1d473a1b75bc25a9bdd8fbc296a286c517bad1b",
+    "totalBrowserCases": 18
+  },
+  "verified": {
+    "appSourceSha256": "102d56c09af55f3fd2b97c2de016990a2e1ee2f92cbc5969cc64010473fc33bd",
+    "rawReportSha256": "e35b097b015aabb12cbf0d03b51cd28165afd942b3763153b155321922b44bca",
+    "totalBrowserCases": 23,
+    "sourceCitationJumps": [
+      {
+        "name": "정상 별첨 자료.hwp",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0
+        }
+      },
+      {
+        "name": "정상 별첨 자료.hwpx",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0
+        }
+      }
+    ],
+    "requestsByMode": {
+      "full": [
+        {
+          "mode": "full",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "full",
+          "name": "정상 별첨 자료.hwpx"
+        }
+      ],
+      "lexical": [
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "lexical",
+          "name": "값 없는 별첨 자료.hwp"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "lexical",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "lexical",
+          "name": "값 없는 별첨 자료.hwpx"
+        }
+      ],
+      "bm25": [
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwp"
+        },
+        {
+          "mode": "bm25",
+          "name": "값 없는 별첨 자료.hwp"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "bm25",
+          "name": "정상 별첨 자료.hwpx"
+        },
+        {
+          "mode": "bm25",
+          "name": "값 없는 별첨 자료.hwpx"
+        },
+        {
+          "mode": "bm25",
+          "name": null
+        }
+      ]
+    },
+    "originalFilesPreserved": true,
+    "externalRequests": [],
+    "errors": []
+  },
+  "modes": [
+    "full attachment delivery",
+    "lexical search",
+    "BM25 search"
+  ],
+  "scope": "A single explicitly named appendix in HWP/HWPX with unambiguous native body location",
+  "focusedNodeTestsPassed": 38,
+  "corpusTestsPassed": 69,
+  "bm25CorrectSourceTop1": "18/18",
+  "bm25NoAnswerFalsePositive": "0/4"
+}

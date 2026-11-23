@@ -1,0 +1,140 @@
+{
+  "task": "N042",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "eda3f2f842400b8698e41eb91dff2c8f36e03d0991806615cfb430457bdf2e6e",
+  "baselineAppSourceSha256": "102d56c09af55f3fd2b97c2de016990a2e1ee2f92cbc5969cc64010473fc33bd",
+  "rawReportSha256": "5c63644916bac6d2ecb5024d827da77c11507bdaf143eed0b545a0e2ef598c38",
+  "rawBaselineSha256": "285c267593243192e167ddb8dcfebe8daf6bc16027a01f7cab527cd22b62cb5d",
+  "results": [
+    {
+      "format": "hwp",
+      "widthMm": 215.9,
+      "heightMm": 279.4,
+      "marginMm": 15,
+      "pages": [
+        [
+          5,
+          3
+        ],
+        [
+          1
+        ]
+      ],
+      "previews": [
+        {
+          "viewportWidth": 1700,
+          "sheets": [
+            {
+              "pages": [
+                5,
+                3
+              ],
+              "width": 640,
+              "height": 828.234375,
+              "margin": 44.4531
+            },
+            {
+              "pages": [
+                1
+              ],
+              "width": 640,
+              "height": 828.234375,
+              "margin": 44.4531
+            }
+          ]
+        },
+        {
+          "viewportWidth": 860,
+          "sheets": [
+            {
+              "pages": [
+                5,
+                3
+              ],
+              "width": 319,
+              "height": 412.8125,
+              "margin": 22.1562
+            },
+            {
+              "pages": [
+                1
+              ],
+              "width": 319,
+              "height": 412.8125,
+              "margin": 22.1562
+            }
+          ]
+        }
+      ],
+      "mediaBoxesPoints": [
+        [
+          612,
+          792
+        ],
+        [
+          612,
+          792
+        ]
+      ],
+      "sourcePreserved": true,
+      "widePreviewPaddingBefore": 51.2656
+    },
+    {
+      "format": "hwpx",
+      "widthMm": 297,
+      "heightMm": 210,
+      "marginMm": 8,
+      "pages": [
+        [
+          2,
+          4
+        ]
+      ],
+      "previews": [
+        {
+          "viewportWidth": 1700,
+          "sheets": [
+            {
+              "pages": [
+                2,
+                4
+              ],
+              "width": 640,
+              "height": 452.515625,
+              "margin": 17.2344
+            }
+          ]
+        },
+        {
+          "viewportWidth": 860,
+          "sheets": [
+            {
+              "pages": [
+                2,
+                4
+              ],
+              "width": 319,
+              "height": 225.546875,
+              "margin": 8.57812
+            }
+          ]
+        }
+      ],
+      "mediaBoxesPoints": [
+        [
+          841.91998,
+          594.95996
+        ]
+      ],
+      "sourcePreserved": true,
+      "widePreviewPaddingBefore": 19.875
+    }
+  ],
+  "renderedPagesReviewedWithPoppler": 3,
+  "paperSizesCheckedWithPdfinfo": [
+    "Letter portrait",
+    "A4 landscape"
+  ],
+  "pageErrors": [],
+  "externalRequests": []
+}

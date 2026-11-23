@@ -1,0 +1,92 @@
+{
+  "checklist": [
+    "N037"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "cb732b13a7a11fac786136d23dfa3f53d916a1353837fd73608f9059f50b27bd",
+    "wasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+    "patchCount": 245
+  },
+  "launcherServiceSha256": "797b20c29b8455e0df113dba31be2082a526105e9f75b3e4dd79c07522e48789",
+  "summaryReportSha256": "a38c4aec3f3f6b4ca50d0b04f62ceab38920a8ac2db9f2e2b803234e01b80476",
+  "qwenReportSha256": "c04f2a2ed23574b470d47dfbdc09930d8784ff89b90906feb25e217f28bdc088",
+  "guardReportSha256": "cf80ece362c56a5290464b0eafd20f70d1da1263e6d6f77028e5e06c62f878dd",
+  "redirectReportSha256": "c4f4ec5a6a82a55b69fcd40ed2b171d7e852cf8ca54e4972c3e0c1cb5d38e209",
+  "model": "local-table-size-review",
+  "actualLocalQwenCases": [
+    {
+      "format": "hwp",
+      "liveValue": "36185원",
+      "originalSha256": "4da421507faae40cea4c3b101af7069421e9006124afd08d369c8ae5585f1a8c",
+      "exactExistingTab": {
+        "tabCount": 2,
+        "cursor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 0,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "revision": "2:2",
+        "exactOffset": true
+      },
+      "staleCitation": {
+        "race": false,
+        "tabAndCursorUnchanged": true,
+        "diskSha256": "4da421507faae40cea4c3b101af7069421e9006124afd08d369c8ae5585f1a8c",
+        "newRevision": "2:4",
+        "status": "인용한 열린 문서의 버전이 바뀌었습니다. 최신 문서로 다시 요청해 주세요."
+      }
+    },
+    {
+      "format": "hwpx",
+      "liveValue": "37486원",
+      "originalSha256": "a319b9c0b0a8122edccffb8156820407cf83662fcff7f4ccfbcc59d44f930699",
+      "exactExistingTab": {
+        "tabCount": 3,
+        "cursor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 0,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "revision": "2:2",
+        "exactOffset": true
+      },
+      "staleCitation": {
+        "race": false,
+        "tabAndCursorUnchanged": true,
+        "diskSha256": "a319b9c0b0a8122edccffb8156820407cf83662fcff7f4ccfbcc59d44f930699",
+        "newRevision": "2:4",
+        "status": "인용한 열린 문서의 버전이 바뀌었습니다. 최신 문서로 다시 요청해 주세요."
+      }
+    }
+  ],
+  "guards": {
+    "missingOrWrongEvidence": 6,
+    "invalidRequestBeforeAnyModelCall": 4,
+    "remoteCalls": 0,
+    "clickRaceTests": 2
+  },
+  "wire": "one numeric cell from a selected HWP/HWPX revision; no other cell or active document text"
+}

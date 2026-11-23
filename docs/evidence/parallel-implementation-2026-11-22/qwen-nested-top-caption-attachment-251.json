@@ -1,0 +1,754 @@
+{
+  "checklist": [
+    "N006"
+  ],
+  "date": "2026-11-23",
+  "status": "official-verification-passed",
+  "scenario": "Attach one ordinary line above an explicitly selected, uncaptioned nested table in a one-page HWP or HWPX document.",
+  "scope": {
+    "invariant": "Only the target table, cells and cell text may translate down by the one stored caption line height plus its gap. Its original parent cell, other content, other objects and sibling captions must retain their exact placement and content.",
+    "boundaries": "The caption and shifted table must fit inside the existing parent cell and paper. Both are checked for collisions. The existing below-table command has its original operation shape and zero table shift.",
+    "model": "The above-table request sends only the explicit target, quoted text, and Top direction. The below-table request keeps its original fields and omits direction. A proposed edit requires a separate confirmed preview before mutation."
+  },
+  "baseline249": {
+    "build": {
+      "engineSourceId": "32875d6170422448",
+      "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+      "enginePatchCount": 249
+    },
+    "placementProbe": {
+      "path": "build/completion-final/n006-top-caption-native-249/placement-proof.json",
+      "sha256": "5128f10fb782401c0c2671039fe1a70c7f099c2848d1d3e4cf14648910db9682"
+    },
+    "originalTopApiUnavailable": true,
+    "syntheticTopPrototype": "The old engine only exposed the Bottom attachment. Its native Bottom output was copied and the stored caption direction changed on the isolated copy to test the existing Top renderer and exact geometric limits.",
+    "existingBottom": [
+      {
+        "format": "hwp",
+        "token": "116733857ddc1afc7d6637264b3a65afe60be6d0988a7d4033cbf746675060ee",
+        "savedSha256": "73364a2d4ee6f85f26bd33afcb5cdd828228b133057ea439dbcc0b9b09ead2a6"
+      },
+      {
+        "format": "hwpx",
+        "token": "700e74f8f7e95dbe03de0d6bd00317e02cf329bc3e57017a53c01ec08f16b117",
+        "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb"
+      }
+    ],
+    "scopedHistoricalBrowser": "docs/evidence/parallel-implementation-2026-11-22/qwen-new-nested-bottom-caption-243.json"
+  },
+  "firstChromeAttempt": {
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/chrome/result.json",
+      "sha256": "d11f14c24d1548396af93111715ed11d3e090f8a6778c3940a8ff7653effcb40"
+    },
+    "status": "harness-save-timing",
+    "successfulManualHwpTopCases": 1,
+    "modelRequests": 0,
+    "finding": "The old status from the previous document matched before the HWPX write completed. A fresh Chrome profile reran the same build after the harness also waited for the active editor to become clean."
+  },
+  "isolatedCandidate": {
+    "build": {
+      "appSha256": "0f52a489f37382391b0e496d8d1ab2949d21c45d4ddd52f3dab8f967bf16b426",
+      "wasmSha256": "7d32a21bdf32f8ee9f85da1976118ba370e1aefaf535e3b57d59a2d93c32ac01",
+      "baselineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+      "manifestSha256": "06e5b064dfd35ad0a527b41ca7631c633852744f6e7f4d61465c938261a240c7",
+      "debugOnly": true,
+      "enginePatchCount": 250,
+      "engineSources": "249 pinned patches plus one isolated debug candidate",
+      "manifest": {
+        "path": "build/completion-final/n006-top-caption-candidate-249/app/apps/editor/evidence/dist-n006-top-caption-debug/build-evidence.json",
+        "sha256": "06e5b064dfd35ad0a527b41ca7631c633852744f6e7f4d61465c938261a240c7"
+      }
+    },
+    "nativePatch": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/n006-top-caption-native-249.patch",
+      "sha256": "da968749de779250015c5fd1f6c37690fddbbef72e1f09939865c9276b1816e3"
+    },
+    "appPatch": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/n006-top-caption-app-249.patch",
+      "sha256": "44f20b3028aa0fa61cf094d010a6f5e319cced459359767d5032a30e190be302"
+    },
+    "actualApiProof": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/actual-api-proof.json",
+      "sha256": "d0d1fc259c71501bf32711cc51728da0cc53668e957bb847e3cb31424a02df44"
+    },
+    "rustTypeCheck": true,
+    "debugWasmBuilt": true,
+    "stagedTypeScriptPassed": true,
+    "focusedEditorAndLauncherTestsPassed": 48,
+    "nativePositiveCases": 4,
+    "nativeUnchangedRejections": 22,
+    "nativeCases": [
+      {
+        "format": "hwp",
+        "source": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "positive": [
+          {
+            "kind": "default",
+            "placement": {
+              "accepted": true,
+              "reasons": [],
+              "expectedShift": 17.106666666666666,
+              "actualShift": 17.099999999999994
+            },
+            "checkedPreservationFields": 37,
+            "savedSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+            "undoRedo": true,
+            "reopened": true
+          },
+          {
+            "kind": "centered",
+            "placement": {
+              "accepted": true,
+              "reasons": [],
+              "expectedShift": 17.106666666666666,
+              "actualShift": 17.099999999999994
+            },
+            "checkedPreservationFields": 37,
+            "savedSha256": "c084a9bc635bf8cc247f25a207be8364f0b8db6eed0dceda309fb69987d2b710",
+            "undoRedo": true,
+            "reopened": true
+          }
+        ],
+        "negative": [
+          {
+            "kind": "shallow",
+            "unchanged": true
+          },
+          {
+            "kind": "shallow-centered",
+            "unchanged": true
+          },
+          {
+            "kind": "caption-collision",
+            "unchanged": true
+          },
+          {
+            "kind": "table-collision",
+            "unchanged": true
+          },
+          {
+            "kind": "protected",
+            "unchanged": true
+          },
+          {
+            "kind": "multiple-pages",
+            "unchanged": true
+          },
+          {
+            "kind": "caption-present",
+            "unchanged": true
+          },
+          {
+            "kind": "stale-token",
+            "unchanged": true
+          },
+          {
+            "kind": "wrong-direction-token",
+            "unchanged": true
+          },
+          {
+            "kind": "multiline",
+            "unchanged": true
+          },
+          {
+            "kind": "too-wide",
+            "unchanged": true
+          }
+        ],
+        "existingBottomIdentical": {
+          "token": "116733857ddc1afc7d6637264b3a65afe60be6d0988a7d4033cbf746675060ee",
+          "savedSha256": "73364a2d4ee6f85f26bd33afcb5cdd828228b133057ea439dbcc0b9b09ead2a6"
+        }
+      },
+      {
+        "format": "hwpx",
+        "source": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "positive": [
+          {
+            "kind": "default",
+            "placement": {
+              "accepted": true,
+              "reasons": [],
+              "expectedShift": 17.106666666666666,
+              "actualShift": 17.099999999999994
+            },
+            "checkedPreservationFields": 37,
+            "savedSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+            "undoRedo": true,
+            "reopened": true
+          },
+          {
+            "kind": "centered",
+            "placement": {
+              "accepted": true,
+              "reasons": [],
+              "expectedShift": 17.106666666666666,
+              "actualShift": 17.099999999999994
+            },
+            "checkedPreservationFields": 37,
+            "savedSha256": "67aab9b65d1b6d85bc7aab076b9877934a89821f1558dcfc157cead7716ba41a",
+            "undoRedo": true,
+            "reopened": true
+          }
+        ],
+        "negative": [
+          {
+            "kind": "shallow",
+            "unchanged": true
+          },
+          {
+            "kind": "shallow-centered",
+            "unchanged": true
+          },
+          {
+            "kind": "caption-collision",
+            "unchanged": true
+          },
+          {
+            "kind": "table-collision",
+            "unchanged": true
+          },
+          {
+            "kind": "protected",
+            "unchanged": true
+          },
+          {
+            "kind": "multiple-pages",
+            "unchanged": true
+          },
+          {
+            "kind": "caption-present",
+            "unchanged": true
+          },
+          {
+            "kind": "stale-token",
+            "unchanged": true
+          },
+          {
+            "kind": "wrong-direction-token",
+            "unchanged": true
+          },
+          {
+            "kind": "multiline",
+            "unchanged": true
+          },
+          {
+            "kind": "too-wide",
+            "unchanged": true
+          }
+        ],
+        "existingBottomIdentical": {
+          "token": "700e74f8f7e95dbe03de0d6bd00317e02cf329bc3e57017a53c01ec08f16b117",
+          "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb"
+        }
+      }
+    ],
+    "browser": "Chrome/158.0.8127.37",
+    "renderingMetrics": "Portable metrics in the actual Chrome renderer for these synthetic cases.",
+    "browserProof": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/chrome-proof.json",
+      "sha256": "49d899277e43aff8318d7b8e4f730581c7dc1c658ad5f5aa3d446ecc48c06579"
+    },
+    "browserRaw": {
+      "path": "build/completion-final/n006-top-caption-candidate-249/chrome-r2/result.json",
+      "sha256": "ccea5562db5f80ad79c141e96af94a968fa7ade21f73cd64a5cabf113025d1b9"
+    },
+    "manualCases": [
+      {
+        "format": "hwp",
+        "direction": "Top",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "39e25a7c9297146a8ed5e5b0aacad01d234cf3f0ff53706bf8af69d867d8b975",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Top",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwp",
+        "direction": "Bottom",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "dd2f9b6e26471bb49f29603bcefc0a8edeca30693e983d7b71e8ae175d1a4e91",
+        "placement": {
+          "accepted": true,
+          "actualShift": 0
+        },
+        "canvas": false
+      }
+    ],
+    "localQwenCases": [
+      {
+        "format": "hwp",
+        "direction": "Top",
+        "cancelPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Top",
+        "cancelPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Bottom",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 아래 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb",
+        "placement": {
+          "accepted": true,
+          "actualShift": 0
+        },
+        "canvas": false
+      }
+    ],
+    "localQwenRequests": [
+      {
+        "phase": "cancel",
+        "format": "hwp",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwp",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "cancel",
+        "format": "hwpx",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwpx",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwpx",
+        "direction": "Bottom",
+        "status": 200,
+        "promptTokens": 141,
+        "inputSha256": "f558d66112fdfdfb82968035974173773142b2ce5be576880a3b0f11fa305949"
+      }
+    ],
+    "externalBrowserRequests": 0,
+    "browserErrors": 0
+  },
+  "official251": {
+    "status": "passed",
+    "runner": "build/verify-n006-top-caption-official-251.mjs",
+    "browser": "Chrome/158.0.8127.37",
+    "build": {
+      "appSha256": "1cbcbcf315beda173f2dd9abe4d7781b92079026f25b4776a0b4abb7d33b1ecb",
+      "engineWasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "enginePatchCount": 251,
+      "engineSourceId": "ac6e09cc41e1a41d",
+      "originalStage": {
+        "path": "build/completion-final/default-251/stage.json",
+        "sha256": "3891eba123bf611c381b3293cbad11e7cfe5c0f4fbf46decebe4502bbbf4b263"
+      },
+      "manifest": {
+        "path": "build/completion-final/n006-top-caption-official-251/dist/build-evidence.json",
+        "sha256": "cdc8e42db7598de3461a867cb279b4877e9aeca84e4e521997626f8fd1801512"
+      },
+      "engineManifest": {
+        "path": "build/rhwp-engine/source-ac6e09cc41e1a41d/pkg/jueony-engine-build.json",
+        "sha256": "4c753ccbecd7a6a4644d442e6af65033c13069a7279244c5db0f96f1c6c63d10"
+      },
+      "bundle": {
+        "wasm": {
+          "path": "build/completion-final/n006-top-caption-official-251/dist/assets/rhwp_bg-C4WH3K46.wasm",
+          "sha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c"
+        },
+        "editor": {
+          "path": "build/completion-final/n006-top-caption-official-251/dist/assets/editor-CnwEe3ct.js",
+          "sha256": "dd5344f5d3bc64108400a66f2ca58d18fefb87224f0dc4389f88dea836d9c04b"
+        },
+        "shell": {
+          "path": "build/completion-final/n006-top-caption-official-251/dist/assets/index-VpE9evf6.js",
+          "sha256": "09d8950f5667ac71f94f6f5a4243fac0a71cc77441a90529b78b3395a422c392"
+        }
+      },
+      "treeSha256": {
+        "dist": "068d4391b1957296e8e579e3a11d7f7692a0027ddb10ba557d49775520fbb18d",
+        "launcher": "86d0da4b3591583e8b7c7d2cab92cb498bef403ae4c7528dd44080f35ab86d49",
+        "editorSource": "aca3de224c78fbcb11c871fd2dd6e03166f0e10eb81118cf633813b7b9fc2506"
+      }
+    },
+    "summary": {
+      "path": "build/completion-final/n006-top-caption-official-251/result.json",
+      "sha256": "b8efb06f6204db6c76e4b89bce1d2df0a998ad574e200fd677e29b394b3dad97"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-official-251/chrome/result.json",
+      "sha256": "43057387b93300b0d29d65bc2ab8761fe3823d0d4cca0147c6f4fee68040d441"
+    },
+    "manualCases": [
+      {
+        "format": "hwp",
+        "direction": "Top",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "39e25a7c9297146a8ed5e5b0aacad01d234cf3f0ff53706bf8af69d867d8b975",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Top",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwp",
+        "direction": "Bottom",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 161.1,
+            "height": 13.3
+          }
+        },
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "dd2f9b6e26471bb49f29603bcefc0a8edeca30693e983d7b71e8ae175d1a4e91",
+        "placement": {
+          "accepted": true,
+          "actualShift": 0
+        },
+        "canvas": false
+      }
+    ],
+    "localQwenCases": [
+      {
+        "format": "hwp",
+        "direction": "Top",
+        "cancelPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "a08307836fd93adf569365f449248e650d573702016b505043b5b7110b079635",
+        "savedSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Top",
+        "cancelPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 위 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "placement": {
+          "accepted": true,
+          "reasons": [],
+          "expectedShift": 17.106666666666666,
+          "actualShift": 17.099999999999994
+        },
+        "canvas": false
+      },
+      {
+        "format": "hwpx",
+        "direction": "Bottom",
+        "approvalPreview": "1구역 1문단 3번 표의 1번째 셀의 중첩 표 (1번) · 아래 캡션 넣기\n기존 캡션 없음\n“새 표 제목”",
+        "approvalUnchangedUntilClick": true,
+        "saveAndReopen": true,
+        "revertedWithoutAutoSave": true,
+        "sourceSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "savedSha256": "0e0e904093bd6c4684d14e2da880135af10600d8b32268d515c7db530b8d0abb",
+        "placement": {
+          "accepted": true,
+          "actualShift": 0
+        },
+        "canvas": false
+      }
+    ],
+    "localQwenRequests": [
+      {
+        "phase": "cancel",
+        "format": "hwp",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwp",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "cancel",
+        "format": "hwpx",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwpx",
+        "direction": "Top",
+        "status": 200,
+        "promptTokens": 147,
+        "inputSha256": "7512b585d7ac2f7ebda2f659dc6bf1e7754472973a0a3347b961ec9ba4804d75"
+      },
+      {
+        "phase": "approve",
+        "format": "hwpx",
+        "direction": "Bottom",
+        "status": 200,
+        "promptTokens": 141,
+        "inputSha256": "f558d66112fdfdfb82968035974173773142b2ce5be576880a3b0f11fa305949"
+      }
+    ],
+    "browserErrors": 0,
+    "externalBrowserRequests": 0
+  }
+}

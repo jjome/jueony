@@ -1,0 +1,83 @@
+{
+  "task": "N039",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "061e035b9dad1bd0831d11fb6a3011f06ab9b9e196182333d276c604c9025c8c",
+  "testedScope": "Two non-empty plain-text lines pasted at the end of the final ordinary body paragraph of a section without a selection",
+  "browserMock": {
+    "passed": 8,
+    "rawReportSha256": "0ce30e0e0fa0352d351156a71727027ffe12aec26523357933e703025a025f9b"
+  },
+  "browserLocalQwen": {
+    "contextTokens": 24576,
+    "verifiedCases": [
+      {
+        "format": "hwp",
+        "recordedKeyboard": true,
+        "plainTextPaste": true,
+        "selectionCut": true,
+        "committedComposition": true,
+        "sectionEndParagraphs": true,
+        "replayed": "json-import",
+        "modelPlaceholder": true,
+        "originalRestored": true
+      },
+      {
+        "format": "hwpx",
+        "recordedKeyboard": true,
+        "plainTextPaste": true,
+        "selectionCut": true,
+        "committedComposition": true,
+        "sectionEndParagraphs": true,
+        "replayed": "workspace-reload",
+        "modelPlaceholder": true,
+        "originalRestored": true
+      },
+      {
+        "crossParagraphRecordingRefused": true,
+        "userUndoAvailable": true
+      },
+      {
+        "threeLinePasteApplied": true,
+        "threeLineMacroRefused": true
+      },
+      {
+        "format": "hwp",
+        "actualTwoLinePaste": true,
+        "recordingCancelledWithoutRevertingEdit": true,
+        "differentSourceRefused": true,
+        "persistedAndReloaded": true,
+        "localModel": true,
+        "bothLineValuesMasked": true,
+        "oneUndoOriginalBytes": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "actualTwoLinePaste": true,
+        "recordingCancelledWithoutRevertingEdit": true,
+        "differentSourceRefused": true,
+        "persistedAndReloaded": true,
+        "localModel": true,
+        "bothLineValuesMasked": true,
+        "oneUndoOriginalBytes": true,
+        "savedAndReopened": true
+      }
+    ],
+    "rawReportSha256": "b1636382e3ac61927acb5e6a1c41550b66b9a0b9d1f87c087bc300251a6839fa",
+    "rejectedModelProposals": [
+      {
+        "format": "hwp",
+        "phase": "table-cell",
+        "reason": "Model proposal differed from the recorded operations"
+      },
+      {
+        "format": "hwpx",
+        "phase": "table-cell",
+        "reason": "Model proposal differed from the recorded operations"
+      }
+    ]
+  },
+  "focusedNodeTestsPassed": 14,
+  "errors": [],
+  "externalRequests": []
+}

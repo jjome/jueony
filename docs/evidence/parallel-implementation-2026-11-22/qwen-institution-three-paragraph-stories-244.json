@@ -1,0 +1,451 @@
+{
+  "checklist": [
+    "N040"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "ff24348b56a8889bbdb3d032383c2b5287ace00acfdd1f45921ed0349f93dfd2",
+    "engineWasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+    "patchCount": 244,
+    "buildEvidenceSha256": "f0da9efef2ba5b673aa398f963ecbac1afdbcdfd81f2fcc3a7797461afa276b9"
+  },
+  "model": "qwen35-review",
+  "browser": "Chrome/158.0.8127.37",
+  "browserReportSha256": "84f00d2765e41e296110d0db63707772f849cb1e92f88293c7ab5b15c64b9ed6",
+  "nativeTestLogSha256": "31eb25f3493ea525890ba2b3970d78d1279726645d9a05df97ac2f4529e366b4",
+  "cases": [
+    {
+      "format": "hwp",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "paragraphs": [
+            {
+              "text": "발신 (지원😀과) · 문서 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "등록 (내부 12547) · 사본 번호",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "소관 (지원😀과) · 세 번째 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "paragraphs": [
+            {
+              "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 홀수 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "다시 (지원😀과) · 부서명 확인",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "알림 (회의 전에 주간 서류를 확인해 주세요.) · 세 번째 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "c66d70d88593fb624cfa8000e6bda57ac7fb11c26b2f39db504bea763b9099d5",
+      "savedSha256": "ff06d16b25c5b5d2f2a8db97f87f301b091c355fd66878c4665e4bf1f24eded0",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    },
+    {
+      "format": "hwpx",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "paragraphs": [
+            {
+              "text": "발신 (지원😀과) · 문서 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "등록 (내부 12547) · 사본 번호",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "소관 (지원😀과) · 세 번째 머리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "paragraphs": [
+            {
+              "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 홀수 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "다시 (지원😀과) · 부서명 확인",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                7,
+                7,
+                7,
+                7,
+                7,
+                7,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "text": "알림 (회의 전에 주간 서류를 확인해 주세요.) · 세 번째 꼬리말",
+              "shapeIds": [
+                0,
+                0,
+                0,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                8,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "b71ed46b1f0b43499c44c17cafd48b8388f10dd5dd5f1909d3489edb93713184",
+      "savedSha256": "85571ad293cbbf3b30c325e168d1cc38b816812946a44a11e52c98af331d0c55",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    }
+  ],
+  "rejectedBeforeModel": [
+    "field in the third paragraph",
+    "style boundary splits a marker",
+    "four-paragraph story"
+  ],
+  "preserved": [
+    "source bytes",
+    "body",
+    "even-page footer",
+    "stored paragraph and character styles"
+  ]
+}

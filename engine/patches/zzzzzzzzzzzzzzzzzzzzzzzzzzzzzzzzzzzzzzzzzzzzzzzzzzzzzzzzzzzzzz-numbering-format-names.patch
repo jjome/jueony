@@ -1,0 +1,297 @@
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -440,21 +440,6 @@
+         "HWPUNIT"
+     } else {
+         "PERCENT"
+-    }
+-}
+-
+-// [#2947] parser 측 parse_numbering_format_code() (표 43) 의 역매핑.
+-fn numbering_format_str(code: u8) -> &'static str {
+-    match code {
+-        1 => "CIRCLED_DIGIT",
+-        2 => "ROMAN_CAPITAL",
+-        3 => "ROMAN_SMALL",
+-        4 => "LATIN_CAPITAL",
+-        5 => "LATIN_SMALL",
+-        8 => "HANGUL_SYLLABLE",
+-        12 => "HANGUL_NUMBER",
+-        13 => "HANJA_NUMBER",
+-        _ => "DIGIT",
+     }
+ }
+ 
+--- a/src/serializer/hwpx/header.rs
++++ b/src/serializer/hwpx/header.rs
+@@ -846,7 +846,7 @@
+         let wa = h.width_adjust.to_string();
+         // [#2947] h.number_format 을 무시하고 "DIGIT" 로 고정 방출하면 HWP5 경유
+         // 저장 시 로마자/한글/원문자 등 문단 번호 형식이 전부 아라비아 숫자로 뒤바뀐다.
+-        let num_format = numbering_format_str(h.number_format);
++        let num_format = crate::parser::numbering_extension::format_name(h.number_format);
+         let text_offset_s = h.text_distance.to_string();
+         let char_pr_id_ref_s = h.char_shape_id.to_string();
+         // [#5309] '문단 머리 정보'(표 41) attr 저위 비트에서 정렬·번호너비·자동내어쓰기를
+--- a/src/parser/numbering_extension.rs
++++ b/src/parser/numbering_extension.rs
+@@ -239,7 +239,7 @@
+     }
+     Ok(Some(ext))
+ }
+-fn format_name(code: u8) -> &'static str {
++pub(crate) fn format_name(code: u8) -> &'static str {
+     [
+         "DIGIT",
+         "CIRCLED_DIGIT",
+--- a/src/parser/numbering_extension.rs
++++ b/src/parser/numbering_extension.rs
+@@ -263,8 +263,14 @@
+ }
+ /// Reconstruct a value-preserving XML view from HWP metadata; not original XML provenance.
+ pub(crate) fn xml_view(n: &Numbering, ext: &Extension) -> String {
++    xml_levels(n, ext, 10)
++}
++pub(crate) fn basic_xml_view(n: &Numbering) -> String {
++    xml_levels(n, &Extension::default(), 7)
++}
++fn xml_levels(n: &Numbering, ext: &Extension, levels: usize) -> String {
+     let mut out = String::new();
+-    for i in 0..10 {
++    for i in 0..levels {
+         let (h, start, format, checked) = if i < 7 {
+             (
+                 &n.heads[i],
+--- a/src/parser/hwpx/header.rs
++++ b/src/parser/hwpx/header.rs
+@@ -2335,6 +2335,11 @@
+             Ok(Event::CData(ref t)) => {
+                 text.push_str(t.as_ref());
+             }
++            Ok(Event::GeneralRef(ref entity)) => {
++                let escaped = format!("&{};", entity.as_ref());
++                text.push_str(&quick_xml::escape::unescape(&escaped)
++                    .map_err(|error| HwpxError::XmlError(format!("numbering paraHead: {error}")))?);
++            }
+             Ok(Event::End(ref ee)) => {
+                 if local_name(ee.name().as_ref()) == b"paraHead" {
+                     break;
+--- a/src/parser/doc_info.rs
++++ b/src/parser/doc_info.rs
+@@ -876,16 +876,11 @@
+         // 번호 형식 문자열 (가변 길이)
+         let format_len = r.read_u16().unwrap_or(0) as usize;
+         if format_len > 0 {
+-            let mut format_str = String::new();
+-            for _ in 0..format_len {
+-                let ch = r.read_u16().unwrap_or(0);
+-                if ch > 0 {
+-                    if let Some(c) = char::from_u32(ch as u32) {
+-                        format_str.push(c);
+-                    }
+-                }
+-            }
+-            numbering.level_formats[level] = format_str;
++            let units = (0..format_len).map(|_| r.read_u16().unwrap_or(0));
++            numbering.level_formats[level] = char::decode_utf16(units)
++                .filter_map(Result::ok)
++                .filter(|ch| *ch != char::from(0))
++                .collect();
+         }
+     }
+ 
+--- a/src/serializer/doc_info.rs
++++ b/src/serializer/doc_info.rs
+@@ -679,7 +679,7 @@
+         .is_none_or(|raw| *raw == serialize_numbering(&basic))
+ }
+ 
+-fn serialize_numbering(numbering: &Numbering) -> Vec<u8> {
++pub(crate) fn serialize_numbering(numbering: &Numbering) -> Vec<u8> {
+     let mut w = ByteWriter::new();
+ 
+     // 수준별(1~7) 문단 머리 정보 + 번호 형식 문자열
+--- a/src/wasm_api/portable_style_numbering.rs
++++ b/src/wasm_api/portable_style_numbering.rs
+@@ -1,6 +1,7 @@
+ use super::HwpDocument;
+ use crate::model::document::DocInfo;
+ use crate::model::style::{Numbering, NumberingHead};
++use crate::parser::numbering_extension::{basic_xml_view, canonical_checkable, from_xml, xml_view, Extension};
+ use crate::serializer::doc_info::{serialize_border_fill, serialize_char_shape, serialize_face_name};
+ use serde::{Deserialize, Serialize};
+ use std::collections::{HashMap, HashSet};
+@@ -10,7 +11,7 @@
+ #[serde(rename_all = "camelCase", deny_unknown_fields)]
+ struct PortableNumbering {
+     start: u16,
+-    levels: [Level; 7],
++    levels: Vec<Level>,
+ }
+ 
+ #[derive(Serialize, Deserialize, PartialEq)]
+@@ -65,16 +66,61 @@
+     Some(blake3::hash(graph.to_string().as_bytes()).to_hex().to_string())
+ }
+ 
++// The HWPX schema permits either XML spelling of an empty numbering head.
++// Compare the complete canonical attributes and escaped label for each level.
++fn matches_numbering_xml(mut raw: &str, canonical: &str) -> bool {
++    const END: &str = "</hh:paraHead>";
++    for head in canonical.split_inclusive(END) {
++        if let Some(rest) = raw.strip_prefix(head) {
++            raw = rest;
++        } else if let Some(open) = head.strip_suffix("\"></hh:paraHead>") {
++            let Some(rest) = raw.strip_prefix(open).and_then(|s| s.strip_prefix("\"/>")) else {
++                return false;
++            };
++            raw = rest;
++        } else {
++            return false;
++        }
++    }
++    raw.is_empty()
++}
++
++fn stored_extension(n: &Numbering) -> Result<Option<Extension>, &'static str> {
++    let basic_binary = crate::serializer::doc_info::agent_numbering_raw_supported(n);
++    let Some(xml) = &n.raw_para_heads else {
++        return if basic_binary { Ok(None) } else { Err("번호 정의의 추가 원본 속성을 확인하지 못했습니다.") };
++    };
++    if n.raw_para_heads_namespaces.as_ref().is_some_and(|ns| ns.iter().any(|(prefix,uri)|
++        prefix=="hh" && uri!="http://www.hancom.co.kr/hwpml/2011/head")) {
++        return Err("번호 머리의 원본 XML 네임스페이스를 확인하지 못했습니다.");
++    }
++    let extension = from_xml(xml).map_err(|_|"번호 정의의 8~10수준이 완전하지 않습니다.")?;
++    let Some(extension) = extension else {
++        return if basic_binary && matches_numbering_xml(xml, &basic_xml_view(n)) { Ok(None) }
++            else { Err("기본 번호 정의의 원본 필드를 확인하지 못했습니다.") };
++    };
++    // The legacy HWPX writer duplicates level 7 in slots 8–10. Once those
++    // slots physically exist they must survive export, even if their values
++    // happen to match level 7. Newly created seven-level resources use an
++    // explicit seven-element XML view instead of creating three extra slots.
++    let generated = crate::serializer::hwpx::header::agent_numbering_raw_supported(n);
++    if extension.explicit_checkable_differs_from_native() || extension.native_checkable_unresolved()
++        || !generated && !matches_numbering_xml(xml, &xml_view(n, &extension))
++        || n.raw_data.as_ref().is_some_and(|raw| *raw != crate::serializer::doc_info::serialize_numbering(n)) {
++        return Err("번호 원본의 추가 속성 또는 확인란을 안전하게 이식할 수 없습니다.");
++    }
++    Ok(Some(extension))
++}
++
+ fn read_numbering(info: &DocInfo, id: u16) -> Result<PortableNumbering, &'static str> {
+     let n = info.numberings.get(usize::from(id).checked_sub(1).ok_or("번호 정의가 없습니다.")?)
+         .ok_or("번호 정의가 없습니다.")?;
+-    if !crate::serializer::doc_info::agent_numbering_raw_supported(n)
+-        || !crate::serializer::hwpx::header::agent_numbering_raw_supported(n) {
+-        return Err("확장 번호 원본은 7수준 스타일로 교환할 수 없습니다.");
+-    }
+-    let mut levels = Vec::with_capacity(7);
++    let extension = stored_extension(n)?;
++    let mut levels = Vec::with_capacity(if extension.is_some() {10} else {7});
+     let mut markers = HashMap::new();
+-    for (i, h) in n.heads.iter().enumerate() {
++    let base_levels = (0..7).map(|i| (&n.heads[i], &n.level_formats[i], n.level_start_numbers[i]));
++    let extra_levels = extension.iter().flat_map(|ext| (0..3).map(move |i| (&ext.heads[i], &ext.formats[i], ext.starts[i])));
++    for (h, format, start) in base_levels.chain(extra_levels) {
+         if h.attr & !0x1ff != 0 || h.attr & 3 == 3 || h.number_format > 14 {
+             return Err("번호 수준에 교환할 수 없는 머리 속성이 있습니다.");
+         }
+@@ -87,17 +133,18 @@
+         };
+         levels.push(Level { attributes: (h.attr & 31) as u8, number_format: h.number_format,
+             width_adjust: h.width_adjust, text_distance: h.text_distance, marker,
+-            format: n.level_formats[i].clone(), start: n.level_start_numbers[i] });
+-    }
+-    let resource = PortableNumbering {start: n.start_number, levels: levels.try_into().ok().unwrap()};
++            format: format.clone(), start });
++    }
++    let resource = PortableNumbering {start: n.start_number, levels};
+     validate(&resource)?;
+     Ok(resource)
+ }
+ 
+ fn validate(value: &PortableNumbering) -> Result<(), &'static str> {
++    if !matches!(value.levels.len(), 7 | 10) { return Err("번호 정의에는 전체 7개 또는 10개 수준이 필요합니다."); }
+     for l in &value.levels {
+         if l.attributes > 31 || l.attributes & 3 == 3 || l.number_format > 14
+-            || l.format.chars().count() > 500 || l.format.chars().any(char::is_control)
++            || l.format.chars().count() > 500 || l.format.chars().any(|ch| ch.is_control() || matches!(ch, '\u{fffe}' | '\u{ffff}'))
+             || l.marker.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
+             return Err("번호 스타일 수준의 형식 또는 글자 모양 지문이 올바르지 않습니다.");
+         }
+@@ -107,6 +154,30 @@
+ 
+ #[wasm_bindgen]
+ impl HwpDocument {
++    #[wasm_bindgen(js_name = getPortableStyleMarkerIds)]
++    pub fn get_portable_style_marker_ids(&self, id: u16) -> Result<String, JsValue> {
++        let n = self.core.document.doc_info.numberings.get(usize::from(id).checked_sub(1)
++            .ok_or_else(|| JsValue::from_str("번호 정의가 없습니다."))?)
++            .ok_or_else(|| JsValue::from_str("번호 정의가 없습니다."))?;
++        let extension = stored_extension(n).map_err(JsValue::from_str)?;
++        let ids: Vec<_> = n.heads.iter().chain(extension.iter().flat_map(|e| e.heads.iter()))
++            .map(|h| (h.char_shape_id != u32::MAX).then_some(h.char_shape_id)).collect();
++        Ok(serde_json::to_string(&ids).unwrap())
++    }
++
++    #[wasm_bindgen(js_name = getPortableStyleMarkerDigest)]
++    pub fn get_portable_style_marker_digest(&self, id: u16) -> Option<String> {
++        marker_signature(&self.core.document.doc_info, u32::from(id))
++    }
++
++    #[wasm_bindgen(js_name = findPortableStyleMarker)]
++    pub fn find_portable_style_marker(&self, signature: &str) -> Option<u16> {
++        if signature.len() != 64 { return None; }
++        let info = &self.core.document.doc_info;
++        (0..info.char_shapes.len().min(65536)).find(|id|
++            marker_signature(info,*id as u32).as_deref() == Some(signature)).map(|id|id as u16)
++    }
++
+     #[wasm_bindgen(js_name = getPortableStyleNumbering)]
+     pub fn get_portable_style_numbering(&self, id: u16) -> Result<String, JsValue> {
+         let value = read_numbering(&self.core.document.doc_info, id).map_err(JsValue::from_str)?;
+@@ -117,9 +188,9 @@
+     // shape ID or numbering ID must never be interpreted in the target document.
+     #[wasm_bindgen(js_name = ensurePortableStyleNumbering)]
+     pub fn ensure_portable_style_numbering(&mut self, json: &str) -> Result<u16, JsValue> {
+-        if json.len() > 24_000 { return Err(JsValue::from_str("번호 정의가 너무 큽니다.")); }
++        if json.len() > 32_000 { return Err(JsValue::from_str("번호 정의가 너무 큽니다.")); }
+         let resource: PortableNumbering = serde_json::from_str(json)
+-            .map_err(|_| JsValue::from_str("번호 정의의 전체 7수준을 확인하세요."))?;
++            .map_err(|_| JsValue::from_str("번호 정의의 전체 수준을 확인하세요."))?;
+         validate(&resource).map_err(JsValue::from_str)?;
+         let info = &mut self.core.document.doc_info;
+         if info.numberings.len() > 200 { return Err(JsValue::from_str("번호 정의 한도 200개를 확인하세요.")); }
+@@ -137,14 +208,26 @@
+         }
+         if !needed.is_empty() { return Err(JsValue::from_str("대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.")); }
+         let mut numbering = Numbering::default();
++        let mut extension = Extension::default();
+         numbering.start_number = resource.start;
+         for (i, l) in resource.levels.iter().enumerate() {
+-            numbering.heads[i] = NumberingHead { attr: u32::from(l.attributes) | (u32::from(l.number_format) << 5),
++            let head = NumberingHead { attr: u32::from(l.attributes) | (u32::from(l.number_format) << 5),
+                 number_format: l.number_format, width_adjust: l.width_adjust, text_distance: l.text_distance,
+                 char_shape_id: l.marker.as_ref().map_or(u32::MAX, |marker| resolved[marker]) };
+-            numbering.level_formats[i] = l.format.clone();
+-            numbering.level_start_numbers[i] = l.start;
+-        }
++            if i < 7 {
++                numbering.heads[i] = head;
++                numbering.level_formats[i] = l.format.clone();
++                numbering.level_start_numbers[i] = l.start;
++            } else {
++                extension.heads[i-7] = head;
++                extension.formats[i-7] = l.format.clone();
++                extension.starts[i-7] = l.start;
++                extension.checked[i-7] = canonical_checkable(l.number_format).unwrap();
++            }
++        }
++        numbering.raw_para_heads = Some(if resource.levels.len() == 10 { xml_view(&numbering, &extension) }
++            else { basic_xml_view(&numbering) });
++        numbering.raw_para_heads_namespaces = Some(vec![("hh".into(),"http://www.hancom.co.kr/hwpml/2011/head".into())]);
+         info.numberings.push(numbering);
+         info.raw_stream_dirty = true;
+         Ok(info.numberings.len() as u16)

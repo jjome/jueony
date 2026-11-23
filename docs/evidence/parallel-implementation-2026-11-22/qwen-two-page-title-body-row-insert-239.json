@@ -1,0 +1,260 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N007"
+  ],
+  "rawReportSha256": "cec21c7da55d5162cab4ebebe522de729b4f1806f1a577eabe58a4c1b6ed0009",
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "applicationSourceSha256": "6f0384369c4f3d3ced364c4148457ae89001341049426a2e03e8e74f32d5fd61",
+  "launcherProviderSha256": "3de143e7527070e425c2c1d13f12bea004e202dff4f7526c9f7cb8ff02cf1f53",
+  "modelCalls": 4,
+  "providerUserCharacters": [
+    320,
+    320,
+    320,
+    320
+  ],
+  "positives": [
+    {
+      "format": "hwp",
+      "rows": 15,
+      "insertAt": 3,
+      "rowValues": [
+        "검토",
+        "추가",
+        "완료"
+      ],
+      "beforePages": 2,
+      "afterPages": 2,
+      "initialTitleOwnerRuns": [
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 187.3,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 217.2,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ],
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 169.8,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 199.6,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ]
+      ],
+      "reopenedTitleOwnerRuns": [
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 187.3,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 217.2,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ],
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 169.8,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 199.6,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ]
+      ],
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "sourceSha256": "f9747cf286c789858aa0845524cef982e2123e4cf5af2f29c582491a231db504",
+      "savedSha256": "b4be45a9e79bc76488acaeb6c2bcf5f6e01fb46991323341a441c1f2e04a19b6"
+    },
+    {
+      "format": "hwpx",
+      "rows": 15,
+      "insertAt": 3,
+      "rowValues": [
+        "검토",
+        "추가",
+        "완료"
+      ],
+      "beforePages": 2,
+      "afterPages": 2,
+      "initialTitleOwnerRuns": [
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 187.3,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 217.2,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ],
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 169.8,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 199.6,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ]
+      ],
+      "reopenedTitleOwnerRuns": [
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 187.3,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 217.2,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ],
+        [
+          {
+            "text": "반복 제",
+            "charStart": 0,
+            "x": 124,
+            "y": 169.8,
+            "w": 66.4,
+            "h": 18.7
+          },
+          {
+            "text": "목",
+            "charStart": 4,
+            "x": 124,
+            "y": 199.6,
+            "w": 18.1,
+            "h": 18.7
+          }
+        ]
+      ],
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "sourceSha256": "6dc7add0a31d9ceb0ee2aaf9aa64437587e687dc12c0f44c8b515ccd39b87752",
+      "savedSha256": "9315d66f0c09219f8c55c336f84967840429ecd25d5597fb4de93f7721b599ec"
+    }
+  ],
+  "negatives": [
+    {
+      "format": "hwp",
+      "rows": 15,
+      "mode": "crossing",
+      "error": "두 쪽 반복 제목 표에서 제목과 병합을 유지할 본문 삽입 위치와 셀 값을 확인하지 못했습니다.",
+      "beforePages": 2,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "rows": 19,
+      "mode": "too-many-pages",
+      "error": "두 쪽 반복 제목 표에서 제목과 병합을 유지할 본문 삽입 위치와 셀 값을 확인하지 못했습니다.",
+      "beforePages": 3,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 15,
+      "mode": "crossing",
+      "error": "두 쪽 반복 제목 표에서 제목과 병합을 유지할 본문 삽입 위치와 셀 값을 확인하지 못했습니다.",
+      "beforePages": 2,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 19,
+      "mode": "too-many-pages",
+      "error": "두 쪽 반복 제목 표에서 제목과 병합을 유지할 본문 삽입 위치와 셀 값을 확인하지 못했습니다.",
+      "beforePages": 3,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "official240Repeat": {
+    "rawReportSha256": "61705fdfaa0c3f937cfc4a2aedca92f706b4aa2511c5d68453ed636386a22eae",
+    "engineWasmSha256": "4e58f311a408cccf041edba007357d09857af3107060199971c7ddf9e75f1cf0",
+    "applicationSourceSha256": "035550103c1085037aeacdbec403bfc061c0a285449ed0e160a720165c9ecb8b",
+    "cases": 6,
+    "actualModelCalls": 4
+  }
+}

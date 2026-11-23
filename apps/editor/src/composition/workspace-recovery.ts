@@ -9,16 +9,25 @@ export function createWorkspaceRecovery(options:{
   open(workspaceId:string,record:SavedDocument):Promise<unknown>;
   onError(error:unknown):void;
 }){
-  const restored=new Set<string>();
+  // An empty set marks a completed initial scan. Keep only records whose
+  // earlier attempt failed before a tab claimed the checkpoint.
+  const unopenedByWorkspace=new Map<string,ReadonlySet<string>>();
   return async function restoreWorkspace(workspaceId:string){
-    if(restored.has(workspaceId))return;
-    const {valid,errors}=partitionRecoveryRecords(await options.read(workspaceId),workspaceId,recoveryIntegrity);
+    const previous=unopenedByWorkspace.get(workspaceId);
+    if(previous?.size===0)return;
+    const records=await options.read(workspaceId);
+    const candidates=previous?records.filter(record=>previous.has(record?.id)):records;
+    const {valid,errors}=partitionRecoveryRecords(candidates,workspaceId,recoveryIntegrity);
+    const unopened=new Set<string>();
     for(const error of errors)options.onError(error);
     for(const document of options.order(workspaceId,valid)){
       if(options.isOpen(document.id))continue;
       try{await options.open(workspaceId,document);}
-      catch(error){options.onError(error);}
+      catch(error){
+        if(!options.isOpen(document.id))unopened.add(document.id);
+        options.onError(error);
+      }
     }
-    restored.add(workspaceId);
+    unopenedByWorkspace.set(workspaceId,unopened);
   };
 }

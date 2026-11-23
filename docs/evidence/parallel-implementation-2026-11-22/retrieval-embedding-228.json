@@ -1,0 +1,75 @@
+{
+  "provenance": {
+    "wasmSha256": "f7817af405a9d0cfb77ea2dab8858c28a4778af2d6ddd7d65edafd7e68ba5b35",
+    "engineJsSha256": "30e91229b8ae562ff159c7552dbff38c1a44dd123635804f57bd1d5686e1d923",
+    "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+    "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+    "evaluationScriptSha256": "fbb8de742fe7488fdae31f7f1f8599a6265ffe351246161f3c924e3d9df21b49",
+    "evaluate-rag-embeddings.mjs": "56816665162f7d57f28cd8a180558e00f475b6729a5cffa942ab6983b45e10ad",
+    "evaluate-rag-embeddings.py": "98109d316003bbd090833a6f3c1fa53c395991aa4d6e330d1caf14510721482b"
+  },
+  "physicalFileCount": 21,
+  "contractChecks": {
+    "passed": 69,
+    "failed": 0
+  },
+  "comparedModes": {
+    "model": {
+      "model": "intfloat/multilingual-e5-small",
+      "revision": "6a0d452a575215f80b8f66276dd4ee5d504942c6",
+      "license": "MIT",
+      "assets": {
+        "model_qint8_avx512_vnni.onnx": {
+          "sha256": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+          "bytes": 118346824
+        },
+        "tokenizer.json": {
+          "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+          "bytes": 17082730
+        }
+      },
+      "runtime": {
+        "onnxruntime": "1.23.2",
+        "tokenizers": "0.22.1",
+        "numpy": "2.5.5",
+        "provider": "CPUExecutionProvider",
+        "threads": 2
+      },
+      "dimensions": 384,
+      "embeddedPassages": 26,
+      "assetVerificationMilliseconds": 163.27879996970296,
+      "loadMilliseconds": 992.3451999784447,
+      "indexMilliseconds": 3269.9734999914654,
+      "peakWorkingSetBytes": 656240640
+    },
+    "summary": {
+      "bm25": {
+        "sourceHitAt1": 1,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 1,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 0,
+        "meanSearchMilliseconds": 1.5106954545454414
+      },
+      "embedding": {
+        "sourceHitAt1": 0.6111111111111112,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 0.7962962962962963,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 4,
+        "meanSearchMilliseconds": 5.693527263991365
+      },
+      "hybrid": {
+        "sourceHitAt1": 0.9444444444444444,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 0.9722222222222222,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 0,
+        "meanSearchMilliseconds": 7.215459082173161
+      }
+    },
+    "selection": "Same selected chunks. Fusion uses reciprocal ranks (constant 60) and requires at least one BM25 hit. Embedding-only has no abstention threshold."
+  },
+  "networkRequests": 0,
+  "llmCalls": 0
+}

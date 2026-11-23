@@ -1,0 +1,166 @@
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -13,4 +13,5 @@
+ use wasm_bindgen::prelude::*;
++mod portable_style_numbering;
+ #[cfg(target_arch = "wasm32")]
+ use web_sys::HtmlCanvasElement;
+ 
+diff --git a/src/wasm_api/portable_style_numbering.rs b/src/wasm_api/portable_style_numbering.rs
+new file mode 100644
+--- /dev/null
++++ b/src/wasm_api/portable_style_numbering.rs
+@@ -0,0 +1,152 @@
++use super::HwpDocument;
++use crate::model::document::DocInfo;
++use crate::model::style::{Numbering, NumberingHead};
++use crate::serializer::doc_info::{serialize_border_fill, serialize_char_shape, serialize_face_name};
++use serde::{Deserialize, Serialize};
++use std::collections::{HashMap, HashSet};
++use wasm_bindgen::prelude::*;
++
++#[derive(Serialize, Deserialize, PartialEq)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct PortableNumbering {
++    start: u16,
++    levels: [Level; 7],
++}
++
++#[derive(Serialize, Deserialize, PartialEq)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct Level {
++    attributes: u8,
++    number_format: u8,
++    width_adjust: i16,
++    text_distance: i16,
++    marker: Option<String>,
++    format: String,
++    start: u32,
++}
++
++// Number markers refer to document-local CharShape IDs. Resolve both the seven
++// language fonts and the optional border/fill before comparing target markers.
++// Retain noncanonical source record bytes so an opaque graph cannot alias a
++// canonical one. Embedded fonts and image fills depend on additional resources.
++fn marker_signature(info: &DocInfo, id: u32) -> Option<String> {
++    let shape = info.char_shapes.get(id as usize)?;
++    let mut fonts = Vec::with_capacity(7);
++    for (language, id) in shape.font_ids.iter().enumerate() {
++        let font = info.font_faces.get(language)?.get(*id as usize)?;
++        if font.is_embedded || !font.bin_item_id_ref.is_empty() || font.resolved_bin_data_id.is_some()
++            || font.subst_font.as_ref().is_some_and(|s| s.is_embedded || !s.bin_item_id_ref.is_empty() || s.resolved_bin_data_id.is_some())
++        {
++            return None;
++        }
++        let record = serialize_face_name(font);
++        let raw = font.raw_data.as_ref().filter(|bytes| **bytes != record);
++        let origin = font.hwpx_type_origin.as_ref().filter(|origin| origin.native_type() != Some(font.alt_type));
++        let substitute = font.subst_font.as_ref().map(|s| (&s.face, s.font_type,
++            s.hwpx_type_origin.as_ref().filter(|origin| origin.native_type() != Some(s.font_type))));
++        fonts.push(serde_json::json!([record, raw, origin, substitute]));
++    }
++    let border = if shape.border_fill_id == 0 {
++        serde_json::Value::Null
++    } else {
++        let border = info.border_fills.get(usize::from(shape.border_fill_id) - 1)?;
++        if border.fill.image.is_some() { return None; }
++        let record = serialize_border_fill(border);
++        let raw = border.raw_data.as_ref().filter(|bytes| **bytes != record);
++        serde_json::json!([record, raw, border.three_d, border.center_line])
++    };
++    let original = serialize_char_shape(shape);
++    let raw = shape.raw_data.as_ref().filter(|bytes| **bytes != original);
++    let mut neutral = shape.clone();
++    neutral.font_ids = [0; 7];
++    neutral.border_fill_id = 0;
++    neutral.raw_data = None;
++    let graph = serde_json::json!([serialize_char_shape(&neutral), raw, fonts, border]);
++    Some(blake3::hash(graph.to_string().as_bytes()).to_hex().to_string())
++}
++
++fn read_numbering(info: &DocInfo, id: u16) -> Result<PortableNumbering, &'static str> {
++    let n = info.numberings.get(usize::from(id).checked_sub(1).ok_or("번호 정의가 없습니다.")?)
++        .ok_or("번호 정의가 없습니다.")?;
++    if !crate::serializer::doc_info::agent_numbering_raw_supported(n)
++        || !crate::serializer::hwpx::header::agent_numbering_raw_supported(n) {
++        return Err("확장 번호 원본은 7수준 스타일로 교환할 수 없습니다.");
++    }
++    let mut levels = Vec::with_capacity(7);
++    let mut markers = HashMap::new();
++    for (i, h) in n.heads.iter().enumerate() {
++        if h.attr & !0x1ff != 0 || h.attr & 3 == 3 || h.number_format > 14 {
++            return Err("번호 수준에 교환할 수 없는 머리 속성이 있습니다.");
++        }
++        let marker = if h.char_shape_id == u32::MAX { None } else {
++            if !markers.contains_key(&h.char_shape_id) {
++                markers.insert(h.char_shape_id, marker_signature(info, h.char_shape_id)
++                    .ok_or("번호 글자 모양의 글꼴·테두리 참조를 해석할 수 없습니다.")?);
++            }
++            markers.get(&h.char_shape_id).cloned()
++        };
++        levels.push(Level { attributes: (h.attr & 31) as u8, number_format: h.number_format,
++            width_adjust: h.width_adjust, text_distance: h.text_distance, marker,
++            format: n.level_formats[i].clone(), start: n.level_start_numbers[i] });
++    }
++    let resource = PortableNumbering {start: n.start_number, levels: levels.try_into().ok().unwrap()};
++    validate(&resource)?;
++    Ok(resource)
++}
++
++fn validate(value: &PortableNumbering) -> Result<(), &'static str> {
++    for l in &value.levels {
++        if l.attributes > 31 || l.attributes & 3 == 3 || l.number_format > 14
++            || l.format.chars().count() > 500 || l.format.chars().any(char::is_control)
++            || l.marker.as_ref().is_some_and(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
++            return Err("번호 스타일 수준의 형식 또는 글자 모양 지문이 올바르지 않습니다.");
++        }
++    }
++    Ok(())
++}
++
++#[wasm_bindgen]
++impl HwpDocument {
++    #[wasm_bindgen(js_name = getPortableStyleNumbering)]
++    pub fn get_portable_style_numbering(&self, id: u16) -> Result<String, JsValue> {
++        let value = read_numbering(&self.core.document.doc_info, id).map_err(JsValue::from_str)?;
++        Ok(serde_json::to_string(&value).unwrap())
++    }
++
++    // Append a complete independent resource, or reuse a matching one. A source
++    // shape ID or numbering ID must never be interpreted in the target document.
++    #[wasm_bindgen(js_name = ensurePortableStyleNumbering)]
++    pub fn ensure_portable_style_numbering(&mut self, json: &str) -> Result<u16, JsValue> {
++        if json.len() > 24_000 { return Err(JsValue::from_str("번호 정의가 너무 큽니다.")); }
++        let resource: PortableNumbering = serde_json::from_str(json)
++            .map_err(|_| JsValue::from_str("번호 정의의 전체 7수준을 확인하세요."))?;
++        validate(&resource).map_err(JsValue::from_str)?;
++        let info = &mut self.core.document.doc_info;
++        if info.numberings.len() > 200 { return Err(JsValue::from_str("번호 정의 한도 200개를 확인하세요.")); }
++        for id in 1..=info.numberings.len() {
++            if read_numbering(info, id as u16).ok().as_ref() == Some(&resource) { return Ok(id as u16); }
++        }
++        if info.numberings.len() == 200 { return Err(JsValue::from_str("번호 정의 한도 200개를 확인하세요.")); }
++        let mut needed: HashSet<_> = resource.levels.iter().filter_map(|l| l.marker.as_deref()).collect();
++        let mut resolved = HashMap::new();
++        for id in 0..info.char_shapes.len() {
++            if needed.is_empty() { break; }
++            if let Some(signature) = marker_signature(info, id as u32) {
++                if needed.remove(signature.as_str()) { resolved.insert(signature, id as u32); }
++            }
++        }
++        if !needed.is_empty() { return Err(JsValue::from_str("대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.")); }
++        let mut numbering = Numbering::default();
++        numbering.start_number = resource.start;
++        for (i, l) in resource.levels.iter().enumerate() {
++            numbering.heads[i] = NumberingHead { attr: u32::from(l.attributes) | (u32::from(l.number_format) << 5),
++                number_format: l.number_format, width_adjust: l.width_adjust, text_distance: l.text_distance,
++                char_shape_id: l.marker.as_ref().map_or(u32::MAX, |marker| resolved[marker]) };
++            numbering.level_formats[i] = l.format.clone();
++            numbering.level_start_numbers[i] = l.start;
++        }
++        info.numberings.push(numbering);
++        info.raw_stream_dirty = true;
++        Ok(info.numberings.len() as u16)
++    }
++}

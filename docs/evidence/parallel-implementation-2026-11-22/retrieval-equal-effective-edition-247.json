@@ -1,0 +1,521 @@
+{
+  "checklist": [
+    "N033"
+  ],
+  "date": "2026-11-23",
+  "scope": "Current and explicit as-of retrieval with conflicting equal-effective-date editions of one authority, file family and linked folder.",
+  "fixture": "Actual HWP/HWPX with distinct report bytes, explicit single appendix 2 table-cell amounts, and an older open-ended edition.",
+  "formats": [
+    "hwp",
+    "hwpx"
+  ],
+  "modes": [
+    "lexical",
+    "bm25"
+  ],
+  "baseline246r3": {
+    "path": "build/completion-final/n033-equal-edition-246/baseline-browser-counted/result.json",
+    "sha256": "d7b9b174a08d55b66e522886f10fbcfe236f21fb83347cf1406579aab0ceb743",
+    "app": "91b8e9c845ad563ad28b351bedf3091583a73a6e4fa7191429162c956a8d4cea",
+    "wasm": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "generationRequests": 28,
+    "observedConflictCases": 8,
+    "conflictEditionsForwarded": [
+      1,
+      2,
+      3
+    ],
+    "nativeFacade": {
+      "path": "build/completion-final/n033-equal-edition-246/baseline-native/result.json",
+      "sha256": "15a9f699b5fdb216c70333ad49f5aaf76f59d7190a7231ef2b8bd010a435278d"
+    },
+    "rankingSha256": "11b8883d8d6b79ef22e09a45a25a6df0e5e51c3cff7a3b7a0d07d7faa876f988"
+  },
+  "isolatedCandidate": {
+    "path": "build/completion-final/n033-equal-edition-246/candidate-browser-final/result.json",
+    "sha256": "36f94a35535c22e709a4d5f303bb0924ccf87fffa512c5b27ff14c5504298030",
+    "app": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "wasm": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "generationRequests": 20,
+    "baselineWasmReused": true,
+    "conflictCasesWithNoGenerationRequest": 8,
+    "conflictProviderRequests": 0,
+    "identicalControlCases": 20,
+    "nativeFacade": {
+      "path": "build/completion-final/n033-equal-edition-246/candidate-native/result.json",
+      "sha256": "f9fca3185ebfd9a6d0e6a22f60dfa94473d6c42bbc667c5973c05edc7669c322"
+    },
+    "rankingSha256": "83269ec60d758ae2b34626d6e13b708fb3da9ee8c3278950926e90c59d6c2b65"
+  },
+  "deterministicBrowserSummary": {
+    "path": "build/completion-final/n033-equal-edition-246/summary.json",
+    "sha256": "ee988a016fa983c2cfe242a6aca9b2d7e7d559f7b1912d0b7637d3199c2724ad"
+  },
+  "caseCounts": {
+    "currentConflict": 4,
+    "asOfConflict": 4,
+    "earlierEdition": 4,
+    "singleActiveEdition": 4,
+    "explicitComparison": 4,
+    "identicalAppendix": 8
+  },
+  "actualLocalQwen": {
+    "alias": "qwen35-review",
+    "evidence": {
+      "path": "build/completion-final/n033-equal-edition-246/candidate-qwen/result.json",
+      "sha256": "d9f90ff46802323ec610a612cc56238d7e063116d436d842a20a27b43e29da4b"
+    },
+    "actualModelCalls": 2,
+    "conflictsWithNoModelCall": 2,
+    "qwen": [
+      {
+        "format": "hwp",
+        "mode": "bm25",
+        "liveRequest": {
+          "format": "hwp",
+          "scenario": "single-current",
+          "httpStatus": 200,
+          "schema": "jueony_appendix_amount",
+          "model": "qwen35-review",
+          "sourceId": "chunk:10785516fdbdea919ecaa42fd200145895c0e9f297c0ebafe0965a9e890d4afd",
+          "latestSourceSha256": "f9d5a4b11f041e840b35b5bb8625838f1a5973cb66ceb4a7996438c521571d9f",
+          "referenceCount": 1,
+          "documentSent": false,
+          "answer": "64,218원"
+        },
+        "activeEditionCell": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 3,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        "conflictWarning": "시행일이 같은 판본의 내용이 달라 적용할 별첨을 확인할 수 없습니다. 적용할 판본을 하나만 선택해 주세요.",
+        "conflictGenerationRequests": 0,
+        "conflictProviderCalls": 0
+      },
+      {
+        "format": "hwpx",
+        "mode": "bm25",
+        "liveRequest": {
+          "format": "hwpx",
+          "scenario": "single-current",
+          "httpStatus": 200,
+          "schema": "jueony_appendix_amount",
+          "model": "qwen35-review",
+          "sourceId": "chunk:33aff6fcc79539504bdacb45746bbbd9bbddd19f1422174b588107d9dd059adc",
+          "latestSourceSha256": "df1677712ef5aff78142b66b2aa394caae1019921aaf3b523be5e6508143bbe2",
+          "referenceCount": 1,
+          "documentSent": false,
+          "answer": "64,218원"
+        },
+        "activeEditionCell": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 3,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        "conflictWarning": "시행일이 같은 판본의 내용이 달라 적용할 별첨을 확인할 수 없습니다. 적용할 판본을 하나만 선택해 주세요.",
+        "conflictGenerationRequests": 0,
+        "conflictProviderCalls": 0
+      }
+    ]
+  },
+  "originalsUnchanged": true,
+  "activeDraftUnchanged": true,
+  "fixtures": [
+    {
+      "format": "hwp",
+      "group": "충돌",
+      "edition": 1,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v1.hwp",
+      "period": "2021년 1월 1일",
+      "amount": "31,918원",
+      "sha256": "f436af8d6e8c2447ae2b73ec02cb056299e9416ee79474ec563b020004f99fe6",
+      "appendixSha256": "9651a6f1f30c3c3baef386ea4babf87599e4611aa48684608ee61eabce97fd85",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwp",
+      "group": "충돌",
+      "edition": 2,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v2.hwp",
+      "period": "2024년 1월 1일",
+      "amount": "64,218원",
+      "sha256": "f9d5a4b11f041e840b35b5bb8625838f1a5973cb66ceb4a7996438c521571d9f",
+      "appendixSha256": "5b0a7b1ddeb8ea13ad4e7037fd3cc8fb96c0549eb51763c06d667001184ec9e2",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwp",
+      "group": "충돌",
+      "edition": 3,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v3.hwp",
+      "period": "2024년 1월 1일",
+      "amount": "79,521원",
+      "sha256": "a5eb34b108d164b86e092e12f19a1b301beb7ee6707282692fb828301badee86",
+      "appendixSha256": "5afb8d096dbeca307df6fde40343316fecffaf533b35a3c649cbaf345f834a09",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwp",
+      "group": "중복",
+      "edition": 1,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v1.hwp",
+      "period": "2021년 1월 1일",
+      "amount": "32,917원",
+      "sha256": "5469a81b503a039cd1e310b459c77da79d35797d975f31f29fb3f828c797b417",
+      "appendixSha256": "f04720378e10a68f941c851b8d68c84845bcd79ad9322df01f73398af1952451",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwp",
+      "group": "중복",
+      "edition": 2,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v2.hwp",
+      "period": "2024년 1월 1일",
+      "amount": "65,217원",
+      "sha256": "7a768001eb01d02f988969b08155fdd07decdcf92951cf9cedc60db0b01ccf88",
+      "appendixSha256": "007652d7a76886a6069dabe8dfd9bbf5caff4753c72ed1642d4123b674181e89",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwp",
+      "group": "중복",
+      "edition": 3,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v3.hwp",
+      "period": "2024년 1월 1일",
+      "amount": "65,217원",
+      "sha256": "5e111b8d25185f21cc9cefced538bf7455ec4db4a6b9b13a49c9d035202cc5a5",
+      "appendixSha256": "007652d7a76886a6069dabe8dfd9bbf5caff4753c72ed1642d4123b674181e89",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "충돌",
+      "edition": 1,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v1.hwpx",
+      "period": "2021년 1월 1일",
+      "amount": "31,918원",
+      "sha256": "8ad351b7d1cbc1541425a72457f69c65304dec91f7daeb93a4570dbd018e0280",
+      "appendixSha256": "9651a6f1f30c3c3baef386ea4babf87599e4611aa48684608ee61eabce97fd85",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "충돌",
+      "edition": 2,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v2.hwpx",
+      "period": "2024년 1월 1일",
+      "amount": "64,218원",
+      "sha256": "df1677712ef5aff78142b66b2aa394caae1019921aaf3b523be5e6508143bbe2",
+      "appendixSha256": "5b0a7b1ddeb8ea13ad4e7037fd3cc8fb96c0549eb51763c06d667001184ec9e2",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "충돌",
+      "edition": 3,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "충돌 민원 규정 v3.hwpx",
+      "period": "2024년 1월 1일",
+      "amount": "79,521원",
+      "sha256": "857f00e7acae6a5c82b041ac48129b1c55c87b7922bacd216cd7b7f5d13e05f3",
+      "appendixSha256": "5afb8d096dbeca307df6fde40343316fecffaf533b35a3c649cbaf345f834a09",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "중복",
+      "edition": 1,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v1.hwpx",
+      "period": "2021년 1월 1일",
+      "amount": "32,917원",
+      "sha256": "7daaaa99b0da7d6880630a857f48d166f2a53c39d64db3266445173fc070ad7a",
+      "appendixSha256": "f04720378e10a68f941c851b8d68c84845bcd79ad9322df01f73398af1952451",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "중복",
+      "edition": 2,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v2.hwpx",
+      "period": "2024년 1월 1일",
+      "amount": "65,217원",
+      "sha256": "d7cd887321c11077ec1ce6f45578a444e289e291a8060b5f69c3c99e50d8eb40",
+      "appendixSha256": "007652d7a76886a6069dabe8dfd9bbf5caff4753c72ed1642d4123b674181e89",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "group": "중복",
+      "edition": 3,
+      "authority": "민원 문서 전환 사업의 환경부담금 상한",
+      "name": "중복 민원 규정 v3.hwpx",
+      "period": "2024년 1월 1일",
+      "amount": "65,217원",
+      "sha256": "1c89679e439f40cc582d377da50634d19fbe38a3127cd9dc5dacb6dc88f5be1c",
+      "appendixSha256": "007652d7a76886a6069dabe8dfd9bbf5caff4753c72ed1642d4123b674181e89",
+      "nativeAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 3,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        }
+      }
+    }
+  ],
+  "official247": {
+    "status": "passed",
+    "path": "build/completion-final/n033-equal-edition-246/official-247-browser/result.json",
+    "sha256": "a5f59dc739dc8b42cfffd030aa51887c9eab107c3fb332cf30bb6c2c6f3094a7",
+    "app": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "wasm": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "generationRequests": 20,
+    "summary": {
+      "path": "build/completion-final/n033-equal-edition-246/official-247-summary.json",
+      "sha256": "3ad2d7ff692d061d2c5f3084bf94c63cc67f6659952d969a9c83063d7577d230"
+    },
+    "actualLocalQwen": {
+      "alias": "qwen35-review",
+      "evidence": {
+        "path": "build/completion-final/n033-equal-edition-246/official-247-qwen/result.json",
+        "sha256": "40e29a9025931b7af7ea3163794924caf61510841e490cb6b89d8129eb9f6d79"
+      },
+      "actualModelCalls": 2,
+      "conflictsWithNoModelCall": 2,
+      "qwen": [
+        {
+          "format": "hwp",
+          "mode": "bm25",
+          "liveRequest": {
+            "format": "hwp",
+            "scenario": "single-current",
+            "httpStatus": 200,
+            "schema": "jueony_appendix_amount",
+            "model": "qwen35-review",
+            "sourceId": "chunk:ba843b0ba42389945bd0ed2d3b1e09878b6b065832c6f83b5ac4abf074bc4539",
+            "latestSourceSha256": "f9d5a4b11f041e840b35b5bb8625838f1a5973cb66ceb4a7996438c521571d9f",
+            "referenceCount": 1,
+            "documentSent": false,
+            "answer": "64,218원"
+          },
+          "activeEditionCell": {
+            "kind": "hwp",
+            "section": 0,
+            "paragraph": 3,
+            "offset": 0,
+            "cell": {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParagraph": 0,
+              "row": 0,
+              "column": 1
+            }
+          },
+          "conflictWarning": "시행일이 같은 판본의 내용이 달라 적용할 별첨을 확인할 수 없습니다. 적용할 판본을 하나만 선택해 주세요.",
+          "conflictGenerationRequests": 0,
+          "conflictProviderCalls": 0
+        },
+        {
+          "format": "hwpx",
+          "mode": "bm25",
+          "liveRequest": {
+            "format": "hwpx",
+            "scenario": "single-current",
+            "httpStatus": 200,
+            "schema": "jueony_appendix_amount",
+            "model": "qwen35-review",
+            "sourceId": "chunk:7241141883ee15f05e68801a16e3297166d61ecb3e9427cc4af0024104ae4085",
+            "latestSourceSha256": "df1677712ef5aff78142b66b2aa394caae1019921aaf3b523be5e6508143bbe2",
+            "referenceCount": 1,
+            "documentSent": false,
+            "answer": "64,218원"
+          },
+          "activeEditionCell": {
+            "kind": "hwp",
+            "section": 0,
+            "paragraph": 3,
+            "offset": 0,
+            "cell": {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParagraph": 0,
+              "row": 0,
+              "column": 1
+            }
+          },
+          "conflictWarning": "시행일이 같은 판본의 내용이 달라 적용할 별첨을 확인할 수 없습니다. 적용할 판본을 하나만 선택해 주세요.",
+          "conflictGenerationRequests": 0,
+          "conflictProviderCalls": 0
+        }
+      ]
+    }
+  },
+  "limitations": [
+    "The deterministic browser matrix measures source delivery through a local capture responder.",
+    "The two real Qwen answers use the unmodified structured application request for one selected current edition. Conflict requests remain local and send no references.",
+    "Scope is one linked root, one matching authority and edition family, and one explicitly named appendix. The fixture is synthetic."
+  ]
+}

@@ -5,6 +5,7 @@ import {importStyleNames,importStylePackage} from './style-package-native.ts';
 import {currentStyleCatalogSha256} from './style-shortcut-consumer.ts';
 import {inspectStyleStoredTimeGuard} from './style-stored-time-warning-n013.ts';
 import type {StyleStoredTimeGuard,StyleStoredTimeWarning} from './style-stored-time-warning-n013.ts';
+import {preflightDocumentEdit} from './edit-preflight.ts';
 
 type ProfileStore={read():StyleGalleryProfile|undefined};
 type PlannedSlot={slot:number;styleId:number;styleName:string;styleType:0|1;source:'package'|'document'};
@@ -69,6 +70,21 @@ export function applyAndBindStyleGalleryPreview(profileStore:ProfileStore,shortc
 export function previewStyleGallery(store:ProfileStore,wasm:any,selection:{profileId:string;profileName:string;entryId:string}):StyleGalleryPreview {
   const plan=planning(store,wasm,selection);
   return {version:1,profileId:plan.checked.id,profileName:plan.checked.name,entryId:plan.entry.id,entryLabel:plan.entry.label,profileSha256:plan.profileSha256,documentSha256:plan.documentSha256,expectedStyleIds:plan.expectedStyleIds,slots:plan.slots,storedTime:plan.storedTime};
+}
+
+export function preflightStyleGalleryPreview(store:ProfileStore,wasm:any,preview:StyleGalleryPreview,
+  options:{acknowledgeWarnings?:readonly StyleGalleryWarning['code'][]}={}):void {
+  const expected=digest(preview);
+  const stale=()=>new Error('프로필, 번호키, 문서 스타일 또는 저장 날짜 상태가 바뀌었습니다. 다시 미리 보세요.');
+  if(digest(previewStyleGallery(store,wasm,preview))!==expected)throw stale();
+  preflightDocumentEdit(wasm,scratch=>{
+    const saved=previewStyleGallery(store,scratch,preview);
+    // The save check has compared the stored dates. HWPX can rewrite their
+    // storage owner while leaving the dates and the acknowledged warning intact.
+    const comparable={...saved,storedTime:{...saved.storedTime,evidenceSha256:preview.storedTime.evidenceSha256}};
+    if(digest(comparable)!==expected)throw stale();
+    applyStyleGalleryPreview(store,scratch,saved,options);
+  });
 }
 
 /** Apply the exact preview; every stale/conflict check completes before mutation. */

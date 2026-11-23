@@ -97,6 +97,36 @@ test('Google authentication denies network policy and rejects cancelled, denied 
  assert.throws(()=>oauth.take(denied.id),/다시 시작/u);
 });
 
+test('another window can replace or remove an existing connection without a pending Google result restoring it',async t=>{
+ for(const action of ['replace','remove'])await t.test(action,async context=>{
+  const token=Promise.withResolvers(),started=Promise.withResolvers();
+  let stored=[{config,key:'synthetic-original'}],revocations=0;
+  const oauth=createGeminiOAuth({...desktop,request:async url=>{
+   if(url.endsWith('/revoke')){revocations++;return new Response(null,{status:200});}
+   return {ok:true,json(){started.resolve();return token.promise;}};
+  }});
+  context.after(()=>oauth.cancel());
+  const store={available:true,load:async()=>structuredClone(stored),
+   save:async records=>{stored=structuredClone(records);},clear:async()=>{stored=[];}};
+  const registry=new Map([['gemini',()=>({})]]);
+  const models=await createModelService({registry,connectionStore:store,geminiOAuth:oauth});
+  const flow=await models.beginGeminiOAuth({config,remember:true});
+  const link=new URL(flow.url),callback=new URL(link.searchParams.get('redirect_uri'));
+  callback.search=new URLSearchParams({code:'synthetic-code',state:link.searchParams.get('state')});
+  assert.equal((await fetch(callback,{redirect:'manual'})).status,303);
+  await started.promise;
+  if(action==='replace')await models.configure({config:{...config,label:'두 번째 창의 연결'},key:'synthetic-replacement',remember:true});
+  else await models.removeConnection(config.id);
+  const latest=structuredClone(stored);
+  token.resolve(credentials);
+  await assert.rejects(settle(()=>models.finishGeminiOAuth(flow.id)),/다시 시작/u);
+  assert.deepEqual(stored,latest);
+  const reopened=await createModelService({registry,connectionStore:store,geminiOAuth:oauth});
+  assert.deepEqual(reopened.connections(),models.connections());
+  assert.equal(revocations,0);
+ });
+});
+
 test('Gemini uses bearer and quota project for doc-free probes and binds OAuth headers to the official model endpoint',async t=>{
  const headers={Authorization:'Bearer test-access','x-goog-user-project':'fixture-project'};
  assert.throws(()=>createGemini({...config,endpoint:'https://example.com/v1beta'},undefined,()=>headers),/공식 Gemini/u);

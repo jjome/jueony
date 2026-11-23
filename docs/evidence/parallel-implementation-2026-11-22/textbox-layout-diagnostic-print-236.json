@@ -1,0 +1,458 @@
+{
+  "task": "G125",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "6088c3d5ea2f528640d7ea4c8db97070977d1ea465312542bd322f08f38ccefc",
+  "rawChromeReportSha256": "746f78ccd2e20d8f347d1bb0ecd39512a2e16b6f223c099aa4c9520a732d72d3",
+  "provider": "Actual local Qwen",
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "8501817c8a9d7ed7f2628913322450f761370a47b390897276cfc89638f7e60b",
+      "finding": {
+        "rule": "page-overflow",
+        "label": "1쪽 · 글상자의 글줄이 종이 경계를 벗어납니다.",
+        "address": {
+          "section": 0,
+          "paragraph": 1,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "offset": 6,
+          "textBox": true
+        },
+        "page": 0
+      },
+      "edit": {
+        "pageWidthPx": 793.7,
+        "runs": [
+          {
+            "text": "shape ",
+            "x": 720,
+            "widthPx": 44.4,
+            "charStart": 0
+          },
+          {
+            "text": "한😀 ",
+            "x": 764.4,
+            "widthPx": 37.9,
+            "charStart": 6
+          },
+          {
+            "text": "marker",
+            "x": 802.4,
+            "widthPx": 47.3,
+            "charStart": 9
+          }
+        ]
+      },
+      "print": {
+        "pageWidthPx": 793.7,
+        "runs": [
+          {
+            "text": "shape ",
+            "x": 720,
+            "widthPx": 44.4,
+            "charStart": 0
+          },
+          {
+            "text": "한😀 ",
+            "x": 764.4,
+            "widthPx": 26.3,
+            "charStart": 6
+          },
+          {
+            "text": "marker",
+            "x": 790.7,
+            "widthPx": 47.3,
+            "charStart": 9
+          }
+        ]
+      },
+      "ink": {
+        "inside": 305,
+        "outside": 0
+      },
+      "platformFonts": [
+        {
+          "text": "s",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "h",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "a",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "p",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "e",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "한",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "😀",
+          "fonts": [
+            {
+              "familyName": "Segoe UI Emoji",
+              "postScriptName": "SegoeUIEmoji",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "m",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "a",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "r",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "k",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "e",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "r",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        }
+      ],
+      "printMedia": {
+        "printToolbar": "none",
+        "overflow": "hidden",
+        "viewBox": "0 0 793.7066666666667 1122.48"
+      }
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "5a0dd67da86e948c5e3673ab7223418490c972b5774b1a3addd3a0df6ce870b7",
+      "finding": {
+        "rule": "page-overflow",
+        "label": "1쪽 · 글상자의 글줄이 종이 경계를 벗어납니다.",
+        "address": {
+          "section": 0,
+          "paragraph": 1,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "offset": 6,
+          "textBox": true
+        },
+        "page": 0
+      },
+      "edit": {
+        "pageWidthPx": 793.7,
+        "runs": [
+          {
+            "text": "shape ",
+            "x": 720,
+            "widthPx": 44.4,
+            "charStart": 0
+          },
+          {
+            "text": "한😀 ",
+            "x": 764.4,
+            "widthPx": 37.9,
+            "charStart": 6
+          },
+          {
+            "text": "marker",
+            "x": 802.4,
+            "widthPx": 47.3,
+            "charStart": 9
+          }
+        ]
+      },
+      "print": {
+        "pageWidthPx": 793.7,
+        "runs": [
+          {
+            "text": "shape ",
+            "x": 720,
+            "widthPx": 44.4,
+            "charStart": 0
+          },
+          {
+            "text": "한😀 ",
+            "x": 764.4,
+            "widthPx": 26.3,
+            "charStart": 6
+          },
+          {
+            "text": "marker",
+            "x": 790.7,
+            "widthPx": 47.3,
+            "charStart": 9
+          }
+        ]
+      },
+      "ink": {
+        "inside": 305,
+        "outside": 0
+      },
+      "platformFonts": [
+        {
+          "text": "s",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "h",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "a",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "p",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "e",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "한",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "😀",
+          "fonts": [
+            {
+              "familyName": "Segoe UI Emoji",
+              "postScriptName": "SegoeUIEmoji",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "m",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "a",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "r",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "k",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "e",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        },
+        {
+          "text": "r",
+          "fonts": [
+            {
+              "familyName": "Batang",
+              "postScriptName": "Batang",
+              "isCustomFont": false,
+              "glyphCount": 1
+            }
+          ]
+        }
+      ],
+      "printMedia": {
+        "printToolbar": "none",
+        "overflow": "hidden",
+        "viewBox": "0 0 793.7066666666667 1122.48"
+      }
+    }
+  ],
+  "sameObjectDetected": true,
+  "firstOverflowRunDiffers": true,
+  "physicalPrintCompared": false,
+  "sourceBytesPreserved": true,
+  "externalRequests": []
+}

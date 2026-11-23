@@ -1,0 +1,245 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 836f7716..2d4c6068 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -1,6 +1,7 @@
+ //! 표/셀 CRUD + 속성 조회·수정 관련 native 메서드
+ 
+ mod subdivision_grid;
++mod nested_caption_attach;
+ 
+ use super::super::helpers::{
+     border_line_type_to_u8_val, color_ref_to_css, fill_json_values, json_bool, json_u32,
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 21605fce..b21ee391 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3754,6 +3754,25 @@ impl HwpDocument {
+         self.table_axis_caption_evidence(section as usize, para as usize, &path).map_err(Into::into)
+     }
+ 
++
++    #[wasm_bindgen(js_name = inspectNestedTableCaptionAttachment)]
++    pub fn inspect_nested_table_caption_attachment_js(
++        &self, section: u32, parent: u32, path_json: &str,
++    ) -> Result<String, JsValue> {
++        let path = parse_cell_path_arg(path_json)?;
++        self.inspect_nested_table_caption_attachment(section as usize, parent as usize, &path)
++            .map(|value| value.to_string()).map_err(Into::into)
++    }
++
++    #[wasm_bindgen(js_name = attachPlainNestedTableCaption)]
++    pub fn attach_plain_nested_table_caption_js(
++        &mut self, section: u32, parent: u32, path_json: &str, request: &str,
++    ) -> Result<String, JsValue> {
++        let path = parse_cell_path_arg(path_json)?;
++        self.attach_plain_nested_table_caption(section as usize, parent as usize, &path, request)
++            .map(|value| value.to_string()).map_err(Into::into)
++    }
++
+     #[wasm_bindgen(js_name = canEditNestedTableAxis)]
+     pub fn can_edit_nested_table_axis(&self, section: u32, para: u32, path_json: &str) -> bool {
+         parse_cell_path_arg(path_json).ok().is_some_and(|path|
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach.rs b/src/document_core/commands/table_ops/nested_caption_attach.rs
+new file mode 100644
+index 00000000..81b7d860
+--- /dev/null
++++ b/src/document_core/commands/table_ops/nested_caption_attach.rs
+@@ -0,0 +1,197 @@
++//! A plain bottom caption on one owned, unprotected nested table.
++use crate::document_core::{DocumentCore, TABLE_CAPTION_CELL_SENTINEL};
++use crate::error::HwpError;
++use crate::model::control::Control;
++use crate::model::paragraph::{CharShapeRef, Paragraph};
++use crate::model::shape::{Caption, CaptionDirection};
++use crate::model::table::Table;
++use serde_json::{json, Value};
++
++fn unavailable() -> HwpError {
++    HwpError::RenderError("새 캡션을 붙일 중첩 표의 소유 경로와 한 쪽 배치를 확인할 수 없습니다.".into())
++}
++
++type Path = [(usize, usize, usize)];
++
++fn path_value(path: &Path) -> Value {
++    Value::Array(path.iter().map(|&(control, cell, paragraph)| {
++        json!({"controlIndex": control, "cellIndex": cell, "cellParaIndex": paragraph})
++    }).collect())
++}
++
++fn parse_json(wire: String) -> Result<Value, HwpError> {
++    serde_json::from_str(&wire).map_err(|_| unavailable())
++}
++
++fn box_size(row: &Value) -> Option<(f64, f64, f64, f64)> {
++    let (x, y, w, h) = (row["x"].as_f64()?, row["y"].as_f64()?, row["w"].as_f64()?, row["h"].as_f64()?);
++    (x >= 0.0 && y >= 0.0 && w > 0.0 && h > 0.0).then_some((x, y, w, h))
++}
++
++fn overlaps(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> bool {
++    a.0 + a.2 > b.0 + 0.2 && b.0 + b.2 > a.0 + 0.2
++        && a.1 + a.3 > b.1 + 0.2 && b.1 + b.3 > a.1 + 0.2
++}
++
++struct Placement {
++    fixed: Value,
++    runs: Vec<Value>,
++    owner_box: (f64, f64, f64, f64),
++    table_edges: (f64, f64, f64),
++    paper: (f64, f64),
++}
++
++impl DocumentCore {
++    fn plain_nested_caption_attach_source(
++        &self, section: usize, parent: usize, path: &Path,
++    ) -> Option<(&Table, &Paragraph)> {
++        let &[(outer_control, owner_cell, owner_para), (inner_control, 0, 0)] = path else { return None; };
++        if self.page_count() != 1 || self.document.sections.len() != 1 || section != 0
++            || !matches!(self.source_format, crate::parser::FileFormat::Hwp | crate::parser::FileFormat::Hwpx)
++        {
++            return None;
++        }
++        let root = self.document.sections.get(section)?.paragraphs.get(parent)?;
++        let Control::Table(outer) = root.controls.get(outer_control)? else { return None; };
++        let owner = outer.cells.get(owner_cell)?;
++        let container = owner.paragraphs.get(owner_para)?;
++        if outer.repeat_header || !outer.zones.is_empty() || owner.row_span != 1 || owner.col_span != 1
++            || owner.is_header || owner.text_direction != 0 || owner.field_name.is_some()
++            || !container.field_ranges.is_empty() || !container.orphan_field_ends.is_empty()
++            || !container.range_tags.is_empty() || !container.markpen_marks.is_empty()
++            || !container.title_marks.is_empty() || container.controls.len() != 1 || inner_control != 0
++        {
++            return None;
++        }
++        let table = self.nested_axis_table(section, parent, path)?;
++        if table.caption.is_some() || !table.common.treat_as_char || table.row_count > 8
++            || table.col_count > 8 || table.cells.len() > 32 || table.common.width == 0
++            || table.common.width > i32::MAX as u32 || table.cells.iter().any(|cell| {
++                cell.row_span != 1 || cell.col_span != 1 || cell.text_direction != 0
++                    || cell.field_name.is_some() || cell.paragraphs.len() != 1
++                    || cell.paragraphs.iter().any(|p| !p.controls.is_empty() || p.text.is_empty())
++            })
++        {
++            return None;
++        }
++        Some((table, root))
++    }
++
++    fn plain_nested_caption_placement(
++        &self, section: usize, parent: usize, path: &Path,
++    ) -> Result<Placement, HwpError> {
++        if self.page_count() != 1 { return Err(unavailable()); }
++        let owner_path = path_value(&[(path[0].0, 0, 0)]);
++        let table_path = path_value(path);
++        let caption_path = path_value(&[path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)]);
++        let outer = parse_json(self.get_table_cell_bboxes_by_path_native(section, parent, &owner_path.to_string())?)?;
++        let target = parse_json(self.get_table_cell_bboxes_by_path_native(section, parent, &table_path.to_string())?)?;
++        let owner = outer.as_array().and_then(|cells| cells.iter().find(|cell| cell["cellIdx"] == path[0].1))
++            .filter(|cell| cell["pageIndex"] == 0).ok_or_else(unavailable)?;
++        let owner_box = box_size(owner).ok_or_else(unavailable)?;
++        let cells = target.as_array().filter(|cells| !cells.is_empty()).ok_or_else(unavailable)?;
++        let mut edges = (f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
++        for cell in cells {
++            let (x, y, w, h) = box_size(cell).ok_or_else(unavailable)?;
++            if cell["pageIndex"] != 0 { return Err(unavailable()); }
++            edges.0 = edges.0.min(x);
++            edges.1 = edges.1.max(x + w);
++            edges.2 = edges.2.max(y + h);
++        }
++        let runs = parse_json(self.get_page_text_layout_native(0)?)?;
++        let runs = runs["runs"].as_array().ok_or_else(unavailable)?;
++        let (caption, other): (Vec<_>, Vec<_>) = runs.iter().cloned().partition(|run| {
++            run["secIdx"] == section && run["parentParaIdx"] == parent && run["cellPath"] == caption_path
++        });
++        let controls = parse_json(self.get_page_control_layout_native(0)?)?;
++        let page = parse_json(self.get_page_info_native(0)?)?;
++        let paper = (page["width"].as_f64().filter(|width| *width > 0.0).ok_or_else(unavailable)?,
++            page["height"].as_f64().filter(|height| *height > 0.0).ok_or_else(unavailable)?);
++        Ok(Placement { fixed: json!([outer, target, controls, other, paper]), runs: caption, owner_box, table_edges: edges, paper })
++    }
++
++    pub(crate) fn inspect_nested_table_caption_attachment(
++        &self, section: usize, parent: usize, path: &Path,
++    ) -> Result<Value, HwpError> {
++        let (table, root) = self.plain_nested_caption_attach_source(section, parent, path).ok_or_else(unavailable)?;
++        let placement = self.plain_nested_caption_placement(section, parent, path)?;
++        if !placement.runs.is_empty() { return Err(unavailable()); }
++        let style = self.document.doc_info.styles.first().filter(|style| style.style_type == 0)
++            .ok_or_else(unavailable)?;
++        let para_shape = self.document.doc_info.para_shapes.get(usize::from(style.para_shape_id)).ok_or_else(unavailable)?;
++        let char_shape = self.document.doc_info.char_shapes.get(usize::from(style.char_shape_id)).ok_or_else(unavailable)?;
++        let evidence = json!([section, parent, path, root, style, para_shape, char_shape, placement.fixed]);
++        let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++        Ok(json!({"section":section, "parent":parent, "path":path_value(path), "page":0, "direction":"Bottom",
++            "rowCount":table.row_count, "columnCount":table.col_count, "token":token}))
++    }
++
++    pub(crate) fn attach_plain_nested_table_caption(
++        &mut self, section: usize, parent: usize, path: &Path, request: &str,
++    ) -> Result<Value, HwpError> {
++        #[derive(serde::Deserialize)]
++        #[serde(deny_unknown_fields)]
++        struct Request {token:String, text:String}
++        let Request {token, text} = serde_json::from_str(request).map_err(|_| unavailable())?;
++        if text.trim() != text || text.is_empty() || text.chars().count() > 160
++            || text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
++            || self.inspect_nested_table_caption_attachment(section, parent, path)?["token"] != token
++        {
++            return Err(unavailable());
++        }
++
++        let before = self.plain_nested_caption_placement(section, parent, path)?;
++        let width = self.nested_axis_table(section, parent, path).ok_or_else(unavailable)?.common.width;
++        let style = self.document.doc_info.styles.first().ok_or_else(unavailable)?;
++        let mut paragraph = Paragraph::new_empty();
++        paragraph.para_shape_id = style.para_shape_id;
++        paragraph.char_shapes.push(CharShapeRef { start_pos: 0, char_shape_id: u32::from(style.char_shape_id) });
++        paragraph.insert_text_at(0, &text);
++        let caption = Caption { direction: CaptionDirection::Bottom, width, max_width: width, spacing: 283,
++            paragraphs: vec![paragraph], ..Default::default() };
++        let original = self.document.sections[section].clone();
++        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        let result = (|| {
++            let table = self.resolve_table_mut_by_cell_path(section, parent, path)?;
++            table.caption = Some(caption);
++            table.common.attr |= 1 << 29;
++            self.document.sections[section].raw_stream = None;
++            self.reflow_cell_paragraph_by_path(section, parent, &caption_path, 0);
++            self.recompose_section(section);
++            self.paginate_if_needed();
++            let after = self.plain_nested_caption_placement(section, parent, path)?;
++            let [run] = after.runs.as_slice() else { return Err(unavailable()); };
++            let rect = box_size(run).ok_or_else(unavailable)?;
++            let (x, y, w, h) = rect;
++            let existing = after.fixed[3].as_array().ok_or_else(unavailable)?;
++            let objects = after.fixed[2]["controls"].as_array().ok_or_else(unavailable)?;
++            let collision = existing.iter().filter(|run| run["text"].as_str().is_some_and(|text| !text.is_empty()))
++                .chain(objects.iter().filter(|object| object["type"] != "table"))
++                .filter_map(box_size).any(|bounds| overlaps(rect, bounds));
++            let (owner_x, owner_y, owner_w, owner_h) = after.owner_box;
++            let (left, right, bottom) = after.table_edges;
++            if before.fixed != after.fixed || run["text"] != text || run["charStart"] != 0
++                || x < left - 0.2 || x + w > right + 0.2 || y < bottom - 0.2
++                || x < owner_x - 0.2 || x + w > owner_x + owner_w + 0.2
++                || y < owner_y - 0.2 || y + h > owner_y + owner_h + 0.2
++                || x + w > after.paper.0 || y + h > after.paper.1 || collision
++            {
++                return Err(unavailable());
++            }
++            let evidence = parse_json(self.table_axis_caption_evidence(section, parent, path)?)?;
++            if evidence["kind"] != "plain" || evidence["text"] != text || evidence["direction"] != "Bottom"
++                || evidence["lines"].as_array().is_none_or(|lines| lines.len() != 1)
++            {
++                return Err(unavailable());
++            }
++            Ok(json!({"ok":true,"section":section,"parent":parent,"page":0,"path":path_value(&caption_path),
++                "direction":"Bottom","text":text}))
++        })();
++        if result.is_err() {
++            self.document.sections[section] = original;
++            self.recompose_section(section);
++            self.paginate_if_needed();
++        }
++        result
++    }
++}

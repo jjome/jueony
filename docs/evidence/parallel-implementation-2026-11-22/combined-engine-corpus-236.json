@@ -1,0 +1,551 @@
+{
+  "schemaVersion": 1,
+  "corpusId": "n041-synthetic-engine-corpus-v2",
+  "status": "PASS_ENGINE_ONLY",
+  "generatedSynthetic": true,
+  "engine": {
+    "sourceId": "4ee7a5bd6be210ba",
+    "jsSha256": "540b30305e0cd34893b4ac0842a25afe673d24bd0daadfc4fe3ebe2d42a55ffa",
+    "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "optimized": false,
+    "buildMode": "native-review-no-opt",
+    "builtAt": "2026-11-22T16:10:58.2798094Z",
+    "baseCommit": "1a76570e833917d15817415a53c09ad61ab3203f",
+    "patchCount": 236
+  },
+  "summary": {
+    "total": 12,
+    "passed": 12,
+    "failed": 0
+  },
+  "results": [
+    {
+      "id": "C01-hwp",
+      "caseId": "C01",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "7edc593932072c17eb2e9ffd55d34dd820b374845bdd42f12a185e4853643f7c",
+        "bytes": 12800
+      },
+      "output": {
+        "sha256": "7edc593932072c17eb2e9ffd55d34dd820b374845bdd42f12a185e4853643f7c",
+        "bytes": 12800
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"합성 문서 기본 본문 😀 2026-11-09\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C01-hwpx",
+      "caseId": "C01",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "65232ff504d0f79402cc97278334e7f959bb3af56262d6cff13357cf1cd56712",
+        "bytes": 7993
+      },
+      "output": {
+        "sha256": "59fc7ff458bc9104fc0a5dc641b7fe7a240badd4ee79287b2b636ab4324d46b9",
+        "bytes": 8027
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"합성 문서 기본 본문 😀 2026-11-09\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C02-hwp",
+      "caseId": "C02",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "c20efa796901e65a6a65e55917b83ee6fd72f2a54c9c36e054e580712f2b5df9",
+        "bytes": 12800
+      },
+      "output": {
+        "sha256": "c20efa796901e65a6a65e55917b83ee6fd72f2a54c9c36e054e580712f2b5df9",
+        "bytes": 12800
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 2,
+        "sections": 1,
+        "text": "\"첫 쪽 경계 본문 😀\\r\\n둘째 쪽 본문\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 37,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C02-hwpx",
+      "caseId": "C02",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "3eee20e2ae88dc8a05a4eb88d049a38940c9313b19a5a8ee545abd3a4e0302af",
+        "bytes": 8083
+      },
+      "output": {
+        "sha256": "56b66928e8167d7a1268b82605c69fcee9ece3444ca1ed1e467bbafe3ed34033",
+        "bytes": 8117
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 2,
+        "sections": 1,
+        "text": "\"첫 쪽 경계 본문 😀\\r\\n둘째 쪽 본문\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 37,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C03-hwp",
+      "caseId": "C03",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "e94ff980133e37304fef0654f6df9cbb12687eac15743c3f0bbe67199de30a82",
+        "bytes": 13312
+      },
+      "output": {
+        "sha256": "e94ff980133e37304fef0654f6df9cbb12687eac15743c3f0bbe67199de30a82",
+        "bytes": 13312
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"표 검수 본문\\r\\n\\r\\n항목\\r\\n일정\\r\\n준비\\r\\n11월\\r\\n\\r\\n\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 1,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": [
+          "table"
+        ]
+      },
+      "preservation": {
+        "checked": 38,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C03-hwpx",
+      "caseId": "C03",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "01f2ccad943c25af26fd76d8bbc116639ac3bf01560e7732e17a64c2f9d164a8",
+        "bytes": 8706
+      },
+      "output": {
+        "sha256": "67ec714d96ef25bd0468e58885f1ddc27a9a19b55700a798bf6ea88b65ac1e2c",
+        "bytes": 8741
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"표 검수 본문\\r\\n\\r\\n항목\\r\\n일정\\r\\n준비\\r\\n11월\\r\\n\\r\\n\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 1,
+        "pictures": 0,
+        "fields": 0,
+        "objectKinds": [
+          "table"
+        ]
+      },
+      "preservation": {
+        "checked": 38,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C04-hwp",
+      "caseId": "C04",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "e6062808df8fa939602adfef02f4efe24c4f8c1ba705439ac711c443e9bac8b8",
+        "bytes": 13312
+      },
+      "output": {
+        "sha256": "e6062808df8fa939602adfef02f4efe24c4f8c1ba705439ac711c443e9bac8b8",
+        "bytes": 13312
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 1,
+        "fields": 0,
+        "objectKinds": [
+          "picture"
+        ]
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C04-hwpx",
+      "caseId": "C04",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "30b11141909ac0850acc4a8ae573fa081307872414c68265b86d5a399f4ce782",
+        "bytes": 8736
+      },
+      "output": {
+        "sha256": "7231d640f599020bd92942fb9728f828597e4343e5cca9c063518d1632b6c5fe",
+        "bytes": 8770
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 1,
+        "fields": 0,
+        "objectKinds": [
+          "picture"
+        ]
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C05-hwp",
+      "caseId": "C05",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "795f43bed0533e80ec9110307919371e7b24ccb8e0edf0248f47c4d9e0f23ea0",
+        "bytes": 13312
+      },
+      "output": {
+        "sha256": "795f43bed0533e80ec9110307919371e7b24ccb8e0edf0248f47c4d9e0f23ea0",
+        "bytes": 13312
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"필드 앞입력 안내 뒤\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 1,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C05-hwpx",
+      "caseId": "C05",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "6f7f0c32467f67e4a97ba107cf9b60c15a82a13d89ec7ed3f8000a02a0e3d4c4",
+        "bytes": 8141
+      },
+      "output": {
+        "sha256": "509df20f40bee35b7757d13aa1480deaadadb9a264d17e59ab20cfc5248e3d43",
+        "bytes": 8175
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 1,
+        "sections": 1,
+        "text": "\"필드 앞입력 안내 뒤\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 0,
+        "pictures": 0,
+        "fields": 1,
+        "objectKinds": []
+      },
+      "preservation": {
+        "checked": 36,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C06-hwp",
+      "caseId": "C06",
+      "format": "hwp",
+      "status": "PASS",
+      "input": {
+        "sha256": "ab81d099ad1d0414cb8ff83b1bce4e90f5ba419273efd1d38e26ec001d188197",
+        "bytes": 13824
+      },
+      "output": {
+        "sha256": "ab81d099ad1d0414cb8ff83b1bce4e90f5ba419273efd1d38e26ec001d188197",
+        "bytes": 13824
+      },
+      "features": {
+        "sourceFormat": "hwp",
+        "pages": 2,
+        "sections": 1,
+        "text": "\"업무 입력 안내검수 대상 😀\\r\\n둘째 쪽 검수 표\\r\\n\\r\\n항목\\r\\n일정\\r\\n준비\\r\\n11월\\r\\n\\r\\n\\r\\n\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 1,
+        "pictures": 1,
+        "fields": 1,
+        "objectKinds": [
+          "picture",
+          "table"
+        ]
+      },
+      "preservation": {
+        "checked": 40,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    },
+    {
+      "id": "C06-hwpx",
+      "caseId": "C06",
+      "format": "hwpx",
+      "status": "PASS",
+      "input": {
+        "sha256": "08500140de55186a0e152a312355703a25d2688927f14f6611cb0082e10b2fca",
+        "bytes": 9505
+      },
+      "output": {
+        "sha256": "6f10e15071d2e5e1fac27e30765f1dbd261ed3a3e3d082041acfdf6f2330b5f0",
+        "bytes": 9540
+      },
+      "features": {
+        "sourceFormat": "hwpx",
+        "pages": 2,
+        "sections": 1,
+        "text": "\"업무 입력 안내검수 대상 😀\\r\\n둘째 쪽 검수 표\\r\\n\\r\\n항목\\r\\n일정\\r\\n준비\\r\\n11월\\r\\n\\r\\n\\r\\n\"",
+        "fonts": [
+          "함초롬돋움",
+          "함초롬바탕"
+        ],
+        "tables": 1,
+        "pictures": 1,
+        "fields": 1,
+        "objectKinds": [
+          "picture",
+          "table"
+        ]
+      },
+      "preservation": {
+        "checked": 40,
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ]
+      },
+      "layout": {
+        "semanticDifferences": 0,
+        "geometryDifferences": 0,
+        "tolerance": 0.2
+      }
+    }
+  ],
+  "limitations": [
+    "같은 Jueony Rust/WASM 엔진의 합성 문서 open-save-reopen 검사다.",
+    "한글 2024 화면·인쇄·복구 경고 비교는 실행하지 않았다.",
+    "기관 실문서와 공개 문서 호환성의 근거가 아니다."
+  ],
+  "sourceReportSha256": "f006bc461ba3ac1d092b08cd1ff019043aa7a29296aaec2cba1e3f0e80e0c28e"
+}

@@ -1,0 +1,63 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "caption-preview-fixture",
+  "modelCalls": 8,
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "mixed",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “접수 설명” → “검😀 내용”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "9762c4fcc446a71f2ddb7ad801a91dada5a8450717230e3dffb397a37eb91d4b",
+      "savedSha256": "9dea0db6e08f96deec3ac60ceb588ef4774601ce3e36a5438aee8eda5b9b6bd9"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "mixed",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “접수 설명” → “검😀 내용”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "21da4825fb9e54e18e8b6095be6efbb28d0b579ec5c05066403be646c5cb3865",
+      "savedSha256": "570418a563d5a0a36b2957d9c950d8ba988ceb56ccdf567665cab10e5f1ee319"
+    },
+    {
+      "format": "hwp",
+      "scenario": "reflow",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 2번째 문단 · 문구 (빈 문단) → “새 둘째 캡션”, 글줄 수 1줄 → 2줄"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "9c4f29695c636f3aca5a6166e6afc023706844a80fd26e94d2ef3ef08b9a7faa",
+      "savedSha256": "549a0db5e7342e5095037338bc156e2b63337cda49c5ff491dede83f8682e491"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "reflow",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 2번째 문단 · 문구 (빈 문단) → “새 둘째 캡션”, 글줄 수 1줄 → 2줄"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "8d0adb31e19df7777fedf5ea5d364bfbc48bb987d6e0b652af9eec11bd40c0d4",
+      "savedSha256": "af364c1ae81f42c13d301f5834a769753d7a9fa9b384ddb7cb89221f79fb5ffe"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "e221e6af30fc8d9b8f6f33cdf5e8ccf32c6b2d4816f6923475c4c4c11f58df3c",
+  "engineWasmSha256": "2429102f5d038417a0bcaff9f64eddc135d6d2a59158dba5726ef9c24792dbc1"
+}

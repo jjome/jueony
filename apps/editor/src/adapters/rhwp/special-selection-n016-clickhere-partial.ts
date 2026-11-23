@@ -205,8 +205,8 @@ function liveSelection(cursor: PartialClickHereCursorPortN016): {
   return {focus, anchor};
 }
 
-function evidence(
-  document: PartialClickHereDocumentPortN016,
+export function readBodyPartialClickHereEvidence(
+  document: Omit<PartialClickHereDocumentPortN016, 'identity' | 'revision'>,
   section: number,
   paragraph: number,
   selectionStart: number,
@@ -247,6 +247,7 @@ function evidence(
     && (expectedFieldId === undefined || item.fieldId === expectedFieldId));
   if (candidates.length !== 1) return;
   const target = candidates[0];
+  if (rawFields.filter(item => record(item) && item.fieldId === target.fieldId).length !== 1) return;
   const overlapping = fields.filter(item =>
     item.location.sectionIndex === section
     && item.location.paraIndex === paragraph
@@ -399,7 +400,7 @@ export function capturePartialClickHereSelectionN016(
     const selectionStart = Math.min(selected.focus.charOffset, selected.anchor.charOffset);
     const selectionEnd = Math.max(selected.focus.charOffset, selected.anchor.charOffset);
     if (selectionStart === selectionEnd) return;
-    const proof = evidence(
+    const proof = readBodyPartialClickHereEvidence(
       document,
       selected.focus.sectionIndex,
       selected.focus.paragraphIndex,
@@ -443,7 +444,7 @@ export function restorePartialClickHereSelectionN016(
   let original: ReturnType<typeof liveSelection>;
   try {
     const before = documentSeal(document);
-    const proof = evidence(
+    const proof = readBodyPartialClickHereEvidence(
       document,
       saved.section,
       saved.paragraph,
@@ -475,7 +476,7 @@ export function restorePartialClickHereSelectionN016(
       throw new Error('selection-readback');
     }
     const after = documentSeal(document);
-    const afterProof = evidence(document, saved.section, saved.paragraph, saved.selectionStart, saved.selectionEnd, saved.fieldId);
+    const afterProof = readBodyPartialClickHereEvidence(document, saved.section, saved.paragraph, saved.selectionStart, saved.selectionEnd, saved.fieldId);
     if (
       !after
       || after.identity !== before.identity

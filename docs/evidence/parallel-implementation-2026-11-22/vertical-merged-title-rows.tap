@@ -1,0 +1,44 @@
+✔ neutral schema exposes exact split and explicit next target attach contracts (4.3439ms)
+✔ semantic facade accepts each supported command and refuses mixed/repeated topology batches (7.8454ms)
+✔ split and attach cannot be captured or imported as repeat macros with stale table IDs (4.2913ms)
+✔ split moves back rows without copying text, keeps unequal dimensions and shifts subsequent IDs (1ms)
+✔ attach retains every cell text/style, appends rows and removes only intentional blank hosts (1.3841ms)
+✔ invalid split boundary, aliases and subdivision fields refuse (1.0206ms)
+✔ HWP, missing/forged/read-only capabilities and unqueried boundaries refuse (0.7058ms)
+✔ protected or merged cells and malformed grid never receive a topology plan (0.8211ms)
+✔ inconsistent row/column witness and nonintegral or zero HWPUNIT dimensions refuse (0.698ms)
+✔ attach rejects unqueried/previous/different-section targets and argument extras (0.9903ms)
+✔ attach refuses body content, intervening controls and missing root witnesses (1.0785ms)
+✔ attach refuses mismatched or protected next grid and excessive final cell count (0.9086ms)
+✔ split only shifts same-section following tables, retaining earlier and later sections (0.5361ms)
+✔ hwp safely inserts and deletes throughout a simple continuous title span and its body boundary (3141.456ms)
+✔ hwpx safely inserts and deletes throughout a simple continuous title span and its body boundary (2322.6388ms)
+✔ hwp boundary edit rejects stale selection/revision evidence without a second mutation (178.9758ms)
+✔ hwpx boundary edit rejects stale selection/revision evidence without a second mutation (226.1539ms)
+✔ hwp insert title-span edit rolls back a proof failure (166.5427ms)
+✔ hwp insert title-span edit rolls back a save failure (196.2601ms)
+✔ hwp delete title-span edit rolls back a proof failure (137.1198ms)
+✔ hwp delete title-span edit rolls back a save failure (119.15ms)
+✔ hwpx insert title-span edit rolls back a proof failure (164.5065ms)
+✔ hwpx insert title-span edit rolls back a save failure (228.5977ms)
+✔ hwpx delete title-span edit rolls back a proof failure (212.3641ms)
+✔ hwpx delete title-span edit rolls back a save failure (230.3571ms)
+✔ hwp deletes one plain horizontal merge at the title/body boundary of a 5-row table (890.165ms)
+✔ hwp deletes one plain horizontal merge at the title/body boundary of a 18-row table (2032.9536ms)
+✔ hwpx deletes one plain horizontal merge at the title/body boundary of a 5-row table (676.1462ms)
+✔ hwpx deletes one plain horizontal merge at the title/body boundary of a 18-row table (2103.0713ms)
+✔ hwp shrinks a plain vertical title merge in a 5-row table (386.3026ms)
+✔ hwp shrinks a plain vertical title merge in a 18-row table (753.3412ms)
+✔ hwpx shrinks a plain vertical title merge in a 5-row table (376.8138ms)
+✔ hwpx shrinks a plain vertical title merge in a 18-row table (785.9386ms)
+✔ hwp boundary deletion fails closed for crossing spans, fields and complex owner cells (549.1718ms)
+✔ hwpx boundary deletion fails closed for crossing spans, fields and complex owner cells (657.5476ms)
+✔ first body row complex owner deletion is refused by the same boundary policy (120.8206ms)
+ℹ tests 36
+ℹ suites 0
+ℹ pass 36
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 18092.7643

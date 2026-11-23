@@ -1,0 +1,36 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "6a4d66df000c91b53d8589c11ed00b66f6e2171bf1551971430dc82cfb9d6e20",
+    "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+    "patches": 249,
+    "manifestSha256": "b80589836ff27aa9c57b35dc46d1a844ab8031bfc07ffbb1187a97c7db58a2ad"
+  },
+  "editor": {
+    "tests": 2322,
+    "pass": 2321,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "bec1379b9ba264944a19c2f28df7ac7850655e812db155f23933a9dd2bdf2b43",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 138,
+    "pass": 138,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "dce817954d19352a7639ed098567c62e50f6b2c473f3e79109189bf9fd94f8e5"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 643,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "qwen-horizontal-merged-body-row-249.json"
+  ]
+}

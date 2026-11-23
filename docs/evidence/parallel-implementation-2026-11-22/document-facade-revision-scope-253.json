@@ -1,0 +1,78 @@
+{
+  "item": "R01",
+  "date": "2026-11-23",
+  "scope": "Bind the live document revision used by the public edit facade to one desktop bridge lifetime",
+  "status": "passed",
+  "contracts": [
+    "docs/145-ieumoffice-implementation.md",
+    "docs/31-facade-contracts.md",
+    "apps/editor/src/modules/document/public/facades.ts",
+    "apps/editor/src/adapters/iframe/document-client.ts"
+  ],
+  "engine": {
+    "patchCount": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "nativePatchAdded": false
+  },
+  "baseline": {
+    "status": "reproduced",
+    "revisionScopeEnabled": false,
+    "probe": "build/r01-facade-epoch-probe.mjs",
+    "probeSha256": "fd7f9bc96e69e8c95b2bfa5fc8c8a54d44c0397f30c8b4fce6441654676bb5f7",
+    "report": "build/completion-final/r01-facade-epoch-253/report.json",
+    "reportSha256": "21b655ab838e152b17acca18ca163f7e03db2e86c2f6164618c0df771af3eb93",
+    "formats": ["hwp", "hwpx"],
+    "proof": "Separate bridges loaded same-name documents with the same body text and different page widths and file SHA-256 values. Both returned revision 2:0 and the same generation-based instance. A compact snapshot read from the first facade passed preflight and apply on the second facade. The second native document changed from 가나다 to 가변다. The existing original-text and same-bridge reload guards rejected their respective controls.",
+    "entryPoint": "Direct public document facade. The workbench's independent active tab and workspace checks were outside the reproduction."
+  },
+  "isolatedCandidate": {
+    "status": "passed",
+    "patch": "build/r01-facade-epoch-candidate.patch",
+    "patchSha256": "514fbb598ddc56c27e7a956021db589dfaa99345f696ee9bde80bd78829202a8",
+    "files": ["apps/editor/src/desktop-host.ts", "apps/editor/tests/agent-files.test.ts"],
+    "desktopHostSha256": "01607e97ab1694c8529527c1cefc7013e2077f98b4e86f55ea49bd9790432c82",
+    "probe": "build/r01-facade-epoch-candidate-probe.mjs",
+    "probeSha256": "35f875f479e28bfe13e9b40d14bcc88177ddd125e622353bb29a09e0ed34aa24",
+    "report": "build/completion-final/r01-facade-epoch-253/candidate-report.json",
+    "reportSha256": "7e1de5340408c38b77ccb35b7a310915c4f8dd2215d7d0ca250ccf1d3dfa7ecb",
+    "focusedRegression": {
+      "passed": 77,
+      "failed": 0,
+      "tap": "build/r01-facade-epoch-candidate-regression.tap",
+      "tapSha256": "973b7fe4ac47d13a7bee2a13bdb33464147145b88686ba53342d66771f68d9da"
+    }
+  },
+  "compatibility": {
+    "revision": "64 lowercase hexadecimal characters. The hash includes a random bridge lifetime, document generation and mutation sequence. The value changes on load or mutation and stays stable for the same bridge state.",
+    "lifecycle": "Workbench tab and workspace checks, bound-save receipt checks and request undo still use exact comparison. Historical live revisions are rejected when the originating bridge has been replaced. No production reader was found to parse the old counter syntax, and document and recovery formats did not change.",
+    "wire": "Ordinary model message serialization still uses the existing document.revision and live reference sourceVersion.revision fields. The probe found no raw bridge lifetime, added owner fields, or exposure of the local cell-endnote and repeated-title-row evidence."
+  },
+  "official253r4": {
+    "status": "passed",
+    "stage": "build/completion-final/default-253-r4/stage.json",
+    "stageSha256": "3560ac66246f9b753e781adbe681c12eec3fed14f364160fe31c44aa6ce73109",
+    "customSourceSha256": "e58fe6951025c3f9faf0647e59c8133e499035f79c74d0c4650cdcd5bc7c9541",
+    "bundleSha256": "2e927aa53b2dd65025a7a9a80ae6d1675ee9fb08fe83d1debee21e8417dfc26d",
+    "buildEvidenceSha256": "14fae50135e69d6ff85bc98d82445270897eb84f41d170775e25b02ccd4b4fe5",
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "probe": "build/r01-facade-epoch-official-253-r4-probe.mjs",
+    "probeSha256": "282a47682bff461fa58a2f53d06b64a67c810b4944e63d61ed2795b0d5c2a0f4",
+    "report": "build/completion-final/r01-facade-epoch-253/official-253-r4-report.json",
+    "reportSha256": "c1df8e9d03cff7d698f8b925e9e585b152eb6b562a7f96ed9428a648753514af",
+    "candidateParity": true,
+    "formats": ["hwp", "hwpx"],
+    "focusedRegression": {
+      "passed": 77,
+      "failed": 0,
+      "tap": "build/r01-facade-epoch-official-253-r4-regression.tap",
+      "tapSha256": "6741da624b59c08b26a9068c9517dcf882119bc43426405b2f681af23b356788"
+    },
+    "proofs": [
+      "Both formats reject foreign preflight and apply before executing a native edit, including a different bridge loaded with identical bytes. Reloaded documents reject old apply and undo requests.",
+      "Both formats allow same-bridge preflight, apply, request undo, and history redo. Those transitions have distinct revisions. The established snapshot writer rejects a foreign revision with zero writes and reopens both authorized outputs with the edited text.",
+      "The probe imports the official generated Studio modules and the actual WASM in Node, with a simulated DOM and file sink. It verifies the bundle hash and compares the outcomes to the isolated candidate."
+    ],
+    "guiRuns": 0,
+    "modelCalls": 0
+  }
+}

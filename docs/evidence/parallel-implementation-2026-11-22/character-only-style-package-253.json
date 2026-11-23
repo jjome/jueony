@@ -1,0 +1,26 @@
+{
+  "checklist": ["N011"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "Portable v1 export and import of one selected character style",
+  "baselineReportSha256": "25a74b48f58965ce827285874ea4aeace40e845440e9cac835480032a0ed67a5",
+  "candidateReportSha256": "17d8ec846f345b24c52fd82170d6f3ac2a878be058651b395db7f9bead9738a5",
+  "integratedReportSha256": "17d8ec846f345b24c52fd82170d6f3ac2a878be058651b395db7f9bead9738a5",
+  "candidateFocusedPassed": 30,
+  "matchingSourceFixtures": 4,
+  "targetCasesPassed": 8,
+  "officialR26Chrome": {
+    "reportSha256": "fcfc743b694c0f080808f073a8bb14a6ba7b85da20fc7b5f706d8f1c065a35b6",
+    "casesPassed": 4,
+    "verified": "Actual format menu, checkbox keyboard selection, JSON download and upload, cancelled and approved import, saved HWP and HWPX reopen with one additional character definition and the original 22 definitions",
+    "externalRequests": 0
+  },
+  "verified": [
+    "Exporting a character style no longer includes or depends on an unrelated body paragraph style",
+    "Explicitly selected portable mixed styles and paragraph successor cycles still round-trip",
+    "Native import verifies and preserves original formatting and supports undo, redo, save and reopen",
+    "The existing stored-character-style Agent can apply the imported definition to a verified scalar range with a surrogate pair using a synthetic provider"
+  ],
+  "limit": "Native HWP/HWPX through actual package and Agent implementation with a synthetic model response. Full portable formatting coverage, standalone Hancom and a dedicated Agent import tool remain open."
+}

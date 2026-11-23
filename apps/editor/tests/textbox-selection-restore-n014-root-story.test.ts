@@ -166,7 +166,7 @@ test('N014 restores an actual empty root textbox paragraph caret without inventi
   }
 });
 
-test('N014 caption, nested owner paths, stale revisions and forged seals fail before cursor mutation', () => {
+test('N014 rejects caption text, nested owner paths, stale revisions and forged seals before cursor mutation', () => {
   const source = createThreeParagraphTextBox();
   try {
     const clean = new HwpDocument(source.exportHwp());
@@ -208,7 +208,13 @@ test('N014 caption, nested owner paths, stale revisions and forged seals fail be
       const captioned = new HwpDocument(bytes(source, format));
       try {
         const before = bytes(captioned, format);
-        const captionCursor = cursor(point(1, 1), point(0, 0));
+        const body = cursor(point(1, 1), point(0, 0));
+        assert.ok(captureRootTextBoxSelectionN014(port(captioned, format), body.value), format);
+        const captionCursor = cursor({
+          ...point(0, 0),
+          cellIndex: 65534,
+          cellPath: [{ controlIndex: 0, cellIndex: 65534, cellParaIndex: 0 }],
+        } as unknown as TextBoxRootPositionN014);
         assert.equal(captureRootTextBoxSelectionN014(port(captioned, format), captionCursor.value), undefined, format);
         assert.equal(captionCursor.moves(), 0, format);
         assert.deepEqual(bytes(captioned, format), before, `${format} caption rejection is read-only`);

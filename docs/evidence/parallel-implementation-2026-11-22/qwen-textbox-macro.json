@@ -1,0 +1,25 @@
+{
+  "localShapeMacroProof": [
+    {
+      "format": "hwp",
+      "textBoxStoryPreserved": true,
+      "realModel": true,
+      "replayWithoutModel": true,
+      "undoByteExact": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "textBoxStoryPreserved": true,
+      "realModel": true,
+      "replayWithoutModel": true,
+      "undoByteExact": true,
+      "savedAndReopened": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "7623889ab1c2acc6a82afa816a9868dc4938aea382c971119b735e37871b5aa2"
+}

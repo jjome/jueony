@@ -1,0 +1,128 @@
+{
+  "baseline": {
+    "results": [
+      {
+        "name": "hwp cell endnote Save As",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "path": [
+            {
+              "cellIndex": 0,
+              "cellParaIndex": 1,
+              "controlIndex": 0
+            },
+            {
+              "cellIndex": 1,
+              "cellParaIndex": 0,
+              "controlIndex": 0
+            }
+          ],
+          "control": 0
+        },
+        "menuDefault": "document-end",
+        "originalUnchanged": true,
+        "savedThroughCtrlS": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+        "keyBehaviour": "story-blocked",
+        "bodyCancelUnchanged": true,
+        "bodyEditAndUndo": true,
+        "bodyPageCommandBlockedInCell": true,
+        "trustedAltV": true
+      },
+      {
+        "name": "hwpx cell endnote Save As",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "path": [
+            {
+              "cellIndex": 0,
+              "cellParaIndex": 1,
+              "controlIndex": 0
+            },
+            {
+              "cellIndex": 1,
+              "cellParaIndex": 0,
+              "controlIndex": 0
+            }
+          ],
+          "control": 0
+        },
+        "menuDefault": "document-end",
+        "originalUnchanged": true,
+        "savedThroughCtrlS": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+        "keyBehaviour": "story-blocked",
+        "bodyCancelUnchanged": true,
+        "bodyEditAndUndo": true,
+        "bodyPageCommandBlockedInCell": true,
+        "trustedAltV": true
+      }
+    ],
+    "engineWasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+    "applicationSourceSha256": "40417adb7763eb18aeb0f01f2dd06fe572366d46b72ab5c510f17b3fb6e77a2d",
+    "sourceReportSha256": "b1443b86cc2780696c059a78cfb79e2a0b94357513755731b59fb500c55e066b"
+  },
+  "candidate": {
+    "results": [
+      {
+        "name": "hwp cell endnote Save As",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "path": [
+            {
+              "cellIndex": 0,
+              "cellParaIndex": 1,
+              "controlIndex": 0
+            },
+            {
+              "cellIndex": 1,
+              "cellParaIndex": 0,
+              "controlIndex": 0
+            }
+          ],
+          "control": 0
+        },
+        "menuDefault": "document-end",
+        "originalUnchanged": true,
+        "savedThroughCtrlS": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+        "keyBehaviour": "dialog-cancel-and-persist",
+        "bodyCancelUnchanged": true,
+        "bodyEditAndUndo": true,
+        "bodyPageCommandBlockedInCell": true,
+        "trustedAltV": true
+      },
+      {
+        "name": "hwpx cell endnote Save As",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "path": [
+            {
+              "cellIndex": 0,
+              "cellParaIndex": 1,
+              "controlIndex": 0
+            },
+            {
+              "cellIndex": 1,
+              "cellParaIndex": 0,
+              "controlIndex": 0
+            }
+          ],
+          "control": 0
+        },
+        "menuDefault": "document-end",
+        "originalUnchanged": true,
+        "savedThroughCtrlS": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+        "keyBehaviour": "dialog-cancel-and-persist",
+        "bodyCancelUnchanged": true,
+        "bodyEditAndUndo": true,
+        "bodyPageCommandBlockedInCell": true,
+        "trustedAltV": true
+      }
+    ],
+    "engineWasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+    "applicationSourceSha256": "277647e1336b31241dbe1a614cf053a9103c6defd264a04563dabe06c461d269",
+    "sourceReportSha256": "4fa1b93882fe1be123dad74009988dadfc1f6eaad5de24b652a3cd49f8795bc3"
+  }
+}

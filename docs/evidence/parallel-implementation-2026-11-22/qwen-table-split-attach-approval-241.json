@@ -1,0 +1,104 @@
+{
+  "checklist": [
+    "N029",
+    "N008"
+  ],
+  "date": "2026-11-23",
+  "model": "qwen35-review",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "appSourceSha256": "df69ffade0a26749d9ef52339f2680ced25b71ea63f5d4067af27e05ef1cb3c1",
+  "previousCombinedBuild": 240,
+  "beforeReportSha256": "ee418346988afa28a29b96684e9a2407b5a3c3b61731b15e9eaa2ae6c1fcb6fe",
+  "testedWithoutAttachments": true,
+  "reportSha256": "cab6e8ea372899da3ae5659ba3e997557fc138dc1323017d704f8ec05bd16618",
+  "modelCalls": 8,
+  "browser": "Chrome/158.0.8127.37",
+  "cases": [
+    {
+      "format": "hwp",
+      "mode": "split",
+      "sourceSha256": "4912d91e67f9f92e36b3f3651826631f71f2108c507450f63107c94a580eb501",
+      "savedSha256": "88fdd48b8dc5c1172133aa56255de89a22cddcd0873bc48dccf15e4f62f94af3",
+      "transcript": [
+        "작업 대상 표 수 1개 → 2개",
+        "변경 전 · 1구역 2문단 표 (1번) · 3행 × 2열",
+        "변경 후 · 1구역 2문단 표 (1번) · 1행 × 2열 · 원래 1행",
+        "변경 후 · 1구역 4문단 표 (1번) · 2행 × 2열 · 원래 2~3행"
+      ],
+      "sourceUnchanged": true,
+      "approvedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "unrelatedTableTextHidden": true
+    },
+    {
+      "format": "hwp",
+      "mode": "attach",
+      "sourceSha256": "9ef3f0a5c04a202e2c46bbff6fba3fc634c6aab7ed253815a61f731cf69fb6db",
+      "savedSha256": "950400f1024d61d277fa50d9111839ffd0d22392eb1abe91657482e17a247fa1",
+      "transcript": [
+        "작업 대상 표 수 2개 → 1개",
+        "변경 전 · 1구역 2문단 표 (1번) · 1행 × 2열 · 붙인 뒤 1행",
+        "변경 전 · 1구역 4문단 표 (1번) · 2행 × 2열 · 붙인 뒤 2~3행",
+        "변경 후 · 1구역 2문단 표 (1번) · 3행 × 2열"
+      ],
+      "sourceUnchanged": true,
+      "approvedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "unrelatedTableTextHidden": true
+    },
+    {
+      "format": "hwpx",
+      "mode": "split",
+      "sourceSha256": "3db3cb101dd00c02d4475f67e364df1dfeb7666a33bbefdf8306ab62a5744e7c",
+      "savedSha256": "bad81059efee76351292eca63268ea7fa790270fad28de6a249f6d26238da97d",
+      "transcript": [
+        "작업 대상 표 수 1개 → 2개",
+        "변경 전 · 1구역 2문단 표 (1번) · 3행 × 2열",
+        "변경 후 · 1구역 2문단 표 (1번) · 1행 × 2열 · 원래 1행",
+        "변경 후 · 1구역 4문단 표 (1번) · 2행 × 2열 · 원래 2~3행"
+      ],
+      "sourceUnchanged": true,
+      "approvedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "unrelatedTableTextHidden": true
+    },
+    {
+      "format": "hwpx",
+      "mode": "attach",
+      "sourceSha256": "9815bdbc986b9a22846df948cbbb01ecb6998dcde15f0ed3bcc02f4f5faed601",
+      "savedSha256": "62b5fd6d502bee451b57b0966d85b424684227ca31ff50af3a3a121a86a87555",
+      "transcript": [
+        "작업 대상 표 수 2개 → 1개",
+        "변경 전 · 1구역 2문단 표 (1번) · 1행 × 2열 · 붙인 뒤 1행",
+        "변경 전 · 1구역 4문단 표 (1번) · 2행 × 2열 · 붙인 뒤 2~3행",
+        "변경 후 · 1구역 2문단 표 (1번) · 3행 × 2열"
+      ],
+      "sourceUnchanged": true,
+      "approvedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "unrelatedTableTextHidden": true
+    },
+    {
+      "format": "hwp",
+      "mode": "protected",
+      "noReview": true,
+      "noModelCalls": true,
+      "unchanged": true
+    },
+    {
+      "format": "hwpx",
+      "mode": "protected",
+      "noReview": true,
+      "noModelCalls": true,
+      "unchanged": true
+    }
+  ]
+}

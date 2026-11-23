@@ -1,0 +1,36 @@
+{
+  "date": "2026-11-23",
+  "patchCount": 242,
+  "engineSourceId": "0e999438e16d585b",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "applicationSourceSha256": "29a684749274dbdba900abb5ca6f2bdd8aafc32ec7f7fcc7b1d9c0d8d438680e",
+  "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+  "buildManifestSha256": "8401dc45376b9c05d87d53adbaa5b254b169e48ffdb579de50d8712ee32823c2",
+  "editor": {
+    "tests": 2288,
+    "pass": 2287,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "logSha256": "748afefd302be2b5e07c4d82909381d372ae95df799c848fcc1213badc8cebde"
+  },
+  "launcher": {
+    "tests": 128,
+    "pass": 128,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "logSha256": "e4895d8ad7f45cfdd90021136181cf3d535da0a1f1d4ff5d56e94cd3e54afd9d"
+  },
+  "checklistTestsPassed": 12,
+  "typeCheckDiagnostics": 0,
+  "moduleBoundaryDiagnostics": 0,
+  "moduleBoundaryFiles": 635,
+  "engineOnlySkip": "Validation on an unpatched engine without the nested caption path contract",
+  "regressionRechecks": [
+    "scoped body row deletion preserving both title pages",
+    "ordinary body row deletion with a one-page result",
+    "numeric evidence around a named HWP, HWPX or XLSX cell",
+    "existing named-cell text-value lookup"
+  ]
+}

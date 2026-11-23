@@ -1,0 +1,555 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N014"
+  ],
+  "rawResultSha256": "2d321f09c2286a4d9e23c5af3c66bd58f1b330584c22c7ffe6cb7830dece5b00",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "checked": [
+    "tab switch",
+    "new browser process",
+    "identical sibling target withheld"
+  ],
+  "nativeTests": 13,
+  "typeErrors": 0,
+  "accepted": [
+    {
+      "kind": "vertical",
+      "format": "hwp",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": false,
+      "sha256": "24c7aa2f09842d7190a56c66412e54480b4de404ec4675b714b63bdf6fa4603a",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical",
+      "format": "hwpx",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": false,
+      "sha256": "03f96b96b8d8bc04d124e90a0ec16df9119b50ae23913c2fc3b30965e045dc26",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwp",
+      "range": false,
+      "tabReturn": false,
+      "wrongTargetRefused": false,
+      "sha256": "90dcca27622f5974803d53775c727bd7f1c005633be4c0422b56713f0b814d5d",
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      }
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwpx",
+      "range": false,
+      "tabReturn": false,
+      "wrongTargetRefused": false,
+      "sha256": "b0bcd61e9c53df80f9d1c98657071435fc3ac65029bc4014e24cfcd0331b6f9d",
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-single",
+      "format": "hwp",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": false,
+      "sha256": "0bc8f47e7da00cc86b12c0ba8c59dcaa6c669dd2eadd00c0497c5cbf055d4707",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-single",
+      "format": "hwpx",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": false,
+      "sha256": "2b573ab59f127006248bc2fb585269ec1f1ee659b4f369fcd2f970724a98087b",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-three",
+      "format": "hwp",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": true,
+      "sha256": "7b38e22a54fad2b367dc19cb77468784f743d05c793ca8710b47bb429ad64d4d",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-three",
+      "format": "hwpx",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": true,
+      "sha256": "7a87a60fd3e056c6558173232669b970032444cc70ac376959b1a273fd68c7aa",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-three-left",
+      "format": "hwp",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": true,
+      "sha256": "dea7cf15fad16e38f74d38aab7759805dc923013bdcdf34f8f72e38bc9571c30",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    },
+    {
+      "kind": "vertical-three-left",
+      "format": "hwpx",
+      "range": true,
+      "tabReturn": true,
+      "wrongTargetRefused": true,
+      "sha256": "9f6d85363db12c5fd81d89155cf1b5bba647e01bf2ffb792795f71c515c4e0e0",
+      "anchor": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 1,
+        "charOffset": 3,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          }
+        ]
+      },
+      "focus": {
+        "sectionIndex": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 1,
+        "isTextBox": true,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "kind": "vertical-three-single",
+      "format": "hwp",
+      "reason": "three rows have no independent column",
+      "sha256": "22e5641803b8e951ef4750374989262bdf74228dd1bd0c32306cfac88796d596"
+    },
+    {
+      "kind": "vertical-three-single",
+      "format": "hwpx",
+      "reason": "three rows have no independent column",
+      "sha256": "62d97c709690366d5da5ca98c2b169e70d8be0855be23a5fcddf648dd2828a0f"
+    },
+    {
+      "kind": "vertical-three-protected",
+      "format": "hwp",
+      "reason": "protected target cell",
+      "sha256": "31919d2321e244bc8ee23187468b843b7fb9ed318c9234fefd968e6e554791cf"
+    },
+    {
+      "kind": "vertical-three-protected",
+      "format": "hwpx",
+      "reason": "protected target cell",
+      "sha256": "bc670428694b0d715a42c67e4918e7a85b7fabc7943278f1857bf7db456658ad"
+    },
+    {
+      "kind": "vertical-three-clipped",
+      "format": "hwp",
+      "reason": "last unmerged row crosses paper boundary",
+      "sha256": "d4addbaba38a9550430f5343ece5b1d29cd28a3bc1a59010d0ec33e0445f386c"
+    },
+    {
+      "kind": "vertical-three-clipped",
+      "format": "hwpx",
+      "reason": "last unmerged row crosses paper boundary",
+      "sha256": "a954f1912d39473c472270c53ba17668e377f97ecd9e3caaecb0060ec00b24bf"
+    },
+    {
+      "kind": "vertical-three-missing",
+      "format": "hwp",
+      "reason": "last unmerged row has no cell",
+      "sha256": "b2ef08572d91b52de727db95fc83c2fb43279afe6e893c8ff01a6bb8e44cdabd"
+    },
+    {
+      "kind": "vertical-three-missing",
+      "format": "hwpx",
+      "reason": "last unmerged row has no cell",
+      "sha256": "c743fc33beb4514fd196c1a066ea39a4a2ea83eebdb028d9c812f1e9680cda6d"
+    },
+    {
+      "kind": "nested-three",
+      "format": "hwp",
+      "reason": "three-row merge inside a nested table",
+      "sha256": "ebd952cdee1d5d3e17127c089c30045f2c7a1f9002368bbe3ee34dee23dac882"
+    },
+    {
+      "kind": "nested-three",
+      "format": "hwpx",
+      "reason": "three-row merge inside a nested table",
+      "sha256": "b830c4a6679d89038eb62ac4336a0ebb6f50faf97cadf6f5b999969d9bcb3cf2"
+    }
+  ]
+}

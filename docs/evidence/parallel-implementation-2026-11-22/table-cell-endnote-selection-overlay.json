@@ -1,0 +1,104 @@
+{
+  "customSourceSha256": "c5e0a26e2c4fed7d78d76850d4131578675650bcffef8ff4d5b1c666216f070c",
+  "engineWasmSha256": "d01aa9249c4e458e4c682112bab5d40ff8f3c71c91703e17f77f2a3883e07532",
+  "buildMode": "native-review-no-opt",
+  "browser": "Chrome",
+  "results": [
+    {
+      "name": "endnote-section-end.hwp",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "preservedActiveRootNote": true,
+      "visibleFocusAndRange": true,
+      "currentBodySectionExcludedWhileReadingCellEndnote": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-section-end.hwpx",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "preservedActiveRootNote": true,
+      "visibleFocusAndRange": true,
+      "currentBodySectionExcludedWhileReadingCellEndnote": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-document-end.hwp",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "preservedActiveRootNote": true,
+      "visibleFocusAndRange": true,
+      "currentBodySectionExcludedWhileReadingCellEndnote": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-document-end.hwpx",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "preservedActiveRootNote": true,
+      "visibleFocusAndRange": true,
+      "currentBodySectionExcludedWhileReadingCellEndnote": true,
+      "forward": "forward",
+      "backward": "backward"
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": []
+}

@@ -1,0 +1,56 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "b547f6fa87e716bb4a7386c7e2ad12de8218fb32173351a6eacdc9baa5afc68c",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "engineSourceId": "0b269c05dfbc72bf",
+    "pasteIntegrationSha256": "0a5d4df74656a6c53e0310e88cee287f9a275253302f8247872dd83a7b54e2f7",
+    "patches": 247
+  },
+  "editor": {
+    "tests": 2309,
+    "pass": 2308,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "efa081c042b58e681ec43d2814d689c9474401ce0e0a94ff7cab6e86bef55043",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 135,
+    "pass": 135,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "1b0684e5a1a5a80985af3a7f493882823845da6838c94f120934e4e17722ec3a"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 641,
+  "boundaryDiagnostics": 0,
+  "initialConcurrentBuildRun": {
+    "editor": {
+      "tests": 2309,
+      "pass": 2307,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 1,
+      "reportSha256": "80b3f8f3edd0153535b516d7c9795504a359d07f2b7ec5088399249675aac04f"
+    },
+    "focusedN019Retry": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "reportSha256": "a2aacf03a1da44377062d6a4a13f7c134429d72d4df4db078acb0083b62abd7a"
+    },
+    "resolution": "Reran against completed Studio output."
+  },
+  "evidence": [
+    "qwen-nested-top-caption-repeat-247-r2.json",
+    "three-paragraph-selection-paste-undo-247.json"
+  ]
+}

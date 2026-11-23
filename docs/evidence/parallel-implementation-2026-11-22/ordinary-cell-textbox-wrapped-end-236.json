@@ -1,0 +1,118 @@
+{
+  "task": "N021",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawComparisonSha256": "8f91808c2dd7ef656d7de34226248c93bb1802949cd815eb639044c8bbd1db75",
+  "wrappedAndClippedChromeCases": [
+    {
+      "kind": "wrapped",
+      "format": "hwp",
+      "lines": [
+        {
+          "start": 0,
+          "end": 4,
+          "y": 184.4,
+          "home": 0,
+          "previousEnd": 1,
+          "currentEnd": 4
+        },
+        {
+          "start": 4,
+          "end": 18,
+          "y": 205.7,
+          "home": 0,
+          "previousEnd": 5,
+          "currentEnd": 18
+        },
+        {
+          "start": 18,
+          "end": 26,
+          "y": 227,
+          "home": 0,
+          "previousEnd": 19,
+          "currentEnd": 26
+        }
+      ]
+    },
+    {
+      "kind": "wrapped",
+      "format": "hwpx",
+      "lines": [
+        {
+          "start": 0,
+          "end": 4,
+          "y": 184.4,
+          "home": 0,
+          "previousEnd": 1,
+          "currentEnd": 4
+        },
+        {
+          "start": 4,
+          "end": 18,
+          "y": 205.7,
+          "home": 0,
+          "previousEnd": 5,
+          "currentEnd": 18
+        },
+        {
+          "start": 18,
+          "end": 26,
+          "y": 227,
+          "home": 0,
+          "previousEnd": 19,
+          "currentEnd": 26
+        }
+      ]
+    },
+    {
+      "kind": "wrapped-clipped",
+      "format": "hwp",
+      "lines": [
+        {
+          "start": 0,
+          "end": 4,
+          "y": 184.4,
+          "home": 0,
+          "previousEnd": 1,
+          "currentEnd": 1
+        },
+        {
+          "start": 4,
+          "end": 18,
+          "y": 205.7,
+          "home": 0,
+          "previousEnd": 5,
+          "currentEnd": 5
+        }
+      ]
+    },
+    {
+      "kind": "wrapped-clipped",
+      "format": "hwpx",
+      "lines": [
+        {
+          "start": 0,
+          "end": 4,
+          "y": 184.4,
+          "home": 0,
+          "previousEnd": 1,
+          "currentEnd": 1
+        },
+        {
+          "start": 4,
+          "end": 18,
+          "y": 205.7,
+          "home": 0,
+          "previousEnd": 5,
+          "currentEnd": 5
+        }
+      ]
+    }
+  ],
+  "existingSingleLineCases": [
+    "hwp",
+    "hwpx"
+  ],
+  "focusedTestsPassed": 4,
+  "typescriptDiagnostics": 0,
+  "knownLimit": "A soft-wrap start can share an offset whose native cursor rectangle belongs to the preceding line. Home still uses its existing path."
+}

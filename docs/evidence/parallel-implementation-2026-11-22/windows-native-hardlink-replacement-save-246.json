@@ -1,0 +1,83 @@
+{
+  "checklist": [
+    "N043",
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 246 embedded WebView2 app, actual Windows Open and Save As dialogs, one isolated window per synthetic local NTFS HWP or HWPX run",
+  "build": {
+    "appSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "shellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "sourceEvidenceSha256": "0776f6924879a757c6e2791c52b93d4eae41beb459487eabc7015318ffc3db5f"
+  },
+  "priorNoWriteHardlinkEvidence": "windows-native-open-hardlink-246.json",
+  "priorOrdinaryPathReplacementEvidence": "windows-native-picker-moved-file-242.json",
+  "cases": [
+    {
+      "format": "hwp",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "a6b73e8b2155bd6c035c6b7328dad653802633e4892fd29545f41a9eeaae4796",
+      "hostBinarySha256": "90b49277781c6749fba7937307bc6ffa261ca789b8eb13ba4d09dfe7332d035d",
+      "originalAndAliasFileId": "2e561f2b561ef377:613e2000000001000000000000000000",
+      "originalPathReplacementFileId": "2e561f2b561ef377:83482000000001000000000000000000",
+      "originalAliasAndReplacementBytesSha256": "d18ffb78de27246f059c1b48f880e22ebbaf07aa4b7fda31c9ec94e0a11db456",
+      "hardLinkReusedOriginalDirtyOwner": true,
+      "normalSaveRefused": true,
+      "samePathSaveAsRefused": true,
+      "normalSaveNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.×",
+      "samePathSaveAsNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.×",
+      "rejectedSavesPreservedDirtyRevisionAndConnection": true,
+      "aliasAndExternalReplacementPreserved": true,
+      "noTemporaryLeftoversAfterRefusal": true,
+      "caseWriteResults": [
+        "error",
+        "error",
+        "ok"
+      ],
+      "separateSaveAsFileId": "2e561f2b561ef377:a33e2000000004000000000000000000",
+      "separateSaveAsSha256": "42aebcae09c50a7e6cfeb85ee6e317a2b2a94df2ee4c052de31cbd78b3500095",
+      "separateSaveAsReusedOwnerAndBecameClean": true,
+      "separateCopyReopenedInSameFormat": true,
+      "actualWindowsOpenPickerCount": 2,
+      "actualWindowsSavePickerCount": 2,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "6c9aefd3e8cfa5af91c5f94226f9ae5da08d0f61e9e1e79738dff72001f209b0",
+      "hostBinarySha256": "90b49277781c6749fba7937307bc6ffa261ca789b8eb13ba4d09dfe7332d035d",
+      "originalAndAliasFileId": "2e561f2b561ef377:c1382000000004000000000000000000",
+      "originalPathReplacementFileId": "2e561f2b561ef377:6e3b2000000003000000000000000000",
+      "originalAliasAndReplacementBytesSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "hardLinkReusedOriginalDirtyOwner": true,
+      "normalSaveRefused": true,
+      "samePathSaveAsRefused": true,
+      "normalSaveNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.×",
+      "samePathSaveAsNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.×",
+      "rejectedSavesPreservedDirtyRevisionAndConnection": true,
+      "aliasAndExternalReplacementPreserved": true,
+      "noTemporaryLeftoversAfterRefusal": true,
+      "caseWriteResults": [
+        "error",
+        "error",
+        "ok"
+      ],
+      "separateSaveAsFileId": "2e561f2b561ef377:6c3b2000000006000000000000000000",
+      "separateSaveAsSha256": "136f772497f29daef7dfbcb161b3503e463327d4ebe7cdc69c48b98d7f39cda4",
+      "separateSaveAsReusedOwnerAndBecameClean": true,
+      "separateCopyReopenedInSameFormat": true,
+      "actualWindowsOpenPickerCount": 2,
+      "actualWindowsSavePickerCount": 2,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "limits": [
+    "The synthetic same-byte replacement was complete before Save",
+    "The separate copy was reopened with the same official engine and compared to the preserved dirty text",
+    "The application was not restarted; network shares, multiple windows and a rename during final OS commit were outside this run"
+  ]
+}

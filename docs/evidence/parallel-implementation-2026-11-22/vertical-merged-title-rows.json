@@ -1,0 +1,539 @@
+{
+  "build": {
+    "sourceSha256": "465556d9ca90d29ef44cdde519c68905958fe61252389f865d2a4d03d3e3e75b",
+    "engineWasmSha256": "4face8cface996f3e1e06e982f50abf7c36158572581a45ea6f5cf39d77182d3",
+    "patchCount": 233,
+    "buildMode": "local-debug-verification",
+    "launcherEntry": "C:\\Users\\jjome\\Documents\\work\\projects\\jueony\\jueony\\apps\\launcher\\server.mjs",
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "dist": "C:\\Users\\jjome\\Documents\\work\\projects\\jueony\\jueony\\apps\\editor\\evidence\\dist-n007-title-merge-233"
+  },
+  "model": "n007-title-merge-fixture",
+  "provider": "synthetic local OpenAI-compatible",
+  "cases": [
+    {
+      "format": "hwp",
+      "rows": 5,
+      "mode": "positive",
+      "review": [
+        "1구역 2문단 표 (1번) 크기 5행 × 3열 → 4행 × 3열"
+      ],
+      "beforePages": 1,
+      "afterPages": 1,
+      "beforeFragments": 1,
+      "afterFragments": 1,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "style": {
+          "fontFamily": "함초롬바탕",
+          "fontSize": 1400,
+          "bold": true,
+          "italic": false,
+          "underline": false,
+          "underlineType": "None",
+          "underlineColor": "#000000",
+          "strikethrough": false,
+          "strikeColor": "#000000",
+          "textColor": "#000000",
+          "shadeColor": "#ffffff",
+          "shadowType": 0,
+          "shadowColor": "#b2b2b2",
+          "shadowOffsetX": 10,
+          "shadowOffsetY": 10,
+          "outlineType": 0,
+          "subscript": false,
+          "superscript": false,
+          "emboss": false,
+          "engrave": false,
+          "emphasisDot": 0,
+          "underlineShape": 0,
+          "strikeShape": 0,
+          "kerning": false,
+          "charShapeId": 7,
+          "fontFamilies": [
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕"
+          ],
+          "ratios": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "spacings": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "relativeSizes": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "charOffsets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "borderFillId": 2,
+          "borderLeft": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderRight": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderTop": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderBottom": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "fillType": "none",
+          "fillColor": "#ffffff",
+          "patternColor": "#999999",
+          "patternType": -1
+        },
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "da0826b49fe9d13a0bb080fcc4cde9608e1334d59ea567e2b6ed520d143fbeb4",
+      "sourceSha256": "9e4f495d2c3163a28462680635ccf75681ee6363505252ad424100a1d4b63653"
+    },
+    {
+      "format": "hwp",
+      "rows": 18,
+      "mode": "positive",
+      "review": [
+        "1구역 2문단 표 (1번) 크기 18행 × 3열 → 17행 × 3열"
+      ],
+      "beforePages": 3,
+      "afterPages": 2,
+      "beforeFragments": 3,
+      "afterFragments": 2,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "style": {
+          "fontFamily": "함초롬바탕",
+          "fontSize": 1400,
+          "bold": true,
+          "italic": false,
+          "underline": false,
+          "underlineType": "None",
+          "underlineColor": "#000000",
+          "strikethrough": false,
+          "strikeColor": "#000000",
+          "textColor": "#000000",
+          "shadeColor": "#ffffff",
+          "shadowType": 0,
+          "shadowColor": "#b2b2b2",
+          "shadowOffsetX": 10,
+          "shadowOffsetY": 10,
+          "outlineType": 0,
+          "subscript": false,
+          "superscript": false,
+          "emboss": false,
+          "engrave": false,
+          "emphasisDot": 0,
+          "underlineShape": 0,
+          "strikeShape": 0,
+          "kerning": false,
+          "charShapeId": 7,
+          "fontFamilies": [
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕"
+          ],
+          "ratios": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "spacings": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "relativeSizes": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "charOffsets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "borderFillId": 2,
+          "borderLeft": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderRight": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderTop": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderBottom": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "fillType": "none",
+          "fillColor": "#ffffff",
+          "patternColor": "#999999",
+          "patternType": -1
+        },
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "0896e9df1724dc9c391b20d3885d68646eb9780c3210e5d4b00044f177b20e90",
+      "sourceSha256": "a5831b055511ee687d590453f25f045100599dbd33fdab4cadfd7d44b02fd77d"
+    },
+    {
+      "format": "hwp",
+      "rows": 5,
+      "mode": "complex",
+      "error": "제목의 병합 행 범위를 가로지르는 행 편집은 지원하지 않습니다.",
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "rows": 5,
+      "mode": "crossing",
+      "error": "반복 제목의 저장 표시 또는 병합 경계가 불분명합니다.",
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 5,
+      "mode": "positive",
+      "review": [
+        "1구역 2문단 표 (1번) 크기 5행 × 3열 → 4행 × 3열"
+      ],
+      "beforePages": 1,
+      "afterPages": 1,
+      "beforeFragments": 1,
+      "afterFragments": 1,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "style": {
+          "fontFamily": "함초롬바탕",
+          "fontSize": 1400,
+          "bold": true,
+          "italic": false,
+          "underline": false,
+          "underlineType": "None",
+          "underlineColor": "#000000",
+          "strikethrough": false,
+          "strikeColor": "#000000",
+          "textColor": "#000000",
+          "shadeColor": "#ffffff",
+          "shadowType": 0,
+          "shadowColor": "#b2b2b2",
+          "shadowOffsetX": 10,
+          "shadowOffsetY": 10,
+          "outlineType": 0,
+          "subscript": false,
+          "superscript": false,
+          "emboss": false,
+          "engrave": false,
+          "emphasisDot": 0,
+          "underlineShape": 0,
+          "strikeShape": 0,
+          "kerning": false,
+          "charShapeId": 7,
+          "fontFamilies": [
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕"
+          ],
+          "ratios": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "spacings": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "relativeSizes": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "charOffsets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "borderFillId": 2,
+          "borderLeft": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderRight": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderTop": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderBottom": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "fillType": "none",
+          "fillColor": "#ffffff",
+          "patternColor": "#000000",
+          "patternType": 0
+        },
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "7170e79747c0ee9656704586b46bfcc6c69c49ca062f9f2c846d423d1be5e627",
+      "sourceSha256": "7333769c82bf4709ecf66384000e8cf2011d6975692bc16738b6e73232f712c0"
+    },
+    {
+      "format": "hwpx",
+      "rows": 18,
+      "mode": "positive",
+      "review": [
+        "1구역 2문단 표 (1번) 크기 18행 × 3열 → 17행 × 3열"
+      ],
+      "beforePages": 3,
+      "afterPages": 2,
+      "beforeFragments": 3,
+      "afterFragments": 2,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "style": {
+          "fontFamily": "함초롬바탕",
+          "fontSize": 1400,
+          "bold": true,
+          "italic": false,
+          "underline": false,
+          "underlineType": "None",
+          "underlineColor": "#000000",
+          "strikethrough": false,
+          "strikeColor": "#000000",
+          "textColor": "#000000",
+          "shadeColor": "#ffffff",
+          "shadowType": 0,
+          "shadowColor": "#b2b2b2",
+          "shadowOffsetX": 10,
+          "shadowOffsetY": 10,
+          "outlineType": 0,
+          "subscript": false,
+          "superscript": false,
+          "emboss": false,
+          "engrave": false,
+          "emphasisDot": 0,
+          "underlineShape": 0,
+          "strikeShape": 0,
+          "kerning": false,
+          "charShapeId": 7,
+          "fontFamilies": [
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕",
+            "함초롬바탕"
+          ],
+          "ratios": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "spacings": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "relativeSizes": [
+            100,
+            100,
+            100,
+            100,
+            100,
+            100,
+            100
+          ],
+          "charOffsets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "borderFillId": 2,
+          "borderLeft": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderRight": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderTop": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "borderBottom": {
+            "type": 0,
+            "width": 0,
+            "color": "#000000"
+          },
+          "fillType": "none",
+          "fillColor": "#ffffff",
+          "patternColor": "#000000",
+          "patternType": 0
+        },
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "59ad9f9c7a2f32886459e4c425357bce1512c0613a6a73eaa75b752114fdd46e",
+      "sourceSha256": "2423746543cc82dc8978fe4c7d33e554b4e852966bad3df18b3ea141ec800d31"
+    },
+    {
+      "format": "hwpx",
+      "rows": 5,
+      "mode": "complex",
+      "error": "제목의 병합 행 범위를 가로지르는 행 편집은 지원하지 않습니다.",
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 5,
+      "mode": "crossing",
+      "error": "반복 제목의 저장 표시 또는 병합 경계가 불분명합니다.",
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "browser": "Chrome/158.0.8127.37",
+  "modelCalls": 12
+}

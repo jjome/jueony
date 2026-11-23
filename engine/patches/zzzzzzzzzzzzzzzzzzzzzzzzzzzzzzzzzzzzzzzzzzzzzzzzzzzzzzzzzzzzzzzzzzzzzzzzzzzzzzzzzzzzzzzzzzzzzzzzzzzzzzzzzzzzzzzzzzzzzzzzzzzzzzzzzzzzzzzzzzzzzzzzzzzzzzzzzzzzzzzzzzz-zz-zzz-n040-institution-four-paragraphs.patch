@@ -1,0 +1,121 @@
+diff --git a/src/document_core/commands/agent_header_footer.rs b/src/document_core/commands/agent_header_footer.rs
+index 2d1bf42..4e6b8af 100644
+--- a/src/document_core/commands/agent_header_footer.rs
++++ b/src/document_core/commands/agent_header_footer.rs
+@@ -1,7 +1,10 @@
+ //! Bounded Agent access to a stored plain header/footer definition; tokens remain private.
+ use crate::document_core::{DocumentCore,header_footer_apply_to_u8};
+ use crate::error::HwpError;
+-use crate::model::{control::Control,paragraph::Paragraph};
++use crate::model::{control::Control,page::PageAreas,paragraph::Paragraph};
++use crate::renderer::page_layout::LayoutRect;
++use crate::renderer::render_tree::{BoundingBox, FieldMarkerType, HeaderFooterImageRef,
++    HeaderFooterKind, RenderNode, RenderNodeType};
+ fn fail(s:&str)->HwpError{HwpError::RenderError(s.into())}
+ fn meta(p:&Paragraph)->serde_json::Value{
+     let mut v=serde_json::to_value(p).unwrap();
+@@ -41,7 +44,10 @@ impl DocumentCore{
+     }
+     /// Returns the exact plain paragraph text and stored style links used by an institution form.
+     pub fn institution_hf_paragraphs(&self,section:usize,header:bool,apply:u8)->Result<String,HwpError> {
+-        let (_, _, paras) = self.agent_hf_plain_source(section,header,apply,true,3)?;
++        let (parent, control, paras) = self.agent_hf_plain_source(section,header,apply,true,4)?;
++        if paras.len() == 4 && !self.institution_hf_four_paragraphs_fit(section, parent, control, header, paras)? {
++            return Err(fail("머리말·꼬리말 네 문단의 전체 표시 범위를 확인하지 못했습니다."));
++        }
+         let rows: Vec<_> = paras.iter().enumerate().map(|(index,p)| {
+             let length = p.text.chars().count();
+             let links: Vec<_> = (0..length).map(|i| p.char_shape_id_at(i).unwrap_or(0)).collect();
+@@ -52,6 +58,68 @@ impl DocumentCore{
+         Ok(serde_json::json!({"paragraphs":rows}).to_string())
+     }
+ 
++    fn institution_hf_four_paragraphs_fit(
++        &self, section: usize, parent: usize, control: usize, header: bool, paragraphs: &[Paragraph],
++    ) -> Result<bool, HwpError> {
++        let total = paragraphs.iter().map(|p| p.text.chars().count()).sum::<usize>();
++        if total + paragraphs.len() - 1 > 4000 || paragraphs.iter().any(|p| p.text.trim().is_empty())
++            || self.batch_mode || self.pending_pagination_job.is_some()
++            || self.deferred_pagination_descriptor.is_some() || self.dirty_sections.iter().any(|dirty| *dirty)
++        {
++            return Ok(false);
++        }
++        let source = (section, HeaderFooterImageRef {
++            outer_para_index: parent,
++            outer_control_index: control,
++            kind: if header { HeaderFooterKind::Header } else { HeaderFooterKind::Footer },
++        });
++        let mut rendered = false;
++        for (index, page) in self.pagination.iter().flat_map(|result| &result.pages).enumerate() {
++            let active = if header { &page.active_header } else { &page.active_footer };
++            if !active.as_ref().is_some_and(|owner| {
++                owner.source_section_index == section && owner.para_index == parent
++                    && owner.control_index == control && owner.table_path.is_empty()
++            }) {
++                continue;
++            }
++            let tree = self.build_page_tree(index as u32)?;
++            let mut story = tree.root.children.iter().filter(|node| matches!(
++                (&node.node_type, header), (RenderNodeType::Header, true) | (RenderNodeType::Footer, false),
++            ));
++            let Some(node) = story.next() else { return Ok(false) };
++            if story.next().is_some() || node.header_footer_source.as_ref() != Some(&source) {
++                return Ok(false);
++            }
++            // The story node's bbox expands to its children, including overflowing lines.
++            // Compare against the paper's original header/footer band for this page instead.
++            let page_def = &self.document.sections[page.section_index].section_def.page_def;
++            let areas = PageAreas::from_page_def_for_page(page_def, page.page_number);
++            let band = if header { &areas.header_area } else { &areas.footer_area };
++            let band = LayoutRect::from_hwpunit_rect(band, self.dpi);
++            let area = BoundingBox::new(band.x, band.y, band.width, band.height);
++            let paper = BoundingBox::new(0.0, 0.0, page.layout.page_width, page.layout.page_height);
++            let mut runs = [vec![], vec![], vec![], vec![]];
++            if !institution_hf_visible_runs(node, &area, &paper, &mut runs) {
++                return Ok(false);
++            }
++            for (parts, paragraph) in runs.iter_mut().zip(paragraphs) {
++                parts.sort_unstable_by_key(|(offset, _)| *offset);
++                let mut offset = 0;
++                let mut chars = paragraph.text.chars();
++                for &(start, text) in parts.iter() {
++                    if start != offset { return Ok(false) }
++                    for ch in text.chars() {
++                        if chars.next() != Some(ch) { return Ok(false) }
++                        offset += 1;
++                    }
++                }
++                if chars.next().is_some() { return Ok(false) }
++            }
++            rendered = true;
++        }
++        Ok(rendered)
++    }
++
+     /// A token for the stored display runs in a plain header/footer. Mixed
+     /// character styles are allowed here; the whole-text editor still requires
+     /// a uniform shape so its existing edit and preservation contract holds.
+@@ -139,3 +207,23 @@ impl DocumentCore{
+         result
+     }
+ }
++
++fn institution_hf_visible_runs<'a>(
++    node: &'a RenderNode, area: &BoundingBox, paper: &BoundingBox, rows: &mut [Vec<(usize, &'a str)>; 4],
++) -> bool {
++    if !node.visible || node.editor_only {
++        return false;
++    }
++    if let RenderNodeType::TextRun(run) = &node.node_type {
++        let (Some(paragraph), Some(start)) = (run.para_index, run.char_start) else { return false };
++        let Some(parts) = rows.get_mut(usize::MAX - paragraph) else { return false };
++        if run.text.is_empty() || run.display_or_text() != run.text || run.cell_context.is_some()
++            || run.field_marker != FieldMarkerType::None || node.bbox.width <= 0.0
++            || node.bbox.height <= 0.0 || !area.contains(&node.bbox) || !paper.contains(&node.bbox)
++        {
++            return false;
++        }
++        parts.push((start, run.text.as_str()));
++    }
++    node.children.iter().all(|child| institution_hf_visible_runs(child, area, paper, rows))
++}

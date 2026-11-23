@@ -1,0 +1,51 @@
+{
+  "checklist": ["R14", "R15", "N044"],
+  "date": "2026-11-23",
+  "scope": "Windows main and independent window lifecycle and dirty HWP and HWPX recovery using the official r31 frontend in an isolated QA host",
+  "frontend": {
+    "applicationSourceSha256": "595b9146d509d05f49f1be9304682a5501b15bb6fdd9aeccf5fe7ce51c5a79c8",
+    "manifestSha256": "d601445556b95c92df64126f757f318bf1fd67f67c3065c51bb4ae9fa2feebe8",
+    "shellSha256": "d935a37dce15c34b6525a09838441754c0a909e4b36568b0be41ced09976ddd4",
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "nativeQa": {
+    "configurationSha256": "b4c82596465ebd29ad58ba483274ed5a722bc8275c625a6db1baef0a5392fff3",
+    "buildReportSha256": "f28cfbcdf73764ba12f6012c476b897446fc4b1353c6154827d8ad4e2a5b49f5",
+    "executableSha256": "b73d13f34df41cc2af7e122ccc2e79f19027ced968c7e82dfbe74f5ef4571b87",
+    "webViewLoaderSha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5",
+    "appDataDirectory": "qa-host/app-data",
+    "webViewVersion": "157.0.4341.60",
+    "reportSha256": "aefb96dc32ee0b5bbb45bcf36556f9fd13c0dc0c5ea4f11e892e7cce9e31905f",
+    "registrySha256": "2e451998db9765d8bf543c4cefde544c610dd01752ab2b8316bb355de1ef1c60",
+    "pageErrors": 0,
+    "exit": 0
+  },
+  "dirtyDocumentRecovery": {
+    "reportSha256": "5cea1596e82f5f1f95cdef5543257c10a2fb91667690f3f41f43b39aafcd97fb",
+    "formats": ["hwp", "hwpx"],
+    "casesPassed": 2,
+    "automaticRecoveryDisabled": true,
+    "closeCancellationKeepsDirtyDocument": true,
+    "dirtyCheckpointAbsentBeforeNormalClose": true,
+    "sameNativeScopeAfterRestore": true,
+    "exactCheckpointBytesAfterRestore": true,
+    "originalUnchanged": true,
+    "externalRequests": 0,
+    "pageErrors": 0,
+    "hostExit": 0
+  },
+  "nativeHostRestart": {
+    "reportSha256": "8f620534537b7d09920bd6845fee908da3f7d1cea4dd9813e81012773c72ff4d",
+    "casesPassed": 2,
+    "formats": ["hwp", "hwpx"],
+    "sameWindowAndTab": true,
+    "previousProcessCheckpointMatches": true,
+    "liveEditorBytesMatch": true,
+    "originalUnchanged": true,
+    "externalRequests": 0,
+    "pageErrors": 0,
+    "hostExit": 0
+  },
+  "verified": "The native main workbench reaches ready and serves the exact r31 manifest, shell and engine. The real host opens a separate ready window from its own IPC, writes its separate context to the isolated registry, closes it as recoverable, restores the same window ID and scope and closes it again. The owned process and WebView2 debugger exit.",
+  "limit": "Uses a QA-only application identifier, a temporary WebView2 profile and a separate native data directory. The dirty cases open synthetic files through the editor API as unbound documents and exercise the actual close and restore menus. The system file picker and signed institutional installation remain separate verifications."
+}

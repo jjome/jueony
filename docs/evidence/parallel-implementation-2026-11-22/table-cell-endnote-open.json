@@ -1,0 +1,274 @@
+{
+  "build": "709b3a355b336423",
+  "wasm": "2429102f5d038417a0bcaff9f64eddc135d6d2a59158dba5726ef9c24792dbc1",
+  "results": [
+    {
+      "name": "section-end.hwp",
+      "dirty": false,
+      "placements": [
+        {
+          "text": "BodyAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 6,
+          "x": 113.4,
+          "y": 315.4
+        },
+        {
+          "text": "TableAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 7,
+          "x": 113.4,
+          "y": 331
+        },
+        {
+          "text": "NestedAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 8,
+          "x": 113.4,
+          "y": 346.6
+        },
+        {
+          "text": "NestedBeta",
+          "page": 0,
+          "section": 0,
+          "paragraph": 9,
+          "x": 113.4,
+          "y": 362.3
+        },
+        {
+          "text": "NestedContinuation",
+          "page": 0,
+          "section": 0,
+          "paragraph": 10,
+          "x": 113.4,
+          "y": 377.9
+        },
+        {
+          "text": "TableBeta",
+          "page": 0,
+          "section": 0,
+          "paragraph": 11,
+          "x": 113.4,
+          "y": 393.5
+        },
+        {
+          "text": "OtherTable",
+          "page": 0,
+          "section": 0,
+          "paragraph": 12,
+          "x": 113.4,
+          "y": 409.2
+        }
+      ]
+    },
+    {
+      "name": "section-end.hwpx",
+      "dirty": false,
+      "placements": [
+        {
+          "text": "BodyAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 6,
+          "x": 113.4,
+          "y": 315.4
+        },
+        {
+          "text": "TableAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 7,
+          "x": 113.4,
+          "y": 331
+        },
+        {
+          "text": "NestedAlpha",
+          "page": 0,
+          "section": 0,
+          "paragraph": 8,
+          "x": 113.4,
+          "y": 346.6
+        },
+        {
+          "text": "NestedBeta",
+          "page": 0,
+          "section": 0,
+          "paragraph": 9,
+          "x": 113.4,
+          "y": 362.3
+        },
+        {
+          "text": "NestedContinuation",
+          "page": 0,
+          "section": 0,
+          "paragraph": 10,
+          "x": 113.4,
+          "y": 377.9
+        },
+        {
+          "text": "TableBeta",
+          "page": 0,
+          "section": 0,
+          "paragraph": 11,
+          "x": 113.4,
+          "y": 393.5
+        },
+        {
+          "text": "OtherTable",
+          "page": 0,
+          "section": 0,
+          "paragraph": 12,
+          "x": 113.4,
+          "y": 409.2
+        }
+      ]
+    },
+    {
+      "name": "document-end.hwp",
+      "dirty": false,
+      "placements": [
+        {
+          "text": "BodyAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 1,
+          "x": 113.4,
+          "y": 173
+        },
+        {
+          "text": "TableAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 2,
+          "x": 113.4,
+          "y": 188.6
+        },
+        {
+          "text": "NestedAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 3,
+          "x": 113.4,
+          "y": 204.2
+        },
+        {
+          "text": "NestedBeta",
+          "page": 1,
+          "section": 1,
+          "paragraph": 4,
+          "x": 113.4,
+          "y": 219.9
+        },
+        {
+          "text": "NestedContinuation",
+          "page": 1,
+          "section": 1,
+          "paragraph": 5,
+          "x": 113.4,
+          "y": 235.5
+        },
+        {
+          "text": "TableBeta",
+          "page": 1,
+          "section": 1,
+          "paragraph": 6,
+          "x": 113.4,
+          "y": 251.1
+        },
+        {
+          "text": "OtherTable",
+          "page": 1,
+          "section": 1,
+          "paragraph": 7,
+          "x": 113.4,
+          "y": 266.8
+        },
+        {
+          "text": "SecondSection",
+          "page": 1,
+          "section": 1,
+          "paragraph": 8,
+          "x": 113.4,
+          "y": 282.4
+        }
+      ]
+    },
+    {
+      "name": "document-end.hwpx",
+      "dirty": false,
+      "placements": [
+        {
+          "text": "BodyAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 1,
+          "x": 113.4,
+          "y": 173
+        },
+        {
+          "text": "TableAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 2,
+          "x": 113.4,
+          "y": 188.6
+        },
+        {
+          "text": "NestedAlpha",
+          "page": 1,
+          "section": 1,
+          "paragraph": 3,
+          "x": 113.4,
+          "y": 204.2
+        },
+        {
+          "text": "NestedBeta",
+          "page": 1,
+          "section": 1,
+          "paragraph": 4,
+          "x": 113.4,
+          "y": 219.9
+        },
+        {
+          "text": "NestedContinuation",
+          "page": 1,
+          "section": 1,
+          "paragraph": 5,
+          "x": 113.4,
+          "y": 235.5
+        },
+        {
+          "text": "TableBeta",
+          "page": 1,
+          "section": 1,
+          "paragraph": 6,
+          "x": 113.4,
+          "y": 251.1
+        },
+        {
+          "text": "OtherTable",
+          "page": 1,
+          "section": 1,
+          "paragraph": 7,
+          "x": 113.4,
+          "y": 266.8
+        },
+        {
+          "text": "SecondSection",
+          "page": 1,
+          "section": 1,
+          "paragraph": 8,
+          "x": 113.4,
+          "y": 282.4
+        }
+      ]
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": []
+}

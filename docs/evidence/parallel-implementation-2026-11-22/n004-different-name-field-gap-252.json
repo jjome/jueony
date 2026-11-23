@@ -1,0 +1,243 @@
+{
+  "checklist": ["N004"],
+  "date": "2026-11-23",
+  "status": "official-253-r2-passed",
+  "scope": "One published ordinary text run between two filled ClickHere fields with different names in a writable two-row merged nested cell on one page. The edit preserves the original character style, Unicode scalar count, UTF-16 length, exact field IDs, both boundary characters and all published geometry.",
+  "engine": {
+    "sourceId": "c58f163fb165c324",
+    "patchCount": 252,
+    "wasmSha256": "76c4bb8b1bf86a2c76b4e31c1457aed162ea7daa2ecf7e77c9fc77ed225c26a3"
+  },
+  "baseline": {
+    "requestRejectionsWithoutMutation": 2,
+    "formatScope": ["hwp", "hwpx"],
+    "reason": "The production snapshot exposes gap edits only when both named fields share a name.",
+    "nativeComparison": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/result.json",
+      "sha256": "5c4d4a77306d7dc7f8cac03c21b8411dfc7e333eb85a2d679081886a1a3cb54b"
+    }
+  },
+  "isolatedCandidate": {
+    "appSha256": "84c4d9b6b8f04a2984bd1e793a6324d43a0391c2c18aa3b315ee8f7d5b805149",
+    "manifestSha256": "dd37cf4d53e90f89f4b66de557124ed1b4be026aeb9fca5846433e95c7cb7c42",
+    "stage": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/candidate-stage.json",
+      "sha256": "f171af2c396ce589f8d308e71d9f12d835e76c61e146d93cf2a1e239f6a7ca85"
+    },
+    "focusedEditorPassed": 46,
+    "typeCheckPassed": true,
+    "moduleBoundaryCheckPassed": true,
+    "providerGatewayBytesIdentical": true,
+    "existingMacroEligibilityPreserved": true,
+    "existingLengthChangeEligibilityPreserved": true,
+    "providerAndNativeModulesChanged": false
+  },
+  "integrationRebase": {
+    "patch": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/n004-different-name-field-gap-252.patch",
+      "sha256": "8954a39dc11aceb1e4a9439053c92478cd9585b5f00579f900c975a641320618"
+    },
+    "fileCount": 11,
+    "strictApplyCheckPassed": true,
+    "focusedFieldGapPassed": 21,
+    "preservedConcurrentPaths": [
+      "Two-page cell subdivision preflight and spanning layout evidence",
+      "Cell endnote Canvas preflight"
+    ]
+  },
+  "firstUneditedHwpRecovery": {
+    "description": "Before any proposal, the ordinary editor recovery export stamps the current caret in DocInfo. The only changed record was DOCUMENT_PROPERTIES (tag 16). Its caret_char_pos at offset 22 changed from 0 to 16. The original file, document revision, all remaining document streams, fields and published layout stayed unchanged. A second unedited recovery and all subsequent preflight/cancel checks preserved the exact previously stamped bytes.",
+    "before": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/chrome-mock-r3/initial-recovery-before.hwp",
+      "sha256": "e8fb77b2e3344d489efdb184301026c2c9ab2c0de0f548b145fc6a85bf3ba55b"
+    },
+    "after": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/chrome-mock-r3/initial-recovery-after.hwp",
+      "sha256": "c31a71f4740b6ee1ee98dd6498ea826dd2aeeb9c7ab18ba9766e490c3e7fb153"
+    }
+  },
+  "chromeMockChat": {
+    "status": "passed",
+    "browser": "Chrome/158.0.8127.37",
+    "port": 5799,
+    "mode": "The normal editor chat used deterministic browser-gateway responses. The local field-gap evidence was absent from all submitted requests. The actual document engine, approval dialog, clipboard-free undo/redo, save and re-open paths ran in Chrome.",
+    "actualProviderRequests": 0,
+    "mockGatewayResponses": 4,
+    "externalBrowserRequests": 0,
+    "browserErrors": 0,
+    "unchangedRejectedEdits": 8,
+    "rawReport": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/chrome-mock-r3/result.json",
+      "sha256": "d1ec7e3513bb5866b9913999344c737d1ce386ca17f361b4357380d1d64425ce"
+    },
+    "formats": [
+      {
+        "format": "hwp",
+        "sourceSha256": "5f975599f27da73b7ad006b2fff212b46716207dbbccf98452a5c1e5ea5d7aea",
+        "savedSha256": "c05fbcc900b29c8a82af489059fccade858a7dd736d4ca03e697792994e07406",
+        "preflightAndCancelUnchanged": true,
+        "reviewOnlyExactGap": true,
+        "originalFieldsAndGeometryPreserved": true,
+        "oneUndoRedoAndSaveReopen": true
+      },
+      {
+        "format": "hwpx",
+        "sourceSha256": "57134f2f77c0e7755ed1482646016ecbfdc8b467fca726e4fdada1cff7fcec83",
+        "savedSha256": "f3e1498fd88a42e728861170f9498f6b4133aa1ea4c0f7aee3995b27eda3a1d1",
+        "preflightAndCancelUnchanged": true,
+        "reviewOnlyExactGap": true,
+        "originalFieldsAndGeometryPreserved": true,
+        "oneUndoRedoAndSaveReopen": true
+      }
+    ]
+  },
+  "maskedLocalRelay": {
+    "status": "passed",
+    "scope": "Edit one witnessed ordinary text run between two differently named, filled ClickHere fields in a writable vertically merged nested cell on one page. The actual cell, both field IDs, text, boundaries, character style and document revision are validated locally. The operation preserves Unicode scalar and UTF-16 lengths, requires verified layout and an explicit approval.",
+    "integrationPatch": {
+      "path": "build/completion-final/n004-different-name-field-gap-252/n004-different-name-field-gap-local-relay-252.patch",
+      "sha256": "7a7ed73766b2396e1d1126b98777d90d1bf24ead1d8faa37448e288f64f36043"
+    },
+    "preservedSameNameWire": {
+      "sameLengthPayloadSha256": "bab1ccdb311b5379c2117983cf1c9eaf1426aa5f80d114a40d49603a71fff8b0",
+      "resizePayloadSha256": "d52042eb3307c540a347215385ab7e342f6962acf07c620d4715f84cf27e9a3d",
+      "comparison": "The existing same-name verifier produced byte-identical serialized provider payloads for both the fixed-length and resize requests."
+    },
+    "focusedChecks": {
+      "editorPassed": 27,
+      "launcherPassed": 51,
+      "covered": [
+        "A wrong cell or altered quoted original and both scalar and UTF-16 length changes",
+        "Protected cells, selected reference documents and remote connections",
+        "Altered model fields, a wrong alias and unsolicited source IDs",
+        "Revision conflict during approval"
+      ]
+    },
+    "isolatedMock": {
+      "status": "passed",
+      "actualModelCalls": 0,
+      "nativeMockProviderCalls": 4,
+      "nativeRawReport": {
+        "path": "build/completion-final/n004-different-name-field-gap-252/relay-native-mock-result.json",
+        "sha256": "12f43deeb197ddc7b753036369061c7c7e075c001ac8a4336009f3da6eaeb1a0"
+      },
+      "chromeMockProviderCalls": 4,
+      "chromeProviderPayloadSha256": "a7be0ab6ccc4bfbfb5301e329eb5e7084f20f5a29c485b31ccd606c2c74f9447",
+      "chromeRawReport": {
+        "path": "build/completion-final/n004-different-name-field-gap-252/chrome-masked-relay-mock/result.json",
+        "sha256": "183bf08674963ed9796975b5f7c17f515a12d96bf3f610a3031dd83704a167fe"
+      },
+      "cancelAndApproveInBothFormats": true
+    },
+    "isolatedQwen": {
+      "status": "passed",
+      "model": "qwen35-review",
+      "browser": "Chrome/158.0.8127.37",
+      "browserPort": 5800,
+      "appSha256": "8e0884e6d55f8192594168966b4a7357e9a10749735c65a6b94a596780513753",
+      "enginePatchCount": 253,
+      "engineSourceId": "8205045129c13fc7",
+      "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+      "manifestSha256": "d8af6f043b420fbbdd1388fe0a18fdebe95806bd129ff686821af8141bd9dd01",
+      "stage": {
+        "path": "build/completion-final/n004-different-name-field-gap-252/relay-stage-253.json",
+        "sha256": "ab73e799a14d258c803085832637f823f625e5d7dd4f96ee38aec41ce9e4f8f4"
+      },
+      "rawReport": {
+        "path": "build/completion-final/n004-different-name-field-gap-252/chrome-masked-relay-qwen/result.json",
+        "sha256": "44907c94515e4d53a4e89e63e185acae1540c04510ddbec95f6f615beec78c1a"
+      },
+      "successfulRequests": 4,
+      "promptTokensPerRequest": 182,
+      "requestBodySha256": "884176e8578819fbc87653d2ce6bce7feeb7de6cf9b14220f17a3c308be3e812",
+      "wire": {
+        "target": "field-gap-target",
+        "originalText": "[[FIELD_GAP_TEXT]]",
+        "providedText": "The replacement quoted by the user",
+        "excluded": [
+          "The original editable text",
+          "Both protected field names and values",
+          "The actual cell ID and path",
+          "Other cell and document text",
+          "The file name, chat history and reference text"
+        ]
+      },
+      "blockedChatRequestsBeforeGateway": 4,
+      "unchangedRejectedPreflightEdits": 8,
+      "externalBrowserRequests": 0,
+      "browserErrors": 0,
+      "formats": [
+        {
+          "format": "hwp",
+          "sourceSha256": "5f975599f27da73b7ad006b2fff212b46716207dbbccf98452a5c1e5ea5d7aea",
+          "savedSha256": "c05fbcc900b29c8a82af489059fccade858a7dd736d4ca03e697792994e07406",
+          "preflightAndCancelUnchanged": true,
+          "reviewOnlyExactGap": true,
+          "originalFieldsAndGeometryPreserved": true,
+          "oneUndoRedoAndSaveReopen": true
+        },
+        {
+          "format": "hwpx",
+          "sourceSha256": "57134f2f77c0e7755ed1482646016ecbfdc8b467fca726e4fdada1cff7fcec83",
+          "savedSha256": "f3e1498fd88a42e728861170f9498f6b4133aa1ea4c0f7aee3995b27eda3a1d1",
+          "preflightAndCancelUnchanged": true,
+          "reviewOnlyExactGap": true,
+          "originalFieldsAndGeometryPreserved": true,
+          "oneUndoRedoAndSaveReopen": true
+        }
+      ]
+    }
+  },
+  "official253r2": {
+    "status": "passed",
+    "model": "qwen35-review",
+    "browser": "Chrome/158.0.8127.37",
+    "browserPort": 5802,
+    "appSha256": "8e0884e6d55f8192594168966b4a7357e9a10749735c65a6b94a596780513753",
+    "enginePatchCount": 253,
+    "engineSourceId": "8205045129c13fc7",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "manifestSha256": "c1be22fd41842756af7d22027e2bd8c79b181be485a5829740287a3ce715e41a",
+    "frozenBuild": {
+      "path": "build/completion-final/n004-different-name-field-gap-official-253-r2/provenance.json",
+      "sha256": "4aa38de26fac6807868364f09c428923712151046b1ea17858725cacda92baee"
+    },
+    "summary": {
+      "path": "build/completion-final/n004-different-name-field-gap-official-253-r2/result.json",
+      "sha256": "00b39c4733554f28bcdb453a70df332f7dea300fec1042240278d70e299ac19a"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n004-different-name-field-gap-official-253-r2/chrome-qwen-official-253-r2/result.json",
+      "sha256": "d5ff338f4b1fbdb864d6a2762996388a87d195fe3354101a2d681dada4f7f52e"
+    },
+    "successfulRequests": 4,
+    "promptTokensPerRequest": 182,
+    "requestBodySha256": "884176e8578819fbc87653d2ce6bce7feeb7de6cf9b14220f17a3c308be3e812",
+    "wireByteIdenticalToIsolatedQwen": true,
+    "privateFieldsAbsentFromGatewayAndProvider": true,
+    "blockedChatRequestsBeforeGateway": 4,
+    "unchangedRejectedPreflightEdits": 8,
+    "externalBrowserRequests": 0,
+    "browserErrors": 0,
+    "formats": [
+      {
+        "format": "hwp",
+        "sourceSha256": "5f975599f27da73b7ad006b2fff212b46716207dbbccf98452a5c1e5ea5d7aea",
+        "savedSha256": "c05fbcc900b29c8a82af489059fccade858a7dd736d4ca03e697792994e07406",
+        "preflightAndCancelUnchanged": true,
+        "reviewOnlyExactGap": true,
+        "originalFieldsAndGeometryPreserved": true,
+        "oneUndoRedoAndSaveReopen": true
+      },
+      {
+        "format": "hwpx",
+        "sourceSha256": "57134f2f77c0e7755ed1482646016ecbfdc8b467fca726e4fdada1cff7fcec83",
+        "savedSha256": "f3e1498fd88a42e728861170f9498f6b4133aa1ea4c0f7aee3995b27eda3a1d1",
+        "preflightAndCancelUnchanged": true,
+        "reviewOnlyExactGap": true,
+        "originalFieldsAndGeometryPreserved": true,
+        "oneUndoRedoAndSaveReopen": true
+      }
+    ]
+  }
+}

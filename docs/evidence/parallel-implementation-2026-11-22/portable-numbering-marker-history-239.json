@@ -1,0 +1,323 @@
+{
+  "checklist": [
+    "N011"
+  ],
+  "date": "2026-11-23",
+  "rawReportSha256": "199524aa85be60a4479a487a3e9e42d11d08ae194ba063470fe9e04347489d48",
+  "beforeHistoryRegressionSha256": "4662c6f304bbde99c85b56ab248cd321fab141ea03b6d56d0dc269c906a981c5",
+  "focusedNativeTestsSha256": "7de7baaae62ed05d6a1d2bf8e80fc0aca93536ce18673a563df66a44e3e98285",
+  "retainedNativeHistoryEntries": 98,
+  "focusedNativeTestsPassed": 18,
+  "applicationSourceSha256": "de2e0db383cfa5834b482d73efb95a0d53fdc279c651710af3fc8f9714da0953",
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "outcomes": [
+    {
+      "sourceFormat": "hwpx",
+      "format": "hwpx",
+      "variant": "native",
+      "menu": "서식 > 스타일 내보내기·가져오기",
+      "negatives": [
+        {
+          "id": "marker-mismatch",
+          "reason": "대상에서 만든 번호 글자 모양의 글꼴·테두리가 원본과 다릅니다.",
+          "revision": "3:0",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c"
+        },
+        {
+          "id": "marker-missing",
+          "reason": "대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.",
+          "revision": "3:0",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c"
+        }
+      ],
+      "marker": {
+        "ids": [
+          22,
+          23
+        ],
+        "numbering": 3,
+        "levelMarkerIds": [
+          8,
+          null,
+          null,
+          8,
+          null,
+          null,
+          null
+        ],
+        "markerResources": 1,
+        "markerSha256": "b0d8cb0082581fe227cbf8a499362a82068a59983c19bf3727e489a00ba50372",
+        "faces": [
+          "Jueony 번호 표지 글꼴 1",
+          "Jueony 번호 표지 글꼴 2",
+          "Jueony 번호 표지 글꼴 3",
+          "Jueony 번호 표지 글꼴 4",
+          "Jueony 번호 표지 글꼴 5",
+          "Jueony 번호 표지 글꼴 6",
+          "Jueony 번호 표지 글꼴 7"
+        ],
+        "text": [
+          "기존 본문 😀",
+          "대상 문서의 번호"
+        ]
+      },
+      "sourceHash": "40f9f52e5e02098d4a47dac27000c73030e0581156122a666fa11d0854c01485",
+      "recipientOriginalHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c",
+      "recipientSavedHash": "7921f21b25d128ad245984c358a4b78515587731afb256a92a716b2ad3a5c4bf",
+      "sourceUnmodified": true,
+      "exactUndoRedo": true,
+      "nativeSavedAndReopened": true
+    },
+    {
+      "sourceFormat": "hwp",
+      "format": "hwp",
+      "variant": "compatible",
+      "menu": "서식 > 스타일 내보내기·가져오기",
+      "negatives": [
+        {
+          "id": "marker-mismatch",
+          "reason": "대상에서 만든 번호 글자 모양의 글꼴·테두리가 원본과 다릅니다.",
+          "revision": "6:3",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "5af28905b6d45ddc7146514894840d22baf6cd2fbc178f4203d18c1905bfee0b"
+        },
+        {
+          "id": "marker-missing",
+          "reason": "대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.",
+          "revision": "6:3",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "5af28905b6d45ddc7146514894840d22baf6cd2fbc178f4203d18c1905bfee0b"
+        }
+      ],
+      "marker": {
+        "ids": [
+          22,
+          23
+        ],
+        "numbering": 3,
+        "levelMarkerIds": [
+          8,
+          null,
+          null,
+          8,
+          null,
+          null,
+          null
+        ],
+        "markerResources": 1,
+        "markerSha256": "b0d8cb0082581fe227cbf8a499362a82068a59983c19bf3727e489a00ba50372",
+        "faces": [
+          "Jueony 번호 표지 글꼴 1",
+          "Jueony 번호 표지 글꼴 2",
+          "Jueony 번호 표지 글꼴 3",
+          "Jueony 번호 표지 글꼴 4",
+          "Jueony 번호 표지 글꼴 5",
+          "Jueony 번호 표지 글꼴 6",
+          "Jueony 번호 표지 글꼴 7"
+        ],
+        "text": [
+          "기존 본문 😀",
+          "대상 문서의 번호"
+        ]
+      },
+      "sourceHash": "797ae1c01fd1c9573350039587e5deeda92b335f3cbba9b659046709681e77bd",
+      "recipientOriginalHash": "5af28905b6d45ddc7146514894840d22baf6cd2fbc178f4203d18c1905bfee0b",
+      "recipientSavedHash": "5d84db1c0a481cc4a203c357d49ec261882315ed6326c9f496b281baa008ff2b",
+      "sourceUnmodified": true,
+      "exactUndoRedo": true,
+      "nativeSavedAndReopened": true
+    },
+    {
+      "sourceFormat": "hwpx",
+      "format": "hwp",
+      "variant": "native",
+      "menu": "서식 > 스타일 내보내기·가져오기",
+      "negatives": [
+        {
+          "id": "marker-mismatch",
+          "reason": "대상에서 만든 번호 글자 모양의 글꼴·테두리가 원본과 다릅니다.",
+          "revision": "9:6",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd"
+        },
+        {
+          "id": "marker-missing",
+          "reason": "대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.",
+          "revision": "9:6",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd"
+        }
+      ],
+      "marker": {
+        "ids": [
+          22,
+          23
+        ],
+        "numbering": 3,
+        "levelMarkerIds": [
+          8,
+          null,
+          null,
+          8,
+          null,
+          null,
+          null
+        ],
+        "markerResources": 1,
+        "markerSha256": "b0d8cb0082581fe227cbf8a499362a82068a59983c19bf3727e489a00ba50372",
+        "faces": [
+          "Jueony 번호 표지 글꼴 1",
+          "Jueony 번호 표지 글꼴 2",
+          "Jueony 번호 표지 글꼴 3",
+          "Jueony 번호 표지 글꼴 4",
+          "Jueony 번호 표지 글꼴 5",
+          "Jueony 번호 표지 글꼴 6",
+          "Jueony 번호 표지 글꼴 7"
+        ],
+        "text": [
+          "기존 본문 😀",
+          "대상 문서의 번호"
+        ]
+      },
+      "sourceHash": "40f9f52e5e02098d4a47dac27000c73030e0581156122a666fa11d0854c01485",
+      "recipientOriginalHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd",
+      "recipientSavedHash": "1985508acf0cf5d16620dabf605641bcbbaedcaf3159485f9bd2f2214a431512",
+      "sourceUnmodified": true,
+      "exactUndoRedo": true,
+      "nativeSavedAndReopened": true
+    },
+    {
+      "sourceFormat": "hwp",
+      "format": "hwp",
+      "variant": "native",
+      "menu": "서식 > 스타일 내보내기·가져오기",
+      "negatives": [
+        {
+          "id": "marker-mismatch",
+          "reason": "대상에서 만든 번호 글자 모양의 글꼴·테두리가 원본과 다릅니다.",
+          "revision": "12:9",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd"
+        },
+        {
+          "id": "marker-missing",
+          "reason": "대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.",
+          "revision": "12:9",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd"
+        }
+      ],
+      "marker": {
+        "ids": [
+          22,
+          23
+        ],
+        "numbering": 3,
+        "levelMarkerIds": [
+          8,
+          null,
+          null,
+          8,
+          null,
+          null,
+          null
+        ],
+        "markerResources": 1,
+        "markerSha256": "b0d8cb0082581fe227cbf8a499362a82068a59983c19bf3727e489a00ba50372",
+        "faces": [
+          "Jueony 번호 표지 글꼴 1",
+          "Jueony 번호 표지 글꼴 2",
+          "Jueony 번호 표지 글꼴 3",
+          "Jueony 번호 표지 글꼴 4",
+          "Jueony 번호 표지 글꼴 5",
+          "Jueony 번호 표지 글꼴 6",
+          "Jueony 번호 표지 글꼴 7"
+        ],
+        "text": [
+          "기존 본문 😀",
+          "대상 문서의 번호"
+        ]
+      },
+      "sourceHash": "797ae1c01fd1c9573350039587e5deeda92b335f3cbba9b659046709681e77bd",
+      "recipientOriginalHash": "fff295fa3cfcfabf04c13fa8f792ab078930d486ac2319768db02a34bd8d02dd",
+      "recipientSavedHash": "1985508acf0cf5d16620dabf605641bcbbaedcaf3159485f9bd2f2214a431512",
+      "sourceUnmodified": true,
+      "exactUndoRedo": true,
+      "nativeSavedAndReopened": true
+    },
+    {
+      "sourceFormat": "hwp",
+      "format": "hwpx",
+      "variant": "native",
+      "menu": "서식 > 스타일 내보내기·가져오기",
+      "negatives": [
+        {
+          "id": "marker-mismatch",
+          "reason": "대상에서 만든 번호 글자 모양의 글꼴·테두리가 원본과 다릅니다.",
+          "revision": "15:12",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c"
+        },
+        {
+          "id": "marker-missing",
+          "reason": "대상 문서에 일치하는 번호 글자 모양·글꼴·테두리가 없습니다.",
+          "revision": "15:12",
+          "bodyAndResourcesPreserved": true,
+          "exactUndoBoundary": true,
+          "diskHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c"
+        }
+      ],
+      "marker": {
+        "ids": [
+          22,
+          23
+        ],
+        "numbering": 3,
+        "levelMarkerIds": [
+          8,
+          null,
+          null,
+          8,
+          null,
+          null,
+          null
+        ],
+        "markerResources": 1,
+        "markerSha256": "b0d8cb0082581fe227cbf8a499362a82068a59983c19bf3727e489a00ba50372",
+        "faces": [
+          "Jueony 번호 표지 글꼴 1",
+          "Jueony 번호 표지 글꼴 2",
+          "Jueony 번호 표지 글꼴 3",
+          "Jueony 번호 표지 글꼴 4",
+          "Jueony 번호 표지 글꼴 5",
+          "Jueony 번호 표지 글꼴 6",
+          "Jueony 번호 표지 글꼴 7"
+        ],
+        "text": [
+          "기존 본문 😀",
+          "대상 문서의 번호"
+        ]
+      },
+      "sourceHash": "797ae1c01fd1c9573350039587e5deeda92b335f3cbba9b659046709681e77bd",
+      "recipientOriginalHash": "58fcb20d17b94a818bf50a64338dde349905c7612be087867e34c94efb79153c",
+      "recipientSavedHash": "7921f21b25d128ad245984c358a4b78515587731afb256a92a716b2ad3a5c4bf",
+      "sourceUnmodified": true,
+      "exactUndoRedo": true,
+      "nativeSavedAndReopened": true
+    }
+  ],
+  "errors": [],
+  "outside": [],
+  "passed": true
+}

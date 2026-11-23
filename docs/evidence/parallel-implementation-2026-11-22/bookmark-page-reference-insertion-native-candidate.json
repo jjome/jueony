@@ -1,0 +1,448 @@
+{
+  "checklist": [
+    "B093"
+  ],
+  "date": "2026-11-23",
+  "insertionReportSha256": "66d18cc3e9e255a6b04dd582693dcb6e752948c2bd388c6e3c7d1b34d1dd8c02",
+  "capacityReportSha256": "59e25d564db55c02ac6d3f75d3bb21c9819a92a7f91f7baeb1c1ba0aeb8b30d6",
+  "rollbackReportSha256": "520f3d158c08b7e6325fde6628bf9a3a8939837e9d0462ebd0c5e6415e2f2847",
+  "patchSha256": "7f1ec6881279c73ae264344b2080c20898ccea48b27a752f8ce871b8eeb2fe78",
+  "originalWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "candidateWasmSha256": "e2ea8c32874d0f204864842a87eb1bae857480c812f8b01bd5535a5c25987208",
+  "candidateJavaScriptSha256": "837f31096c171a71f010a97495149f799d4b63e7ea4f7e5318583cd65b5aa813",
+  "sources": [
+    {
+      "format": "hwp",
+      "originalSha256": "74392320d87b5c944458eebd6c65afc1fccc591737d795dd9ea60a8b8c44ed0e",
+      "saveSha256": "ea04436cceec3444f2920546d69fedb6ed5b5e69d2bc0faaeff51e31e81d86e8",
+      "native": {
+        "type": "%xrf",
+        "nativeFieldId": 1,
+        "nativeBeginCode": 3,
+        "nativeEndCode": 4,
+        "command": "?업무_위치;6;0;0;0;"
+      },
+      "crossFormat": {
+        "format": "hwpx",
+        "field": {
+          "command": "?업무_위치;6;0;0;0;",
+          "parameterNames": [
+            "Command"
+          ]
+        }
+      },
+      "inserted": {
+        "field": {
+          "fieldId": 1,
+          "fieldType": "crossref",
+          "cellField": false,
+          "name": "",
+          "guide": "",
+          "command": "?업무_위치;6;0;0;0;",
+          "value": "2",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1
+          },
+          "startCharIdx": 5,
+          "endCharIdx": 6,
+          "editableInForm": false,
+          "listId": 0,
+          "paraInList": 1,
+          "startPos": 13,
+          "endPos": 14
+        },
+        "controls": [
+          {
+            "ctrlId": "",
+            "ctrlCh": 0,
+            "userDesc": "",
+            "list": 0,
+            "para": 1,
+            "pos": 5,
+            "controlIndex": 0,
+            "props": {}
+          }
+        ],
+        "rendered": [
+          {
+            "charStart": 0,
+            "text": "안내 😀 ",
+            "x": 113.4,
+            "y": 153.6,
+            "w": 45.9,
+            "h": 13.3
+          },
+          {
+            "charStart": 5,
+            "text": "2 ",
+            "x": 159.3,
+            "y": 153.6,
+            "w": 14,
+            "h": 13.3
+          },
+          {
+            "charStart": 7,
+            "text": "쪽입니다",
+            "x": 173.3,
+            "y": 153.6,
+            "w": 51.8,
+            "h": 13.3
+          }
+        ],
+        "bookmarks": [
+          {
+            "name": "참고_책갈피",
+            "sec": 0,
+            "para": 0,
+            "ctrlIdx": 2,
+            "charPos": 0
+          },
+          {
+            "name": "업무_위치",
+            "sec": 0,
+            "para": 2,
+            "ctrlIdx": 0,
+            "charPos": 0
+          }
+        ]
+      },
+      "negatives": [
+        "wrong name",
+        "same paragraph",
+        "wrong stored control",
+        "wrong bookmark offset",
+        "wrong page",
+        "arbitrary value",
+        "control characters",
+        "paragraph edge",
+        "out of bounds",
+        "absent",
+        "field",
+        "other-field",
+        "password protected"
+      ],
+      "preservation": {
+        "schemaVersion": 1,
+        "status": "checked",
+        "format": "hwp",
+        "checked": [
+          "summary-metadata",
+          "stored-date-information",
+          "list-definitions",
+          "sections",
+          "section/0/page",
+          "section/0/definition",
+          "section/0/columns",
+          "section/0/outline-definition",
+          "section/0/page-border",
+          "section/0/page-border-entries",
+          "section/0/master-pages",
+          "section/0/line-numbers",
+          "section/0/paragraph-count",
+          "section/0/paragraph/0",
+          "section/0/paragraph/1",
+          "section/0/paragraph/2",
+          "section/0/header/0",
+          "section/0/header/1",
+          "section/0/header/2",
+          "section/0/footer/0",
+          "section/0/footer/1",
+          "section/0/footer/2",
+          "section/0/header/0/format",
+          "section/0/header/1/format",
+          "section/0/header/2/format",
+          "section/0/footer/0/format",
+          "section/0/footer/1/format",
+          "section/0/footer/2/format",
+          "text",
+          "fields",
+          "bookmarks",
+          "controls",
+          "styles",
+          "cells",
+          "objects",
+          "image-resources",
+          "document-memos",
+          "whole-document-published-layout"
+        ],
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ],
+        "issues": []
+      },
+      "unrelatedStoredFieldPreserved": true,
+      "undoAndRedo": true
+    },
+    {
+      "format": "hwpx",
+      "originalSha256": "f8df273b7b4acd84cdd4c4066a69f125ecff03d2a69a7883c51a153689699bdf",
+      "saveSha256": "c63e3b99f4807abfe7d0437f48a62319b6a8cc1cf7be85374f3b16c58171add0",
+      "native": {
+        "type": "CROSSREF",
+        "params": [
+          [
+            "booleanParam",
+            "Fiexde",
+            "1"
+          ],
+          [
+            "integerParam",
+            "Prop",
+            "0"
+          ],
+          [
+            "stringParam",
+            "Command",
+            "?업무_위치;6;0;0;0;"
+          ],
+          [
+            "stringParam",
+            "RefPath",
+            "?업무_위치;"
+          ],
+          [
+            "stringParam",
+            "RefType",
+            "TARGET_BOOKMARK"
+          ],
+          [
+            "stringParam",
+            "RefContentType",
+            "OBJECT_TYPE_PAGE"
+          ],
+          [
+            "booleanParam",
+            "RefHyperLink",
+            "false"
+          ],
+          [
+            "stringParam",
+            "RefOpenType",
+            "HWPHYPERLINK_JUMP_CURRENTTAB"
+          ]
+        ],
+        "begin": 1,
+        "endFieldId": 2
+      },
+      "crossFormat": {
+        "format": "hwp",
+        "field": {
+          "type": "%xrf",
+          "nativeFieldId": 1,
+          "nativeBeginCode": 3,
+          "nativeEndCode": 4,
+          "command": "?업무_위치;6;0;0;0;"
+        }
+      },
+      "inserted": {
+        "field": {
+          "fieldId": 1,
+          "fieldType": "crossref",
+          "cellField": false,
+          "name": "",
+          "guide": "",
+          "command": "?업무_위치;6;0;0;0;",
+          "value": "2",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1
+          },
+          "startCharIdx": 5,
+          "endCharIdx": 6,
+          "editableInForm": false,
+          "listId": 0,
+          "paraInList": 1,
+          "startPos": 13,
+          "endPos": 14
+        },
+        "controls": [
+          {
+            "ctrlId": "",
+            "ctrlCh": 0,
+            "userDesc": "",
+            "list": 0,
+            "para": 1,
+            "pos": 5,
+            "controlIndex": 0,
+            "props": {}
+          }
+        ],
+        "rendered": [
+          {
+            "charStart": 0,
+            "text": "안내 😀 ",
+            "x": 113.4,
+            "y": 153.6,
+            "w": 45.9,
+            "h": 13.3
+          },
+          {
+            "charStart": 5,
+            "text": "2 ",
+            "x": 159.3,
+            "y": 153.6,
+            "w": 14,
+            "h": 13.3
+          },
+          {
+            "charStart": 7,
+            "text": "쪽입니다",
+            "x": 173.3,
+            "y": 153.6,
+            "w": 51.8,
+            "h": 13.3
+          }
+        ],
+        "bookmarks": [
+          {
+            "name": "참고_책갈피",
+            "sec": 0,
+            "para": 0,
+            "ctrlIdx": 2,
+            "charPos": 0
+          },
+          {
+            "name": "업무_위치",
+            "sec": 0,
+            "para": 2,
+            "ctrlIdx": 0,
+            "charPos": 0
+          }
+        ]
+      },
+      "negatives": [
+        "wrong name",
+        "same paragraph",
+        "wrong stored control",
+        "wrong bookmark offset",
+        "wrong page",
+        "arbitrary value",
+        "control characters",
+        "paragraph edge",
+        "out of bounds",
+        "absent",
+        "field",
+        "other-field",
+        "password protected"
+      ],
+      "preservation": {
+        "schemaVersion": 1,
+        "status": "checked",
+        "format": "hwpx",
+        "checked": [
+          "summary-metadata",
+          "stored-date-information",
+          "list-definitions",
+          "sections",
+          "section/0/page",
+          "section/0/definition",
+          "section/0/columns",
+          "section/0/outline-definition",
+          "section/0/page-border",
+          "section/0/page-border-entries",
+          "section/0/master-pages",
+          "section/0/line-numbers",
+          "section/0/paragraph-count",
+          "section/0/paragraph/0",
+          "section/0/paragraph/1",
+          "section/0/paragraph/2",
+          "section/0/header/0",
+          "section/0/header/1",
+          "section/0/header/2",
+          "section/0/footer/0",
+          "section/0/footer/1",
+          "section/0/footer/2",
+          "section/0/header/0/format",
+          "section/0/header/1/format",
+          "section/0/header/2/format",
+          "section/0/footer/0/format",
+          "section/0/footer/1/format",
+          "section/0/footer/2/format",
+          "text",
+          "fields",
+          "bookmarks",
+          "controls",
+          "styles",
+          "cells",
+          "objects",
+          "image-resources",
+          "document-memos",
+          "whole-document-published-layout"
+        ],
+        "unverified": [
+          "원본의 해석되지 않은 XML/바이너리 레코드, 바탕쪽 전체 속성, 전자서명과 변경 추적은 이 WASM 읽기 계약으로 검증하지 못합니다.",
+          "같은 엔진의 재열기 검사이며 실제 한글의 조판·출력 동일성 검사가 아닙니다.",
+          "머리말/꼬리말 문단 모양과 첫 글자 모양을 비교합니다. AI 지원 범위의 균일 글자 서식은 이를 사용하지만 복잡한 원본의 모든 혼합 run은 별도 검수가 필요합니다.",
+          "종류를 노출하지 않는 컨트롤이 있습니다. 개수·위치는 비교하지만 내부 payload 보존은 검증하지 못합니다.",
+          "렌더에 사용되지 않는 바이너리 자산과 OLE 원본 payload는 검사 범위 밖입니다."
+        ],
+        "issues": []
+      },
+      "unrelatedStoredFieldPreserved": true,
+      "undoAndRedo": true
+    }
+  ],
+  "retainedUndo": [
+    {
+      "format": "hwp",
+      "capacity": 100,
+      "allCallerSlotsRetained": true
+    },
+    {
+      "format": "hwpx",
+      "capacity": 100,
+      "allCallerSlotsRetained": true
+    }
+  ],
+  "rejectedPageShift": [
+    {
+      "format": "hwp",
+      "beforePage": 3,
+      "geometry": {
+        "width": 7850,
+        "height": 4300,
+        "marginLeft": 1000,
+        "marginRight": 1000,
+        "marginTop": 1000,
+        "marginBottom": 1000,
+        "marginHeader": 0,
+        "marginFooter": 0,
+        "marginGutter": 0,
+        "landscape": false,
+        "binding": 0
+      },
+      "rolledBackAfterLayout": true,
+      "byteExact": true,
+      "oldestCallerSlotRetained": true
+    },
+    {
+      "format": "hwpx",
+      "beforePage": 3,
+      "geometry": {
+        "width": 7850,
+        "height": 4300,
+        "marginLeft": 1000,
+        "marginRight": 1000,
+        "marginTop": 1000,
+        "marginBottom": 1000,
+        "marginHeader": 0,
+        "marginFooter": 0,
+        "marginGutter": 0,
+        "landscape": false,
+        "binding": 0
+      },
+      "rolledBackAfterLayout": true,
+      "byteExact": true,
+      "oldestCallerSlotRetained": true
+    }
+  ],
+  "remaining": [
+    "official engine and default browser UI verification",
+    "independent Hangul comparison"
+  ]
+}

@@ -1,0 +1,176 @@
+{
+  "item": "N012",
+  "scope": "Native HWP paint preservation for a stored character style applied to an interior range of one flat table-cell endnote",
+  "status": "passed",
+  "baseline": {
+    "enginePatchCount": 251,
+    "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "result": "The HWP document rejects the edit because the rendered line would move down by 4 CSS pixels. Document bytes and selection are preserved."
+  },
+  "nativeDiagnostic": {
+    "path": "build/completion-final/n012-hwp-endnote-spacing-251-trace/canvas.json",
+    "sha256": "b42834da2f59327d96f117abdf5215ace54fd65fe8a9b87ed231a937445d4598",
+    "wasmSha256": "8a6abf8c74fb7a819a2787d9792124432da2f5724c0ef024ee9d4d95a24ae88f",
+    "nativeHwpOriginalLineY": 409.7533333333333,
+    "nativeHwpEditedSessionLineYWithoutColor": 413.7533333333333,
+    "typesetTrailingGapBeforePx": {"earlierNestedHost": 4, "targetFlatHost": 4},
+    "typesetTrailingGapAfterPx": {"earlierNestedHost": 8, "targetFlatHost": 8},
+    "noteDeltaWithForcedHalfTypesetPx": {"earlierHostOnly": 4, "targetHostOnly": 4, "both": 4},
+    "paintTrailingGapBeforePx": {"earlierNestedHost": 4, "targetFlatHost": 8},
+    "paintTrailingGapAfterPx": {"earlierNestedHost": 8, "targetFlatHost": 8},
+    "proofs": [
+      "Actual Canvas Metrics are active. The HWP movement happens without changing the selected scalars or their style.",
+      "The target host already consumes the same full gap in both observed paint paths.",
+      "HWPX Canvas and portable native Node controls have zero note movement. The diagnostic restores bytes and events."
+    ]
+  },
+  "excludedCandidate": {
+    "patchSha256": "5eebd348e8e628e618b6bca3978c30a2e693485019f98bd939a4f3bfd45cefc1",
+    "colorSuccessReport": "build/completion-final/n012-hwp-endnote-spacing-251-trace/candidate-chrome-4740.json",
+    "colorSuccessReportSha256": "6d60da416a74dfc1f57ac83625234e4e9c52189863a6354f31063cbb0d2b6b95",
+    "failureReport": "build/completion-final/n012-hwp-endnote-spacing-251-trace/candidate-chrome-4741.json",
+    "failureReportSha256": "238e8cc94cf697d5df282edb28e31fa12bbce66ed8710cf0bd1d03b9b603d396",
+    "result": "A nonadjacent ordinary body edit with Canvas Metrics active retained byte and event equality but changed paint. The broader paint candidate is excluded."
+  },
+  "isolatedCandidate": {
+    "status": "passed",
+    "nativePatchSha256": "ddb08411b4bd54bf3b082a984ed403cf609ed87a379937a2f993f596360cbd94",
+    "wasmSha256": "ac59f9c2a9cb37afebe3aaf8ac9104d884f3505fe7925b160c9c9551f94119bf",
+    "scopeConditions": [
+      "The one-page, one-section native HWP has its original section source and uses Canvas Metrics.",
+      "The color-only table-cell endnote edit provides one preceding proven host, its exact current section digest, and stable matching measurements with and without supplemental metrics.",
+      "The approval still requires exactly equal rendered note placement after normal raw stream invalidation. Later body changes invalidate the exact section stamp. The parsed source and serializer permissions stay separate from the paint hint."
+    ],
+    "nativeChrome": {
+      "path": "build/completion-final/n012-hwp-endnote-spacing-251-trace/candidate-chrome-4742.json",
+      "sha256": "0ff096bdd6608cb1cb2a0a9fe536084ed017d5addf535e7eaafec1a71aecbc1a",
+      "storedStyleId": 22,
+      "storedCharShapeId": 8,
+      "nativeScalarRange": [7, 9],
+      "hwpLineYBefore": 409.7533333333333,
+      "hwpLineYAfter": 409.7533333333333,
+      "hwpSavedAndReopenedSha256": "d64ed07cf5a62dda0a509ef6e12136d31db6c9d917473f897d7cc3c010d4749b",
+      "proofs": [
+        "New HWP style and geometry are verified after a fresh native open, snapshot undo and redo, and disabling and reselecting Canvas Metrics.",
+        "The number, neighboring notes and other page text geometry agree with the original. Protected cells are rejected.",
+        "Adjacent and nonadjacent body edits on the same HWP are byte-, event-, and paint-identical to their baseline. Body edits on independent two-section HWP/HWPX documents are unchanged.",
+        "The complete HWPX comparison agrees with the official 251 baseline."
+      ]
+    },
+    "editorChrome": {
+      "path": "build/completion-final/n012-cell-endnote-style-248-read/runtime/chrome-4743/report.json",
+      "sha256": "1ddd8431d83915c60f287fe0f10caa5e8c8f9018cad83bc1adbc33ed320a25a4",
+      "stage": "build/n012-hwp-paint-ui/stage.json",
+      "appSha256": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+      "hwpSavedAndReopenedSha256": "316198a7dfab62d9606caa483207863a8cdda34d5356560f55abf6b2fad90a34",
+      "hwpxSavedAndReopenedSha256": "2a23ef29819a98aeb25b367a0a7906db97ffc369aedb9a83d4703b03f9be9498",
+      "verifiedDirections": {"hwp": ["forward", "backward"], "hwpx": ["forward", "backward"]},
+      "proofs": [
+        "Trusted drags select the two Unicode scalars and the normal stored-style panel applies the saved definition.",
+        "Ctrl+Z and Ctrl+Shift+Z preserve the owner, exact style and direction. A separate file saves and reopens through the editor.",
+        "Protected cells, invalid ranges and sibling controls are unchanged. Both outputs preserve the original model definitions and the effective assigned style ID."
+      ]
+    }
+  },
+  "official253": {
+    "status": "passed",
+    "stage": "build/completion-final/default-253/stage.json",
+    "appSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "manifestSha256": "b2371ef899e66c85b03e78175402b574e6f5e6f05bb8a6fb8fdf90b68b59d7f5",
+    "manual": {
+      "status": "passed",
+      "frozenStage": "build/completion-final/n012-hwp-cell-endnote-style-253/manual-fbe1c85871ea/stage.json",
+      "report": "build/completion-final/n012-cell-endnote-style-248-read/runtime/chrome-4749/report.json",
+      "reportSha256": "aec7f1c280ee4ce9c0d4325ccc4f05d4b6f57e829673adc63ffc591aad7badfc",
+      "verifiedDirections": {"hwp": ["forward", "backward"], "hwpx": ["forward", "backward"]},
+      "hwpSavedAndReopenedSha256": "316198a7dfab62d9606caa483207863a8cdda34d5356560f55abf6b2fad90a34",
+      "hwpxSavedAndReopenedSha256": "2a23ef29819a98aeb25b367a0a7906db97ffc369aedb9a83d4703b03f9be9498"
+    },
+    "ai": {
+      "status": "passed",
+      "frozenStage": "build/completion-final/n012-hwp-cell-endnote-style-253/ai-fbe1c85871ea/stage.json",
+      "provider": "qwen35-review",
+      "providerContractSha256": "dff97adcb50aba92b9027686afda55b85005deb08bfac72058c50a609e19a780",
+      "hwp": {
+        "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/qwen-4750/report.json",
+        "sha256": "b53dcf50817ce536d9eb336eafcf0f5053a8d6f7f65f4f4b6f7252d1767ad2f5",
+        "actualCalls": 4,
+        "invalidRequestsWithZeroCalls": 9,
+        "outputTokens": {"cancel": 174, "wrongEchoOwner": 168, "approve": 195, "staleRevision": 217},
+        "savedAndReopenedSha256": "316198a7dfab62d9606caa483207863a8cdda34d5356560f55abf6b2fad90a34"
+      },
+      "hwpx": {
+        "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/qwen-4751/report.json",
+        "sha256": "3d80318144b8e8d4303b9458b18ac174d497f8982e09cadf819c6366fa99bef5",
+        "actualCalls": 4,
+        "invalidRequestsWithZeroCalls": 8,
+        "outputTokens": {"cancel": 168, "wrongEchoOwner": 175, "approve": 197, "staleRevision": 166},
+        "savedAndReopenedSha256": "2a23ef29819a98aeb25b367a0a7906db97ffc369aedb9a83d4703b03f9be9498"
+      },
+      "proofs": [
+        "All eight actual local model calls return HTTP 200 with stop. The wire contains one exact operation and empty body nodes, references and conversation.",
+        "The frozen HWP app tests an independent copy and fresh reopen using the same active Canvas metrics before model generation.",
+        "Cancellation, a wrong echoed owner and stale approval preserve active bytes. Incorrect targets and incompatible HWP definitions make no provider request.",
+        "Approval writes style ID 22 and character shape 8 to native scalars [7, 9), with the original number, body and sibling intact. One request undo restores canonical bytes."
+      ]
+    }
+  },
+  "hwpAI": {
+    "status": "isolated-mock-passed",
+    "realModelCalls": 8,
+    "appPatchSha256": "afa215baace730d4fd77d75cf01bf5ab9b7aaee272f255ac790f03ce8dc0b97b",
+    "appSha256": "bd1ec8d0bba52f1e1c9bbce3e0af7ac1ae83ec5e9783a69df6f24c06fd4e5306",
+    "regressionPatchSha256": "924cad0a3cb6f0891309f2f72398db3ff83838b05d6e3de2dc205b411494554a",
+    "focusedReport": "build/n012-hwp-cell-endnote-style-ai-persistent.tap",
+    "focusedReportSha256": "808bf88cdacebe7b8ae9a4999d2da970403ad1e5575421f6beb9ea4481a7d5cc",
+    "focusedPasses": 15,
+    "sameAppOldEngineControl": {
+      "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/mock-4746/report.json",
+      "sha256": "8098753a391fb96b51837174a5320f25d6b73d19f87eeebd6a75882b4b4fd872",
+      "hwpProviderCalls": 0,
+      "proofs": [
+        "The old engine finds the exact HWP owner but its Canvas-matched copy fails the original 4-pixel placement check before any provider call. The active bytes and revision are preserved.",
+        "The same app and old engine preserve the HWPX approval, wrong owner, undo and save/reopen behavior."
+      ]
+    },
+    "scopedEngineControl": {
+      "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/mock-4745/report.json",
+      "sha256": "be36ec43de39ba351eca83a92eeded36681ee922a07f94bc5a007246489e2bf8",
+      "hwpSimulatedProviderCalls": 4,
+      "wrongHwpRequestCasesWithZeroCalls": 9,
+      "proofs": [
+        "The eligible HWP is previewed using the live Canvas measurement publication on an independent copy and fresh reopen before model generation.",
+        "The local echo receives one exact operation without body nodes, other note owners, references or conversation. No actual model is used in this isolated run.",
+        "Cancellation, incorrect echoed owner, stale approval and an incompatible stored definition do not change the intended document.",
+        "Explicit approval applies stored style 22 to the two native scalars, saves and reopens the copy, and one request undo restores canonical bytes."
+      ]
+    },
+    "real": {
+      "status": "isolated-real-passed",
+      "provider": "qwen35-review",
+      "wasmSha256": "ac59f9c2a9cb37afebe3aaf8ac9104d884f3505fe7925b160c9c9551f94119bf",
+      "hwp": {
+        "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/qwen-4747/report.json",
+        "sha256": "cf6207977bc29b455046b46ad7d4ea9e591c478f8e5ef99d39a5a70ca58986f5",
+        "calls": 4,
+        "invalidRequestsWithZeroCalls": 9,
+        "outputTokens": {"cancel": 164, "wrongEchoOwner": 201, "approve": 174, "staleRevision": 177},
+        "savedAndReopenedSha256": "316198a7dfab62d9606caa483207863a8cdda34d5356560f55abf6b2fad90a34"
+      },
+      "hwpx": {
+        "report": "build/completion-final/n012-hwp-endnote-spacing-251-trace/qwen-4748/report.json",
+        "sha256": "a8639c3cdf7963c6716277dd9c21fcae7d40b203f831ad515b71c4c80b86ffec",
+        "calls": 4,
+        "invalidRequestsWithZeroCalls": 8,
+        "outputTokens": {"cancel": 212, "wrongEchoOwner": 172, "approve": 178, "staleRevision": 199},
+        "savedAndReopenedSha256": "2a23ef29819a98aeb25b367a0a7906db97ffc369aedb9a83d4703b03f9be9498"
+      },
+      "proofs": [
+        "The eight local model calls return HTTP 200 with a completed exact operation. Each request sends one operation, an empty body node list, empty history and no references.",
+        "Both formats remain unchanged before approval and after a cancellation or deliberately altered response target. The stale approval preserves the independent intervening change.",
+        "The approved result changes only the selected Unicode range, saves and reopens the correct style ID, and one request undo restores canonical bytes."
+      ]
+    }
+  }
+}

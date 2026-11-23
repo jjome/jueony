@@ -1,0 +1,62 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "app": "cb732b13a7a11fac786136d23dfa3f53d916a1353837fd73608f9059f50b27bd",
+    "wasm": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+    "pasteFailurePatchSha256": "431c24a6b41323005bfa6cc46bb7b7fc785ce2d9e38e973179de40cfe60a3345"
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "baselineReportSha256": "c85dcfc371559309b81b698fa0a33bf554593cd55e96b5bb32caa17d1039893c",
+  "officialReportSha256": "1e86ab08f2b7395430bdb7cd5151836a36a7880313612fdd98c5b9915fafbf24",
+  "cases": [
+    {
+      "format": "hwp",
+      "case": "forward",
+      "originalSha256": "6890ae9a64608013cfb41ad4cfe91c05a9696e88332eddf22efa668ba56670b7",
+      "savedSha256": "9a7f85b887366d006f13ac0d3e9cd117681cee64b252592771ec473d98b1a7e9",
+      "oneUndoExactBytes": true,
+      "redoAndReopen": true,
+      "surroundingStylesKept": true
+    },
+    {
+      "format": "hwp",
+      "case": "reverse",
+      "originalSha256": "6890ae9a64608013cfb41ad4cfe91c05a9696e88332eddf22efa668ba56670b7",
+      "savedSha256": "9a7f85b887366d006f13ac0d3e9cd117681cee64b252592771ec473d98b1a7e9",
+      "oneUndoExactBytes": true,
+      "redoAndReopen": true,
+      "surroundingStylesKept": true
+    },
+    {
+      "format": "hwp",
+      "case": "failed",
+      "exactPriorDocumentAndSelection": true
+    },
+    {
+      "format": "hwpx",
+      "case": "forward",
+      "originalSha256": "4192932f94955adc9e3ed40a4edf02176368707adfc25c29fde18c9cf86aaaa9",
+      "savedSha256": "4bff491990eee801bc9a11b7f8532dd637d552097b9362a93d7ef2a6f4bd4e22",
+      "oneUndoExactBytes": true,
+      "redoAndReopen": true,
+      "surroundingStylesKept": true
+    },
+    {
+      "format": "hwpx",
+      "case": "reverse",
+      "originalSha256": "4192932f94955adc9e3ed40a4edf02176368707adfc25c29fde18c9cf86aaaa9",
+      "savedSha256": "4bff491990eee801bc9a11b7f8532dd637d552097b9362a93d7ef2a6f4bd4e22",
+      "oneUndoExactBytes": true,
+      "redoAndReopen": true,
+      "surroundingStylesKept": true
+    },
+    {
+      "format": "hwpx",
+      "case": "failed",
+      "exactPriorDocumentAndSelection": true
+    }
+  ]
+}

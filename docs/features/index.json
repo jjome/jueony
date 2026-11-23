@@ -56,19 +56,17 @@
       "rollupCount": 0,
       "implementation": {
         "DONE": 15,
-        "PARTIAL": 5,
-        "MISSING": 1
+        "PARTIAL": 6
       },
       "verification": {
         "DONE": 9,
-        "PARTIAL": 9,
-        "NOT_RUN": 3
+        "PARTIAL": 10,
+        "NOT_RUN": 2
       },
       "agent": {
         "CONNECTED": 16,
         "NA": 1,
-        "PARTIAL": 3,
-        "NOT_CONNECTED": 1
+        "PARTIAL": 4
       }
     },
     {
@@ -100,8 +98,8 @@
       },
       "agent": {
         "NA": 4,
-        "CONNECTED": 5,
-        "PARTIAL": 2
+        "CONNECTED": 6,
+        "PARTIAL": 1
       }
     },
     {
@@ -133,8 +131,7 @@
         "PARTIAL": 4
       },
       "agent": {
-        "CONNECTED": 4,
-        "PARTIAL": 2,
+        "CONNECTED": 6,
         "NA": 1
       }
     },
@@ -396,9 +393,9 @@
         "DONE": 3
       },
       "agent": {
-        "CONNECTED": 31,
+        "CONNECTED": 32,
         "NA": 8,
-        "PARTIAL": 4
+        "PARTIAL": 3
       }
     },
     {
@@ -782,12 +779,12 @@
       "taskCount": 25,
       "rollupCount": 0,
       "implementation": {
-        "DONE": 8,
-        "PARTIAL": 17
+        "DONE": 13,
+        "PARTIAL": 12
       },
       "verification": {
-        "DONE": 8,
-        "PARTIAL": 17
+        "DONE": 13,
+        "PARTIAL": 12
       },
       "agent": {
         "NA": 25

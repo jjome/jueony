@@ -1,0 +1,33 @@
+{
+  "checklist": ["N034", "N035", "N043"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "revokedFolderAccess": {
+    "baselineReportSha256": "829a1d3a5c14d2d5feb21a2aa096d495e32e54cbd0accb03de06fe19033631b6",
+    "integratedR22ReportSha256": "6903f6d306aeefd11d4f7d0767a4e865f6f81a54d5313b6d94df493533f2fb9e",
+    "runtime": "Actual synthetic TXT and HWPX files, official HWPX reader, local model gateway and reopened SQLite with synthetic permission and HTTP ports",
+    "revokedMatchesAfterReopen": [1, 0],
+    "allowedMatchesAfterReopen": [1, 1],
+    "verified": ["Permission revoked during the captured file read", "Permission revoked after extraction while waiting for another file", "Foreground rejection preserves an earlier committed matching scope", "Revoked items do not publish new extraction cache entries"],
+    "limit": "Permission changes after revalidation are still subject to the existing cancellation and serialized commit boundary."
+  },
+  "lostNativeSaveResponse": {
+    "formats": ["hwp", "hwpx"],
+    "generatedR21ReportSha256": "d08fa1b3f5151d4a3963fb15b920add4b9ea71b8188435126a93dbf32460b89a",
+    "generatedR22ReportSha256": "7791e9a6789e221aa35882e229fd02c9cf9a713e32716105bc5f9c879e9f8806",
+    "runtime": "Generated Studio save command and real native handle adapter with synthetic native IPC",
+    "baselineStatus": "cancelled",
+    "integratedStatus": "save-state-uncertain",
+    "verified": ["The committed document opens with the exact edited text after a lost response", "The open document stays dirty and its previous baseline is retained", "Retry finds the disk conflict before a second write", "Known precommit failure with unchanged disk retains its original failure", "The atomic host coordinator returns uncertainty on interrupted dispatch without invoking temporary cleanup"]
+  },
+  "cellCitationLaterOffsets": {
+    "formats": ["hwp", "hwpx"],
+    "nativeSavedScenarios": 18,
+    "navigationScenarios": 10,
+    "nativeReportSha256": "7a35d875698edc9a175bd9cdbceacb8771cc720ccb35a29bdd36801d0718aaff",
+    "navigationReportSha256": "866f66a67402775f0a501542454a2a3979799d1012466dbe385b5f013af36982",
+    "verified": ["The actual saved-source reader validates registered citation addresses", "Interior glyphs within the first trailing line and the following soft-wrapped line have different address behavior", "Unregistered and ambiguous addresses do not move the caret"],
+    "limit": "This evidence compares the current behavior. It does not establish a universal inline-table offset adjustment."
+  },
+  "focused": {"pass": 54, "fail": 0, "reportSha256": "3acb4609f8443f41b747ed62fb09cbb3b7aec5f0865fd6aad806e8a61bc7c473"}
+}

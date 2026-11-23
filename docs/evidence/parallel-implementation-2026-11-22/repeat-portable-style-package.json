@@ -1,0 +1,1198 @@
+{
+  "engine": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+  "appSource": "40417adb7763eb18aeb0f01f2dd06fe572366d46b72ab5c510f17b3fb6e77a2d",
+  "reportFormat": 1,
+  "results": [
+    {
+      "format": "hwp",
+      "oldNumbering": {
+        "id": 2,
+        "definition": {
+          "start": 91,
+          "levels": [
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^1.",
+              "start": 91
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^2.",
+              "start": 92
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^3.",
+              "start": 93
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^4.",
+              "start": 94
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^5.",
+              "start": 95
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^6.",
+              "start": 96
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^7.",
+              "start": 97
+            }
+          ]
+        }
+      },
+      "first": {
+        "id": 22,
+        "charShapeId": 8,
+        "paraShapeId": 22,
+        "numberingId": 3,
+        "value": {
+          "format": "jueony-styles",
+          "version": 1,
+          "styles": [
+            {
+              "name": "검토 절차 복합 스타일",
+              "englishName": "ReviewComposite",
+              "type": 0,
+              "next": 0,
+              "char": {
+                "fontFamilies": [
+                  "Jueony 검수 한글",
+                  "Jueony 검수 Latin",
+                  "Jueony 검수 한자",
+                  "Jueony 검수 かな",
+                  "Jueony 검수 Other",
+                  "Jueony 검수 Symbol",
+                  "Jueony 검수 사용자 변형"
+                ],
+                "fontSize": 1350,
+                "bold": true,
+                "italic": false,
+                "underline": false,
+                "strikethrough": false,
+                "subscript": false,
+                "superscript": false,
+                "emboss": false,
+                "engrave": false,
+                "kerning": false,
+                "underlineColor": "#000000",
+                "strikeColor": "#000000",
+                "textColor": "#000000",
+                "shadeColor": "#ffffff",
+                "shadowColor": "#b2b2b2",
+                "underlineType": "None",
+                "shadowType": 0,
+                "outlineType": 0,
+                "emphasisDot": 0,
+                "underlineShape": 0,
+                "strikeShape": 0,
+                "shadowOffsetX": 10,
+                "shadowOffsetY": 10,
+                "ratios": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "spacings": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "relativeSizes": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "charOffsets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "decoration": {
+                  "borderLeft": {
+                    "type": 1,
+                    "width": 5,
+                    "color": "#123456"
+                  },
+                  "borderRight": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#654321"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#abcdef",
+                  "patternColor": "#000000",
+                  "patternType": -1
+                }
+              },
+              "para": {
+                "alignment": "justify",
+                "lineSpacingType": "Percent",
+                "lineSpacing": 160,
+                "marginLeft": 0,
+                "marginRight": 0,
+                "indent": 0,
+                "spacingBefore": 0,
+                "spacingAfter": 0,
+                "widowOrphan": false,
+                "keepWithNext": false,
+                "keepLines": false,
+                "pageBreakBefore": false,
+                "fontLineHeight": false,
+                "singleLine": false,
+                "autoSpaceKrEn": false,
+                "autoSpaceKrNum": false,
+                "borderConnect": false,
+                "borderIgnoreMargin": false,
+                "verticalAlign": 0,
+                "englishBreakUnit": 0,
+                "koreanBreakUnit": 1,
+                "decoration": {
+                  "borderLeft": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderRight": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#174562"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#e1eef7",
+                  "patternColor": "#000000",
+                  "patternType": -1,
+                  "borderSpacing": [
+                    100,
+                    200,
+                    100,
+                    200
+                  ]
+                },
+                "numbering": {
+                  "level": 2,
+                  "definition": {
+                    "start": 23,
+                    "levels": [
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^1.",
+                        "start": 23
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^2.",
+                        "start": 24
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^3.",
+                        "start": 25
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^4.",
+                        "start": 26
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^5.",
+                        "start": 27
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^6.",
+                        "start": 28
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^7.",
+                        "start": 29
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "again": {
+        "id": 23,
+        "charShapeId": 9,
+        "paraShapeId": 23,
+        "numberingId": 3,
+        "value": {
+          "format": "jueony-styles",
+          "version": 1,
+          "styles": [
+            {
+              "name": "검토 절차 복합 스타일 (가져옴 1)",
+              "englishName": "ReviewComposite (가져옴 1)",
+              "type": 0,
+              "next": 0,
+              "char": {
+                "fontFamilies": [
+                  "Jueony 검수 한글",
+                  "Jueony 검수 Latin",
+                  "Jueony 검수 한자",
+                  "Jueony 검수 かな",
+                  "Jueony 검수 Other",
+                  "Jueony 검수 Symbol",
+                  "Jueony 검수 사용자 변형"
+                ],
+                "fontSize": 1350,
+                "bold": true,
+                "italic": false,
+                "underline": false,
+                "strikethrough": false,
+                "subscript": false,
+                "superscript": false,
+                "emboss": false,
+                "engrave": false,
+                "kerning": false,
+                "underlineColor": "#000000",
+                "strikeColor": "#000000",
+                "textColor": "#000000",
+                "shadeColor": "#ffffff",
+                "shadowColor": "#b2b2b2",
+                "underlineType": "None",
+                "shadowType": 0,
+                "outlineType": 0,
+                "emphasisDot": 0,
+                "underlineShape": 0,
+                "strikeShape": 0,
+                "shadowOffsetX": 10,
+                "shadowOffsetY": 10,
+                "ratios": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "spacings": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "relativeSizes": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "charOffsets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "decoration": {
+                  "borderLeft": {
+                    "type": 1,
+                    "width": 5,
+                    "color": "#123456"
+                  },
+                  "borderRight": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#654321"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#abcdef",
+                  "patternColor": "#000000",
+                  "patternType": -1
+                }
+              },
+              "para": {
+                "alignment": "justify",
+                "lineSpacingType": "Percent",
+                "lineSpacing": 160,
+                "marginLeft": 0,
+                "marginRight": 0,
+                "indent": 0,
+                "spacingBefore": 0,
+                "spacingAfter": 0,
+                "widowOrphan": false,
+                "keepWithNext": false,
+                "keepLines": false,
+                "pageBreakBefore": false,
+                "fontLineHeight": false,
+                "singleLine": false,
+                "autoSpaceKrEn": false,
+                "autoSpaceKrNum": false,
+                "borderConnect": false,
+                "borderIgnoreMargin": false,
+                "verticalAlign": 0,
+                "englishBreakUnit": 0,
+                "koreanBreakUnit": 1,
+                "decoration": {
+                  "borderLeft": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderRight": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#174562"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#e1eef7",
+                  "patternColor": "#000000",
+                  "patternType": -1,
+                  "borderSpacing": [
+                    100,
+                    200,
+                    100,
+                    200
+                  ]
+                },
+                "numbering": {
+                  "level": 2,
+                  "definition": {
+                    "start": 23,
+                    "levels": [
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^1.",
+                        "start": 23
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^2.",
+                        "start": 24
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^3.",
+                        "start": 25
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^4.",
+                        "start": 26
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^5.",
+                        "start": 27
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^6.",
+                        "start": 28
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^7.",
+                        "start": 29
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "resources": {
+        "before": {
+          "font": 14,
+          "borderFill": 2,
+          "charPr": 7,
+          "paraPr": 21,
+          "numbering": 2
+        },
+        "first": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 9,
+          "paraPr": 23,
+          "numbering": 3
+        },
+        "second": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 10,
+          "paraPr": 24,
+          "numbering": 3
+        },
+        "saved": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 10,
+          "paraPr": 24,
+          "numbering": 3
+        }
+      },
+      "body": [
+        "기존 본문 😀",
+        "대상 문서의 번호"
+      ],
+      "sourceUnmodifiedBeforeSave": true,
+      "exactUndoRedo": true,
+      "reopened": true,
+      "outputSha": "9c60c597d768cee198e1e991affede6a0ec2b948cdb3b064773582a99d216c13"
+    },
+    {
+      "format": "hwpx",
+      "oldNumbering": {
+        "id": 2,
+        "definition": {
+          "start": 91,
+          "levels": [
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^1.",
+              "start": 91
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^2.",
+              "start": 92
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^3.",
+              "start": 93
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^4.",
+              "start": 94
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^5.",
+              "start": 95
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 1,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^6.",
+              "start": 96
+            },
+            {
+              "attributes": 8,
+              "numberFormat": 0,
+              "widthAdjust": 0,
+              "textDistance": 50,
+              "marker": null,
+              "format": "^7.",
+              "start": 97
+            }
+          ]
+        }
+      },
+      "first": {
+        "id": 22,
+        "charShapeId": 8,
+        "paraShapeId": 22,
+        "numberingId": 3,
+        "value": {
+          "format": "jueony-styles",
+          "version": 1,
+          "styles": [
+            {
+              "name": "검토 절차 복합 스타일",
+              "englishName": "ReviewComposite",
+              "type": 0,
+              "next": 0,
+              "char": {
+                "fontFamilies": [
+                  "Jueony 검수 한글",
+                  "Jueony 검수 Latin",
+                  "Jueony 검수 한자",
+                  "Jueony 검수 かな",
+                  "Jueony 검수 Other",
+                  "Jueony 검수 Symbol",
+                  "Jueony 검수 사용자 변형"
+                ],
+                "fontSize": 1350,
+                "bold": true,
+                "italic": false,
+                "underline": false,
+                "strikethrough": false,
+                "subscript": false,
+                "superscript": false,
+                "emboss": false,
+                "engrave": false,
+                "kerning": false,
+                "underlineColor": "#000000",
+                "strikeColor": "#000000",
+                "textColor": "#000000",
+                "shadeColor": "#ffffff",
+                "shadowColor": "#b2b2b2",
+                "underlineType": "None",
+                "shadowType": 0,
+                "outlineType": 0,
+                "emphasisDot": 0,
+                "underlineShape": 0,
+                "strikeShape": 0,
+                "shadowOffsetX": 10,
+                "shadowOffsetY": 10,
+                "ratios": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "spacings": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "relativeSizes": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "charOffsets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "decoration": {
+                  "borderLeft": {
+                    "type": 1,
+                    "width": 5,
+                    "color": "#123456"
+                  },
+                  "borderRight": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#654321"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#abcdef",
+                  "patternColor": "#000000",
+                  "patternType": -1
+                }
+              },
+              "para": {
+                "alignment": "justify",
+                "lineSpacingType": "Percent",
+                "lineSpacing": 160,
+                "marginLeft": 0,
+                "marginRight": 0,
+                "indent": 0,
+                "spacingBefore": 0,
+                "spacingAfter": 0,
+                "widowOrphan": false,
+                "keepWithNext": false,
+                "keepLines": false,
+                "pageBreakBefore": false,
+                "fontLineHeight": false,
+                "singleLine": false,
+                "autoSpaceKrEn": false,
+                "autoSpaceKrNum": false,
+                "borderConnect": false,
+                "borderIgnoreMargin": false,
+                "verticalAlign": 0,
+                "englishBreakUnit": 0,
+                "koreanBreakUnit": 1,
+                "decoration": {
+                  "borderLeft": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderRight": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#174562"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#e1eef7",
+                  "patternColor": "#000000",
+                  "patternType": -1,
+                  "borderSpacing": [
+                    100,
+                    200,
+                    100,
+                    200
+                  ]
+                },
+                "numbering": {
+                  "level": 2,
+                  "definition": {
+                    "start": 23,
+                    "levels": [
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^1.",
+                        "start": 23
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^2.",
+                        "start": 24
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^3.",
+                        "start": 25
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^4.",
+                        "start": 26
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^5.",
+                        "start": 27
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^6.",
+                        "start": 28
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^7.",
+                        "start": 29
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "again": {
+        "id": 23,
+        "charShapeId": 9,
+        "paraShapeId": 23,
+        "numberingId": 3,
+        "value": {
+          "format": "jueony-styles",
+          "version": 1,
+          "styles": [
+            {
+              "name": "검토 절차 복합 스타일 (가져옴 1)",
+              "englishName": "ReviewComposite (가져옴 1)",
+              "type": 0,
+              "next": 0,
+              "char": {
+                "fontFamilies": [
+                  "Jueony 검수 한글",
+                  "Jueony 검수 Latin",
+                  "Jueony 검수 한자",
+                  "Jueony 검수 かな",
+                  "Jueony 검수 Other",
+                  "Jueony 검수 Symbol",
+                  "Jueony 검수 사용자 변형"
+                ],
+                "fontSize": 1350,
+                "bold": true,
+                "italic": false,
+                "underline": false,
+                "strikethrough": false,
+                "subscript": false,
+                "superscript": false,
+                "emboss": false,
+                "engrave": false,
+                "kerning": false,
+                "underlineColor": "#000000",
+                "strikeColor": "#000000",
+                "textColor": "#000000",
+                "shadeColor": "#ffffff",
+                "shadowColor": "#b2b2b2",
+                "underlineType": "None",
+                "shadowType": 0,
+                "outlineType": 0,
+                "emphasisDot": 0,
+                "underlineShape": 0,
+                "strikeShape": 0,
+                "shadowOffsetX": 10,
+                "shadowOffsetY": 10,
+                "ratios": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "spacings": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "relativeSizes": [
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100,
+                  100
+                ],
+                "charOffsets": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "decoration": {
+                  "borderLeft": {
+                    "type": 1,
+                    "width": 5,
+                    "color": "#123456"
+                  },
+                  "borderRight": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#654321"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#abcdef",
+                  "patternColor": "#000000",
+                  "patternType": -1
+                }
+              },
+              "para": {
+                "alignment": "justify",
+                "lineSpacingType": "Percent",
+                "lineSpacing": 160,
+                "marginLeft": 0,
+                "marginRight": 0,
+                "indent": 0,
+                "spacingBefore": 0,
+                "spacingAfter": 0,
+                "widowOrphan": false,
+                "keepWithNext": false,
+                "keepLines": false,
+                "pageBreakBefore": false,
+                "fontLineHeight": false,
+                "singleLine": false,
+                "autoSpaceKrEn": false,
+                "autoSpaceKrNum": false,
+                "borderConnect": false,
+                "borderIgnoreMargin": false,
+                "verticalAlign": 0,
+                "englishBreakUnit": 0,
+                "koreanBreakUnit": 1,
+                "decoration": {
+                  "borderLeft": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderRight": {
+                    "type": 1,
+                    "width": 3,
+                    "color": "#174562"
+                  },
+                  "borderTop": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "borderBottom": {
+                    "type": 0,
+                    "width": 0,
+                    "color": "#000000"
+                  },
+                  "fillType": "solid",
+                  "fillColor": "#e1eef7",
+                  "patternColor": "#000000",
+                  "patternType": -1,
+                  "borderSpacing": [
+                    100,
+                    200,
+                    100,
+                    200
+                  ]
+                },
+                "numbering": {
+                  "level": 2,
+                  "definition": {
+                    "start": 23,
+                    "levels": [
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^1.",
+                        "start": 23
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^2.",
+                        "start": 24
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^3.",
+                        "start": 25
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^4.",
+                        "start": 26
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^5.",
+                        "start": 27
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 1,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^6.",
+                        "start": 28
+                      },
+                      {
+                        "attributes": 8,
+                        "numberFormat": 0,
+                        "widthAdjust": 0,
+                        "textDistance": 50,
+                        "marker": null,
+                        "format": "^7.",
+                        "start": 29
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "resources": {
+        "before": {
+          "font": 14,
+          "borderFill": 2,
+          "charPr": 7,
+          "paraPr": 21,
+          "numbering": 2
+        },
+        "first": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 9,
+          "paraPr": 23,
+          "numbering": 3
+        },
+        "second": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 10,
+          "paraPr": 24,
+          "numbering": 3
+        },
+        "saved": {
+          "font": 63,
+          "borderFill": 4,
+          "charPr": 10,
+          "paraPr": 24,
+          "numbering": 3
+        }
+      },
+      "body": [
+        "기존 본문 😀",
+        "대상 문서의 번호"
+      ],
+      "sourceUnmodifiedBeforeSave": true,
+      "exactUndoRedo": true,
+      "reopened": true,
+      "outputSha": "34b3d007d5d6a37083e782dde3786db1354aa95806d321cb1c379c3b3cbf8d95"
+    }
+  ],
+  "pageErrors": [],
+  "externalRequests": [],
+  "sourceReportSha256": "ad61cce4daf5507b30ca8278604d11cb755dc5db5f90d33d515e7863ceba9902",
+  "focusedOfficial236": {
+    "passes": 15,
+    "sha256": "15fb7c4ae6bdf53748c7b6e7ac02d8429c3efb393632062e9412235086f398ed"
+  }
+}

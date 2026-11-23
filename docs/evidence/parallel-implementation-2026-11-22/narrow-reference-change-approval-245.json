@@ -1,0 +1,167 @@
+{
+  "checklist": [
+    "N023",
+    "N029"
+  ],
+  "date": "2026-11-23",
+  "browser": "Windows Chrome",
+  "modelResponse": "deterministic table split fixture",
+  "baselineAppSha256": "cb732b13a7a11fac786136d23dfa3f53d916a1353837fd73608f9059f50b27bd",
+  "isolatedCandidateAppSha256": "5f82d060a0db70ba811b319e67ffada01dd8ebc3b53e3c9afcbddee5e628c316",
+  "wasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+  "comparisonReportSha256": "f5f489666f4ed137e6b8c301c70b77ef7d821e942f6906851527d5fef843a779",
+  "exactDesktopGeometry": true,
+  "cases": [
+    {
+      "format": "hwp",
+      "viewport": {
+        "width": 280,
+        "height": 430,
+        "deviceScaleFactor": 1.5
+      },
+      "beforeFirstOpenScrollTop": 465,
+      "afterInitialScrollTops": [
+        0,
+        0
+      ],
+      "titleVisibleAfter": true,
+      "documentVisibleAfter": true,
+      "savedBytesMatchBaseline": true
+    },
+    {
+      "format": "hwpx",
+      "viewport": {
+        "width": 330,
+        "height": 460,
+        "deviceScaleFactor": 1.5
+      },
+      "beforeFirstOpenScrollTop": 260,
+      "afterInitialScrollTops": [
+        0,
+        0
+      ],
+      "titleVisibleAfter": true,
+      "documentVisibleAfter": true,
+      "savedBytesMatchBaseline": true
+    },
+    {
+      "format": "hwpx",
+      "viewport": {
+        "width": 1200,
+        "height": 810,
+        "deviceScaleFactor": 1
+      },
+      "beforeFirstOpenScrollTop": 0,
+      "afterInitialScrollTops": [
+        0,
+        0
+      ],
+      "titleVisibleAfter": true,
+      "documentVisibleAfter": true,
+      "savedBytesMatchBaseline": true
+    }
+  ],
+  "narrowUserScroll": {
+    "reportSha256": "067e43271377ee4ef69b1029e0c0a2be8c2c1e05604f48a06ceca09220ecc7c6",
+    "wheelKeptTitleAndActionsFixed": true,
+    "keyboardPath": "Shift+Tab from Cancel to the structure summary, Home, PageDown until the end, and Tab to Cancel",
+    "endKeyReachedPreview": false,
+    "cases": [
+      {
+        "format": "hwp",
+        "width": 280,
+        "wheelEndScrollTop": 339,
+        "pageDownScrollTops": [
+          228,
+          339
+        ]
+      },
+      {
+        "format": "hwpx",
+        "width": 330,
+        "wheelEndScrollTop": 220,
+        "pageDownScrollTops": [
+          220
+        ]
+      }
+    ]
+  },
+  "verifiedBehavior": [
+    "initial cancel focus",
+    "native keyboard cancel and accept",
+    "wrapping full names",
+    "scrollable structural preview",
+    "unchanged document before approval and after cancellation",
+    "same saved file as baseline"
+  ],
+  "official246Chrome": {
+    "customSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "reportSha256": "448e8fe0cc9368f1611dc9c062c96530b9813ece48a244a389263efb49b999ce",
+    "cases": [
+      {
+        "format": "hwp",
+        "viewport": {
+          "width": 280,
+          "height": 430,
+          "deviceScaleFactor": 1.5
+        },
+        "initialScrollTops": [
+          0,
+          0
+        ],
+        "keyboardCancelAndApprove": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "viewport": {
+          "width": 330,
+          "height": 460,
+          "deviceScaleFactor": 1.5
+        },
+        "initialScrollTops": [
+          0,
+          0
+        ],
+        "keyboardCancelAndApprove": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "viewport": {
+          "width": 1200,
+          "height": 810,
+          "deviceScaleFactor": 1
+        },
+        "initialScrollTops": [
+          0,
+          0
+        ],
+        "keyboardCancelAndApprove": true,
+        "savedAndReopened": true
+      }
+    ],
+    "userScroll": {
+      "reportSha256": "a112c439bb9ef06181bbb30e740e5a35e783e63f3c1718f23f3979a2868d8134",
+      "cases": [
+        {
+          "format": "hwp",
+          "width": 280,
+          "wheelEndScrollTop": 339,
+          "keyboardEndReachedPreview": true,
+          "keyboardEndScrollTop": 339,
+          "pageDownScrollTops": []
+        },
+        {
+          "format": "hwpx",
+          "width": 330,
+          "wheelEndScrollTop": 220,
+          "keyboardEndReachedPreview": true,
+          "keyboardEndScrollTop": 220,
+          "pageDownScrollTops": []
+        }
+      ]
+    }
+  }
+}

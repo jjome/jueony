@@ -1,0 +1,361 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N021"
+  ],
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "comparisonSha256": "ea9c836703f70010d72d58fbb6a68280f265edf160f9c9014c1844019ca7fe91",
+  "browserBeforeSha256": "108dd65e4112744fc636234a51a0c87f39ed71d23628581fda43af5d8ce4fabd",
+  "browserAfterSha256": "e1407a748c515a4e56fe725a904d77610e0dc60d154abee1cbb5faadbea24034",
+  "results": [
+    {
+      "format": "hwp",
+      "kind": "wrapped",
+      "rows": [
+        {
+          "start": 0,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 0,
+          "painted": {
+            "observed": 142.304,
+            "expected": 142.3036411742472,
+            "display": "block"
+          }
+        },
+        {
+          "start": 4,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 205.7,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 4,
+          "painted": {
+            "observed": 157.896,
+            "expected": 157.89555247574648,
+            "display": "block"
+          }
+        },
+        {
+          "start": 18,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 227,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 18,
+          "painted": {
+            "observed": 173.487,
+            "expected": 173.4874637772458,
+            "display": "block"
+          }
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "kind": "wrapped",
+      "rows": [
+        {
+          "start": 0,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 0,
+          "painted": {
+            "observed": 142.304,
+            "expected": 142.3036411742472,
+            "display": "block"
+          }
+        },
+        {
+          "start": 4,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 205.7,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 4,
+          "painted": {
+            "observed": 157.896,
+            "expected": 157.89555247574648,
+            "display": "block"
+          }
+        },
+        {
+          "start": 18,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 407.4,
+            "y": 227,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 18,
+          "painted": {
+            "observed": 173.487,
+            "expected": 173.4874637772458,
+            "display": "block"
+          }
+        }
+      ]
+    },
+    {
+      "format": "hwp",
+      "kind": "wrapped-clipped",
+      "rows": [
+        {
+          "start": 0,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 432.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 1,
+          "painted": {
+            "observed": 142.304,
+            "expected": 142.3036411742472,
+            "display": "block"
+          }
+        },
+        {
+          "start": 4,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 415.1,
+            "y": 205.7,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 5,
+          "painted": {
+            "observed": 157.896,
+            "expected": 157.89555247574648,
+            "display": "block"
+          }
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "kind": "wrapped-clipped",
+      "rows": [
+        {
+          "start": 0,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 432.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 1,
+          "painted": {
+            "observed": 142.304,
+            "expected": 142.3036411742472,
+            "display": "block"
+          }
+        },
+        {
+          "start": 4,
+          "previous": {
+            "x": 407.4,
+            "y": 184.4,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "current": {
+            "x": 415.1,
+            "y": 205.7,
+            "height": 13.3,
+            "pageIndex": 0
+          },
+          "offset": 5,
+          "painted": {
+            "observed": 157.896,
+            "expected": 157.89555247574648,
+            "display": "block"
+          }
+        }
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "format": "hwp",
+      "kind": "horizontal",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwpx",
+      "kind": "horizontal",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwp",
+      "kind": "vertical",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwpx",
+      "kind": "vertical",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwp",
+      "kind": "nested",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwpx",
+      "kind": "nested",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwp",
+      "kind": "ordinary",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd",
+        "ArrowLeft",
+        "ArrowRight"
+      ],
+      "ime": true
+    },
+    {
+      "format": "hwpx",
+      "kind": "ordinary",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd",
+        "ArrowLeft",
+        "ArrowRight"
+      ],
+      "ime": true
+    },
+    {
+      "format": "hwp",
+      "kind": "root",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd",
+        "BodyHome",
+        "BodyEnd"
+      ],
+      "ime": false
+    },
+    {
+      "format": "hwpx",
+      "kind": "root",
+      "steps": [
+        "Home",
+        "End",
+        "RepeatEnd",
+        "BodyHome",
+        "BodyEnd"
+      ],
+      "ime": false
+    }
+  ],
+  "scope": "Uses an exact hit on the visible rendered line and maintains cursor geometry for the active editor. HWP and HWPX.",
+  "remaining": [
+    "physical Korean IME",
+    "independent Hancom comparison"
+  ]
+}

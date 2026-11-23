@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N031"],
+  "status": "integrated-focused-tests-passed",
+  "scope": "The production workspace request, document tool loop and run recorder with simulated layout and provider ports.",
+  "baseline": "A layout-only request called inspect_layout and then measured the same layout again. Stopping during the second read still recorded a completed result and reply.",
+  "checks": ["reuses the already observed layout", "a final reply with no tool call has no layout evidence", "late success and late failure after stopping add no completion or write", "the next request completes normally"],
+  "baselineReport": {
+    "path": "build/completion-final/n031-layout-result-253/baseline.json",
+    "sha256": "fadd34307589193c4b3b7d39212e61f83d46430ef1e56122040a5de40e5276e0"
+  },
+  "candidateReport": {
+    "path": "build/completion-final/n031-layout-result-253/candidate.json",
+    "sha256": "fa3793d7f0bd641808a283c36447b224653d09935028403c216473ecd0a13cd1"
+  },
+  "integratedReport": {
+    "path": "build/n031-layout-result-253-integrated.tap",
+    "sha256": "d9ec60452afff07a99ab5e3c46c5c9206a849f96ccde7de70dd96dedb404f7c6",
+    "passed": 42,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

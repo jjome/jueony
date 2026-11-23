@@ -1,0 +1,18 @@
+{
+  "results": [
+    "dirty close cancellation preserves tab, dirty, undo, exact recovery, checkpoint and source",
+    "sync-throw: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "transaction-abort: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "password Save As removes a previous plaintext checkpoint with automatic recovery disabled",
+    "concurrent file picks reuse one tab and a failed open removes only its provisional tab",
+    "desktop close bridge preserves dirty encrypted files and closes a saved encrypted file without plaintext recovery",
+    "no page/console errors or external requests"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "note": "Real isolated browser, own OPFS source, actual workspace IDB delete faults and close UI. No production code monkeypatch beyond IDB boundary fault; no user files/OS close/Hancom.",
+  "customSourceSha256": "deb4474f173a489d7fa6d78fd830490a54188983868317902754cbd353f07567",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+}

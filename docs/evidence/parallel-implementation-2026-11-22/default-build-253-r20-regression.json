@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "d5b82cb86545a3529f0e4bde534a3e9dcd8b277661996a1d2b16051f8edd6788",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "3d6dd522c3c13e65e908d30311aa85203a169e7dbb66f2da94f75746de5ee8f2"
+  },
+  "editor": {
+    "tests": 2441,
+    "pass": 2440,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "14ebc10262963965a4eca3460d1f2ecaa8596b1f01e9f02e0411d94cb3763505",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "235d7a9dd8478eaf0338532cb24c02e52907cb5228992eb0e772f45bf60f4157"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r19-regression.json", "recovery-owner-and-nested-cell-citation-253.json"]
+}

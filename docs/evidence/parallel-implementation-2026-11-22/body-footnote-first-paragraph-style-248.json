@@ -1,0 +1,280 @@
+{
+  "checklist": [
+    "N012"
+  ],
+  "date": "2026-11-23",
+  "scope": "Explicit first paragraph of a plain editable two-paragraph body footnote, wholly after its automatic marker and initial spaces.",
+  "owner": {
+    "section": 0,
+    "hostParagraph": 0,
+    "control": 2,
+    "page": 0,
+    "noteIndex": 0,
+    "noteParagraph": 0,
+    "styleName": "각주 강조",
+    "styleId": 22
+  },
+  "coordinates": {
+    "units": "Zero-based Unicode scalar offsets with an exclusive end. The automatic number is a native AutoNumber control.",
+    "nativeParagraphText": "  가😀나다라",
+    "protectedNativeTextPrefix": [
+      0,
+      2
+    ],
+    "exactFirstEditableNativeRange": [
+      2,
+      3
+    ],
+    "selectedNativeRange": [
+      3,
+      5
+    ],
+    "selectedText": "😀나",
+    "quotedAgentContent": "가😀나다라",
+    "agentOperation": {
+      "paragraph": 0,
+      "storedStyle": {
+        "start": 1,
+        "count": 2,
+        "originalText": "😀나"
+      }
+    },
+    "markerGuard": "The number control and UTF-16 character-shape references preceding the first content scalar are preserved."
+  },
+  "productionCheckMatrix": {
+    "official247Baseline": {
+      "nativeFirstParagraphRefusals": 2,
+      "chromeFirstParagraphRefusals": 2,
+      "explicitOrImplicitFirstRequestsRejectedBeforeModelCall": 4,
+      "existingSecondParagraphRealQwenCancelControls": 2
+    },
+    "isolatedCandidate": {
+      "nativeFirstParagraphEditsAndPreservingRoundTrips": 2,
+      "validatedGeometryThenExactLayoutRollback": 2,
+      "realChromeFirstParagraphEditsAndMarkerPrefixRefusals": 2,
+      "existingSingleParagraphChromeControls": 2,
+      "existingSecondParagraphChromeControls": 2,
+      "realQwenApprovalsAndRoundTrips": 2,
+      "realQwenCancellations": 2,
+      "realQwenWrongParagraphGatewayResponseControl": 1,
+      "realQwenStaleApprovalRejections": 2,
+      "realQwenProviderCalls": 7
+    }
+  },
+  "official247Baseline": {
+    "app": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "wasm": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "native": {
+      "path": "build/completion-final/n012-first-footnote-style-247/baseline-native.json",
+      "sha256": "32cd243037f652967c3c31eec6f8476a437419ea404754f438570678438c13ac"
+    },
+    "ui": {
+      "path": "build/completion-final/n012-first-footnote-style-247/ui-baseline/proof-4695.json",
+      "sha256": "f8aca259c837d26913ab0d2dcca3c899f66bc4c9e7b51454d8f703cb97f53658"
+    },
+    "ai": {
+      "path": "build/completion-final/n012-first-footnote-style-247/ai-baseline/chrome-qwen-4696.json",
+      "sha256": "7a692793c894df44048ada5e9c6e18d273a17366cb718bbae360fee8286147d2"
+    }
+  },
+  "isolatedCandidate": {
+    "app": "d6eca97552ba3274026b77c16dfa484a36abdafb85273429b6f058de3f4d4f07",
+    "wasm": "e929de8b8ad9b29c0825ad155b5e6c2e59aff4dc26cebea1435fd58df5b0f155",
+    "native": {
+      "path": "build/completion-final/n012-first-footnote-style-247/native-final/result.json",
+      "sha256": "2858c611178dffdab6c37c33429b90571826f77a6fae822eda875c6453521a61"
+    },
+    "ui": {
+      "path": "build/completion-final/n012-first-footnote-style-247/ui-final/proof-4704.json",
+      "sha256": "acd56de41b2ca7711c9438689a2c9bb467003a0f8a4978f1d4f5da08a195d7a7"
+    },
+    "legacy": {
+      "path": "build/completion-final/n012-first-footnote-style-247/legacy-candidate/proof-4702.json",
+      "sha256": "829bba44c0c0c6444e094a6d802c719ec292d95bac4610160c2bca4654fa1218"
+    },
+    "second": {
+      "path": "build/completion-final/n012-first-footnote-style-247/second-control-candidate/proof-4703.json",
+      "sha256": "d3fbb952681b05e5210a1e6a0b172a8a12ae5e9c1a310ec80b3480d031829a5e"
+    },
+    "qwen": {
+      "path": "build/completion-final/n012-first-footnote-style-247/ai-candidate/chrome-qwen-4701.json",
+      "sha256": "cb5b85e3847384736ca6b554af3a108e6dda7e877e488cc23a1bc93db9e957de"
+    },
+    "realModel": "qwen35-review",
+    "realModelCalls": 7,
+    "nativePatch": {
+      "path": "build/n012-first-footnote-style-247-draft.patch",
+      "sha256": "fe87e904d7a346d35060c707fc1fd73feaa7f6d5624fa0f966edd8b53132b5a1"
+    },
+    "appPatch": {
+      "path": "build/n012-first-footnote-style-247-app.patch",
+      "sha256": "366102a2865635697b2234bdaf44ea3217fdb8c037c872f197fdd93e7ebadded"
+    }
+  },
+  "detailedCandidateProof": {
+    "path": "build/completion-final/n012-first-footnote-style-247/summary.json",
+    "sha256": "ead441a9e9647ec1f10c4135eb3bfb3940b767a436244b052d2d911673657cf3"
+  },
+  "formats": [
+    {
+      "format": "hwp",
+      "fixtureSha256": "2c95633a4263e63d1a7f26417a33a5b92f862cc064de331327a3b85d1d8e8efd",
+      "explicitFirstInitiallyRefused": true,
+      "implicitLegacyRequestWithoutAnExplicitParagraphStillRefused": true,
+      "firstRange": [
+        3,
+        5
+      ],
+      "protectedPrefixEnd": 2,
+      "markerPrefixSelectionRejected": true,
+      "markerSecondParagraphBodyAndOtherFootnotePreserved": true,
+      "rollback": {
+        "height": 21000,
+        "fontSize": 18000,
+        "pages": 2,
+        "selectedGeometryVerifiedBeforeApply": true,
+        "unchangedSha256": "8c909519441b17c503697b477f2261ec072ca437915f0e057236370ca36feb81",
+        "error": "렌더링 오류: 두 문단 각주의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다."
+      },
+      "savedAndReopenedSha256": "26a1ef4c915d25e9385c12415c2870d3d2fa42864ffd669bc866ed6e6af62474",
+      "legacySavedSha256": "6484f4390b6182c46b33e3e747451e76914f24df554270f4985df12b36878580",
+      "secondParagraphSavedSha256": "77bdc3b196e1b02b2a8c6a96e57cdce645370623652d103d0cc561d6481fca15",
+      "actualQwen": {
+        "approvedThenReopenedSha256": "2aadaed36d5cfbbcdbd1752b17b497e3411a9cca06fe76d5f6c489d521ea0a7d",
+        "undoRestoredExactSha256": "752611c309ab6fb40fd700b46cc892faafe035c9137160411a70be33e9d5abe0",
+        "cancelledUnchanged": true,
+        "independentBadInputsRejected": true,
+        "staleApprovalRejected": true,
+        "concurrentChangeBytesPreserved": true
+      }
+    },
+    {
+      "format": "hwpx",
+      "fixtureSha256": "a8c2d3882f16a5dada86ec130e470e433ddac58e52187a97779636c1c95603d0",
+      "explicitFirstInitiallyRefused": true,
+      "implicitLegacyRequestWithoutAnExplicitParagraphStillRefused": true,
+      "firstRange": [
+        3,
+        5
+      ],
+      "protectedPrefixEnd": 2,
+      "markerPrefixSelectionRejected": true,
+      "markerSecondParagraphBodyAndOtherFootnotePreserved": true,
+      "rollback": {
+        "height": 21000,
+        "fontSize": 18000,
+        "pages": 2,
+        "selectedGeometryVerifiedBeforeApply": true,
+        "unchangedSha256": "d3cbca2445a394d06291314d69811f4aa77ad94a9c12f44abdab96929641926a",
+        "error": "렌더링 오류: 두 문단 각주의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다."
+      },
+      "savedAndReopenedSha256": "186a4458ba0e942c08e2fe7a47cfdaef3ae448586a7728d7a3afd01e91270b93",
+      "legacySavedSha256": "b889ac431d3c1377c6dfa8dcb97cb0c8ac7445e5bd541ef430423a68aa132532",
+      "secondParagraphSavedSha256": "3aa1daa3ab1587747eba49fd83534b4ea06ae2efdaf88d93ba4586e4d8844fb5",
+      "actualQwen": {
+        "approvedThenReopenedSha256": "77139d62df8bddfab7f12e506f37877026c5651f539c31aa0ab675093c9f805c",
+        "undoRestoredExactSha256": "0e3a9b4005455a163c204bd8f9c000c412d1444d27f17dbec56b04e88bf68f1a",
+        "cancelledUnchanged": true,
+        "independentBadInputsRejected": true,
+        "staleApprovalRejected": true,
+        "concurrentChangeBytesPreserved": true
+      }
+    }
+  ],
+  "official248": {
+    "status": "passed",
+    "applicationSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "engineSourceId": "52613b588847f580",
+    "nativePatch": {
+      "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-n012-footnote-first-paragraph-style.patch",
+      "sha256": "fe87e904d7a346d35060c707fc1fd73feaa7f6d5624fa0f966edd8b53132b5a1"
+    },
+    "matrix": {
+      "nativeFirstParagraphEditsAndPreservingRoundTrips": 2,
+      "validatedGeometryThenExactLayoutRollback": 2,
+      "realChromeFirstParagraphEditsAndMarkerPrefixRefusals": 2,
+      "existingSingleParagraphChromeControls": 2,
+      "existingSecondParagraphChromeControls": 2,
+      "realQwenApprovalsAndRoundTrips": 2,
+      "realQwenCancellations": 2,
+      "realQwenWrongParagraphGatewayResponseControl": 1,
+      "realQwenStaleApprovalRejections": 2,
+      "realQwenProviderCalls": 7
+    },
+    "native": {
+      "path": "build/completion-final/n012-first-footnote-style-248-official/native/result.json",
+      "sha256": "708deca2ec9858faaf2f2c7f9f82315ee8cc729a7126ca984be48260a39709df"
+    },
+    "manual": {
+      "path": "build/completion-final/n012-first-footnote-style-248-official/manual/proof-4720.json",
+      "sha256": "bb9a5120568ae1408cbb735cd08bc7a5c3a5cf935935575c976e76680de9fa3d"
+    },
+    "legacy": {
+      "path": "build/completion-final/n012-first-footnote-style-248-official/legacy/proof-4722.json",
+      "sha256": "fb8a678df9e2061d52e5edbb685356ce197cefb0b63b294b8ffd0dbaf7b905cd"
+    },
+    "secondParagraph": {
+      "path": "build/completion-final/n012-first-footnote-style-248-official/second/proof-4723.json",
+      "sha256": "3d46da5a22e24c8cbc7561a8e2daba33d7740f7ac4e420afd375d3b31cc11061"
+    },
+    "qwen": {
+      "path": "build/completion-final/n012-first-footnote-style-248-official/qwen/chrome-qwen-4724.json",
+      "sha256": "cf4418600e513d204c6606858a1bee014a1a84846068e8aa42496fc947416b22"
+    },
+    "cases": [
+      {
+        "format": "hwp",
+        "fixtureSha256": "2c95633a4263e63d1a7f26417a33a5b92f862cc064de331327a3b85d1d8e8efd",
+        "layoutRollback": {
+          "height": 21000,
+          "fontSize": 18000,
+          "pages": 2,
+          "selectedGeometryVerifiedBeforeApply": true,
+          "unchangedSha256": "8c909519441b17c503697b477f2261ec072ca437915f0e057236370ca36feb81",
+          "error": "렌더링 오류: 두 문단 각주의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다."
+        },
+        "exportPreservationChecks": 39,
+        "markerPrefixSelectionRejected": true,
+        "savedAndReopenedSha256": "26a1ef4c915d25e9385c12415c2870d3d2fa42864ffd669bc866ed6e6af62474",
+        "legacySavedSha256": "6484f4390b6182c46b33e3e747451e76914f24df554270f4985df12b36878580",
+        "secondParagraphSavedSha256": "77bdc3b196e1b02b2a8c6a96e57cdce645370623652d103d0cc561d6481fca15",
+        "qwen": {
+          "approvedThenReopenedSha256": "2aadaed36d5cfbbcdbd1752b17b497e3411a9cca06fe76d5f6c489d521ea0a7d",
+          "undoRestoredExactSha256": "752611c309ab6fb40fd700b46cc892faafe035c9137160411a70be33e9d5abe0",
+          "cancelPreservedBytes": true,
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        }
+      },
+      {
+        "format": "hwpx",
+        "fixtureSha256": "a8c2d3882f16a5dada86ec130e470e433ddac58e52187a97779636c1c95603d0",
+        "layoutRollback": {
+          "height": 21000,
+          "fontSize": 18000,
+          "pages": 2,
+          "selectedGeometryVerifiedBeforeApply": true,
+          "unchangedSha256": "d3cbca2445a394d06291314d69811f4aa77ad94a9c12f44abdab96929641926a",
+          "error": "렌더링 오류: 두 문단 각주의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다."
+        },
+        "exportPreservationChecks": 39,
+        "markerPrefixSelectionRejected": true,
+        "savedAndReopenedSha256": "186a4458ba0e942c08e2fe7a47cfdaef3ae448586a7728d7a3afd01e91270b93",
+        "legacySavedSha256": "b889ac431d3c1377c6dfa8dcb97cb0c8ac7445e5bd541ef430423a68aa132532",
+        "secondParagraphSavedSha256": "3aa1daa3ab1587747eba49fd83534b4ea06ae2efdaf88d93ba4586e4d8844fb5",
+        "qwen": {
+          "approvedThenReopenedSha256": "77139d62df8bddfab7f12e506f37877026c5651f539c31aa0ab675093c9f805c",
+          "undoRestoredExactSha256": "0e3a9b4005455a163c204bd8f9c000c412d1444d27f17dbec56b04e88bf68f1a",
+          "cancelPreservedBytes": true,
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        }
+      }
+    ]
+  },
+  "limitations": [
+    "Only the explicit first paragraph of an ordinary two-paragraph body footnote gains support.",
+    "Marker/prefix, multiple paragraph selections, other owners, unproved geometry and protected documents retain the existing restrictions."
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "checklist": ["N035", "N012", "R14", "R12"],
+  "date": "2026-11-23",
+  "referenceBudget": {
+    "limitUtf16CodeUnits": 120000,
+    "baselineReportSha256": "9259d8db0ed0bf93d2556a79919002869db70be3a9281e3499ca4c1c8e29a022",
+    "candidateReportSha256": "8b48369da7b204b35dedc68842f36afe18303062cc6bf5d2e3a0948b23ca81ed",
+    "integratedR24SqliteReportSha256": "d2546d91afb5002d9298420c4b4a2e70b7102f7e0ebdfe6200fe5a412fea911b",
+    "candidateTestsPassed": 17,
+    "verified": [
+      "Background reads retain the approved neighbor and publish only its cache entry after access to the larger file is withdrawn",
+      "Approved references exceeding the text limit still fail without publishing the extraction cache",
+      "Foreground requests report the permission error without publishing the extraction cache",
+      "Reopening the SQLite database after the over-limit refresh finds zero matches for the withdrawn TXT and one match for the approved HWPX"
+    ],
+    "limit": "Actual workspace reader and SQLite with synthetic folder handles and in-process transport. No model or remote network request was made."
+  },
+  "styleHistory": {
+    "formats": ["hwp", "hwpx"],
+    "baselineReportSha256": "7d9050f0981eb3a76fb3734d5d845021667749f2bacdcbfa2b23f3f5b33ff830",
+    "candidateReportSha256": "272950d2e8b8a9f512df070c249d3f27746fbd23415933bdcf9b1fe325bb8e05",
+    "integratedR24ReportSha256": "01288f7e94781688949056b73a094c0dda8bfd73bcf80b0c6163079ea064903e",
+    "historyScenariosPassed": 8,
+    "comparatorScenariosPassed": 8,
+    "verified": "Forward and reverse selections across two adjacent ordinary body paragraphs on one page survive undo and redo with their F3 phase, saved style identity and neighboring text",
+    "limit": "Generated history and native WASM with synthetic files. Multi-page or wider selections and separate Hancom verification remain open."
+  },
+  "viewJournal": {
+    "formats": ["hwp", "hwpx"],
+    "baselineReportSha256": "8465b5307ce51c9f223e55b63d9b5794321253014dbb2120ec4daa10b7395ea8",
+    "candidateReportSha256": "5947a10adb6f978e81c12a7516669cddbf9c257c0a98ad92941a2c8610dbb299",
+    "integratedR24ReportSha256": "5947a10adb6f978e81c12a7516669cddbf9c257c0a98ad92941a2c8610dbb299",
+    "candidateTestsPassed": 77,
+    "verified": "Late pagehide from an older checkpoint preserves the current checkpoint's scroll and caret. Stored document bytes and token, workspace and chat are preserved. The v1 journal retains a maximum of 64 entries.",
+    "limit": "Actual Workbench pagehide and WorkspaceStore through synthetic ports. Two checkpoints with identical timestamps and Windows window shutdown remain unverified."
+  },
+  "hiddenTabSaveFailure": {
+    "formats": ["hwp", "hwpx"],
+    "browser": "Google Chrome",
+    "isolatedComparisonSha256": "f6059b0a095283a3bba67a9508d1407ecf921f8539af2d4aec86bdc51d9d3d18",
+    "integratedR24ReportSha256": {
+      "hwp": "8dc1196423781f0cf8832b2212f7e3fe8bdea20902708e4c6ed5fb7f406fc2dc",
+      "hwpx": "10462135dd607ec1548899114964ea1249afd9ec6943f3cc72ed8f81e890e21a"
+    },
+    "verified": "While a save fails in a hidden tab, the other tab's selection and chat focus and draft stay available. The originating tab displays a dismissible error when revisited and can save again. An active tab still shows the foreground error.",
+    "limit": "The failure was injected after opening an actual Chrome file writer against origin-private synthetic files. The change covers ordinary browser saves to the current file."
+  },
+  "combinedFocused": {
+    "pass": 29,
+    "fail": 0,
+    "reportSha256": "e37fef8200f86831834d8ddfea99d2d1ec2e0c819d41057be50a3e62db61d3f8"
+  }
+}

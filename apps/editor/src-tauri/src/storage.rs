@@ -1,23 +1,106 @@
 use sha2::{Digest, Sha256};
-use std::{fs, io::{self, Write}, path::PathBuf};
+use std::{fs, io::{self, Read, Write}, path::PathBuf};
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 pub struct DocumentFile {
     pub path: PathBuf,
-    fingerprint: Option<[u8; 32]>,
+    fingerprint: Option<FileFingerprint>,
 }
 
 fn invalid(message: &str) -> io::Error { io::Error::other(message) }
 
-fn read_optional(path: &PathBuf) -> io::Result<Option<Vec<u8>>> {
+#[derive(Debug)]
+pub struct UnverifiedDocumentCommit;
+
+impl std::fmt::Display for UnverifiedDocumentCommit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("저장 파일의 실제 내용을 확인하지 못했습니다. 편집 내용을 유지하고 파일을 다시 열어 확인해 주세요.")
+    }
+}
+
+impl std::error::Error for UnverifiedDocumentCommit {}
+
+#[derive(Debug)]
+pub enum BoundDocumentSourceConflict {
+    Missing,
+    Changed,
+}
+
+impl std::fmt::Display for BoundDocumentSourceConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Missing => "파일을 찾을 수 없습니다.",
+            Self::Changed => "원본 확인 중 파일이 바뀌었습니다. 다시 선택해 주세요.",
+        })
+    }
+}
+
+impl std::error::Error for BoundDocumentSourceConflict {}
+
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EntryIdentity {
+    volume_serial: u64,
+    file_id: [u8; 16],
+}
+
+#[cfg(not(windows))]
+type EntryIdentity = ();
+
+#[cfg(windows)]
+fn entry_identity(file: &fs::File) -> io::Result<EntryIdentity> {
+    use std::{mem::{size_of, MaybeUninit}, os::windows::io::{AsRawHandle, RawHandle}};
+    const FILE_ID_INFO_CLASS: i32 = 18;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFileInformationByHandleEx(handle: RawHandle, class: i32, out: *mut EntryIdentity, len: u32) -> i32;
+    }
+    let mut info = MaybeUninit::uninit();
+    // The file stays open during the call. FileIdInfo fills this FILE_ID_INFO on success.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(file.as_raw_handle(), FILE_ID_INFO_CLASS, info.as_mut_ptr(),
+            size_of::<EntryIdentity>() as u32)
+    };
+    if ok == 0 { return Err(io::Error::last_os_error()); }
+    let identity = unsafe { info.assume_init() };
+    if identity.file_id == [0; 16] { return Err(invalid("원본 파일의 정체성을 확인할 수 없습니다.")); }
+    Ok(identity)
+}
+
+#[cfg(not(windows))]
+fn entry_identity(_: &fs::File) -> io::Result<EntryIdentity> { Ok(()) }
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileFingerprint {
+    hash: [u8; 32],
+    identity: EntryIdentity,
+}
+
+struct FileContents {
+    bytes: Vec<u8>,
+    identity: EntryIdentity,
+}
+
+impl FileContents {
+    fn fingerprint(&self) -> FileFingerprint {
+        FileFingerprint { hash: hash(&self.bytes), identity: self.identity }
+    }
+}
+
+fn read_optional(path: &PathBuf) -> io::Result<Option<FileContents>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.file_type().is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
             if meta.len() > MAX_BYTES { return Err(invalid("현재 검증판은 128 MiB 이하 파일을 지원합니다.")); }
-            let bytes = fs::read(path)?;
+            let file = fs::File::open(path)?;
+            if !file.metadata()?.is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
+            let identity = entry_identity(&file)?;
+            let mut bytes = Vec::new();
+            file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
             if bytes.len() as u64 > MAX_BYTES { return Err(invalid("파일 크기가 제한을 초과했습니다.")); }
-            Ok(Some(bytes))
+            Ok(Some(FileContents { bytes, identity }))
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -43,7 +126,7 @@ impl DocumentFile {
         if !path.is_absolute() || !allowed {
             return Err(invalid(if hwt_copy { "HWT 사본 저장 위치를 선택해 주세요." } else { "HWP 또는 HWPX 파일을 선택해 주세요." }));
         }
-        let fingerprint = read_optional(&path)?.map(|b| hash(&b));
+        let fingerprint = read_optional(&path)?.as_ref().map(FileContents::fingerprint);
         Ok(Self { path, fingerprint })
     }
 
@@ -52,7 +135,27 @@ impl DocumentFile {
         // Reads used by conflict detection/readback must not adopt an external
         // writer's version. Only an explicit new file binding or verified commit
         // advances the baseline; otherwise a read could bypass the next guard.
-        Ok(bytes)
+        Ok(bytes.bytes)
+    }
+
+    /// Only live aliases of the file identities granted at open time may
+    /// share an existing editor tab. A replaced path keeps its old binding.
+    pub fn shares_open_identity(&self, other: &Self) -> bool {
+        #[cfg(windows)]
+        {
+            let (Some(left), Some(right)) = (self.fingerprint, other.fingerprint) else { return false; };
+            if left.identity != right.identity { return false; }
+            let current = |file: &Self| -> io::Result<EntryIdentity> {
+                if !fs::symlink_metadata(&file.path)?.file_type().is_file() {
+                    return Err(invalid("일반 파일만 선택할 수 있습니다."));
+                }
+                entry_identity(&fs::File::open(&file.path)?)
+            };
+            current(self).is_ok_and(|identity| identity == left.identity)
+                && current(other).is_ok_and(|identity| identity == right.identity)
+        }
+        #[cfg(not(windows))]
+        { let _ = other; false }
     }
 
     /// Only an explicitly granted new HWT copy target may expose an empty
@@ -62,7 +165,7 @@ impl DocumentFile {
             return Err(invalid("HWT 사본 저장 연결이 아닙니다."));
         }
         match read_optional(&self.path)? {
-            Some(bytes) => Ok(bytes),
+            Some(file) => Ok(file.bytes),
             None if self.fingerprint.is_none() => Ok(Vec::new()),
             None => Err(invalid("기존 HWT 사본 파일이 삭제됐습니다. 다시 선택해 주세요.")),
         }
@@ -71,26 +174,34 @@ impl DocumentFile {
     /// Bind a recent-file inspection to the exact baseline already granted to
     /// this handle. This read never adopts a concurrent external writer.
     pub fn read_bound(&self) -> io::Result<Vec<u8>> {
-        let bytes = self.read()?;
-        if self.fingerprint != Some(hash(&bytes)) {
-            return Err(invalid("원본 확인 중 파일이 바뀌었습니다. 다시 선택해 주세요."));
+        let file = match read_optional(&self.path) {
+            Ok(Some(file)) => file,
+            Ok(None) => return Err(io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(io::Error::new(io::ErrorKind::NotFound, BoundDocumentSourceConflict::Missing));
+            }
+            Err(error) => return Err(error),
+        };
+        if self.fingerprint != Some(file.fingerprint()) {
+            return Err(io::Error::other(BoundDocumentSourceConflict::Changed));
         }
-        Ok(bytes)
+        Ok(file.bytes)
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         if bytes.is_empty() || bytes.len() as u64 > MAX_BYTES { return Err(invalid("저장 데이터 크기가 올바르지 않습니다.")); }
-        let actual = read_optional(&self.path)?.map(|b| hash(&b));
+        let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(invalid("다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.")); }
         let parent = self.path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
         let mut staged = tempfile::NamedTempFile::new_in(parent)?;
         staged.write_all(bytes)?;
         staged.as_file().sync_all()?;
+        let written_identity = entry_identity(staged.as_file())?;
         // 새 파일은 다른 프로세스가 먼저 만들었을 때 덮어쓰지 않는다.
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
         } else {
-            if read_optional(&self.path)?.map(|b| hash(&b)) != self.fingerprint {
+            if read_optional(&self.path)?.as_ref().map(FileContents::fingerprint) != self.fingerprint {
                 return Err(invalid("저장 중 원본 파일이 변경됐습니다."));
             }
             staged.persist(&self.path).map_err(|e| e.error)?;
@@ -98,11 +209,20 @@ impl DocumentFile {
         // Replacement has already committed. If verification fails, report a
         // failure without advancing the baseline or claiming the old disk bytes
         // survived. The frontend retains its dirty document in this case too.
-        let committed = read_optional(&self.path)?;
-        if committed.as_deref() != Some(bytes) {
-            return Err(invalid("저장 파일의 실제 내용을 확인하지 못했습니다. 편집 내용을 유지하고 다른 이름으로 저장해 주세요."));
+        let committed = read_optional(&self.path);
+        self.verify_committed_write(written_identity, bytes, committed)
+    }
+
+    fn verify_committed_write(
+        &mut self,
+        written_identity: EntryIdentity,
+        bytes: &[u8],
+        committed: io::Result<Option<FileContents>>,
+    ) -> io::Result<()> {
+        if !matches!(committed, Ok(Some(file)) if file.identity == written_identity && file.bytes.as_slice() == bytes) {
+            return Err(io::Error::other(UnverifiedDocumentCommit));
         }
-        self.fingerprint = Some(hash(bytes));
+        self.fingerprint = Some(FileFingerprint { hash: hash(bytes), identity: written_identity });
         Ok(())
     }
 }
@@ -110,6 +230,74 @@ impl DocumentFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bound_source_removal_and_change_are_typed_without_advancing_the_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.hwpx");
+        let parked = dir.path().join("parked.hwpx");
+        fs::write(&path, b"original").unwrap();
+        let mut file = DocumentFile::open(path.clone()).unwrap();
+        fs::rename(&path, &parked).unwrap();
+        let missing = file.read_bound().unwrap_err();
+        assert_eq!(missing.to_string(), "파일을 찾을 수 없습니다.");
+        assert!(matches!(missing.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
+            Some(BoundDocumentSourceConflict::Missing)));
+        assert!(file.write(b"pending edit").is_err());
+        assert!(!path.exists());
+        fs::rename(&parked, &path).unwrap();
+        fs::write(&path, b"external").unwrap();
+        let changed = file.read_bound().unwrap_err();
+        assert_eq!(changed.to_string(), "원본 확인 중 파일이 바뀌었습니다. 다시 선택해 주세요.");
+        assert!(matches!(changed.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
+            Some(BoundDocumentSourceConflict::Changed)));
+        assert!(file.write(b"pending edit").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external");
+        fs::write(&path, b"original").unwrap();
+        assert_eq!(file.read_bound().unwrap(), b"original");
+        file.write(b"pending edit").unwrap();
+        assert_eq!(file.read_bound().unwrap(), b"pending edit");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bound_sharing_violation_remains_an_io_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.hwp");
+        fs::write(&path, b"original").unwrap();
+        let file = DocumentFile::open(path.clone()).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        let error = file.read_bound().unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(32));
+        assert!(!error.get_ref().is_some_and(|cause| cause.is::<BoundDocumentSourceConflict>()));
+        drop(lock);
+        assert_eq!(file.read_bound().unwrap(), b"original");
+    }
+
+    #[test]
+    fn missing_unreadable_or_changed_readback_does_not_advance_a_committed_baseline() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("verification.hwp");
+        fs::write(&path, b"before").unwrap();
+        let mut file = DocumentFile::open(path.clone()).unwrap();
+        let before = file.fingerprint;
+        let mut staged = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        staged.write_all(b"committed").unwrap();
+        staged.as_file().sync_all().unwrap();
+        let identity = entry_identity(staged.as_file()).unwrap();
+        staged.persist(&path).unwrap();
+        for observed in [Err(io::Error::from(io::ErrorKind::PermissionDenied)), Ok(None),
+            Ok(Some(FileContents { bytes: b"external".to_vec(), identity }))] {
+            let error = file.verify_committed_write(identity, b"committed", observed).unwrap_err();
+            assert!(error.get_ref().is_some_and(|cause| cause.is::<UnverifiedDocumentCommit>()));
+            assert!(file.fingerprint == before);
+            assert_eq!(fs::read(&path).unwrap(), b"committed");
+        }
+        assert!(file.write(b"unexpected retry").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"committed");
+    }
+
     #[test]
     fn save_and_external_change_guard() {
         let dir = tempfile::tempdir().unwrap();
@@ -171,6 +359,29 @@ mod tests {
         assert!(file.write(b"recreate").is_err());
         assert!(!path.exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_replacement_with_identical_bytes_is_not_the_bound_file() {
+        for extension in ["hwp", "hwpx"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(format!("document.{extension}"));
+            let moved = dir.path().join(format!("moved.{extension}"));
+            fs::write(&path, b"original bytes").unwrap();
+            let mut bound = DocumentFile::open(path.clone()).unwrap();
+            fs::rename(&path, &moved).unwrap();
+            fs::copy(&moved, &path).unwrap();
+            let replacement = read_optional(&path).unwrap().unwrap().fingerprint();
+
+            assert_ne!(bound.fingerprint.unwrap().identity.file_id, replacement.identity.file_id);
+            let error = bound.read_bound().unwrap_err();
+            assert!(matches!(error.get_ref().and_then(|cause| cause.downcast_ref::<BoundDocumentSourceConflict>()),
+                Some(BoundDocumentSourceConflict::Changed)));
+            assert!(bound.write(b"unsaved edit").is_err());
+            assert!(read_optional(&path).unwrap().unwrap().fingerprint() == replacement);
+            assert_eq!(fs::read(&moved).unwrap(), b"original bytes");
+        }
     }
 
     #[test]

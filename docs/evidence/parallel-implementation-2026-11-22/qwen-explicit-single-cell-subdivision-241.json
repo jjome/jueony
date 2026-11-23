@@ -1,0 +1,80 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "build": {
+    "source": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+    "engine": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+    "patches": 241,
+    "launcher": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "compatible": "b24b9b88c9bfcb36f3b69528839f6b713699046c635b696905049205a8a743f8",
+    "tableRoute": "7a281269a0fe997a8de064d08d10dea99095669754d4a16e6b1c50082bbd3726"
+  },
+  "reportSha256": "a7d38d35391282f215c4ee01dcab283d99d6220bb2988852d2c31eb190bfd323",
+  "previousReportSha256": "d21d7dca7f5db9f9977d1d0de1ddba6f04d0f4861480ce2dcfd579d75356a81e",
+  "fallbackReportSha256": "abc3b83cf769a61b639337ecd56655eff2a1769837e35e38ea50f0ca718a84da",
+  "legacyChromeReportSha256": "2db1a30be93958bc383ab1755282cfd5e6c28f2496caf40e96f77ed9e7af3c9e",
+  "legacyChromePassed": 55,
+  "previousPromptTokens": 36339,
+  "currentPromptTokens": [
+    204,
+    204,
+    204,
+    204
+  ],
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "cf9b57dfb10bdab7920140a5e405583c483346d3c041fb1941444b83b39750cb",
+      "savedSha256": "ced4e8827911d4fd7417b3d8f2c58cdc14ff8b5c2cab1c5eea1d48286d553b90",
+      "transcript": {
+        "text": "참고자료를 읽은 요청의 변경 확인\n내 요청\n첨부 자료를 근거로 첫 번째 표의 2행 2열 셀을 2행 3열로 나눠 주세요.\n현재 문서\nplain.hwp\n모델에 제공한 자료\ncell-split-scope.txt\n1구역 2문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기\n사전 검증한 문서 구조 변경\n1구역 2문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열\n취소\n확인한 변경 적용",
+        "heading": "1구역 2문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기",
+        "structures": [
+          "1구역 2문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열"
+        ]
+      },
+      "sourceUnchanged": true,
+      "onlyRequestedCellChanged": true,
+      "reviewedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "df247ec178a867f22a8b456f215919c1fe9b5d222f55ec3f42ec76fcc5a736d6",
+      "savedSha256": "326847fb574e776905aeccfa8eee5961ee8b7cf98d9ecb60050ecdca79474dec",
+      "transcript": {
+        "text": "참고자료를 읽은 요청의 변경 확인\n내 요청\n첨부 자료를 근거로 첫 번째 표의 2행 2열 셀을 2행 3열로 나눠 주세요.\n현재 문서\nplain.hwpx\n모델에 제공한 자료\ncell-split-scope.txt\n1구역 2문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기\n사전 검증한 문서 구조 변경\n1구역 2문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열\n취소\n확인한 변경 적용",
+        "heading": "1구역 2문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기",
+        "structures": [
+          "1구역 2문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열"
+        ]
+      },
+      "sourceUnchanged": true,
+      "onlyRequestedCellChanged": true,
+      "reviewedBeforeMutation": true,
+      "cancelUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwp",
+      "mode": "protected",
+      "noReview": true,
+      "noModelCalls": true,
+      "unchanged": true
+    },
+    {
+      "format": "hwpx",
+      "mode": "protected",
+      "noReview": true,
+      "noModelCalls": true,
+      "unchanged": true
+    }
+  ]
+}

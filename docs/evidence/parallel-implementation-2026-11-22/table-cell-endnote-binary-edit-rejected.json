@@ -1,0 +1,123 @@
+{
+  "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+  "name": "three-column-section-end.hwp",
+  "sourceSha256": "5ea18c19bf57027f98f5420aa962830bdc5defdb5f04670035c953cb46e912f0",
+  "owner": {
+    "section": 0,
+    "parent": 1,
+    "path": [
+      {
+        "cellIndex": 0,
+        "cellParaIndex": 1,
+        "controlIndex": 0
+      },
+      {
+        "cellIndex": 1,
+        "cellParaIndex": 0,
+        "controlIndex": 0
+      }
+    ],
+    "control": 0
+  },
+  "offset": 7,
+  "before": {
+    "text": "  NestedBeta",
+    "y": 236.2,
+    "dirty": false,
+    "reader": {
+      "kind": "cell-endnote-read",
+      "owner": {
+        "section": 0,
+        "parent": 1,
+        "control": 0,
+        "path": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "focus": {
+        "paragraph": 0,
+        "offset": 7
+      },
+      "direction": "none",
+      "text": "",
+      "storyFingerprint": "3296ebe20d0c1c02094544dc7a7c702aa386a0c1afa589653077a6f14b25c2f6",
+      "caret": {
+        "pageIndex": 0,
+        "x": 161.7,
+        "y": 362.9,
+        "height": 12
+      }
+    },
+    "events": {
+      "ok": true,
+      "events": []
+    },
+    "input": [],
+    "canUndo": false,
+    "canRedo": false,
+    "savedSha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540"
+  },
+  "edit": {
+    "text": "  NestedBeta",
+    "y": 236.2,
+    "dirty": false,
+    "reader": {
+      "kind": "cell-endnote-read",
+      "owner": {
+        "section": 0,
+        "parent": 1,
+        "control": 0,
+        "path": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 1
+          },
+          {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "focus": {
+        "paragraph": 0,
+        "offset": 7
+      },
+      "direction": "none",
+      "text": "",
+      "storyFingerprint": "3296ebe20d0c1c02094544dc7a7c702aa386a0c1afa589653077a6f14b25c2f6",
+      "caret": {
+        "pageIndex": 0,
+        "x": 161.7,
+        "y": 362.9,
+        "height": 12
+      }
+    },
+    "events": {
+      "ok": true,
+      "events": []
+    },
+    "input": [
+      "a"
+    ],
+    "canUndo": false,
+    "canRedo": false,
+    "status": {
+      "text": "HWP의 저장 배치를 검증하지 못해 셀 미주 변경을 적용하지 않았습니다.",
+      "role": "status",
+      "live": "polite"
+    },
+    "savedSha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540"
+  },
+  "externalRequests": []
+}

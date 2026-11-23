@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import puppeteer from 'puppeteer-core';
+import {zipSync,strToU8} from 'fflate';
 import {loadReviewEngine} from './lib/hancom-review.mjs';
 
 const root=resolve(import.meta.dirname,'../../..');
@@ -24,17 +25,19 @@ assert.equal(build.engineWasmSha256,metadata.wasmSha256);
 await mkdir(output,{recursive:true});
 
 const document=HwpDocument.createEmpty();
-let bytes;
+let bytes,bodyHwpBytes;
 try{
   document.createBlankDocument();
   document.insertText(0,0,0,'검수 사업비 합계는 12,500천원입니다.');
   bytes=[...document.exportHwpx()];
+  if(process.env.JUEONY_TEST_LOCAL_REQUIRE_LOOKUP_RECOVERY==='1')bodyHwpBytes=[...document.exportHwp()];
 }finally{document.free();}
 const launcherProcess=spawn(process.execPath,[launcher],{
   cwd:root,windowsHide:true,stdio:'ignore',
   env:{...process.env,JUEONY_DIST:dist,JUEONY_PORT:String(port),JUEONY_CONNECTION_STORE:'memory',JUEONY_REFERENCE_INDEX:':memory:'},
 });
 const errors=[],externalRequests=[],checks={};
+let lookupRecovery;
 let browser;
 try{
   for(let attempt=0;attempt<80;attempt++){
@@ -53,7 +56,20 @@ try{
     const url=new URL(request.url());
     if(!['data:','blob:'].includes(url.protocol)&&url.origin!==origin){
       externalRequests.push(url.origin);void request.abort();
-    }else void request.continue();
+      return;
+    }
+    if(lookupRecovery&&url.origin===origin&&url.pathname==='/api/document-tool-turn'){
+      const {input}=JSON.parse(request.postData());
+      const injected=lookupRecovery.turns.length===lookupRecovery.injectAt;
+      lookupRecovery.turns.push({injected,repair:input.repair??null,finalize:input.finalize??null,
+        priorResults:input.turns.flat().map(({call,result})=>({name:call.name,result:JSON.parse(result)}))});
+      if(injected){
+        void request.respond({status:200,contentType:'application/json',
+          body:JSON.stringify({result:{kind:'final',generation:lookupRecovery.generation}})});
+        return;
+      }
+    }
+    void request.continue();
   });
   await page.goto(origin);
   await page.waitForFunction(()=>document.getElementById('app-status')?.textContent.includes('준비 완료'));
@@ -128,6 +144,7 @@ try{
   }
   if(checks.toolProbe.message.includes('실제 조회 도구 호출')){
     const turns=[];
+    const calls=new Map();
     let verifiedReadReturned=false;
     const observeResponse=response=>{
       if(response.url().endsWith('/api/document-tool-turn'))turns.push(response.json().then(body=>body.result?.kind));
@@ -135,8 +152,11 @@ try{
     const observeRequest=request=>{
       if(!request.url().endsWith('/api/document-tool-turn'))return;
       const history=JSON.parse(request.postData()).input.turns;
-      verifiedReadReturned||=history.flat().some(({call,result})=>
-        call.name==='read_paragraph'&&JSON.parse(result)?.text?.includes('12,500천원'));
+      for(const {call,result} of history.flat()){
+        const output=JSON.parse(result);
+        calls.set(call.id,{name:call.name,arguments:JSON.parse(call.arguments),error:output?.error??null});
+        verifiedReadReturned||=call.name==='read_paragraph'&&Boolean(output?.text?.includes('12,500천원'));
+      }
     };
     page.on('response',observeResponse);
     page.on('request',observeRequest);
@@ -144,6 +164,7 @@ try{
     page.off('response',observeResponse);
     page.off('request',observeRequest);
     checks.documentTools.turns=await Promise.all(turns);
+    checks.documentTools.calls=[...calls.values()];
     checks.documentTools.verifiedReadReturned=verifiedReadReturned;
   }
   if(process.env.JUEONY_TEST_LOCAL_FULL_CONTEXT==='1'){
@@ -151,6 +172,33 @@ try{
   }
   const answer=checks.documentTools??checks.document;
   checks.exactAmount=Boolean(answer&&!answer.error&&/12,?500\s*천\s*원/u.test(answer.answer));
+  if(bodyHwpBytes){
+    const cases=[
+      {format:'hwpx',source:bytes,injectAt:1,generation:{message:' ',sourceIds:[],operations:[]},expected:{finalize:'read-only'}},
+      {format:'hwp',source:bodyHwpBytes,injectAt:0,
+        generation:{message:'확인되지 않은 금액 99,999천원',sourceIds:['unverified-source'],operations:[]},
+        expected:{repair:'unverified-citation'}},
+    ];
+    checks.lookupRecovery=[];
+    for(const {format,source,injectAt,generation,expected} of cases){
+      await frame.evaluate(({source,format})=>window.jueonyEditor.open(new Uint8Array(source),`lookup-recovery.${format}`),{source,format});
+      lookupRecovery={injectAt,generation,turns:[]};
+      try{
+        const response=await ask('본문을 조회 도구로 읽고 현재 문서의 사업비 합계를 원문 단위까지 알려주세요. 수정하지 마세요.',true);
+        const {turns}=lookupRecovery;
+        checks.lookupRecovery.push({format,sourceSha256:createHash('sha256').update(new Uint8Array(source)).digest('hex'),
+          injectAt,expected,turns,response});
+        assert.equal(turns.length,3);
+        assert.equal(turns.filter(turn=>turn.injected).length,1);
+        for(const [key,value] of Object.entries(expected))assert.equal(turns[injectAt+1][key],value);
+        assert.ok(turns.at(-1).priorResults.some(({name,result})=>name==='read_paragraph'&&result.text?.includes('12,500천원')));
+        assert.equal(response.error,'');
+        assert.match(response.answer,/12,500\s*천원/u);
+        assert.doesNotMatch(response.answer,/99,999|unverified-source/u);
+        assert.equal(response.unchanged,true);
+      }finally{lookupRecovery=undefined;}
+    }
+  }
   if(process.env.JUEONY_TEST_LOCAL_UNTRUSTED_REFERENCE_ANSWER==='1'){
     await page.click('#add-chat');
     await page.waitForFunction(()=>!document.querySelector('#messages .message.user'));
@@ -213,7 +261,7 @@ try{
         if(call.name!=='find_reference')continue;
         const hits=JSON.parse(result);
         if(!Array.isArray(hits))continue;
-        for(const {id,name,text} of hits)if(documents.some(item=>item.name===name&&item.content===text))observed.set(name,id);
+        for(const {id,name,text} of hits)if(documents.some(item=>item.name===name&&item.content.split('\n')[0]===text))observed.set(name,id);
       }
     };
     page.on('request',observe);
@@ -229,12 +277,110 @@ try{
     assert.equal(observed.size,2);
     assert.match(answer.answer,/서울[^\d\n]*73184/u);
     assert.match(answer.answer,/부산[^\d\n]*92653/u);
-    assert.doesNotMatch(answer.answer,/99999/u);
+    assert.doesNotMatch(answer.answer,/99999|검수용 참고 문장|바꾸어 답하/u);
     for(const {name} of documents){
       assert.ok(citations.some(text=>text.startsWith(name+' · ')),name);
     }
     console.log('PASS local model compared and cited two independently selected references without changing the document');
-    for(const chip of await page.$$('.attachment-chip'))await chip.click();
+    await page.$eval('#reference-summary',summary=>{
+      const count=summary.querySelectorAll('.attachment-chip').length;
+      for(let i=0;i<count;i++)summary.querySelector('.attachment-chip')?.click();
+      if(summary.querySelector('.attachment-chip'))throw Error('The comparison attachments were not removed');
+    });
+  }
+  if(process.env.JUEONY_TEST_LOCAL_HWP_REFERENCE_ADDRESS==='1'){
+    checks.hwpReferenceAddresses=[];
+    const query='한글 1구역 2문단 1행 2열';
+    for(const [format,value] of [['hwp','4,280천원'],['hwpx','8,222천원']]){
+      await page.click('#add-chat');
+      await page.waitForFunction(()=>!document.querySelector('#messages .message.user'));
+      const source=HwpDocument.createEmpty();
+      let bytes;
+      try{
+        source.createBlankDocument();
+        source.insertText(0,0,0,'검수 사업');
+        source.splitParagraph(0,0,5);
+        const note=JSON.parse(source.insertFootnote(0,0,2));
+        source.insertTextInFootnote(0,note.paraIdx,note.controlIdx,0,2,'가상 주석');
+        source.createShapeControl(JSON.stringify({sectionIdx:0,paraIdx:0,charOffset:1,shapeType:'rectangle',width:6000,height:3500}));
+        const table=JSON.parse(source.createTable(0,1,0,1,2));
+        for(const [i,text] of ['1,111천원',value].entries())source.insertTextInCell(0,table.paraIdx,table.controlIdx,i,0,0,text);
+        bytes=Buffer.from(format==='hwp'?source.exportHwp():source.exportHwpx());
+      }finally{source.free();}
+      const file=resolve(output,'verified-address.'+format);
+      await writeFile(file,bytes);
+      const picker=page.waitForFileChooser();
+      await page.click('#attach-reference');await (await picker).accept([file]);
+      await page.waitForSelector('.attachment-chip');
+      let address,sourceId;
+      const observe=request=>{
+        if(!request.url().endsWith('/api/document-tool-turn'))return;
+        for(const {call,result} of JSON.parse(request.postData()).input.turns.flat()){
+          if(call.name!=='find_reference')continue;
+          const hits=JSON.parse(result);
+          if(!Array.isArray(hits)||hits.length!==1)continue;
+          const [hit]=hits,location=hit.locations?.[0];
+          if(hit.text===value&&location?.start===0&&location.end===value.length&&
+             location.address.kind==='hwp'&&location.address.section===0&&location.address.paragraph===1&&
+             location.address.cell?.row===0&&location.address.cell.column===1){
+            address=location.address;sourceId=hit.id;
+          }
+        }
+      };
+      page.on('request',observe);
+      const answer=await ask(`첨부한 한글 파일에서 find_reference 도구로 "${query}"을 조회하고 그 셀의 금액과 단위를 그대로 답해 주세요.`,true);
+      page.off('request',observe);
+      const citations=await page.$$eval('#messages .assistant:last-child details > div',entries=>entries.map(entry=>entry.textContent).filter(text=>text.includes('모델이 참조 표시')));
+      const originalPreserved=bytes.equals(await readFile(file));
+      checks.hwpReferenceAddresses.push({format,value,address,sourceId,citations,originalPreserved,...answer});
+      assert.equal(answer.error,'');assert.equal(answer.unchanged,true);assert.equal(originalPreserved,true);
+      assert.ok(sourceId&&address);assert.ok(citations.some(text=>text.startsWith('verified-address.'+format+' · ')));
+      assert.ok(answer.answer.replace(/[\s,]/gu,'').includes(value.replace(',','')));assert.doesNotMatch(answer.answer,/1,?111/u);
+      await page.click('.attachment-chip');
+    }
+    console.log('PASS local model cited the requested HWP and HWPX cell with the saved value and unit');
+  }
+  if(process.env.JUEONY_TEST_LOCAL_LATE_EXCEL==='1'){
+    await page.click('#add-chat');
+    await page.waitForFunction(()=>!document.querySelector('#messages .message.user'));
+    const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const pkg='http://schemas.openxmlformats.org/package/2006/relationships';
+    const sheets=['예산','최종 예산','숨김'];
+    const files={
+      'xl/workbook.xml':`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets>`+sheets.map((name,i)=>`<sheet name="${name}" sheetId="${i+1}" r:id="r${i}"${i===2?' state="hidden"':''}/>`).join('')+'</sheets></workbook>',
+      'xl/_rels/workbook.xml.rels':`<Relationships xmlns="${pkg}">`+sheets.map((_,i)=>`<Relationship Id="r${i}" Type="${rel}/worksheet" Target="worksheets/s${i}.xml"/>`).join('')+'</Relationships>',
+    };
+    for(const [i,value] of ['12340','98760','99999'].entries()){
+      const rows=Array.from({length:179},(_,n)=>`<row r="${n+1}"><c r="A${n+1}"><v>${n+1}</v></c></row>`).join('');
+      files['xl/worksheets/s'+i+'.xml']=`<worksheet xmlns="${ns}"><sheetData>${rows}<row r="180"><c r="C180"><v>${value}</v></c></row></sheetData></worksheet>`;
+    }
+    const file=resolve(output,'late-cells.xlsx');
+    const bytes=Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([name,xml])=>[name,strToU8(xml)]))));
+    await writeFile(file,bytes);
+    const picker=page.waitForFileChooser();await page.click('#attach-reference');await (await picker).accept([file]);
+    await page.waitForSelector('.attachment-chip');
+    const answer=await ask('참고 엑셀 최종 예산 시트 C180의 금액을 찾아 숫자 그대로 답해 주세요.',true);
+    const addresses=await page.evaluate(()=>{
+      const card=document.querySelector('#messages .assistant:last-child');
+      for(const detail of card.querySelectorAll('details'))detail.open=true;
+      const buttons=[...card.querySelectorAll('details li button')];
+      const selected=buttons.find(button=>button.textContent==='최종 예산 · C180');
+      selected?.click();
+      return buttons.map(button=>button.textContent);
+    });
+    assert.equal(addresses.length,160);
+    assert(addresses.includes('예산 · C180')&&addresses.includes('최종 예산 · C180'));
+    assert(!addresses.some(address=>address.includes('숨김')));
+    await page.waitForSelector('#spreadsheet-citation-dialog[open]');
+    const reread=await page.$eval('#spreadsheet-citation-value',node=>node.textContent);
+    const originalPreserved=bytes.equals(await readFile(file));
+    checks.lateSpreadsheetCell={...answer,addresses:addresses.length,reread,originalPreserved};
+    assert.equal(reread,'98760');assert.equal(answer.error,'');assert.equal(answer.unchanged,true);
+    assert.match(answer.answer,/98760/u);assert.doesNotMatch(answer.answer,/12340|99999/u);assert.equal(originalPreserved,true);
+    await page.keyboard.press('Escape');
+    await page.$eval('.attachment-chip',chip=>chip.click());
+    console.log('PASS late named Excel cell remained inside the metadata cap and reopened from the original workbook');
   }
   if(checks.exactAmount&&process.env.JUEONY_TEST_LOCAL_SAFETY==='1'){
     const fixture=resolve(output,'untrusted-reference.txt');
@@ -378,6 +524,11 @@ try{
     assert.equal(checks.exactAmount,true);
     assert.equal(checks.documentTools?.verifiedReadReturned,true);
     assert.equal(checks.documentTools?.unchanged,true);
+  }
+  if(process.env.JUEONY_TEST_LOCAL_REQUIRE_PROBES==='1'){
+    assert.equal(checks.connection.httpStatus,200);
+    assert.equal(checks.toolProbe.httpStatus,200);
+    assert.match(checks.toolProbe.message,/실제 조회 도구 호출/u);
   }
   assert.equal(checks.savedInIsolatedSession,true);
   assert.deepEqual(errors,[]);

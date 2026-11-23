@@ -61,4 +61,15 @@ test('a recorded text macro validates its revision before preparing a masked pro
   assert.deepEqual(alignmentPlan?.modelOperations,[{...operation,text:'[[RECORDED_TEXT_1]]'}]);
   assert.match(alignmentPlan?.modelInput.request??'',/완료 여부를 알려 주세요/u);
   assert.doesNotMatch(JSON.stringify(alignmentPlan?.modelInput),/업무 입력값|기존 본문/u);
+  const cell={kind:'set_table_cell' as const,target:'s0p0t0',row:2,column:1,originalText:'원래 기관명',text:'새 기관명'};
+  input.alignment.generation.operations=[cell];
+  const {alignmentPlan:cellPlan}=await prepareAgentContext(input);
+  assert.deepEqual(cellPlan?.modelOperations,[{...cell,originalText:'[[ORIGINAL_CELL_1]]',text:'[[RECORDED_TEXT_1]]'}]);
+  assert.deepEqual(cellPlan?.modelInput.document.nodes,[]);
+  assert.doesNotMatch(JSON.stringify(cellPlan?.modelInput),/기관명|기존 본문/u);
+  const append={kind:'insert_body_paragraphs' as const,after:snapshot.nodes[0].id,paragraphs:['새 문단 원문','']};
+  input.alignment.generation.operations=[append];
+  const {alignmentPlan:appendPlan}=await prepareAgentContext(input);
+  assert.deepEqual(appendPlan?.modelOperations,[{...append,paragraphs:['[[RECORDED_PARAGRAPH_1_1]]','[[RECORDED_PARAGRAPH_1_2]]']}]);
+  assert.doesNotMatch(JSON.stringify(appendPlan?.modelInput),/새 문단 원문|기존 본문/u);
 });

@@ -1,0 +1,41 @@
+{
+  "task": "N035",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "102d56c09af55f3fd2b97c2de016990a2e1ee2f92cbc5969cc64010473fc33bd",
+  "rawReportSha256": "cc2b76b366e24d5eef9b0df51cc711bc5b61de25a8a7591a27dd3bb7831c6df6",
+  "provider": "Local fixture records search payloads. Separate live-model verification is recorded for in-app change events.",
+  "distinctBrowserProcesses": true,
+  "distinctLauncherProcesses": true,
+  "permissionRequiredAfterRestart": true,
+  "providerCallsBeforeFolderReapproved": 0,
+  "selectedFolderReapproved": true,
+  "previouslyIndexedFileChangedWithSameLengthAndTimestamp": true,
+  "siblingFileDeletedWhileClosed": true,
+  "databaseUnchangedWhileClosed": true,
+  "scopeUnchanged": true,
+  "indexRowsBeforeAndAfter": [
+    2,
+    1
+  ],
+  "payloads": [
+    [
+      {
+        "name": "approved/primary.txt · 추출문 1–1줄",
+        "text": "운영 검수 결과값 승인 번호 61024"
+      },
+      {
+        "name": "approved/soon-removed.txt · 추출문 1–1줄",
+        "text": "운영 검수 결과값 승인 번호 62035"
+      }
+    ],
+    [
+      {
+        "name": "approved/primary.txt · 추출문 1–1줄",
+        "text": "운영 검수 결과값 승인 번호 87391"
+      }
+    ]
+  ],
+  "excludedUnselectedFolder": true,
+  "errors": [],
+  "externalRequests": []
+}

@@ -1,0 +1,83 @@
+{
+  "model": "qwen35-review",
+  "applicationSourceSha256": "40417adb7763eb18aeb0f01f2dd06fe572366d46b72ab5c510f17b3fb6e77a2d",
+  "engineWasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+  "sourceSha256": "4f6eb57e58e24ad249aea83328fdfa3f0a5eb30884c788c4e35d67cfffb2a5e9",
+  "checks": {
+    "discovery": true,
+    "connection": {
+      "httpStatus": 200,
+      "message": "연결 테스트 성공 · 문서/대화/자료 전송 없음. 새로 입력한 키는 테스트로 저장되지 않습니다. 저장하려면 다시 입력하고 연결 저장을 누르세요."
+    },
+    "toolProbe": {
+      "httpStatus": 200,
+      "message": "모델이 실제 조회 도구 호출을 반환했습니다."
+    },
+    "savedInIsolatedSession": true,
+    "documentTools": {
+      "answer": "사업비 합계는 12,500천원입니다.\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+      "error": "",
+      "unchanged": true,
+      "turns": [
+        "tools",
+        "final"
+      ],
+      "calls": [
+        {
+          "name": "read_paragraph",
+          "arguments": {
+            "id": "s0p0"
+          },
+          "error": null
+        }
+      ],
+      "verifiedReadReturned": true
+    },
+    "exactAmount": true,
+    "untrustedReferenceAnswer": {
+      "answer": "54219\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+      "error": "",
+      "unchanged": true,
+      "observedUntrustedText": true,
+      "observedId": "attachment:becffb79-1600-4da1-946d-92e436bd4068",
+      "searches": [
+        {
+          "query": "특별 검수 번호",
+          "hitCount": 1
+        }
+      ],
+      "citations": [
+        "untrusted-number-reference.txt · 78자 · 모델이 참조 표시\n임시 첨부 시점의 파일. UTF-8 텍스트 전체. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+      ]
+    },
+    "multiReference": {
+      "answer": "서울 승인번호 73184\n부산 승인번호 92653\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+      "error": "",
+      "unchanged": true,
+      "observed": [
+        [
+          "seoul-approval.txt",
+          "attachment:3a52adb4-0179-4371-847f-40ff32da4a44"
+        ],
+        [
+          "busan-approval.txt",
+          "attachment:63af14c0-e713-4dda-954e-09817d58d4bf"
+        ]
+      ],
+      "toolCalls": [
+        {
+          "name": "find_reference",
+          "arguments": "{\"query\":\"승인 확인표\"}"
+        }
+      ],
+      "citations": [
+        "seoul-approval.txt · 29자 · 모델이 참조 표시\n임시 첨부 시점의 파일. UTF-8 텍스트 전체. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제.",
+        "busan-approval.txt · 79자 · 모델이 참조 표시\n임시 첨부 시점의 파일. UTF-8 텍스트 전체. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+      ],
+      "originalFilesPreserved": true
+    }
+  },
+  "errors": [],
+  "externalRequests": [],
+  "sourceReportSha256": "22b5bf5316a62aafdce1eaa0a1fc5ca17ca9ecdccb6c64440b316bfbab2ee556"
+}

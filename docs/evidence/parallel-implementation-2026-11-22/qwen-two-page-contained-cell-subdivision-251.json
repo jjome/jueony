@@ -1,0 +1,565 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "scope": "Split one whole ordinary body-table cell on the second page while keeping both table fragments and non-target lines in place",
+  "baseline249R2": {
+    "fixtureResult": {
+      "path": "build/completion-final/n005-two-page-contained-cell-249-r2/result.json",
+      "sha256": "9a69702dfc611da5a97f8909b7f6f6fa4f111e051f7c8bc32dd5b66c6d01de7b"
+    },
+    "existingCellPaginationNativeCases": 2,
+    "limitedBy": "The compact route treated the exact-grid flag and the two-frame evidence as separate exclusions."
+  },
+  "isolated251": {
+    "build": {
+      "source": "405cc83e6fbbbcd576bd4a6e6eaf74f55c70aa3fc37f21f6d9fb584b5fa4b790",
+      "baseSource": "1cbcbcf315beda173f2dd9abe4d7781b92079026f25b4776a0b4abb7d33b1ecb",
+      "baseManifest": "cdc8e42db7598de3461a867cb279b4877e9aeca84e4e521997626f8fd1801512",
+      "engine": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "patches": 251,
+      "patchSetSha256": "338c63d0373b070601fb4562c0b25dff28aefcc1a41b6989a38b84e7e77724b4",
+      "patch": "7e6d2f24e2be82b2d2e34dd9faa0b4c3e41eb239ffbd549161085a0fb7ac8b35",
+      "manifest": "2580e7e04a8ba07384e8fdd0cc9c1118ded3da5928b88e73b082279cb3e6cabc",
+      "stage": "1284316e983e1c65bd946e429dee64decbd02cac0b0bfe8f6981b4c5bb51f77e",
+      "providers": {
+        "apps/launcher/providers/local-table-pagination.mjs": "52f74fcfd73090ba9a8f8cf96e1a6173cd83bd979bf95284ade4e9417f1beeb0",
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+        "apps/launcher/providers/generation-contract.mjs": "d42433bfa21c23c89e4b4ce36c4b646e7248195aa23eec4aac03340fab67a989"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "publicLayout": "default editor renderer",
+    "browserChecks": 12,
+    "outsideBrowserRequests": 0,
+    "ownedBrowserAndLauncherStopped": true,
+    "shutdown": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251-prompt-r2/shutdown.json",
+      "sha256": "7ee2b4e8d0e5b61f2b023d2d078e6634393c32098961602b498f9cadb2f1c120"
+    },
+    "firstModelResponse": {
+      "requests": 1,
+      "promptTokens": 204,
+      "requestedOriginal": {
+        "rowNumber": 5,
+        "columnNumber": 2
+      },
+      "returned": {
+        "tableNumber": 1,
+        "rowNumber": 2,
+        "columnNumber": 3,
+        "splitRows": 2,
+        "splitColumns": 3,
+        "sourceNumber": 1
+      },
+      "outcome": "Rejected before review or application; the model copied the new split dimensions into the original cell address.",
+      "rawReport": {
+        "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251/candidate-qwen/result.json",
+        "sha256": "0f60300d38e4253447efb7927ba46110765bfba28ca18ac32db4c0b32b25a896"
+      }
+    },
+    "promptCorrection": {
+      "confinedTo": "compact two-page contained-cell subdivision",
+      "payloadFields": [
+        "instruction",
+        "target",
+        "split",
+        "sources"
+      ],
+      "existingResponseSchemaPreserved": true,
+      "verifiedOrdinaryAndTrailingRequestsUnchanged": true,
+      "mockedLauncherChecks": 15,
+      "mockLog": {
+        "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251-prompt-r2/combined-launcher.log",
+        "sha256": "0d9d48a1688db896e6b8738726f748b18fb7c3a19d842f841d377435ca2bc13e"
+      }
+    },
+    "actualLocalQwen": {
+      "model": "qwen35-review",
+      "requests": [
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwp",
+          "scenario": "native-reflow",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "native-reflow",
+          "promptTokens": 231,
+          "status": 200,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        }
+      ],
+      "exactReply": {
+        "tableNumber": 1,
+        "rowNumber": 5,
+        "columnNumber": 2,
+        "splitRows": 2,
+        "splitColumns": 3,
+        "sourceNumber": 1
+      }
+    },
+    "controlledResponses": {
+      "requests": 2,
+      "actualModelRequests": 0,
+      "tableNumber": 2,
+      "requestedTableNumber": 1,
+      "rejectedBeforeReview": true
+    },
+    "positives": [
+      {
+        "format": "hwp",
+        "target": "s0p1t0",
+        "inputSha256": "d17bbe7a4290d3207afb08041d5ae7ca398826f1ac737f032dcdf8e0fe424820",
+        "savedSha256": "e054c8b56adad12f22c9c5020b6e8ae2bc537f95371d64c7377403e21e2df54a",
+        "canceledUnchanged": true,
+        "undoRedo": true,
+        "saveReopen": true,
+        "bothPageFramesAndOtherBodyUnchanged": true,
+        "neighborLinesUnchanged": true,
+        "exactSlotTextAndFormat": true,
+        "canvasMetricsActive": false
+      },
+      {
+        "format": "hwpx",
+        "target": "s0p1t0",
+        "inputSha256": "8318784eb4b5e16dd38d1be1aa991fd71693a9d0c12774d9f40dc33e4caa47f7",
+        "savedSha256": "0bc3ba598ea40d9f8adcb44eab980da08742f8c6cfdf0f9dc298307b55afbb21",
+        "canceledUnchanged": true,
+        "undoRedo": true,
+        "saveReopen": true,
+        "bothPageFramesAndOtherBodyUnchanged": true,
+        "neighborLinesUnchanged": true,
+        "exactSlotTextAndFormat": true,
+        "canvasMetricsActive": false
+      }
+    ],
+    "negatives": [
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "inputSha256": "d5c7ca397ef263370aaf026cd19734d5cef85f41505e5c2f418e299bb46f3111",
+        "providerCalls": 0,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "wrong-table",
+        "inputSha256": "d17bbe7a4290d3207afb08041d5ae7ca398826f1ac737f032dcdf8e0fe424820",
+        "providerCalls": 1,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "native-reflow",
+        "inputSha256": "86bf856dd329e0b6154a356cd736da05743d202e923e606e1516221c9595b4dc",
+        "providerCalls": 1,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "분할할 표의 두 쪽과 주변 본문 배치를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwp",
+        "scenario": "row-policy",
+        "inputSha256": "f379670dd8abdbd25c6e071ff760fc9c85d67e9fa05d1c188c34272cbd73fa55",
+        "providerCalls": 0,
+        "result": "outside-compact-route",
+        "unchanged": true
+      },
+      {
+        "format": "hwp",
+        "scenario": "spanning",
+        "inputSha256": "5b619b640eeb5a2a2cacea5cb006cf686539f934655b416515cf8c7eab69aa3f",
+        "providerCalls": 0,
+        "result": "outside-compact-route",
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "inputSha256": "240346621c2ee536b5f56b0a99546c91ef5f204433d4d202e7a2248210668920",
+        "providerCalls": 0,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "wrong-table",
+        "inputSha256": "8318784eb4b5e16dd38d1be1aa991fd71693a9d0c12774d9f40dc33e4caa47f7",
+        "providerCalls": 1,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "native-reflow",
+        "inputSha256": "c0850f3cfff30d38faf075dea533e928bfa507e86a248d92731508c7489e56e9",
+        "providerCalls": 1,
+        "result": "rejected-before-review",
+        "unchanged": true,
+        "reason": "분할할 표의 두 쪽과 주변 본문 배치를 확인하지 못했습니다."
+      },
+      {
+        "format": "hwpx",
+        "scenario": "row-policy",
+        "inputSha256": "78507d713bec9ab2925c7bf5c36cdb405a3f9119d313298c9c2182e849229057",
+        "providerCalls": 0,
+        "result": "outside-compact-route",
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "scenario": "spanning",
+        "inputSha256": "23943f0d73843dc1c4566ec4ae94d5d291dab941caf6ca136ff2bd11b97d46ba",
+        "providerCalls": 0,
+        "result": "outside-compact-route",
+        "unchanged": true
+      }
+    ],
+    "fixtureManifest": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251-prompt-r2/native-fixtures.json",
+      "sha256": "cb97e319cd48c0a323208769670f76619937488b6c5030bd6f921b3a356c2884"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251-prompt-r2/candidate-qwen/result.json",
+      "sha256": "564349971970ad6e5ca40e4e4aa7ccefc2be08e96e8fc7f5682a72e2ddc19efb"
+    }
+  },
+  "combinedPatch": {
+    "path": "build/completion-final/n005-two-page-contained-subdivision-candidate-251-prompt-r2/n005-two-page-contained-subdivision-combined.patch",
+    "sha256": "47465f3742618e63f302df02d33fe54ea76d013385cc5de94f9ec46f6045ac25"
+  },
+  "compatibility251R2": {
+    "status": "passed",
+    "baseApplicationSourceSha256": "03b6c2aa227476b7e01637de3032491647c3ea19f448552e24a97090565ac1d1",
+    "engineWasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "typescript": "passed",
+    "focusedChecks": 63,
+    "focusedLog": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-251-r2-compat-clean/focused.log",
+      "sha256": "f7f866bb25193e724715ae976d58ebde48dd5f8584b22c1999dfd1daeb15ac6b"
+    },
+    "untouchedN012LauncherInputs": {
+      "providers/local-stored-style.mjs": "d849957e5c821a0bb63d54ab35db22c0d1d07ec2120c06e69df68a7d577c97b4",
+      "contracts/cell-endnote-style-request.mjs": "cab3833ae7f43601c073f713e8ceef73d35d7cd94e1c421776e2869b06e1ccbe",
+      "providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+      "contracts/body-footnote-style-request.mjs": "f0e0c4e9300ee44fed9a23141c4fc5c2b25944112e42b755d5c2bbb4db9c6422",
+      "providers/generation-contract.mjs": "cad47d15eb11aa52d51f97e465515e91fb60f93f6fd6035bc2b29c77c3725648"
+    },
+    "appliedTo": "isolated compatibility copy"
+  },
+  "official251R3": {
+    "status": "passed",
+    "build": {
+      "source": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+      "engine": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "engineSourceId": "ac6e09cc41e1a41d",
+      "patches": 251,
+      "patchSetSha256": "338c63d0373b070601fb4562c0b25dff28aefcc1a41b6989a38b84e7e77724b4",
+      "patch": "47465f3742618e63f302df02d33fe54ea76d013385cc5de94f9ec46f6045ac25",
+      "manifest": "1f9de4b9b7ad135ef4ff3845b286928a3ef702a93835d270ed13fff674966dd9",
+      "stage": "3891eba123bf611c381b3293cbad11e7cfe5c0f4fbf46decebe4502bbbf4b263",
+      "frozen": "1b1c695c233af8b0daa8369935f9b140cafa28cf8159deabc43bfd3fc1e5412c",
+      "providers": {
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/local-table-pagination.mjs": "716083bff383fa27947d81415425dc23f3cbe417a80f52d5f2dcca450179d075",
+        "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+        "apps/launcher/providers/generation-contract.mjs": "cad47d15eb11aa52d51f97e465515e91fb60f93f6fd6035bc2b29c77c3725648",
+        "apps/launcher/providers/local-stored-style.mjs": "d849957e5c821a0bb63d54ab35db22c0d1d07ec2120c06e69df68a7d577c97b4"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "browserChecks": 12,
+    "externalBrowserRequests": 0,
+    "verifiedOriginalAndFrozenTrees": {
+      "trees": {
+        "dist": {
+          "original": "6a91cb04744764bc791ace838506dd2cce81cf19fd26b924934cb651a945b715",
+          "frozen": "6a91cb04744764bc791ace838506dd2cce81cf19fd26b924934cb651a945b715",
+          "files": 300
+        },
+        "launcher": {
+          "original": "5cfb6b35b224a28d4630705b78bc099194f45e7523ba0d533907ed476b5b0f1d",
+          "frozen": "5cfb6b35b224a28d4630705b78bc099194f45e7523ba0d533907ed476b5b0f1d",
+          "files": 37
+        },
+        "editorSource": {
+          "original": "53f878f10ffab773eeea03f6abcbff482079054ff304118316431a0cf9a5b566",
+          "frozen": "53f878f10ffab773eeea03f6abcbff482079054ff304118316431a0cf9a5b566",
+          "files": 651
+        }
+      },
+      "filesVerified": 16,
+      "launcherFilesVerified": 5
+    },
+    "actualLocalQwen": {
+      "model": "qwen35-review",
+      "modelRequests": [
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwp",
+          "scenario": "plain",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwp",
+          "scenario": "native-reflow",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "plain",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "native-reflow",
+          "status": 200,
+          "promptTokens": 231,
+          "wireSha256": "b3306bc712061c66b208e568e58280c29a468d63bf13e92f4575a45c7e9262ef"
+        }
+      ]
+    },
+    "controlledWrongTableResponses": 2,
+    "cases": [
+      {
+        "format": "hwp",
+        "scenario": "plain",
+        "sourceSha256": "d17bbe7a4290d3207afb08041d5ae7ca398826f1ac737f032dcdf8e0fe424820",
+        "savedSha256": "e054c8b56adad12f22c9c5020b6e8ae2bc537f95371d64c7377403e21e2df54a",
+        "bothPageFramesAndOtherBodyUnchanged": true,
+        "neighborLinesUnchanged": true,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "savedBytesMatchIsolatedCandidate": true,
+        "result": "approved-saved-reopened"
+      },
+      {
+        "format": "hwp",
+        "scenario": "protected",
+        "sourceSha256": "d5c7ca397ef263370aaf026cd19734d5cef85f41505e5c2f418e299bb46f3111",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwp",
+        "scenario": "wrong-table",
+        "sourceSha256": "d17bbe7a4290d3207afb08041d5ae7ca398826f1ac737f032dcdf8e0fe424820",
+        "unchanged": true,
+        "providerCalls": 1,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwp",
+        "scenario": "native-reflow",
+        "sourceSha256": "86bf856dd329e0b6154a356cd736da05743d202e923e606e1516221c9595b4dc",
+        "unchanged": true,
+        "providerCalls": 1,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwp",
+        "scenario": "row-policy",
+        "sourceSha256": "f379670dd8abdbd25c6e071ff760fc9c85d67e9fa05d1c188c34272cbd73fa55",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "outside-compact-route"
+      },
+      {
+        "format": "hwp",
+        "scenario": "spanning",
+        "sourceSha256": "5b619b640eeb5a2a2cacea5cb006cf686539f934655b416515cf8c7eab69aa3f",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "outside-compact-route"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "plain",
+        "sourceSha256": "8318784eb4b5e16dd38d1be1aa991fd71693a9d0c12774d9f40dc33e4caa47f7",
+        "savedSha256": "0bc3ba598ea40d9f8adcb44eab980da08742f8c6cfdf0f9dc298307b55afbb21",
+        "bothPageFramesAndOtherBodyUnchanged": true,
+        "neighborLinesUnchanged": true,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "savedBytesMatchIsolatedCandidate": true,
+        "result": "approved-saved-reopened"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "protected",
+        "sourceSha256": "240346621c2ee536b5f56b0a99546c91ef5f204433d4d202e7a2248210668920",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "wrong-table",
+        "sourceSha256": "8318784eb4b5e16dd38d1be1aa991fd71693a9d0c12774d9f40dc33e4caa47f7",
+        "unchanged": true,
+        "providerCalls": 1,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "native-reflow",
+        "sourceSha256": "c0850f3cfff30d38faf075dea533e928bfa507e86a248d92731508c7489e56e9",
+        "unchanged": true,
+        "providerCalls": 1,
+        "result": "rejected-before-review"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "row-policy",
+        "sourceSha256": "78507d713bec9ab2925c7bf5c36cdb405a3f9119d313298c9c2182e849229057",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "outside-compact-route"
+      },
+      {
+        "format": "hwpx",
+        "scenario": "spanning",
+        "sourceSha256": "23943f0d73843dc1c4566ec4ae94d5d291dab941caf6ca136ff2bd11b97d46ba",
+        "unchanged": true,
+        "providerCalls": 0,
+        "result": "outside-compact-route"
+      }
+    ],
+    "legacyWire": {
+      "comparisons": [
+        {
+          "format": "hwp",
+          "scope": "one-page",
+          "inputSha256": "cf9b57dfb10bdab7920140a5e405583c483346d3c041fb1941444b83b39750cb",
+          "target": {
+            "tableNumber": 1,
+            "rowNumber": 2,
+            "columnNumber": 2
+          },
+          "priorOfficialActualWireSha256": null,
+          "exactWireMatch": true,
+          "payloadSha256": "2d8197b42ae31f7dc0755b0f10ac162a464e53256cf1c6163980ed5bd0d229a1",
+          "modelCalls": 0
+        },
+        {
+          "format": "hwp",
+          "scope": "trailing-third-table",
+          "inputSha256": "54e9cb51bb3168347f30893da2c1f7fc713d39d9ad53100890a5135f4f4d3e5b",
+          "target": {
+            "tableNumber": 3,
+            "rowNumber": 2,
+            "columnNumber": 2
+          },
+          "priorOfficialActualWireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "exactWireMatch": true,
+          "payloadSha256": "65838796f1b8affee01e9e17650d09c93205380e5e57c365ee03a20715e42a55",
+          "modelCalls": 0
+        },
+        {
+          "format": "hwpx",
+          "scope": "one-page",
+          "inputSha256": "df247ec178a867f22a8b456f215919c1fe9b5d222f55ec3f42ec76fcc5a736d6",
+          "target": {
+            "tableNumber": 1,
+            "rowNumber": 2,
+            "columnNumber": 2
+          },
+          "priorOfficialActualWireSha256": null,
+          "exactWireMatch": true,
+          "payloadSha256": "2d8197b42ae31f7dc0755b0f10ac162a464e53256cf1c6163980ed5bd0d229a1",
+          "modelCalls": 0
+        },
+        {
+          "format": "hwpx",
+          "scope": "trailing-third-table",
+          "inputSha256": "2b52706bbab8fac5297db887fe6e3f033569cf412377f98730c5429dcc52a534",
+          "target": {
+            "tableNumber": 3,
+            "rowNumber": 2,
+            "columnNumber": 2
+          },
+          "priorOfficialActualWireSha256": "a401a3abb974bb37f8f787e05f8bbed960c0773353d19c9c7dd183417f280fee",
+          "exactWireMatch": true,
+          "payloadSha256": "65838796f1b8affee01e9e17650d09c93205380e5e57c365ee03a20715e42a55",
+          "modelCalls": 0
+        }
+      ],
+      "report": {
+        "path": "build/completion-final/n005-two-page-contained-subdivision-official-251-r3/legacy-wire-comparison.json",
+        "sha256": "7288bc6185132320a0297cb10fe442ec48df92d7763db09908dffa48274eb010"
+      }
+    },
+    "ownedBrowserAndLauncherStopped": true,
+    "rawReport": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-official-251-r3/official-qwen/result.json",
+      "sha256": "b638cba135ff1882f9b6402012bf1c6404b6d3548a9109cef04b6c46809fc460"
+    },
+    "frozenManifest": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-official-251-r3/frozen-official.json",
+      "sha256": "1b1c695c233af8b0daa8369935f9b140cafa28cf8159deabc43bfd3fc1e5412c"
+    },
+    "shutdown": {
+      "path": "build/completion-final/n005-two-page-contained-subdivision-official-251-r3/shutdown.json",
+      "sha256": "2fda8171d1deef9ada8997bebc5fd8f1426f5ef91a0d10afcf6979ae5367dbcf"
+    }
+  }
+}

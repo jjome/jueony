@@ -1,0 +1,21 @@
+diff --git a/src/document_core/commands/table_ops.rs b/src/document_core/commands/table_ops.rs
+index 19b0133b..836f7716 100644
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -415,6 +415,16 @@ impl DocumentCore {
+             doc_hwp3_layout,
+         );
+ 
++        // The new empty separator has a live line for its natural advance, but
++        // no stored HWP5 text partition. Serializing that placeholder as a
++        // source row makes the following table inherit a stale absolute origin.
++        if self.source_format == crate::parser::FileFormat::Hwp
++            && self.effective_layout_profile().native_hwp5_layout()
++        {
++            self.document.sections[section_idx].paragraphs[parent_para_idx + 1]
++                .invalidate_layout_inputs();
++        }
++
+         self.document.sections[section_idx].raw_stream = None;
+         self.recompose_section(section_idx);
+         self.paginate_if_needed();

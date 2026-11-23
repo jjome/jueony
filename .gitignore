@@ -7,4 +7,7 @@ apps/editor/dist/
 apps/editor/src-tauri/target/
 apps/editor/src-tauri/gen/
 apps/editor/evidence/
+apps/editor-native/target/
+engine/rhwp-wrap/target/
+scripts/__pycache__/
 *.dpapi

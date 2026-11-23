@@ -1,0 +1,164 @@
+{
+  "checklist": [
+    "N018",
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "official245ChromeSummarySha256": "77f7f92284c96ac490425e4b133f5d9e92ed7ff535da238701dc2b6a7133c847",
+  "official244BaselineSha256": "d4b10d57447a43c2c0cf39fc515376a5f9ba6c1ab24d2fa8cb7351c36ce909b9",
+  "nativeWebView2CandidateSummarySha256": "45b49bb821a1a2e549196d3773d51f3b67d2bc5e200c16b704b47e7cb4f8264b",
+  "chrome": {
+    "browser": "Chrome/158.0.8127.37",
+    "applicationSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+    "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+    "shellAssetSha256": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+    "cases": [
+      {
+        "format": "hwp",
+        "immediate": false,
+        "dirty": false,
+        "name": "n018-save-as.hwp",
+        "recoverySha256": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b",
+        "fileFingerprint": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b"
+      },
+      {
+        "format": "hwpx",
+        "immediate": false,
+        "dirty": true,
+        "name": "n018-save-as.hwpx",
+        "recoverySha256": "700f2615b837a98dcc9ac30e5cf4ab51f7576143c91c1f69807ffa5081c13c64",
+        "fileFingerprint": "46e0f350cb3502ae8098175377e195a4d06a38013d8ab35ee8e30c9a7e5564de"
+      },
+      {
+        "format": "hwp",
+        "immediate": true,
+        "dirty": false,
+        "name": "n018-save-as.hwp",
+        "recoverySha256": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b",
+        "fileFingerprint": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b"
+      },
+      {
+        "format": "hwpx",
+        "immediate": true,
+        "dirty": false,
+        "name": "n018-save-as.hwpx",
+        "recoverySha256": "46e0f350cb3502ae8098175377e195a4d06a38013d8ab35ee8e30c9a7e5564de",
+        "fileFingerprint": "46e0f350cb3502ae8098175377e195a4d06a38013d8ab35ee8e30c9a7e5564de"
+      }
+    ],
+    "receiptCases": [
+      "failed",
+      "new-edit",
+      "switch-tab"
+    ],
+    "reports": [
+      {
+        "name": "official-245-r2/result.json",
+        "sha256": "7f2174f6578a8bee50c30deb1085635daced4fb6e0b170f683618b009cac696c"
+      },
+      {
+        "name": "official-245-r2-receipt-boundaries/result.json",
+        "sha256": "e5567584a8b270d1090bae26f55951ccbe9605d3fe6b95e449af13ffa89dff02"
+      },
+      {
+        "name": "native-save-as-summary.json",
+        "sha256": "45b49bb821a1a2e549196d3773d51f3b67d2bc5e200c16b704b47e7cb4f8264b"
+      }
+    ]
+  },
+  "windowsWebView2Using244ReviewHost": [
+    {
+      "format": "hwp",
+      "fixed": false,
+      "report": "native-hwp-result.json",
+      "reportSha256": "4890c5d08e23d2256d8e0f14be02184f8388d63b4d5f9e7e090923683ff25c60",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "9cf8427c4ea2cbf4f8491ad5175e8372420cb76c4bb939683a83d671eb4e6765",
+      "restoredName": "n018-native-original.hwp",
+      "dirty": true,
+      "diskSourceSha256": "f6fa55ae1b2059f166b52940fa2b47d4cf660b0b108de851de46f38437ef59a8",
+      "diskCopySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "recoverySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "checkpointReadbacks": 1
+    },
+    {
+      "format": "hwp",
+      "fixed": true,
+      "report": "native-fixed-hwp-result.json",
+      "reportSha256": "a6c2bb0edc15bd585cf1934fb19b9b1fa0bbd8d197f0e81f72f038e21c6be5c2",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "da7c0fa94e9911ffe2ed2020f21db65af7e281b805eaa994cc89c07929280d8e",
+      "restoredName": "n018-native-copy.hwp",
+      "dirty": false,
+      "diskSourceSha256": "f6fa55ae1b2059f166b52940fa2b47d4cf660b0b108de851de46f38437ef59a8",
+      "diskCopySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "recoverySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "checkpointReadbacks": 2
+    },
+    {
+      "format": "hwpx",
+      "fixed": false,
+      "report": "native-hwpx-result.json",
+      "reportSha256": "6fe1984465ba5dd514cf97d0e5a036d7da10b071efff7347c00343e2e15e096a",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "9cf8427c4ea2cbf4f8491ad5175e8372420cb76c4bb939683a83d671eb4e6765",
+      "restoredName": "n018-native-original.hwpx",
+      "dirty": true,
+      "diskSourceSha256": "113920ddc43d79db58231a9ad46ce555695cfb4ff2599fcde7698c252296d583",
+      "diskCopySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "recoverySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "checkpointReadbacks": 1
+    },
+    {
+      "format": "hwpx",
+      "fixed": true,
+      "report": "native-fixed-hwpx-result.json",
+      "reportSha256": "59ec4f09a70f22bdd97dfc555f8a209bbfa23eb1b6275831db91cbc484e2bcf7",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "da7c0fa94e9911ffe2ed2020f21db65af7e281b805eaa994cc89c07929280d8e",
+      "restoredName": "n018-native-copy.hwpx",
+      "dirty": false,
+      "diskSourceSha256": "113920ddc43d79db58231a9ad46ce555695cfb4ff2599fcde7698c252296d583",
+      "diskCopySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "recoverySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "checkpointReadbacks": 2
+    }
+  ],
+  "nativeFileBindingLifetime": "current process",
+  "recoveryHistoryPolicy": "start the new process with an empty undo and redo history",
+  "official245WindowsWebView2SummarySha256": "4b321f89f90fe817011dbde370b5814c72b5f1ec4a7090a32de79f01bb8cb90b",
+  "official245WindowsWebView2": [
+    {
+      "format": "hwp",
+      "fixed": true,
+      "report": "native-official-245-r2-hwp-result.json",
+      "reportSha256": "f0c30697abe6da9db3250c21a62f09dbedf66cf291e470ed7309d671f9580dce",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+      "appSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+      "embeddedWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+      "restoredName": "n018-native-copy.hwp",
+      "dirty": false,
+      "diskSourceSha256": "f6fa55ae1b2059f166b52940fa2b47d4cf660b0b108de851de46f38437ef59a8",
+      "diskCopySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "recoverySha256": "cddb7d01017559629b0f8b844dcbd21215e080cf889d92b7758a08033a8419cc",
+      "checkpointReadbacks": 2
+    },
+    {
+      "format": "hwpx",
+      "fixed": true,
+      "report": "native-official-245-r2-hwpx-result.json",
+      "reportSha256": "569053fbfa959d27d920c445dd245796d3e3722f42d954bb7e11b9cf6b2f6b50",
+      "webview": "Edg/157.0.4341.60",
+      "shell": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+      "appSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+      "embeddedWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+      "restoredName": "n018-native-copy.hwpx",
+      "dirty": false,
+      "diskSourceSha256": "113920ddc43d79db58231a9ad46ce555695cfb4ff2599fcde7698c252296d583",
+      "diskCopySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "recoverySha256": "36adaa2d6736d415b1ac105cc843f509d86456454d20ae971bcf08bb7ec611d0",
+      "checkpointReadbacks": 2
+    }
+  ]
+}

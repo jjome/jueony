@@ -1,0 +1,73 @@
+{
+  "checklist": [
+    "N043",
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 247 embedded WebView2 app, two real native editor windows per synthetic local NTFS HWP or HWPX run, one isolated Tauri host process per format",
+  "build": {
+    "appSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "shellSha256": "b58ee35854d50cc70a67cef04e89277e532dd8a6ad5ad11ba2ec1f81a7337b7c",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "sourceEvidenceSha256": "88472f035f7b314a9b371f002f8e863e6c2ec7468d275dc8ce4cb1f1806df7f9"
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "71a63b6a07464559dfbfa504a927256e5e96d7e3c3a2f7b15c8ffc7c3b5c215d",
+      "desktopOwnerReportSha256": "eae9e896d2bfb537899c2315e7a83b22b331280a47cb3d0e965f88bdee38bde6",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "independentNativeWindows": 2,
+      "nativeOpenPickers": 2,
+      "oneOwnedNativeProcess": true,
+      "bothWindowsOpenedSameOriginalBeforeEdits": true,
+      "separateWindowAndDocumentOwners": true,
+      "originalFileId": "2e561f2b561ef377:81ff2000000003000000000000000000",
+      "originalBytesSha256": "d18ffb78de27246f059c1b48f880e22ebbaf07aa4b7fda31c9ec94e0a11db456",
+      "firstSavedFileId": "2e561f2b561ef377:e3012100000002000000000000000000",
+      "firstSavedBytesSha256": "64cf2c60ff5f40eb290260febd2ff4f48d6f9d1f3d3a1b19bb6bd089d89a7dc2",
+      "firstOrdinarySaveCommittedAndReopened": true,
+      "secondOrdinarySaveRejectedBeforeBrokerWrite": true,
+      "secondOrdinarySaveNotice": "다른 프로그램에서 원본 파일을 변경했습니다. 다른 이름으로 저장하거나 원본을 다시 열어 주세요.×",
+      "secondWindowPreservedDirtyBytesRevisionAndBinding": true,
+      "separateStaleNativeHandleCasRefused": true,
+      "separateNativeCasMessage": "다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.",
+      "firstSavedBytesAndFileIdPreserved": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "cd857d59b7e94024a53efe780185e5bc09aa3bbe0b7e82139f2a754fa3285808",
+      "desktopOwnerReportSha256": "9ec894c948eae5d2b5c4bff5da19dd52337fb461898e35930c28765a375dc63d",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "independentNativeWindows": 2,
+      "nativeOpenPickers": 2,
+      "oneOwnedNativeProcess": true,
+      "bothWindowsOpenedSameOriginalBeforeEdits": true,
+      "separateWindowAndDocumentOwners": true,
+      "originalFileId": "2e561f2b561ef377:83f02000000001000000000000000000",
+      "originalBytesSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "firstSavedFileId": "2e561f2b561ef377:90ff2000000002000000000000000000",
+      "firstSavedBytesSha256": "79e6311bd521c3fb515d77c6f09341a1621c995309051f9478f5c3782663cbb6",
+      "firstOrdinarySaveCommittedAndReopened": true,
+      "secondOrdinarySaveRejectedBeforeBrokerWrite": true,
+      "secondOrdinarySaveNotice": "다른 프로그램에서 원본 파일을 변경했습니다. 다른 이름으로 저장하거나 원본을 다시 열어 주세요.×",
+      "secondWindowPreservedDirtyBytesRevisionAndBinding": true,
+      "separateStaleNativeHandleCasRefused": true,
+      "separateNativeCasMessage": "다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.",
+      "firstSavedBytesAndFileIdPreserved": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "limits": [
+    "The windows were open concurrently; the two ordinary save actions were intentionally ordered",
+    "The second ordinary Save was stopped by the frontend fingerprint comparison. The native CAS error came from a separate call to the stale native handle after the UI refusal",
+    "The fixture did not test two processes, network shares or a replacement during the final file commit"
+  ]
+}

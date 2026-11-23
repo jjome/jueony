@@ -1,0 +1,36 @@
+{
+  "checklist": [
+    "N043"
+  ],
+  "date": "2026-11-23",
+  "appSourceSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "browser": "Chrome/158.0.8127.37",
+  "beforeRealmGuardReportSha256": "2c85e323e8c650f1a4d44a886f379c3c4032a0d751c20977e2e56cb63fe68e2a",
+  "defaultReportSha256": "48eb1003d34847e929f69e8dd8003e0e60fabda435688a3aae8d21a7496b8ae7",
+  "nativeStorageSha256": "347d953ab85c241f156e1e62202f4c2ed9bd7742b8aa442746042adf2b296601",
+  "cases": [
+    {
+      "format": "hwp",
+      "originalSha256": "aeeb1c8858f451708e6498050438f8d89e29a3dd65d62e54fe1d3ff900abf0f2",
+      "separateCopySha256": "89e623ec56c5b0badb9bdb40cd6541b1a6361f0f5db34faae3c78605fc96f773",
+      "originalProtection": true,
+      "equalBytesReplacementPreserved": true,
+      "separateCopyReopened": true
+    },
+    {
+      "format": "hwpx",
+      "originalSha256": "28727d5ee16600ee22799106f4ad3230b29a28b56471f02f77ebf4f028730331",
+      "separateCopySha256": "b021d49d38043be1bdd6c12fe5094793fbfd9b86e0f94ada85cb2a1b39a80ec2",
+      "originalProtection": true,
+      "equalBytesReplacementPreserved": true,
+      "separateCopyReopened": true
+    }
+  ],
+  "scope": "Chrome parent and editor iframe, test picker return, current Windows Rust file broker",
+  "remaining": [
+    "real Windows picker GUI retest",
+    "institutional ACL",
+    "replacement during final OS commit"
+  ]
+}

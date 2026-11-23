@@ -1,0 +1,296 @@
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 0ac48ab5..183b74fb 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -15,6 +15,7 @@ mod native_computed_rows;
+ mod font_environment;
+ pub use canvas_metric_requests::{CanvasMetricBatch, CanvasMetricReply, CanvasMetricRequest};
+ mod commands;
++pub(crate) use commands::CellEndnoteStyleTarget;
+ pub use commands::paragraph_block::{
+     FillTemplateRequest, FillTemplateResult, ImportParagraphBlockLimits,
+     ImportParagraphBlockPreview, ImportParagraphBlockRequest, ImportParagraphBlockResult,
+diff --git a/src/document_core/commands/mod.rs b/src/document_core/commands/mod.rs
+index fefa4fc5..be88d3b1 100644
+--- a/src/document_core/commands/mod.rs
++++ b/src/document_core/commands/mod.rs
+@@ -8,6 +8,7 @@ pub(crate) mod delete_fragment;
+ mod document;
+ // [jb] 외부 문서(다른 서식표)를 커서에 끼워 넣기 — 한글 클립보드 문서모델 붙여넣기용
+ mod footnote_ops;
++pub(crate) use footnote_ops::CellEndnoteStyleTarget;
+ mod foreign_paste;
+ mod document_insert;
+ mod formatting;
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 98ef41c3..6229f390 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -12,6 +12,9 @@ use crate::model::event::DocumentEvent;
+ use crate::model::paragraph::{ParaMeta, Paragraph};
+ use crate::renderer::composer::{reflow_line_segs, restamp_indentation, ParagraphBox};
+ 
++mod table_cell_endnote_style;
++pub(crate) use table_cell_endnote_style::CellEndnoteStyleTarget;
++
+ impl DocumentCore {
+     fn renumber_footnotes_in_section(&mut self, section_idx: usize) {
+         let mut number = 1u16;
+diff --git a/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs b/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs
+new file mode 100644
+index 00000000..a1845d70
+--- /dev/null
++++ b/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs
+@@ -0,0 +1,136 @@
++//! Stored character-style linkage for an ordinary numbered table-cell endnote.
++use super::{Control, DocumentCore, DocumentEvent, HwpError, Paragraph};
++use crate::model::control::AutoNumberType;
++use serde_json::{json, Value};
++use std::ops::Range;
++
++pub(crate) struct CellEndnoteStyleTarget<'a> {
++    pub section: usize,
++    pub parent: usize,
++    pub control: usize,
++    pub path: &'a [(usize, usize, usize)],
++    pub selection: Range<usize>,
++    pub style_id: u8,
++}
++
++fn invalid() -> HwpError {
++    HwpError::RenderError("표 셀 미주의 원문·번호·글자 스타일 또는 같은 줄 범위를 확인하지 못했습니다.".into())
++}
++
++impl DocumentCore {
++    fn cell_endnote_style_source(&self, target: &CellEndnoteStyleTarget<'_>) -> Result<(&Paragraph, usize), HwpError> {
++        if self.batch_mode || self.pending_pagination_job.is_some() || self.deferred_pagination_descriptor.is_some()
++            || self.dirty_sections.iter().any(|dirty| *dirty) || self.document.header.encrypted
++            || self.document.header.distribution || self.document.provenance.hwp3_lineage
++            || !matches!(self.source_format, crate::parser::FileFormat::Hwp | crate::parser::FileFormat::Hwpx)
++        { return Err(invalid()); }
++        let &[(table_index, cell_index, 0)] = target.path else { return Err(invalid()) };
++        let Some(Control::Table(table)) = self.document.sections.get(target.section)
++            .and_then(|section| section.paragraphs.get(target.parent))
++            .and_then(|paragraph| paragraph.controls.get(table_index)) else { return Err(invalid()) };
++        let cell = table.cells.get(cell_index).ok_or_else(invalid)?;
++        if table.common.locked || table.caption.is_some() || !table.zones.is_empty()
++            || cell.cell_protect() || cell.field_name.is_some() || cell.text_direction != 0
++            || cell.col_span != 1 || cell.row_span != 1
++        { return Err(invalid()); }
++        let Some(Control::Endnote(note)) = cell.paragraphs.first().and_then(|owner| owner.controls.get(target.control))
++            else { return Err(invalid()) };
++        let [paragraph] = note.paragraphs.as_slice() else { return Err(invalid()) };
++        let first = paragraph.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00a0}' | '\u{2007}')).count();
++        // The synthesized number takes its character shape from the first content scalar.
++        if note.list_header_property != 0 || first == 0 || target.selection.start <= first
++            || target.selection.start >= target.selection.end || target.selection.end >= paragraph.text.chars().count()
++            || !matches!(paragraph.controls.as_slice(), [Control::AutoNumber(number)] if number.number_type == AutoNumberType::Endnote)
++            || paragraph.control_text_positions() != [0] || !self.plain_stored_style_body_footnote_paragraph(paragraph)
++        { return Err(invalid()); }
++        Ok((paragraph, first))
++    }
++
++    pub(crate) fn cell_endnote_style_state(&self, target: &CellEndnoteStyleTarget<'_>) -> Result<Value, HwpError> {
++        let (paragraph, first) = self.cell_endnote_style_source(target)?;
++        let info = &self.document.doc_info;
++        let style = info.styles.get(usize::from(target.style_id)).filter(|style| style.style_type == 1)
++            .ok_or_else(invalid)?;
++        let shape = info.char_shapes.get(usize::from(style.char_shape_id)).ok_or_else(invalid)?;
++        if info.styles.iter().filter(|definition| definition.char_shape_id == style.char_shape_id).count() != 1 {
++            return Err(invalid());
++        }
++        let source_id = paragraph.char_shape_id_at(target.selection.start).ok_or_else(invalid)?;
++        if target.selection.clone().any(|i| paragraph.char_shape_id_at(i) != Some(source_id)) { return Err(invalid()); }
++        let source = info.char_shapes.get(source_id as usize).ok_or_else(invalid)?;
++        // Opaque resource tails are already rejected by session story evidence.
++        // The exact CharShape fields must agree apart from text color and their serialized copy.
++        let same_except_color = |shape: &crate::model::style::CharShape| {
++            let mut value = json!(shape);
++            let object = value.as_object_mut().expect("CharShape serializes as an object");
++            object.remove("raw_data");
++            object.remove("text_color");
++            value
++        };
++        if same_except_color(source) != same_except_color(shape) { return Err(invalid()); }
++        let length = paragraph.text.chars().count();
++        let geometry = |start, end| self.table_cell_endnote_selection_rects(
++            target.section, target.parent, target.path, target.control, (0, start), (0, end),
++        );
++        let complete = geometry(first, length)?;
++        let selected = geometry(target.selection.start, target.selection.end)?;
++        let [all] = complete.as_array().ok_or_else(invalid)?.as_slice() else { return Err(invalid()) };
++        let [selected] = selected.as_array().ok_or_else(invalid)?.as_slice() else { return Err(invalid()) };
++        for key in ["pageIndex", "renderSection", "virtualParagraph", "line"] {
++            if selected[key] != all[key] { return Err(invalid()); }
++        }
++        if all["renderSection"] != target.section { return Err(invalid()); }
++        let prefix = Self::stored_style_footnote_marker_shape_prefix(paragraph, first).ok_or_else(invalid)?;
++        let shape_ids = (0..length).map(|i| paragraph.char_shape_id_at(i)).collect::<Vec<_>>();
++        let definition = blake3::hash(json!([target.style_id, style, shape]).to_string().as_bytes()).to_hex().to_string();
++        // Color may split paint runs. Bind placement without internal node allocation IDs.
++        let rectangle = |value: &Value| json!([value["pageIndex"], value["renderSection"], value["virtualParagraph"],
++            value["x"], value["y"], value["width"], value["height"]]);
++        Ok(json!({"text": paragraph.text, "firstOffset": first, "shapeIds": shape_ids,
++            "styleId": target.style_id, "charShapeId": style.char_shape_id, "definition": definition,
++            "page": all["pageIndex"], "prefix": prefix, "placements": [rectangle(all), rectangle(selected)]}))
++    }
++
++    pub(crate) fn apply_cell_endnote_style(&mut self, target: &CellEndnoteStyleTarget<'_>, state: &Value) -> Result<bool, HwpError> {
++        let (original, _) = self.cell_endnote_style_source(target)?;
++        let shape = state["charShapeId"].as_u64().and_then(|id| u32::try_from(id).ok()).ok_or_else(invalid)?;
++        if target.selection.clone().all(|offset| original.char_shape_id_at(offset) == Some(shape)) { return Ok(false); }
++        let expected: Vec<_> = (0..original.text.chars().count()).map(|offset|
++            if target.selection.contains(&offset) { Some(shape) } else { original.char_shape_id_at(offset) }).collect();
++        let controls = json!(original.controls);
++        let mut updated = original.clone();
++        updated.try_map_char_shape_range(target.selection.start, target.selection.end, |_| Ok::<_, HwpError>(shape))?;
++        let marker_preserved = |p: &Paragraph| json!(p.controls) == controls && expected.iter().enumerate().all(|(i, id)| p.char_shape_id_at(i) == *id);
++        if !marker_preserved(&updated) { return Err(invalid()); }
++        let render = self.note_content_render_section(target.section, true);
++        // The admissible change only changes color. Keep the source line
++        // segments, recompose the note, and verify the placed range below.
++        let page_count = self.page_count();
++        let previous = std::mem::replace(&mut self.table_cell_endnote_mut(target.section, target.parent, target.path, target.control)?.paragraphs[0], updated);
++        let stream = self.document.sections[target.section].raw_stream.take();
++        self.finish_note_content_edit(target.section, render);
++        let after = self.cell_endnote_style_state(target);
++        let mismatch = match after {
++            _ if self.page_count() != page_count => Some("문서 쪽 수"),
++            Err(_) => Some("미주 줄의 가시 범위"),
++            Ok(after) if after["placements"] != state["placements"] => Some("미주 줄의 쪽·위치·크기"),
++            Ok(after) if after["shapeIds"] != json!(expected)
++                || ["text", "firstOffset", "prefix", "definition"].into_iter().any(|key| after[key] != state[key])
++                || !self.cell_endnote_style_source(target).is_ok_and(|(p, _)| marker_preserved(p)) => Some("원문·번호·저장 정의"),
++            _ => None,
++        };
++        if let Some(mismatch) = mismatch {
++            self.table_cell_endnote_mut(target.section, target.parent, target.path, target.control)?.paragraphs[0] = previous;
++            self.document.sections[target.section].raw_stream = stream;
++            self.mark_section_dirty(target.section);
++            if target.section != render { self.mark_section_dirty(render); }
++            self.paginate_if_needed();
++            return Err(HwpError::RenderError(format!("표 셀 미주 스타일 적용 후 {mismatch} 검증에 실패했습니다.")));
++        }
++        self.event_log.push(DocumentEvent::TableCellEndnoteCharFormatChanged {
++            section: target.section, para: target.parent, cell_path: target.path.to_vec(), ctrl: target.control,
++            start: target.selection.start, end: target.selection.end,
++        });
++        Ok(true)
++    }
++}
+diff --git a/src/model/event.rs b/src/model/event.rs
+index d34fe93c..e5a4eaa7 100644
+--- a/src/model/event.rs
++++ b/src/model/event.rs
+@@ -81,6 +81,14 @@ pub enum DocumentEvent {
+     },
+ 
+     // ── 서식 변경 ──
++    TableCellEndnoteCharFormatChanged {
++        section: usize,
++        para: usize,
++        cell_path: Vec<(usize, usize, usize)>,
++        ctrl: usize,
++        start: usize,
++        end: usize,
++    },
+     CharFormatChanged {
+         section: usize,
+         para: usize,
+@@ -285,6 +293,11 @@ impl DocumentEvent {
+             ),
+ 
+             // 서식 변경
++            DocumentEvent::TableCellEndnoteCharFormatChanged { section, para, cell_path, ctrl, start, end } => serde_json::json!({
++                "type": "TableCellEndnoteCharFormatChanged", "section": section, "para": para, "ctrl": ctrl,
++                "cellPath": crate::renderer::pagination::table_endnote_path_json(cell_path),
++                "noteParagraph": 0, "start": start, "end": end,
++            }).to_string(),
+             DocumentEvent::CharFormatChanged {
+                 section,
+                 para,
+diff --git a/src/wasm_api/session_story.rs b/src/wasm_api/session_story.rs
+index 036eaac4..ad958f49 100644
+--- a/src/wasm_api/session_story.rs
++++ b/src/wasm_api/session_story.rs
+@@ -1,6 +1,6 @@
+ //! Read-only session story evidence. No mutations, synthesized IDs or renderer caches.
+ use super::HwpDocument;
+-use crate::document_core::DocumentCore;
++use crate::document_core::{CellEndnoteStyleTarget, DocumentCore};
+ use crate::model::{control::Control,paragraph::Paragraph,style::HeadType};
+ use serde::Deserialize;
+ use serde_json::{json,Value};
+@@ -410,6 +410,72 @@ struct TableCellEndnoteRangeRequest {
+     story_fingerprint: String,
+ }
+ 
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct CellEndnoteStyleRequest {
++    range: TableCellEndnoteRangeRequest,
++    style_id: u8,
++}
++
++fn cell_endnote_style_request(raw: &str) -> Result<CellEndnoteStyleRequest, JsValue> {
++    let invalid = || JsValue::from_str("표 셀 미주의 저장 글자 스타일 범위를 확인하세요");
++    if raw.len() > 4096 { return Err(invalid()); }
++    let request: CellEndnoteStyleRequest = serde_json::from_str(raw).map_err(|_| invalid())?;
++    let range = &request.range;
++    if range.version != 1 || range.story_fingerprint.len() != 64 || range.owner.path.len() != 1
++        || range.anchor.paragraph != 0 || range.focus.paragraph != 0 || range.anchor.offset == range.focus.offset
++    { return Err(invalid()); }
++    Ok(request)
++}
++
++fn checked_cell_endnote_style_state<'a>(
++    core: &DocumentCore, request: &CellEndnoteStyleRequest, path: &'a [(usize, usize, usize)],
++) -> Result<(CellEndnoteStyleTarget<'a>, Value), JsValue> {
++    let range = &request.range;
++    let owner = &range.owner;
++    let (story_fingerprint, text_length) = table_cell_endnote_edit_state(core, owner.section, owner.parent, owner.control, path)?;
++    if story_fingerprint != range.story_fingerprint || text_length > 512 {
++        return Err(JsValue::from_str("표 셀 미주의 원문 또는 소유자가 바뀌었습니다"));
++    }
++    let shape = core.document.doc_info.styles.get(usize::from(request.style_id))
++        .ok_or_else(|| JsValue::from_str("저장 글자 스타일이 없습니다"))?.char_shape_id;
++    char_evidence(core, u32::from(shape)).map_err(|reason| JsValue::from_str(&reason))?;
++    let target = CellEndnoteStyleTarget {
++        section: owner.section, parent: owner.parent, control: owner.control, path,
++        selection: range.anchor.offset.min(range.focus.offset)..range.anchor.offset.max(range.focus.offset),
++        style_id: request.style_id,
++    };
++    let mut state = core.cell_endnote_style_state(&target)?;
++    let token = blake3::hash(json!(["cell-endnote-stored-style-v1", story_fingerprint, range.anchor, range.focus, state])
++        .to_string().as_bytes()).to_hex().to_string();
++    state["token"] = json!(token);
++    Ok((target, state))
++}
++
++#[wasm_bindgen]
++impl HwpDocument {
++    #[wasm_bindgen(js_name = getStoredStyleTableCellEndnoteSelection)]
++    pub fn get_stored_style_table_cell_endnote_selection(&self, raw: &str) -> Result<String, JsValue> {
++        let mut request = cell_endnote_style_request(raw)?;
++        let path = super::table_endnote_path(std::mem::take(&mut request.range.owner.path)).map_err(JsValue::from_str)?;
++        let (_, state) = checked_cell_endnote_style_state(&self.core, &request, &path)?;
++        Ok(state.to_string())
++    }
++
++    #[wasm_bindgen(js_name = applyStoredStyleTableCellEndnoteSelection)]
++    pub fn apply_stored_style_table_cell_endnote_selection(&mut self, raw: &str, token: &str) -> Result<String, JsValue> {
++        let mut request = cell_endnote_style_request(raw)?;
++        let path = super::table_endnote_path(std::mem::take(&mut request.range.owner.path)).map_err(JsValue::from_str)?;
++        let (target, state) = checked_cell_endnote_style_state(&self.core, &request, &path)?;
++        if state["token"] != token || token.len() != 64 {
++            return Err(JsValue::from_str("표 셀 미주의 선택 또는 저장 글자 스타일 정의가 바뀌었습니다"));
++        }
++        let changed = self.core.apply_cell_endnote_style(&target, &state)?;
++        let (story_fingerprint, _) = table_cell_endnote_edit_state(&self.core, target.section, target.parent, target.control, &path)?;
++        Ok(json!({"ok": true, "changed": changed, "storyFingerprint": story_fingerprint, "charShapeId": state["charShapeId"]}).to_string())
++    }
++}
++
+ #[wasm_bindgen]
+ impl HwpDocument {
+     /// Return a complete range of exact text-line fragments for this cell endnote.

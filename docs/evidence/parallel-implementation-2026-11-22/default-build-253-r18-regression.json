@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "70e6ec1b23824ad9c056ad41b641db63eef3b56b518c886984ac10b8e01403eb",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "32f985b4cd979fd41936d42669a03899216367102b3dc728b8bcf45d034f2ba3"
+  },
+  "editor": {
+    "tests": 2438,
+    "pass": 2437,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "564b40743cd2dd98c3d6cb63a95012bc66d0ce6338c00fe3635793bbb440d066",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "014bf36dadd235fd3487a9faca1ea530ba3f6cf26d1f2cda7615ff17f9f49d67"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r17-regression.json", "document-tool-evidence-and-protected-bold-253.json"]
+}

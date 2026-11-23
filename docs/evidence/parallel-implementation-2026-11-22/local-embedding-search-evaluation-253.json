@@ -1,0 +1,149 @@
+{
+  "checklist": [
+    "N036"
+  ],
+  "status": "passed-synthetic-offline-replay",
+  "official253": {
+    "stage": {
+      "path": "build/completion-final/default-253/stage.json",
+      "sha256": "3560ac66246f9b753e781adbe681c12eec3fed14f364160fe31c44aa6ce73109"
+    },
+    "defaultAppManifest": {
+      "path": "apps/editor/dist/build-evidence.json",
+      "sha256": "b2371ef899e66c85b03e78175402b574e6f5e6f05bb8a6fb8fdf90b68b59d7f5"
+    },
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "enginePatchCount": 253,
+    "applicationSourceSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb"
+  },
+  "corpus": {
+    "semanticDocuments": 16,
+    "physicalFiles": 21,
+    "queries": 22,
+    "answerable": 18,
+    "unanswerable": 4,
+    "originalBytesAndUnicodeExtractionUnchanged": true,
+    "provenance": {
+      "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+      "engineJsSha256": "eb1d47f5bff9ac4f5f47a48a409537b59e63e335ae6904bdbb6b1ea3b6295b64",
+      "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+      "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+      "evaluationScriptSha256": "8c619da3d3e1cebfd0ea998dbc75b55f20012ee3882c3fe504bd95083505f039",
+      "evaluate-rag-embeddings.mjs": "66e40c4b67d56ca8298e6e3a3eac762ea1e32b4a841c755a5a6b95a161dba9e6",
+      "evaluate-rag-embeddings.py": "98109d316003bbd090833a6f3c1fa53c395991aa4d6e330d1caf14510721482b"
+    }
+  },
+  "contracts": {
+    "passed": 69,
+    "failed": 0
+  },
+  "methods": {
+    "bm25": {
+      "top1": 18,
+      "top8": 18,
+      "falsePositiveUnanswerable": 0,
+      "meanReciprocalRank": 1,
+      "answerSpanRecall": 1,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 1.861359090909058
+    },
+    "embedding": {
+      "top1": 11,
+      "top8": 18,
+      "falsePositiveUnanswerable": 4,
+      "meanReciprocalRank": 0.7962962962962963,
+      "answerSpanRecall": 1,
+      "queriesWithIneligibleChunks": 7,
+      "meanSearchMilliseconds": 5.2793181781784035
+    },
+    "hybrid": {
+      "top1": 17,
+      "top8": 18,
+      "falsePositiveUnanswerable": 0,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 7.154395450905569
+    },
+    "evidenceHybrid": {
+      "top1": 17,
+      "top8": 18,
+      "falsePositiveUnanswerable": 0,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 7.283286359996561
+    }
+  },
+  "model": {
+    "model": "intfloat/multilingual-e5-small",
+    "revision": "6a0d452a575215f80b8f66276dd4ee5d504942c6",
+    "license": "MIT",
+    "assets": {
+      "model_qint8_avx512_vnni.onnx": {
+        "sha256": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+        "bytes": 118346824
+      },
+      "tokenizer.json": {
+        "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+        "bytes": 17082730
+      }
+    },
+    "runtime": {
+      "onnxruntime": "1.23.2",
+      "tokenizers": "0.22.1",
+      "numpy": "2.5.5",
+      "provider": "CPUExecutionProvider",
+      "threads": 2
+    },
+    "dimensions": 384,
+    "embeddedPassages": 26,
+    "assetVerificationMilliseconds": 88.2022000150755,
+    "loadMilliseconds": 990.7423999975435,
+    "indexMilliseconds": 2670.9971000091173,
+    "peakWorkingSetBytes": 656613376
+  },
+  "comparison": {
+    "baseline": {
+      "path": "build/completion-final/n036-embedding-247/result.json",
+      "sha256": "4097685b2d061534ce8b24318b0afc20192abbd48e6c74f92565b021f3d7018e"
+    },
+    "identicalContractIDsAndOutcomes": true,
+    "identicalExtractedTextAndFactOffsets": true,
+    "identicalRankedSourcesAndSelectedPassagesForAll22Queries": true,
+    "identicalAllQualityMetrics": true,
+    "durationsMeasuredLocallyAndExcludedFromParity": true,
+    "deterministicReplays": {
+      "baseline247": {
+        "path": "build/completion-final/n036-embedding-253/deterministic-247/result.json",
+        "sha256": "6330853de6fa780007332d4f4f66b134de1e864f6fcf6fab9831dc296ae7298b"
+      },
+      "official253": {
+        "path": "build/completion-final/n036-embedding-253/deterministic-253/result.json",
+        "sha256": "2e87c6c84ae3ecf810ff1a615f8ff6c19ad23bab805501a8851e0deae3833bbc"
+      },
+      "preload": {
+        "path": "build/completion-final/n036-embedding-253/deterministic-attachment-ids.mjs",
+        "sha256": "912b2b672901e89fa283b88b7e59a620bab62ec1091fe56445662085e9fd933d"
+      },
+      "scope": "Only the two isolated replay processes received deterministic temporary attachment UUIDs to compare exact source and selected chunk IDs across engines. The standard invocation and product source are unchanged."
+    }
+  },
+  "productSearch": "BM25",
+  "embeddingAndFusion": "Evaluation only",
+  "networkRequests": 0,
+  "llmCalls": 0,
+  "guiRuns": 0,
+  "rawResult": {
+    "path": "build/completion-final/n036-embedding-253/result.json",
+    "sha256": "4effce19f234a778b07bfe6194d0f8daac16ca6eb3d5fd5bf533128a9d4574f2"
+  },
+  "runnerLog": {
+    "path": "build/completion-final/n036-embedding-253/runner.log",
+    "sha256": "233295e5981bc1a31ac114e515bb723e8ac154e8046dd2abc2c778c7365c8a4e"
+  },
+  "report": {
+    "path": "build/completion-final/n036-embedding-253/report.md",
+    "sha256": "f8e49fa90a65cc0b2bbb9de540a7cab20b480d8ee5ed7940848cdf857df50c44"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "results": [
+    "plain Rectangle textbox forward/backward multiparagraph Unicode selection is captured/restored without writes",
+    "cursor-only, empty paragraph and first/end offsets are read-only exact addresses",
+    "rotated Rectangle textbox caret and selection addresses survive HWP/HWPX reread",
+    "canonical HWP/HWPX sources retain fingerprints on reread, HWPX live state survives recovery export",
+    "HWP roundtrip state follows actual vertical alignment; changed formats never restore",
+    "equal-length text, nonfocused paragraph formatting and shape identity edits invalidate restoration",
+    "malformed body/story paths, forged fingerprints and out-of-range paragraphs never restore",
+    "a captioned textbox body is addressable across both formats and independently guarded",
+    "nested table, unknown protection, locked and missing readers fail closed",
+    "groups and nontextbox rectangles are not classified as textbox state"
+  ],
+  "failures": []
+}

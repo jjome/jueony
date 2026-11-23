@@ -1,0 +1,233 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "reportSha256": "61841bdfd591b4b4cd0fd7fe7eab0b8d8a5ab59d8619aa12f307d3a4e64c518a",
+  "baselineReportSha256": "38a4fb544c7d45aac1514b8413d25072b82a5c9007ac9a8ff6eca29deac0de2d",
+  "browserReport": {
+    "baseline": false,
+    "results": [
+      {
+        "format": "hwp",
+        "actualPaste": true,
+        "oneStepRecorded": true,
+        "workspaceReloadReplay": true,
+        "followingTextAndFormatUntouched": true,
+        "changedFollowingFormatRejected": true,
+        "exactUndoAndRedo": true,
+        "savedAndReopened": true,
+        "withinParagraphPasteRefusedButEditKept": true,
+        "originalSha256": "0a029a24f42b667e37972be52c1f9513d64df9345185fee81790b03ceb639394",
+        "savedSha256": "203fcdd937ba3f94af35b31673d31a6734f94568a971a59378d9f2930a9afcff",
+        "before": [
+          {
+            "text": "원본 제목 ☑",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "삽입할 본문 😀 끝",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "아래 보존 문단 📌",
+            "alignment": "right",
+            "margin": 2.7,
+            "bold": true,
+            "color": "#62489a",
+            "style": 0,
+            "paraShape": 20,
+            "charShape": 7
+          }
+        ],
+        "expected": [
+          {
+            "text": "원본 제목 ☑",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "삽입할 본문 😀 끝입력 첫째 줄 🟦",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "입력 둘째 줄 🟩",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "아래 보존 문단 📌",
+            "alignment": "right",
+            "margin": 2.7,
+            "bold": true,
+            "color": "#62489a",
+            "style": 0,
+            "paraShape": 20,
+            "charShape": 7
+          }
+        ]
+      },
+      {
+        "format": "hwpx",
+        "actualPaste": true,
+        "oneStepRecorded": true,
+        "workspaceReloadReplay": true,
+        "followingTextAndFormatUntouched": true,
+        "changedFollowingFormatRejected": true,
+        "exactUndoAndRedo": true,
+        "savedAndReopened": true,
+        "withinParagraphPasteRefusedButEditKept": true,
+        "originalSha256": "ac885cc5bace1dccbcd9b577c08e46f95968a171e8e1c85f827a2485578a8d0f",
+        "savedSha256": "0327e6318f73349cb78c59baba4bdff7b6c203107fdd9e9bd0ba946b4952e151",
+        "before": [
+          {
+            "text": "원본 제목 ☑",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "삽입할 본문 😀 끝",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "아래 보존 문단 📌",
+            "alignment": "right",
+            "margin": 2.7,
+            "bold": true,
+            "color": "#62489a",
+            "style": 0,
+            "paraShape": 20,
+            "charShape": 7
+          }
+        ],
+        "expected": [
+          {
+            "text": "원본 제목 ☑",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "삽입할 본문 😀 끝입력 첫째 줄 🟦",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "입력 둘째 줄 🟩",
+            "alignment": "justify",
+            "margin": 0,
+            "bold": false,
+            "color": "#000000",
+            "style": 0,
+            "paraShape": 0,
+            "charShape": 0
+          },
+          {
+            "text": "아래 보존 문단 📌",
+            "alignment": "right",
+            "margin": 2.7,
+            "bold": true,
+            "color": "#62489a",
+            "style": 0,
+            "paraShape": 20,
+            "charShape": 7
+          }
+        ]
+      }
+    ],
+    "errors": [],
+    "outside": [],
+    "app": "62ee7f357ec5c338da4fcc4223b9953e9763690cb86343044f71387f9d4cf885",
+    "engine": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+    "passed": true
+  },
+  "scope": "Trusted plain-text Ctrl+V at the end of the ordinary paragraph just before the last paragraph of the section",
+  "actualModel": {
+    "model": "qwen35-review",
+    "format": "hwp",
+    "maskedInput": {
+      "instruction": "불러온 편집 기록의 아래 명령과 입력값 표식을 동일한 순서와 값으로 돌려주세요. 실제 본문과 입력값은 편집기가 적용합니다. 다른 편집이나 인용은 포함하지 마세요.\n{\"operations\":[{\"kind\":\"replace_body_text\",\"target\":\"s0p1\",\"start\":10,\"count\":0,\"text\":\"[[RECORDED_TEXT_1]]\"},{\"kind\":\"insert_body_paragraphs\",\"after\":\"s0p1\",\"paragraphs\":[\"[[RECORDED_PARAGRAPH_2_1]]\"]}]}",
+      "document": {
+        "revision": "alignment-record",
+        "name": "불러온 본문 편집 기록",
+        "nodes": [
+          {
+            "id": "s0p1",
+            "section": 0,
+            "paragraph": 1,
+            "text": "편집 대상 문단",
+            "editable": true,
+            "codePointLength": 8
+          }
+        ],
+        "limitations": []
+      },
+      "references": [],
+      "conversation": []
+    },
+    "requestSha256": "7d423e0d75c93af6d26d20bf9912d322d848ebce533a0defdebfce92bcdf3dc4",
+    "queuedBytesUnchanged": true,
+    "waitingOnActualResultBytesUnchanged": true,
+    "diskUnchangedBeforeApply": true,
+    "reviewShown": false,
+    "modelCalls": 1,
+    "modelReturnedExactMarkedOperations": true,
+    "appliedExactTwoCommands": true,
+    "oneUndoRestoresExactBytes": true,
+    "redoRestoresExpectedTextAndFormats": true,
+    "diskUnchangedAfterApply": true
+  },
+  "actualModelReportSha256": "af7221d55e49b3fd4d81d2653e06b4ba3175da9b5d9265f18f607ea9722d95aa",
+  "remaining": [
+    "other multi-paragraph edit recordings",
+    "HWPX and additional operating model verification of this newly supported target"
+  ]
+}

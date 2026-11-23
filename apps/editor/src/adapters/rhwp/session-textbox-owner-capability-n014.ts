@@ -101,6 +101,17 @@ type ListEntry = Readonly<{
   paraCount: number;
 }>;
 
+/** Native root shape lists reserve slot 0 for text-box content and slot 1 for the caption. */
+export function rootTextBoxBodyList(owned: readonly ListEntry[], hasCaption: unknown): ListEntry | undefined {
+  if (typeof hasCaption !== 'boolean' || owned.length !== (hasCaption ? 2 : 1)) return;
+  if (owned.some(list => list.isCell !== false || list.hostListId !== 0
+    || !index(list.listId) || list.listId === 0 || !index(list.paraCount) || list.paraCount === 0)) return;
+  const body = owned.find(list => list.cellIndex === 0);
+  if (!body) return;
+  if (hasCaption && !owned.some(list => list.cellIndex === 1 && list.listId !== body.listId)) return;
+  return body;
+}
+
 const MAX_WIRE_BYTES = 32 * 1024 * 1024;
 const MAX_ENTRIES = 100_000;
 const MAX_PATH_DEPTH = 8;
@@ -286,9 +297,9 @@ function result(
  * Read-only capability gate for text-box cursor restoration.
  *
  * `TextBoxBookmark` and Studio's current callback contain only a root
- * `(section, parent paragraph, control)` address.  The gate therefore never
- * truncates a nested path and never guesses which of a captioned shape's two
- * non-cell lists is the requested story.
+ * `(section, parent paragraph, control)` address. The engine resolves that
+ * address to cellIndex 0, the textbox body. The caption has a separate slot
+ * and cannot be represented by this callback.
  */
 export function auditTextBoxOwnerCapabilityN014(
   document: TextBoxOwnerCapabilityPortN014 | undefined,
@@ -358,10 +369,10 @@ export function auditTextBoxOwnerCapabilityN014(
     && control.controlIndex === target.controlIndex
     && control.ctrlId === 'gso');
   const owned = (lists as ListEntry[]).filter(list =>
-    list.sectionIndex === target.sectionIndex
+    list.hostListId === 0
+    && list.sectionIndex === target.sectionIndex
     && list.hostPara === target.parentParaIndex
-    && list.controlIndex === target.controlIndex
-    && !list.isCell);
+    && list.controlIndex === target.controlIndex);
 
   if (host.length !== 1 || host[0].locked !== false) {
     return result('shape-story-ambiguous', target, geometryState, [
@@ -373,7 +384,8 @@ export function auditTextBoxOwnerCapabilityN014(
   }
 
   const hasCaption = properties.hasCaption;
-  if (hasCaption === true || owned.length > 1) {
+  const story = rootTextBoxBodyList(owned, hasCaption);
+  if ((hasCaption === true || owned.length > 1) && (!story || target.cellIndex !== 0)) {
     return result('captioned-textbox', target, geometryState, [
       'caption-story-role-ambiguous',
       'caption-geometry-address-unavailable',
@@ -385,7 +397,6 @@ export function auditTextBoxOwnerCapabilityN014(
     });
   }
 
-  const story = owned[0];
   const nestedContent = story
     ? (controls as ControlEntry[]).some(control => control.list === story.listId)
       || (lists as ListEntry[]).some(list => list.hostListId === story.listId)
@@ -400,12 +411,10 @@ export function auditTextBoxOwnerCapabilityN014(
   }
 
   const rootStory =
-    properties.hasCaption === false
-    && Object.hasOwn(properties, 'roundRate')
-    && owned.length === 1
-    && story?.hostListId === 0
-    && story.cellIndex === 0
-    && story.paraCount > 0;
+    story
+    && Number.isFinite(properties.roundRate)
+    && target.cellIndex === 0
+    && target.cellParaIndex < story.paraCount;
   if (!rootStory) {
     return result('shape-story-ambiguous', target, geometryState, [
       'shape-story-owner-ambiguous',
@@ -425,6 +434,7 @@ export function auditTextBoxOwnerCapabilityN014(
   ], {
     storyCellIndex: story.cellIndex,
     storyParagraphs: story.paraCount,
+    ...(hasCaption ? { hasCaption } : {}),
     locked: host[0].locked,
   });
 }

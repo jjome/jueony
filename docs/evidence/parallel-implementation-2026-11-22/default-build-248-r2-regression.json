@@ -1,0 +1,36 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "f42ac42cefed2768ffd681973eedd5d18893b78d8eb961136b9c3ae7b4239e08",
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "patches": 248,
+    "manifestSha256": "795baab2733d19fd0383697b205c8b3ada7ba901b030b92caf20daf246f0c7ad"
+  },
+  "editor": {
+    "tests": 2312,
+    "pass": 2311,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "ad728f930ddfda1cd728fb8c7e31917a8ea59ced47626ab84ccd18a00c580fc4",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 136,
+    "pass": 136,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "005cf1b664a33c95ae5b0f0531537a2fc04b855584f2b1941b8ffc54dcfd422d"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 642,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "workbench-window-startup-ownership-248.json"
+  ]
+}

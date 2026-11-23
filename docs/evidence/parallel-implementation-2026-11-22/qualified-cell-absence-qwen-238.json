@@ -1,0 +1,231 @@
+{
+  "checklist": [
+    "N037"
+  ],
+  "date": "2026-11-23",
+  "rawReportSha256": "62f48b5b762e5a89dc3c93c1a3b3aa922cd95954dc77f789964aeb2ec9a0304a",
+  "baselineReportSha256": "a568b6ae71ee82e0f979160cc467947d0b3c4df15757643bac13d821d4458d0f",
+  "applicationSourceSha256": "21df7e9d374fd1950298f6a8efa430de49340c40d7652a773d93135d8e591692",
+  "engineWasmSha256": "8747eaeeb6176e0e485910b0503859b9198bc3761eca080e177a9282c3c8cfd2",
+  "actualModel": "local-table-size-review",
+  "requests": 15,
+  "baseline": [
+    {
+      "case": "hwp-absent",
+      "unrelatedAmountReturned": true
+    },
+    {
+      "case": "xlsx-absent",
+      "unrelatedAmountReturned": true
+    },
+    {
+      "case": "xlsx-positive",
+      "unrelatedAmountReturned": false
+    }
+  ],
+  "cases": [
+    {
+      "id": "hwp-absent",
+      "result": "no-answer",
+      "citationCount": 0,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwpx": {
+          "before": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "after": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "hwpx-absent",
+      "result": "no-answer",
+      "citationCount": 0,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.hwpx": {
+          "before": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "after": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwp": {
+          "before": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "after": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "xlsx-absent",
+      "result": "no-answer",
+      "citationCount": 0,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.xlsx": {
+          "before": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "after": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "unchanged": true
+        },
+        "사업-기준-이전.xlsx": {
+          "before": "f5de2ed0860202b9e0cbab1660c35a7df67603c4a71a581f08fc806f27371bf5",
+          "after": "f5de2ed0860202b9e0cbab1660c35a7df67603c4a71a581f08fc806f27371bf5",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "hwp-positive",
+      "result": "exact-amount",
+      "citationCount": 1,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwpx": {
+          "before": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "after": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "hwpx-positive",
+      "result": "exact-amount",
+      "citationCount": 1,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.hwpx": {
+          "before": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "after": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwp": {
+          "before": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "after": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "xlsx-qualified-positive",
+      "result": "exact-amount",
+      "citationCount": 1,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.xlsx": {
+          "before": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "after": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "unchanged": true
+        },
+        "사업-기준-이전.xlsx": {
+          "before": "f5de2ed0860202b9e0cbab1660c35a7df67603c4a71a581f08fc806f27371bf5",
+          "after": "f5de2ed0860202b9e0cbab1660c35a7df67603c4a71a581f08fc806f27371bf5",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "hwp-duplicate",
+      "result": "ambiguous",
+      "citationCount": 0,
+      "namedLookupOnly": true,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "duplicate/사업-기준.hwp": {
+          "before": "d8d202683b813482381a951a8dea02d3f1aa303c875dac9b8c59c04fe281fab9",
+          "after": "d8d202683b813482381a951a8dea02d3f1aa303c875dac9b8c59c04fe281fab9",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    },
+    {
+      "id": "xlsx-positive",
+      "result": "exact-amount",
+      "citationCount": 1,
+      "namedLookupOnly": false,
+      "preserved": true,
+      "originalHashes": {
+        "사업-기준.xlsx": {
+          "before": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "after": "b22b76177bf4a3f9a71b1806df736655facf11f10267d8d22b10f6c6400c1967",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "outsideTextOnWire": false
+    }
+  ],
+  "focusedTests": 31,
+  "launcherTests": 117,
+  "errors": [],
+  "externalRequests": [],
+  "remaining": [
+    "implicit file names in natural language",
+    "independent operating providers"
+  ]
+}

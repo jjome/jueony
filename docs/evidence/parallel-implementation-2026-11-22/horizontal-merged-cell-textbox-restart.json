@@ -1,0 +1,452 @@
+{
+  "chrome-baseline-verified": {
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "applicationSourceSha256": "814f422333c8dd97275d1fdc5efefdde71d04dc306112d67ae3c7d9efe85e810",
+    "cases": [
+      {
+        "kind": "horizontal",
+        "format": "hwp",
+        "positive": false,
+        "originalFileSha256": "2215ff73b1c569d70b3c81082313b938f9dc7736f0c9948da43aec85a05cc13b"
+      },
+      {
+        "kind": "horizontal",
+        "format": "hwpx",
+        "positive": false,
+        "originalFileSha256": "ccb38ee34e4b590037d0cfa0f3071d77a65998b1fe9a5c47a8af2680538292a0"
+      },
+      {
+        "kind": "ordinary",
+        "format": "hwp",
+        "positive": true,
+        "originalFileSha256": "90dcca27622f5974803d53775c727bd7f1c005633be4c0422b56713f0b814d5d",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "restoredSelection": null,
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9467b4149dc8cb318990889fea3b31d2f21e01d540505ad3b9ac031114b62d0b"
+        }
+      },
+      {
+        "kind": "ordinary",
+        "format": "hwpx",
+        "positive": true,
+        "originalFileSha256": "b0bcd61e9c53df80f9d1c98657071435fc3ac65029bc4014e24cfcd0331b6f9d",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "restoredSelection": null,
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9467b4149dc8cb318990889fea3b31d2f21e01d540505ad3b9ac031114b62d0b"
+        }
+      }
+    ],
+    "reportSha256": "289ede76c8338c1cc1a9db6c5287574fa1f0d668b55afc3f2897c964cddc7d7a"
+  },
+  "chrome-verified": {
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "applicationSourceSha256": "08c8e434f0fdd7f3bd6d37fe5058e8db172e21f8e7dbfee72748b502f1eea2b2",
+    "cases": [
+      {
+        "kind": "horizontal",
+        "format": "hwp",
+        "positive": true,
+        "originalFileSha256": "2215ff73b1c569d70b3c81082313b938f9dc7736f0c9948da43aec85a05cc13b",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 327.1,
+          "y": 184.4,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 327.1,
+          "y": 184.4,
+          "height": 13.3
+        },
+        "restoredSelection": {
+          "anchor": {
+            "sectionIndex": 0,
+            "parentParaIndex": 1,
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1,
+            "paragraphIndex": 1,
+            "charOffset": 3,
+            "isTextBox": true,
+            "cellPath": [
+              {
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "cellParaIndex": 1
+              },
+              {
+                "controlIndex": 0,
+                "cellIndex": 0,
+                "cellParaIndex": 1
+              }
+            ]
+          },
+          "focus": {
+            "sectionIndex": 0,
+            "parentParaIndex": 1,
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1,
+            "paragraphIndex": 0,
+            "charOffset": 1,
+            "isTextBox": true,
+            "cellPath": [
+              {
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "cellParaIndex": 1
+              },
+              {
+                "controlIndex": 0,
+                "cellIndex": 0,
+                "cellParaIndex": 0
+              }
+            ]
+          }
+        },
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 0,
+            "offset": 1,
+            "paragraphLength": 3,
+            "before": "가",
+            "after": "😀나"
+          },
+          "anchor": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9c8a0b8a2d80cbfdb8fd6b7a7bdb59742823d58e4b6bdc255f9d1639eff823b2"
+        }
+      },
+      {
+        "kind": "horizontal",
+        "format": "hwpx",
+        "positive": true,
+        "originalFileSha256": "ccb38ee34e4b590037d0cfa0f3071d77a65998b1fe9a5c47a8af2680538292a0",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 327.1,
+          "y": 184.4,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 327.1,
+          "y": 184.4,
+          "height": 13.3
+        },
+        "restoredSelection": {
+          "anchor": {
+            "sectionIndex": 0,
+            "parentParaIndex": 1,
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1,
+            "paragraphIndex": 1,
+            "charOffset": 3,
+            "isTextBox": true,
+            "cellPath": [
+              {
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "cellParaIndex": 1
+              },
+              {
+                "controlIndex": 0,
+                "cellIndex": 0,
+                "cellParaIndex": 1
+              }
+            ]
+          },
+          "focus": {
+            "sectionIndex": 0,
+            "parentParaIndex": 1,
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1,
+            "paragraphIndex": 0,
+            "charOffset": 1,
+            "isTextBox": true,
+            "cellPath": [
+              {
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "cellParaIndex": 1
+              },
+              {
+                "controlIndex": 0,
+                "cellIndex": 0,
+                "cellParaIndex": 0
+              }
+            ]
+          }
+        },
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 0,
+            "offset": 1,
+            "paragraphLength": 3,
+            "before": "가",
+            "after": "😀나"
+          },
+          "anchor": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9c8a0b8a2d80cbfdb8fd6b7a7bdb59742823d58e4b6bdc255f9d1639eff823b2"
+        }
+      },
+      {
+        "kind": "vertical",
+        "format": "hwp",
+        "positive": false,
+        "originalFileSha256": "24c7aa2f09842d7190a56c66412e54480b4de404ec4675b714b63bdf6fa4603a"
+      },
+      {
+        "kind": "vertical",
+        "format": "hwpx",
+        "positive": false,
+        "originalFileSha256": "03f96b96b8d8bc04d124e90a0ec16df9119b50ae23913c2fc3b30965e045dc26"
+      },
+      {
+        "kind": "nested",
+        "format": "hwp",
+        "positive": false,
+        "originalFileSha256": "3bc0f820fa3b848d5541c715368e768d4091f3a5048b4109cbecf5bab4d76e7b"
+      },
+      {
+        "kind": "nested",
+        "format": "hwpx",
+        "positive": false,
+        "originalFileSha256": "f407bf1b02bcfb3901076e3d2a386d84397a266653fe263774ad345ce70b3e46"
+      },
+      {
+        "kind": "ordinary",
+        "format": "hwp",
+        "positive": true,
+        "originalFileSha256": "90dcca27622f5974803d53775c727bd7f1c005633be4c0422b56713f0b814d5d",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "restoredSelection": null,
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9467b4149dc8cb318990889fea3b31d2f21e01d540505ad3b9ac031114b62d0b"
+        }
+      },
+      {
+        "kind": "ordinary",
+        "format": "hwpx",
+        "positive": true,
+        "originalFileSha256": "b0bcd61e9c53df80f9d1c98657071435fc3ac65029bc4014e24cfcd0331b6f9d",
+        "pointBefore": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "pointAfter": {
+          "pageIndex": 0,
+          "x": 440,
+          "y": 205.7,
+          "height": 13.3
+        },
+        "restoredSelection": null,
+        "savedBookmark": {
+          "version": 1,
+          "kind": "cell-textbox",
+          "focus": {
+            "kind": "body",
+            "caret": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 0,
+              "paragraphLength": 0,
+              "before": "",
+              "after": ""
+            }
+          },
+          "hostCell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParaIndex": 1
+          },
+          "shapeControl": 0,
+          "caret": {
+            "section": 0,
+            "paragraph": 1,
+            "offset": 3,
+            "paragraphLength": 7,
+            "before": " 글상",
+            "after": "자 내용"
+          },
+          "storyFingerprint": "9467b4149dc8cb318990889fea3b31d2f21e01d540505ad3b9ac031114b62d0b"
+        }
+      }
+    ],
+    "reportSha256": "ec13345900ba9c41e4a29126a271248a44903fc3c1b17805e8d2829a5c80b6a3"
+  }
+}

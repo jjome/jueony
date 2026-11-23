@@ -1,0 +1,37 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "02113c753149f8b6fea5bb9c00852ef5e170ea7fe1a0f24efd9d1c8a2f381c06",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "ce24b5b235f12ce02892a9ce58488c8de2464638de0caa60c9adeb1896d4663c"
+  },
+  "editor": {
+    "tests": 2424,
+    "pass": 2423,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "fcc63fc0f1a7db6e3a16707fda0931db3804eefe64cc2825885cec7799c7b434",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "2a536388f183407a9da0da9b753d6f3bec30b2da9678155abc3dfe0d9e371b46"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r10-regression.json",
+    "workspace-checkpoint-retry-253.json",
+    "project-transfer-edition-retrieval-253.json",
+    "inline-table-body-citation-253.json"
+  ]
+}

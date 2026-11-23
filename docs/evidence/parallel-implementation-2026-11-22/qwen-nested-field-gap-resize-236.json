@@ -1,0 +1,176 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N004"
+  ],
+  "rawReportSha256": "20936040f1109245733b461538c6335ff37f6c7b561e04fc0f2dea0a6be3eca1",
+  "model": "qwen35-review",
+  "build": {
+    "appSourceSha256": "6ccd1e820da209edf7a0c1daba8762850cf7238a351b153ff3db34914a874c30",
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "engineJsSha256": "540b30305e0cd34893b4ac0842a25afe673d24bd0daadfc4fe3ebe2d42a55ffa",
+    "patchCount": 236,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "localGenerationContractSha256": "4664157cca52fe6df40cee14bd9e69f5e098948efc5c6c45d20ac52663f7f42b",
+    "isolatedDomainPatchSha256": "de96b8c73bc81482c607e19dd4ddcef41999fcde693ac7b09f6d5b09f793cdff"
+  },
+  "modelRequests": 8,
+  "nonDisclosed": "Both field values and unrelated cell text were absent on the model wire.",
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "grow",
+      "delta": 3,
+      "sourceSha256": "7225244c3b091ba025280d5b07ca1c5519e4a39b905ad2b14ded75e99757bc04",
+      "savedSha256": "d5404daf41e3045c5956f7d091bd1654a7fcc82e3e79cb994b91820d838bcae7",
+      "rightField": {
+        "id": 7,
+        "charFrom": [
+          12,
+          14
+        ],
+        "charTo": [
+          15,
+          17
+        ],
+        "nativeFrom": [
+          36,
+          38
+        ],
+        "nativeTo": [
+          39,
+          41
+        ],
+        "markerFrom": 19,
+        "markerTo": 22
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "onlyExpectedFieldAndMarkerPositionsChanged": true,
+      "siblingAndAdjacentParagraphUnchanged": true,
+      "changedHwpRecordTags": [
+        66,
+        67,
+        68
+      ]
+    },
+    {
+      "format": "hwp",
+      "scenario": "shrink",
+      "delta": -2,
+      "sourceSha256": "945b9ac404654633b32575cbf320a2ccbeebdb443983744e6d68e643076bf4ae",
+      "savedSha256": "a97e1b190cdb5b3cb18159b0f618720360d90e9e245e8ff2843fa809ed7539e8",
+      "rightField": {
+        "id": 7,
+        "charFrom": [
+          9,
+          12
+        ],
+        "charTo": [
+          7,
+          10
+        ],
+        "nativeFrom": [
+          33,
+          36
+        ],
+        "nativeTo": [
+          31,
+          34
+        ],
+        "markerFrom": 16,
+        "markerTo": 14
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "onlyExpectedFieldAndMarkerPositionsChanged": true,
+      "siblingAndAdjacentParagraphUnchanged": true,
+      "changedHwpRecordTags": [
+        66,
+        67,
+        68
+      ]
+    },
+    {
+      "format": "hwpx",
+      "scenario": "grow",
+      "delta": 3,
+      "sourceSha256": "2db9d365516255dde5c938af77a32a2063c626edace91ff434c3696280bdd770",
+      "savedSha256": "500ff81b2cb74f1d7999026f33115d5afc945fba1679b80fc88fa83dfe3a0cb2",
+      "rightField": {
+        "id": 7,
+        "charFrom": [
+          12,
+          14
+        ],
+        "charTo": [
+          15,
+          17
+        ],
+        "nativeFrom": [
+          36,
+          38
+        ],
+        "nativeTo": [
+          39,
+          41
+        ],
+        "markerFrom": 19,
+        "markerTo": 22
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "onlyExpectedFieldAndMarkerPositionsChanged": true,
+      "siblingAndAdjacentParagraphUnchanged": true,
+      "changedHwpxEntries": [
+        "Contents/section0.xml"
+      ]
+    },
+    {
+      "format": "hwpx",
+      "scenario": "shrink",
+      "delta": -2,
+      "sourceSha256": "c1a9a449ec8eee8288d08946febd8bbd6694c394db5ba4fed622c4a6ad01ba23",
+      "savedSha256": "34d71d88e32d2310a0ddbe497f3fed46ace93974ffbcaba6a0f35eeed0e86f44",
+      "rightField": {
+        "id": 7,
+        "charFrom": [
+          9,
+          12
+        ],
+        "charTo": [
+          7,
+          10
+        ],
+        "nativeFrom": [
+          33,
+          36
+        ],
+        "nativeTo": [
+          31,
+          34
+        ],
+        "markerFrom": 16,
+        "markerTo": 14
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "onlyExpectedFieldAndMarkerPositionsChanged": true,
+      "siblingAndAdjacentParagraphUnchanged": true,
+      "changedHwpxEntries": [
+        "Contents/section0.xml"
+      ]
+    }
+  ],
+  "focusedSharedSourceTests": 38,
+  "chromeErrors": [],
+  "externalRequests": []
+}

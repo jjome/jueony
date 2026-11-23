@@ -1,0 +1,42 @@
+{
+  "tasks": [
+    "B080",
+    "N019"
+  ],
+  "appSourceSha256": "e010aac49d1e0bea28faf9dd63a9c161b73af86ec25025f31079410eb18c6703",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "results": [
+    {
+      "format": "hwp",
+      "bodyPreserved": true,
+      "paragraph": 0,
+      "index": 2,
+      "width": 42520,
+      "height": 300,
+      "fillBgColor": 0,
+      "lineType": 0,
+      "oneUndoAndRedoByteExact": true,
+      "reopened": true,
+      "multiColumnRefused": true
+    },
+    {
+      "format": "hwpx",
+      "bodyPreserved": true,
+      "paragraph": 0,
+      "index": 2,
+      "width": 42520,
+      "height": 300,
+      "fillBgColor": 0,
+      "lineType": 0,
+      "oneUndoAndRedoByteExact": true,
+      "reopened": true,
+      "multiColumnRefused": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "rawChromeReportSha256": "08a91f05862136c1762968f235d6e04426740e9e147b961d6a2c73d3638c7455",
+  "nativeTestsPassed": 3,
+  "verifiedMenu": "입력 → 문단 띠",
+  "reproducibleScript": "apps/editor/scripts/verify-paragraph-band.mjs"
+}

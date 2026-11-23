@@ -1,0 +1,410 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -11,6 +11,8 @@ use crate::model::paragraph::Paragraph;
+ use crate::renderer::layout::{CellContext, CellPathEntry};
+ use crate::renderer::render_tree::TextRunNode;
+ 
++mod table_cell_endnote_range;
++
+ /// 묶음 개체(GSO Group)인가. 자식 Image 노드는 외곽 Group의 control_index를 물려받는다.
+ fn is_group_shape_control(ctrl: &Control) -> bool {
+     matches!(
+diff --git a/src/wasm_api/session_story.rs b/src/wasm_api/session_story.rs
+--- a/src/wasm_api/session_story.rs
++++ b/src/wasm_api/session_story.rs
+@@ -308,3 +308,69 @@ impl HwpDocument {
+         ).map(|value| value.to_string()).map_err(Into::into)
+     }
+ }
++
++#[derive(Clone, Copy, Deserialize, serde::Serialize)]
++#[serde(deny_unknown_fields)]
++struct TableCellEndnoteRangePoint {
++    paragraph: usize,
++    offset: usize,
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct TableCellEndnoteRangeRequest {
++    version: u32,
++    owner: TableCellEndnoteEditOwner,
++    anchor: TableCellEndnoteRangePoint,
++    focus: TableCellEndnoteRangePoint,
++    story_fingerprint: String,
++}
++
++#[wasm_bindgen]
++impl HwpDocument {
++    /// Return a complete range of exact text-line fragments for this cell endnote.
++    #[wasm_bindgen(js_name = getTableCellEndnoteSelectionRects)]
++    pub fn get_table_cell_endnote_selection_rects(
++        &self,
++        request_json: &str,
++    ) -> Result<String, JsValue> {
++        let invalid = || JsValue::from_str("표 셀 미주 범위 요청을 확인하세요");
++        if request_json.len() > 4096 {
++            return Err(invalid());
++        }
++        let request: TableCellEndnoteRangeRequest =
++            serde_json::from_str(request_json).map_err(|_| invalid())?;
++        if request.version != 1 || request.story_fingerprint.len() != 64 {
++            return Err(invalid());
++        }
++        let owner = request.owner;
++        let path = super::table_endnote_path(owner.path).map_err(JsValue::from_str)?;
++        let (fingerprint, _) =
++            table_cell_endnote_edit_state(&self.core, owner.section, owner.parent, owner.control, &path)?;
++        if request.story_fingerprint != fingerprint {
++            return Err(JsValue::from_str("표 셀 미주의 범위 식별자가 바뀌었습니다"));
++        }
++        let rects = self.core.table_cell_endnote_selection_rects(
++            owner.section,
++            owner.parent,
++            &path,
++            owner.control,
++            (request.anchor.paragraph, request.anchor.offset),
++            (request.focus.paragraph, request.focus.offset),
++        )?;
++        Ok(serde_json::json!({
++            "version": 1,
++            "complete": true,
++            "owner": {
++                "section": owner.section,
++                "parent": owner.parent,
++                "path": crate::renderer::pagination::table_endnote_path_json(&path),
++                "control": owner.control,
++            },
++            "anchor": request.anchor,
++            "focus": request.focus,
++            "storyFingerprint": fingerprint,
++            "rects": rects,
++        }).to_string())
++    }
++}
+diff --git a/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+new file mode 100644
+--- /dev/null
++++ b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+@@ -0,0 +1,320 @@
++//! Exact, owner-scoped range geometry for table-cell endnotes.
++
++use std::collections::btree_map::Entry;
++use std::collections::BTreeMap;
++
++use serde::Serialize;
++use serde_json::Value;
++
++use super::table_endnote_offset_basis;
++use crate::document_core::DocumentCore;
++use crate::error::HwpError;
++use crate::renderer::pagination::{endnote_at_path, PaginationResult};
++use crate::renderer::render_tree::{BoundingBox, PageRenderTree, RenderNode, RenderNodeType};
++
++const MAX_PARAGRAPHS: usize = 4;
++const MAX_SCALARS: usize = 128;
++const MAX_PAGES: usize = 2;
++
++#[derive(Clone, Copy, Serialize)]
++#[serde(rename_all = "camelCase")]
++struct SelectionRect {
++    page_index: u32,
++    render_section: usize,
++    virtual_paragraph: usize,
++    line: u32,
++    paragraph: usize,
++    start: usize,
++    end: usize,
++    x: f64,
++    y: f64,
++    width: f64,
++    height: f64,
++}
++
++struct RenderAddress {
++    section: usize,
++    paragraph: usize,
++}
++
++struct Span<'a> {
++    paragraph: usize,
++    selected: &'a [char],
++    start: usize,
++    render_start: usize,
++}
++
++fn unavailable() -> HwpError {
++    HwpError::RenderError("표 셀 미주의 정확한 범위 좌표를 찾을 수 없습니다".to_string())
++}
++
++fn is_drawn(node: &RenderNode) -> bool {
++    node.visible && !node.editor_only
++}
++
++/// Verify both halves of the advance are in the visible run box. A trailing
++/// blank can have a caret advance beyond the ink box; its two interior halves
++/// must still belong to the run. Clipped painted text has no verified extent.
++fn visible_advance(positions: &[f64], local: usize, width: f64, scalar: char) -> Option<(f64, f64)> {
++    let (left, right) = (positions[local], positions[local + 1]);
++    let advance = right - left;
++    if !left.is_finite()
++        || !right.is_finite()
++        || left < 0.0
++        || advance <= 0.0
++        || left + advance * 0.75 >= width
++        || (right > width && !matches!(scalar, ' ' | '\u{00a0}' | '\u{2007}'))
++    {
++        return None;
++    }
++    Some((left, right))
++}
++
++/// Resolve only direct TextRuns under the actual Body -> Column -> TextLine
++/// that owns the synthetic endnote paragraph. No text-box or note fallback.
++fn cover_page(
++    tree: &PageRenderTree,
++    page: u32,
++    address: &RenderAddress,
++    span: &Span<'_>,
++    covered: &mut [Option<SelectionRect>],
++) -> Result<(), HwpError> {
++    for body in tree.root.children.iter().filter(|node| {
++        is_drawn(node) && matches!(node.node_type, RenderNodeType::Body { .. })
++    }) {
++        for column in body.children.iter().filter(|node| {
++            is_drawn(node) && matches!(node.node_type, RenderNodeType::Column(_))
++        }) {
++            for line in column.children.iter().filter(|node| {
++                is_drawn(node)
++                    && matches!(&node.node_type, RenderNodeType::TextLine(value)
++                        if value.para_index == Some(address.paragraph)
++                            && value.section_index == Some(address.section)
++                            && value.caption_owner.is_none())
++            }) {
++                for node in &line.children {
++                    let RenderNodeType::TextRun(run) = &node.node_type else {
++                        continue;
++                    };
++                    let Some(run_start) = run.char_start else {
++                        continue;
++                    };
++                    if !is_drawn(node)
++                        || run.section_index != Some(address.section)
++                        || run.para_index != Some(address.paragraph)
++                        || run.cell_context.is_some()
++                    {
++                        continue;
++                    }
++                    let run_count = run.text.chars().count();
++                    let render_end = span.render_start + covered.len();
++                    let lo = span.render_start.max(run_start);
++                    let hi = render_end.min(run_start.saturating_add(run_count));
++                    if lo >= hi {
++                        continue;
++                    }
++                    if run.rotation != 0.0
++                        || run.is_vertical
++                        || run.display_text.is_some()
++                        || run.char_overlap.is_some()
++                    {
++                        return Err(unavailable());
++                    }
++                    let positions = run.replay_positions_for(&run.text);
++                    let bbox = node.bbox;
++                    let height = run.style.font_size;
++                    let y = bbox.y + run.baseline - height * 0.8;
++                    if positions.len() != run_count + 1
++                        || ![bbox.x, bbox.y, bbox.width, bbox.height, y, height]
++                            .into_iter()
++                            .all(f64::is_finite)
++                        || bbox.width <= 0.0
++                        || bbox.height <= 0.0
++                        || height <= 0.0
++                    {
++                        return Err(unavailable());
++                    }
++                    for (render_offset, scalar) in (lo..hi)
++                        .zip(run.text.chars().skip(lo - run_start))
++                    {
++                        let index = render_offset - span.render_start;
++                        if covered[index].is_some()
++                            || span.selected[index] != scalar
++                            || scalar.is_control()
++                        {
++                            return Err(unavailable());
++                        }
++                        let (left, right) =
++                            visible_advance(&positions, render_offset - run_start, bbox.width, scalar)
++                                .ok_or_else(unavailable)?;
++                        let rect = BoundingBox::new(bbox.x + left, y, right - left, height);
++                        if !tree.root.bbox.contains(&rect) {
++                            return Err(unavailable());
++                        }
++                        covered[index] = Some(SelectionRect {
++                            page_index: page,
++                            render_section: address.section,
++                            virtual_paragraph: address.paragraph,
++                            line: line.id,
++                            paragraph: span.paragraph,
++                            start: span.start + index,
++                            end: span.start + index + 1,
++                            x: bbox.x + left,
++                            y,
++                            width: right - left,
++                            height,
++                        });
++                    }
++                }
++            }
++        }
++    }
++    Ok(())
++}
++
++fn append_fragments(
++    result: &mut Vec<SelectionRect>,
++    covered: Vec<Option<SelectionRect>>,
++) -> Result<(), HwpError> {
++    for proof in covered {
++        let rect = proof.ok_or_else(unavailable)?;
++        if let Some(last) = result.last_mut().filter(|last| {
++            last.page_index == rect.page_index
++                && last.render_section == rect.render_section
++                && last.virtual_paragraph == rect.virtual_paragraph
++                && last.line == rect.line
++                && last.paragraph == rect.paragraph
++                && last.end == rect.start
++                && last.y == rect.y
++                && last.height == rect.height
++                && (last.x + last.width - rect.x).abs() < 0.00001
++        }) {
++            last.width = rect.x + rect.width - last.x;
++            last.end = rect.end;
++        } else {
++            result.push(rect);
++        }
++    }
++    Ok(())
++}
++
++impl DocumentCore {
++    fn verify_range_endpoint_in_page(
++        &self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        point: (usize, usize),
++    ) -> Result<(), HwpError> {
++        let response = self.table_cell_endnote_caret(
++            section, parent, path, control, point.0, point.1,
++        )?;
++        let caret = &response["caret"];
++        let page = caret["pageIndex"].as_u64().and_then(|page| u32::try_from(page).ok())
++            .ok_or_else(unavailable)?;
++        let (render_section, local_page) = self.find_section_for_page(page);
++        let content = self.pagination.get(render_section).and_then(|pagination| pagination.pages.get(local_page))
++            .ok_or_else(unavailable)?;
++        let coord = |key| {
++            caret[key].as_f64().filter(|coord| coord.is_finite()).ok_or_else(unavailable)
++        };
++        let (x, y, height) = (coord("x")?, coord("y")?, coord("height")?);
++        let page = BoundingBox::new(0.0, 0.0, content.layout.page_width, content.layout.page_height);
++        if height <= 0.0 || !page.contains(&BoundingBox::new(x, y, 0.0, height)) {
++            return Err(unavailable());
++        }
++        Ok(())
++    }
++
++    fn range_render_address(
++        &self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        paragraph: usize,
++    ) -> Option<(RenderAddress, &PaginationResult)> {
++        let mut locations = self.pagination.iter().enumerate().flat_map(|(render_section, pagination)| {
++            pagination.endnote_para_sources.iter().enumerate().filter_map(move |(index, source)| {
++                (source.section_index == section
++                    && source.para_index == parent
++                    && source.control_index == control
++                    && source.cell_path == path
++                    && source.note_para_index == paragraph)
++                    .then(|| {
++                        let address = RenderAddress {
++                            section: render_section,
++                            paragraph: self.document.sections[render_section].paragraphs.len() + index,
++                        };
++                        (address, pagination)
++                    })
++            })
++        });
++        let location = locations.next()?;
++        locations.next().is_none().then_some(location)
++    }
++
++    pub(crate) fn table_cell_endnote_selection_rects(
++        &self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        anchor: (usize, usize),
++        focus: (usize, usize),
++    ) -> Result<Value, HwpError> {
++        if path.is_empty() || anchor == focus {
++            return Err(unavailable());
++        }
++        let (start, end) = (anchor.min(focus), anchor.max(focus));
++        if end.0 - start.0 >= MAX_PARAGRAPHS {
++            return Err(unavailable());
++        }
++        let owner = self.document.sections.get(section).ok_or_else(unavailable)?;
++        let note = endnote_at_path(&owner.paragraphs, parent, control, path).ok_or_else(unavailable)?;
++        let mut total = 0usize;
++        let mut result = Vec::new();
++        let mut trees = BTreeMap::new();
++        for paragraph in start.0..=end.0 {
++            let (source, trim, prefix) = table_endnote_offset_basis(note, paragraph).ok_or_else(unavailable)?;
++            let len = source.text.chars().count();
++            let lo = if paragraph == start.0 { start.1 } else { 0 };
++            let hi = if paragraph == end.0 { end.1 } else { len };
++            if lo < trim || lo > hi || hi > len {
++                return Err(unavailable());
++            }
++            total = total.checked_add(hi - lo).filter(|count| *count <= MAX_SCALARS).ok_or_else(unavailable)?;
++            if lo == hi {
++                continue;
++            }
++            let selected: Vec<_> = source.text.chars().skip(lo).take(hi - lo).collect();
++            let span = Span { paragraph, selected: &selected, start: lo, render_start: lo - trim + prefix };
++            let (address, pagination) =
++                self.range_render_address(section, parent, path, control, paragraph).ok_or_else(unavailable)?;
++            let base = self.global_page_base_for_section(address.section);
++            let mut covered = vec![None; hi - lo];
++            for (index, page) in pagination.pages.iter().enumerate() {
++                if !page.column_contents.iter().flat_map(|column| &column.items)
++                    .any(|item| item.para_index() == address.paragraph) {
++                    continue;
++                }
++                let page_index = base + index as u32;
++                if !trees.contains_key(&page_index) && trees.len() >= MAX_PAGES {
++                    return Err(unavailable());
++                }
++                if let Entry::Vacant(entry) = trees.entry(page_index) {
++                    entry.insert(self.build_page_tree_cached(page_index)?);
++                }
++                cover_page(&trees[&page_index], page_index, &address, &span, &mut covered)?;
++            }
++            append_fragments(&mut result, covered)?;
++        }
++        if result.is_empty() {
++            return Err(unavailable());
++        }
++        self.verify_range_endpoint_in_page(section, parent, path, control, start)?;
++        self.verify_range_endpoint_in_page(section, parent, path, control, end)?;
++        Ok(serde_json::json!(result))
++    }
++}

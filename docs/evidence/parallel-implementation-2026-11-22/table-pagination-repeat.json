@@ -1,0 +1,42 @@
+{
+  "customSourceSha256": "40417adb7763eb18aeb0f01f2dd06fe572366d46b72ab5c510f17b3fb6e77a2d",
+  "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+  "model": "n038-pagination-fixture",
+  "browser": "Chrome/158.0.8127.37",
+  "modelCalls": 2,
+  "sourceReportSha256": "c6067d99e29b0281bf49b5ae027c155a587bd49c023e1378f69cf536195a439a",
+  "cases": [
+    {
+      "format": "hwp",
+      "source": "s0p1t0",
+      "selected": "s0p2t0",
+      "manualTargetAndApproval": true,
+      "saveBeforeUndo": true,
+      "aiReviewUnchangedBeforeApproval": true,
+      "cancelUnchanged": true,
+      "noSecondModelCall": true,
+      "originalBytesAfterOneUndo": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "280d7005a9bfa6898243c4503b441aa7014f676405c014171cac6f4a5c2bb36c",
+      "savedSha256": "faab2f57166221b8c6c4f66f172e5e50e06522fab1f0ed27759cf2b387e1fb38"
+    },
+    {
+      "format": "hwpx",
+      "source": "s0p1t0",
+      "selected": "s0p2t0",
+      "manualTargetAndApproval": true,
+      "saveBeforeUndo": true,
+      "aiReviewUnchangedBeforeApproval": true,
+      "cancelUnchanged": true,
+      "noSecondModelCall": true,
+      "originalBytesAfterOneUndo": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "5f55b8e191378078f5ad92eb625169ccc59f6242843f71a8e414f5494ba25cd5",
+      "savedSha256": "83fb36868ea4c9a11a5eeeb0b13ec2a4d9eb983e518f201051ccf867a22237b0"
+    }
+  ],
+  "errors": [],
+  "externalRequests": []
+}

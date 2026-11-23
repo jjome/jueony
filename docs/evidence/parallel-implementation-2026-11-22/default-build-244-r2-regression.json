@@ -1,0 +1,36 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "b6b510e55c99d59e3d3fafb4c05bd4ecc14b4a170a918b4e62cb26a3f6df279e",
+    "engineWasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+    "engineSourceId": "678d1c9b138e5917",
+    "patches": 244
+  },
+  "editor": {
+    "tests": 2299,
+    "pass": 2298,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "tapSha256": "be8525bc4d7cd6b5b9350ac9bb3dc343b0083e22c3602b2bfe9e876f2cb68d3f",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 132,
+    "pass": 132,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "tapSha256": "d118a692a524f9dfb367d99fa3514e06fb5583177fcd2fcde4d2b23c71ba538b"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 640,
+  "boundaryDiagnostics": 0,
+  "chromeVerifiedOnThisBuild": [
+    "B093"
+  ],
+  "independentHancomVerification": "pending"
+}

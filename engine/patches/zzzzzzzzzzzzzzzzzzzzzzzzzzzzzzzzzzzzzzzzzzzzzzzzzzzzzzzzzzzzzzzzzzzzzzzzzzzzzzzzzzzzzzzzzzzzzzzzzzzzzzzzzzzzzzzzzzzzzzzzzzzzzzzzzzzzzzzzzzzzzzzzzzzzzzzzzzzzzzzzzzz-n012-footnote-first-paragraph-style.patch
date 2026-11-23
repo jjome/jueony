@@ -1,0 +1,162 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index 4aea74a3..98ef41c3 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -673,11 +673,11 @@ impl DocumentCore {
+         Ok(serde_json::json!({"ok": true, "changed": true}))
+     }
+ 
+-    fn stored_style_second_body_footnote(
++    fn stored_style_two_paragraph_footnote_source(
+         &self, section: usize, parent: usize, control: usize, page: u32, index: usize, paragraph: usize,
+-    ) -> Result<(&crate::model::footnote::Footnote, &Paragraph), HwpError> {
+-        let unavailable = || HwpError::RenderError("둘째 문단의 본문 각주 저장 글자 스타일 범위를 확인할 수 없습니다.".into());
+-        if paragraph != 1 || self.batch_mode { return Err(unavailable()); }
++    ) -> Result<(&crate::model::footnote::Footnote, &Paragraph, usize), HwpError> {
++        let unavailable = || HwpError::RenderError("두 문단 각주의 본문 각주 저장 글자 스타일 범위를 확인할 수 없습니다.".into());
++        if paragraph > 1 || self.batch_mode { return Err(unavailable()); }
+         let note = self.stored_style_body_footnote_owner(section, parent, control, page, index)?;
+         let [first, second] = note.paragraphs.as_slice() else { return Err(unavailable()); };
+         let leading = first.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00a0}' | '\u{2007}')).count();
+@@ -690,13 +690,24 @@ impl DocumentCore {
+         {
+             return Err(unavailable());
+         }
+-        Ok((note, second))
++        let (selected, first_offset) = if paragraph == 0 { (first, leading) } else { (second, 0) };
++        if paragraph == 0 && Self::stored_style_footnote_marker_shape_prefix(selected, first_offset).is_none() {
++            return Err(unavailable());
++        }
++        Ok((note, selected, first_offset))
++    }
++
++    fn stored_style_footnote_marker_shape_prefix(paragraph: &Paragraph, first_offset: usize) -> Option<Vec<(u32, u32)>> {
++        let first_content = *paragraph.char_offsets.get(first_offset)?;
++        if first_content == 0 || paragraph.char_shapes.first()?.start_pos != 0 { return None; }
++        Some(paragraph.char_shapes.iter().take_while(|run| run.start_pos < first_content)
++            .map(|run| (run.start_pos, run.char_shape_id)).collect())
+     }
+ 
+-    fn stored_style_second_footnote_visible(
++    fn stored_style_footnote_paragraph_visible(
+         &self, page: u32, index: usize, paragraph: usize, offsets: [usize; 2],
+     ) -> Result<(), HwpError> {
+-        let invalid = || HwpError::RenderError("둘째 문단의 선택 범위가 같은 쪽의 각주에 보이지 않습니다.".into());
++        let invalid = || HwpError::RenderError("두 문단 각주의 선택 범위가 같은 쪽의 각주에 보이지 않습니다.".into());
+         let paper: serde_json::Value = serde_json::from_str(&self.get_page_info_native(page)?)
+             .map_err(|_| invalid())?;
+         let (Some(width), Some(height)) = (paper["width"].as_f64(), paper["height"].as_f64())
+@@ -727,8 +738,8 @@ impl DocumentCore {
+         &self, section: usize, parent: usize, control: usize, page: u32, index: usize,
+         paragraph: usize, style_id: u8,
+     ) -> Result<serde_json::Value, HwpError> {
+-        let invalid = || HwpError::RenderError("둘째 문단의 저장 글자 스타일 정의를 확인할 수 없습니다.".into());
+-        let (note, selected) = self.stored_style_second_body_footnote(section, parent, control, page, index, paragraph)?;
++        let invalid = || HwpError::RenderError("두 문단 각주의 저장 글자 스타일 정의를 확인할 수 없습니다.".into());
++        let (note, selected, first_offset) = self.stored_style_two_paragraph_footnote_source(section, parent, control, page, index, paragraph)?;
+         let info = &self.document.doc_info;
+         let style = info.styles.get(usize::from(style_id)).filter(|style| style.style_type == 1).ok_or_else(invalid)?;
+         let style_shape = info.char_shapes.get(style.char_shape_id as usize).ok_or_else(invalid)?;
+@@ -736,20 +747,24 @@ impl DocumentCore {
+             return Err(invalid());
+         }
+         let length = selected.text.chars().count();
+-        self.stored_style_second_footnote_visible(page, index, paragraph, [0, length])?;
++        self.stored_style_footnote_paragraph_visible(page, index, paragraph, [first_offset, length])?;
++        if paragraph == 0 {
++            self.stored_style_footnote_paragraph_visible(page, index, 1, [0, note.paragraphs[1].text.chars().count()])?;
++        }
+         let definitions = note.paragraphs.iter().map(|item| {
+             let run_shapes: Vec<_> = item.char_shapes.iter().map(|run| {
+                 &info.char_shapes[run.char_shape_id as usize]
+             }).collect();
+             serde_json::json!([&info.para_shapes[usize::from(item.para_shape_id)], run_shapes])
+         }).collect::<Vec<_>>();
++        let transaction = if paragraph == 0 { "body-footnote-first-paragraph-v1" } else { "body-footnote-second-paragraph-v1" };
+         let evidence = serde_json::json!([
+-            "body-footnote-second-paragraph-v1", section, parent, control, page, index, paragraph,
++            transaction, section, parent, control, page, index, paragraph,
+             self.page_count(), note, definitions, style_id, style, style_shape,
+         ]);
+         let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
+         let shape_ids = (0..length).map(|offset| selected.char_shape_id_at(offset)).collect::<Vec<_>>();
+-        Ok(serde_json::json!({"paragraph": paragraph, "text": selected.text, "firstOffset": 0,
++        Ok(serde_json::json!({"paragraph": paragraph, "text": selected.text, "firstOffset": first_offset,
+             "shapeIds": shape_ids, "styleId": style_id, "charShapeId": style.char_shape_id, "token": token}))
+     }
+ 
+@@ -762,25 +777,35 @@ impl DocumentCore {
+         struct Request {
+             style_id: u8, char_shape_id: u16, original_text: String, start: usize, end: usize, token: String,
+         }
+-        let invalid = || HwpError::RenderError("둘째 문단의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다.".into());
++        let invalid = || HwpError::RenderError("두 문단 각주의 각주 원문·선택 또는 저장 스타일이 바뀌었습니다.".into());
+         let request: Request = serde_json::from_str(json).map_err(|_| invalid())?;
+         let state = self.stored_style_body_footnote_paragraph_state(
+             section, parent, control, page, index, paragraph, request.style_id,
+         )?;
+-        let (_, original) = self.stored_style_second_body_footnote(section, parent, control, page, index, paragraph)?;
++        let (note, original, first_offset) = self.stored_style_two_paragraph_footnote_source(section, parent, control, page, index, paragraph)?;
+         let length = original.text.chars().count();
+         if state["token"] != request.token || state["charShapeId"] != request.char_shape_id
+-            || original.text != request.original_text || request.start >= request.end || request.end > length
++            || original.text != request.original_text || request.start < first_offset || request.start >= request.end || request.end > length
+         {
+             return Err(invalid());
+         }
+         let range = request.start..request.end;
+-        self.stored_style_second_footnote_visible(page, index, paragraph, [request.start, request.end])?;
++        self.stored_style_footnote_paragraph_visible(page, index, paragraph, [request.start, request.end])?;
+         let shape = u32::from(request.char_shape_id);
+         if range.clone().all(|offset| original.char_shape_id_at(offset) == Some(shape)) {
+             return Ok(serde_json::json!({"ok": true, "changed": false}));
+         }
+ 
++        let marker = if paragraph == 0 {
++            Some((Self::stored_style_footnote_marker_shape_prefix(original, first_offset).ok_or_else(invalid)?,
++                  serde_json::to_vec(&original.controls).map_err(|_| invalid())?,
++                  serde_json::to_vec(&note.paragraphs[1]).map_err(|_| invalid())?,
++                  note.paragraphs[1].text.chars().count()))
++        } else { None };
++        let marker_preserved = |selected: &Paragraph, prefix: &[(u32,u32)], controls: &[u8]| {
++            Self::stored_style_footnote_marker_shape_prefix(selected, first_offset).is_some_and(|new| new == prefix)
++                && serde_json::to_vec(&selected.controls).is_ok_and(|new| new == controls)
++        };
+         let mut staged = original.clone();
+         staged.try_map_char_shape_range(request.start, request.end, |_| Ok::<_, HwpError>(shape))?;
+         let expected: Vec<_> = (0..length).map(|offset| if range.contains(&offset) {
+@@ -788,7 +813,9 @@ impl DocumentCore {
+         } else {
+             original.char_shape_id_at(offset)
+         }).collect();
+-        if expected.iter().enumerate().any(|(offset, expected)| staged.char_shape_id_at(offset) != *expected) {
++        if expected.iter().enumerate().any(|(offset, expected)| staged.char_shape_id_at(offset) != *expected)
++            || marker.as_ref().is_some_and(|(prefix, controls, _, _)| !marker_preserved(&staged, prefix, controls))
++        {
+             return Err(invalid());
+         }
+ 
+@@ -801,11 +828,18 @@ impl DocumentCore {
+         self.reflow_footnote_paragraph(section, parent, control, paragraph);
+         self.finish_root_note_content_edit(section, parent, control);
+         let checked = self.page_count() == page_count
+-            && self.stored_style_second_body_footnote(section, parent, control, page, index, paragraph)
+-                .is_ok_and(|(_, selected)| selected.text == request.original_text
+-                    && expected.iter().enumerate().all(|(offset, before)| selected.char_shape_id_at(offset) == *before))
+-            && self.stored_style_second_footnote_visible(page, index, paragraph, [0, length]).is_ok()
+-            && self.stored_style_second_footnote_visible(page, index, paragraph, [request.start, request.end]).is_ok();
++            && self.stored_style_two_paragraph_footnote_source(section, parent, control, page, index, paragraph)
++                .is_ok_and(|(note, selected, after_offset)| {
++                    selected.text == request.original_text && first_offset == after_offset
++                        && expected.iter().enumerate().all(|(offset, before)| selected.char_shape_id_at(offset) == *before)
++                        && marker.as_ref().is_none_or(|(prefix, controls, second, length)| {
++                            marker_preserved(selected, prefix, controls)
++                                && serde_json::to_vec(&note.paragraphs[1]).is_ok_and(|data| data == *second)
++                                && self.stored_style_footnote_paragraph_visible(page, index, 1, [0, *length]).is_ok()
++                        })
++                })
++            && self.stored_style_footnote_paragraph_visible(page, index, paragraph, [first_offset, length]).is_ok()
++            && self.stored_style_footnote_paragraph_visible(page, index, paragraph, [request.start, request.end]).is_ok();
+         if !checked {
+             let section_data = &mut self.document.sections[section];
+             let Control::Footnote(note) = &mut section_data.paragraphs[parent].controls[control]

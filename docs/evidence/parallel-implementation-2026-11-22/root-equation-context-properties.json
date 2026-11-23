@@ -1,0 +1,24 @@
+{
+  "green": {
+    "customSourceSha256": "0cfaffc3f52bf2bb2c7f532fd5abe137d2a9553ff2fac855c696d27bef364499",
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+    "browser": "Chrome/158.0.8127.37",
+    "results": [
+      "hwp: root equation context uses guarded properties, cancel/apply/reopen/stale",
+      "hwpx: root equation context uses guarded properties, cancel/apply/reopen/stale",
+      "root shape right-click keeps its existing properties command"
+    ],
+    "sourceReportSha256": "df88fbd9a0f3d6e2c2febaaa9d7a66a5d9a89f4fa6b9f177a3cdee0423a11082"
+  },
+  "picture-regression": {
+    "customSourceSha256": "0cfaffc3f52bf2bb2c7f532fd5abe137d2a9553ff2fac855c696d27bef364499",
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+    "browser": "Chrome/158.0.8127.37",
+    "results": [
+      "hwp: root picture right-click uses guarded properties, cancel/apply/reopen/stale",
+      "hwpx: root picture right-click uses guarded properties, cancel/apply/reopen/stale",
+      "root shape right-click keeps its existing properties command"
+    ],
+    "sourceReportSha256": "adccf02f02dd67a9b585517395c942f8321d4d85bec8c0545f1cc655e472798b"
+  }
+}

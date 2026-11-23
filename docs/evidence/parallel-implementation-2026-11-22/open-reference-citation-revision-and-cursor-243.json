@@ -1,0 +1,142 @@
+{
+  "checklist": [
+    "N034"
+  ],
+  "date": "2026-11-23",
+  "customSourceSha256": "ffec753ab32aa17f91cc3b69ca58759b37a0eb42bcac45da3aecae74b2cfb846",
+  "wasmSha256": "5e363155300b099dfd1e9c83d9bd7ef48be62db679cefcc6a82d19167bbd0eb7",
+  "browser": "Windows Chrome",
+  "modelResponse": "deterministic fixture for navigation and revision verification",
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "live",
+      "reportSha256": "d566c61ab218289b745fe5d9b28664c6dca85b4fe45706965d2d7f2b97150cad",
+      "exactCellCursor": {
+        "sectionIndex": 0,
+        "paragraphIndex": 1,
+        "charOffset": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 0,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "originalSha256": "4da421507faae40cea4c3b101af7069421e9006124afd08d369c8ae5585f1a8c",
+      "rejectedStaleCitationKeptTabAndCursor": true
+    },
+    {
+      "format": "hwpx",
+      "scenario": "live",
+      "reportSha256": "d566c61ab218289b745fe5d9b28664c6dca85b4fe45706965d2d7f2b97150cad",
+      "exactCellCursor": {
+        "sectionIndex": 0,
+        "paragraphIndex": 1,
+        "charOffset": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 0,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "originalSha256": "a319b9c0b0a8122edccffb8156820407cf83662fcff7f4ccfbcc59d44f930699",
+      "rejectedStaleCitationKeptTabAndCursor": true
+    },
+    {
+      "format": "hwp",
+      "scenario": "race",
+      "reportSha256": "234941fbda90fea43a8fcae0259c8983eeeea639861c2536c05cc7302d3f9538",
+      "exactCellCursor": {
+        "sectionIndex": 0,
+        "paragraphIndex": 1,
+        "charOffset": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 0,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "originalSha256": "4da421507faae40cea4c3b101af7069421e9006124afd08d369c8ae5585f1a8c",
+      "rejectedStaleCitationKeptTabAndCursor": true
+    },
+    {
+      "format": "hwpx",
+      "scenario": "race",
+      "reportSha256": "234941fbda90fea43a8fcae0259c8983eeeea639861c2536c05cc7302d3f9538",
+      "exactCellCursor": {
+        "sectionIndex": 0,
+        "paragraphIndex": 1,
+        "charOffset": 0,
+        "parentParaIndex": 1,
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 0,
+        "cellPath": [
+          {
+            "controlIndex": 0,
+            "cellIndex": 0,
+            "cellParaIndex": 0
+          }
+        ]
+      },
+      "originalSha256": "a319b9c0b0a8122edccffb8156820407cf83662fcff7f4ccfbcc59d44f930699",
+      "rejectedStaleCitationKeptTabAndCursor": true
+    },
+    {
+      "format": "hwp",
+      "scenario": "disk-order",
+      "reportSha256": "c362a2abd0ef970100913f8e9a860661d3f1f722dfd2001e87ead91390822bf3",
+      "lastCitationAddressRetained": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 2,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 3,
+          "cellParagraph": 0,
+          "row": 1,
+          "column": 1
+        }
+      }
+    },
+    {
+      "format": "hwpx",
+      "scenario": "disk-order",
+      "reportSha256": "c362a2abd0ef970100913f8e9a860661d3f1f722dfd2001e87ead91390822bf3",
+      "lastCitationAddressRetained": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 2,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 3,
+          "cellParagraph": 0,
+          "row": 1,
+          "column": 1
+        }
+      }
+    }
+  ],
+  "pageErrors": 0,
+  "externalBrowserRequests": 0
+}

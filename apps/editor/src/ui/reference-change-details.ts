@@ -1,11 +1,13 @@
 import type {ReferenceChangeReview} from '../modules/agent/public/index.ts';
-import {describeShapeFillLocation,describeTableLocation} from './agent-changes.ts';
+import {tablePaginationLabels as pagination} from '../modules/document/public/index.ts';
+import {nestedCellParagraphEdits} from '../modules/document/public/engine-integration.ts';
+import {changedTextExcerpts,describePageHideChange,describeShapeFillLocation,describeTableLocation,lineNumberRestartLabels} from './agent-changes.ts';
+import type {ReviewedCellText} from './agent-changes.ts';
 
 type Operation=ReferenceChangeReview['operations'][number];
-type Detail={heading:string;description?:string};
+type Detail={heading:string;description?:string;reviewedCellText?:ReviewedCellText};
 const pages={both:'양쪽',even:'짝수 쪽',odd:'홀수 쪽'} as const;
 const stories={header:'머리말',footer:'꼬리말'} as const;
-const pagination={none:'나누지 않음',cell:'셀 단위',row:'행 단위'} as const;
 const alignment:Record<string,string>={left:'왼쪽',right:'오른쪽',center:'가운데',justify:'양쪽',distribute:'배분',top:'위',bottom:'아래',decimal:'소수점'};
 const values:Record<string,string>={none:'없음',solid:'단색',custom:'직접 지정',table:'표와 동일',...alignment};
 const labels:Record<string,string>={
@@ -33,6 +35,8 @@ function propertyLines(properties:Record<string,unknown>):string[] {
   const label=labels[key];
   if(key==='storedStyle'&&value&&typeof value==='object'&&'styleId' in value&&'start' in value&&'count' in value){
    lines.push(`글자 스타일 ${value.styleId}번 · ${Number(value.start)+1}번째부터 ${value.count}자`);
+  }else if(key==='storedStyleId'&&typeof value==='number'){
+   lines.push(`저장 글자 스타일 ${value}번`);
   }else if(label&&key==='landscape')lines.push(`${label} ${value?'가로':'세로'}`);
   else if(label&&typeof value==='boolean')lines.push(`${label} ${value?'켜기':'끄기'}`);
   else if(label&&typeof value==='number')lines.push(`${label} ${numberWithUnit(key,value)}`);
@@ -48,6 +52,43 @@ const borderFlags=(flags:{headerInside?:boolean;footerInside?:boolean})=>[
  typeof flags.footerInside==='boolean'?`꼬리말 ${flags.footerInside?'포함':'제외'}`:'',
 ].filter(Boolean);
 
+function verifiedPageHide(target:string,review:ReferenceChangeReview):Detail|undefined{
+ const preview=review.verifiedStructure;
+ if(!preview||review.operations.length!==1)return;
+ const original=preview.before.paragraphs.find(item=>item.id===target),edited=preview.after.paragraphs.find(item=>item.id===target);
+ const detail=describePageHideChange(original,edited);
+ if(detail)return {heading:`${detail.page}쪽 · 감추기`,description:detail.changes.join('\n')||'저장된 감추기 설정 변경 없음'};
+}
+
+function verifiedFieldGapDetail(operation:Extract<Operation,{kind:'set_table_cell'}>,review:ReferenceChangeReview){
+ const verified=review.verifiedStructure;
+ if(!verified||review.operations.length!==1||operation.paragraph===undefined)return;
+ const {target,row,column,paragraph}=operation;
+ const select=(structure:typeof verified.before)=>structure.nestedTables?.find(table=>table.id===target)?.cells
+   .find(cell=>cell.row===row&&cell.column===column);
+ const before=select(verified.before),after=select(verified.after),ids=before?.clickHereFieldIds;
+ const initial=before?.paragraphs?.find(p=>p.index===paragraph),next=after?.paragraphs?.find(p=>p.index===paragraph);
+ const firstFixed=initial?.editableFixedFieldGap,lastFixed=next?.editableFixedFieldGap;
+ const fixed=Boolean(firstFixed&&lastFixed&&firstFixed.fieldIds.every((id,index)=>id===lastFixed.fieldIds[index]));
+ const gap=fixed?firstFixed:initial?.editableBetweenFields,nextGap=fixed?lastFixed:next?.editableBetweenFields;
+ if(!before||!after||before.index!==after.index||!ids||ids.length<2||
+    after.clickHereFieldIds?.length!==ids.length||!ids.every((id,i)=>id===after.clickHereFieldIds?.[i])||
+    !initial||!next||!gap||!nextGap||initial.text!==operation.originalText||next.text!==operation.text)return;
+ try{
+  const [edit]=nestedCellParagraphEdits(operation,initial);
+  const delta=fixed&&edit?0:edit?.fieldGapDelta;
+  if(delta===undefined||gap.start!==nextGap.start||gap.end+delta!==nextGap.end||
+     initial.editableFrom===undefined||initial.editableFrom+delta!==next.editableFrom)return;
+  const original=[...initial.text],replacement=[...next.text];
+  const left=original[gap.start-1],right=original[gap.end];
+  if(left===undefined||right===undefined||left!==replacement[nextGap.start-1]||right!==replacement[nextGap.end])return;
+  return {
+   description:`${gap.start+1}번째 글자부터 ${gap.end-gap.start}자 → ${nextGap.end-nextGap.start}자\n앞 경계 “${left}” · 뒤 경계 “${right}” · 누름틀 2개와 기존 글자 서식 유지\n\n${textChange(original.slice(gap.start,gap.end).join(''),replacement.slice(nextGap.start,nextGap.end).join(''))}`,
+   reviewedCellText:{target,row,column},
+  };
+ }catch{return;}
+}
+
 export function describeReferenceOperation(operation:Operation,review:ReferenceChangeReview):Detail {
  const {document,shapeFills,tableLocations}=review;
  const paragraph=(id:string)=>{
@@ -59,6 +100,12 @@ export function describeReferenceOperation(operation:Operation,review:ReferenceC
   return entry?describeTableLocation(entry):'이 요청에서 만든 표';
  };
  const section=(number:number)=>`${number+1}구역`;
+ const verifiedSectionSetting=(index:number,key:'defaultTabSpacingPt'|'lineNumbers')=>{
+  const preview=review.verifiedStructure;
+  if(!preview)return false;
+  return preview.before.sections.find(item=>item.index===index)?.[key]!==undefined&&
+    preview.after.sections.find(item=>item.index===index)?.[key]!==undefined;
+ };
  const styled=(heading:string,properties:Record<string,unknown>)=>({heading,description:propertyLines(properties).join('\n')});
  switch(operation.kind){
   case 'create_document':return {heading:'새 문서에 초안 작성',description:operation.paragraphs.join('\n\n')};
@@ -72,15 +119,42 @@ export function describeReferenceOperation(operation:Operation,review:ReferenceC
     description:`${operation.start+1}번째 글자부터 ${operation.count}자\n\n${textChange(before,operation.kind==='replace_body_text'?operation.text:'')}`};
   }
   case 'set_table_cell':case 'replace_cell_paragraph':{
-   const heading=`${table(operation.target)} · ${position(operation.row,operation.column)}${operation.paragraph===undefined?'':` · 셀의 ${operation.paragraph+1}번째 문단`} 편집`;
+   const location=`${table(operation.target)} · ${position(operation.row,operation.column)}${operation.paragraph===undefined?'':` · 셀의 ${operation.paragraph+1}번째 문단`}`;
+   const gap=operation.kind==='set_table_cell'?verifiedFieldGapDetail(operation,review):undefined;
+   if(gap)return {heading:`${location} · 두 누름틀 사이 문구`,...gap};
    const spans=operation.spanTexts?.map((span,index)=>`${index+1}. ${span||'(비움)'}`).join('\n');
    const formats='spanFormats' in operation?operation.spanFormats?.map(({start,end,...properties})=>
     `${start+1}~${end}번째 글자 · ${propertyLines(properties).join(', ')}`).join('\n'):undefined;
-   return {heading,description:[textChange(operation.originalText,operation.text),spans&&`글자 서식을 유지할 구간\n${spans}`,formats&&`글자 모양 변경\n${formats}`].filter(Boolean).join('\n\n')};
+   return {heading:`${location} 편집`,description:[textChange(operation.originalText,operation.text),spans&&`글자 서식을 유지할 구간\n${spans}`,formats&&`글자 모양 변경\n${formats}`].filter(Boolean).join('\n\n')};
   }
   case 'set_shape_fill':{
    const shape=shapeFills[operation.target],color=operation.color.toLowerCase();
-   return {heading:shape?describeShapeFillLocation(shape):'도형 채우기',description:shape?textChange(shape.color,color):color};
+   const heading=shape?describeShapeFillLocation(shape):'도형 채우기';
+   if(review.verifiedStructure?.shapeFill)return {heading};
+   return {heading,description:shape?textChange(shape.color,color):color};
+  }
+  case 'apply_body_footnote_character_style':{
+   const {start,count,originalText,styleId}=operation.storedStyle;
+   return {heading:`${operation.page+1}쪽 ${operation.footnoteIndex+1}번째 본문 각주${operation.paragraph===0?' 첫째 문단':operation.paragraph===1?' 둘째 문단':''}의 저장 글자 스타일 적용`,
+    description:`내용 ${start+1}번째 글자부터 ${count}자\n${originalText}\n저장 글자 스타일 ${styleId}`};
+  }
+  case 'apply_cell_endnote_character_style':{
+   const proof=review.verifiedStructure?.cellEndnoteStyle;
+   return {heading:`${operation.page+1}쪽 표 ${operation.target} · ${position(operation.row,operation.column)} 셀 첫 번째 미주 첫째 문단`,
+    description:`문단 원문 “${operation.originalText}”\n선택 글자 “${operation.storedStyle.originalText}”\n저장 글자 스타일 ${proof?.styleName??operation.storedStyle.styleId}`};
+  }
+  case 'apply_textbox_character_style':{
+   const {start,count,originalText,styleId}=operation.storedStyle;
+   return {heading:`본문 글상자 ${operation.target}의 글자 스타일 적용`,
+    description:`첫 문단 ${start+1}번째 글자부터 ${count}자\n${originalText}\n저장 글자 스타일 ${styleId}`};
+  }
+  case 'attach_nested_table_caption':
+   return {heading:`${table(operation.target)} · ${operation.direction==='Top'?'위':'아래'} 캡션 넣기`,description:`기존 캡션 없음\n“${operation.text}”`};
+  case 'remove_nested_table_top_caption':
+   return {heading:`${table(operation.target)} · 위쪽 캡션 삭제`,description:`“${operation.originalText}”`};
+  case 'replace_nested_caption':{
+   const [before,after]=changedTextExcerpts(operation.originalText,operation.text,700);
+   return {heading:`${table(operation.target)} · 캡션 ${operation.paragraph+1}번째 문단`,description:textChange(before,after)};
   }
   case 'insert_table_row':case 'insert_table_column':{
    const axis=operation.kind==='insert_table_row'?'행':'열';
@@ -93,7 +167,8 @@ export function describeReferenceOperation(operation:Operation,review:ReferenceC
   case 'split_table_cell_into':return {heading:`${table(operation.target)} · ${position(operation.row,operation.column)}의 셀을 ${operation.rows}행 × ${operation.columns}열로 나누기`,
    description:operation.distributeParagraphs?'셀의 문단을 나눈 셀에 배치':undefined};
   case 'split_table':return {heading:`${table(operation.target)} · ${operation.atRow+1}행부터 별도 표로 나누기`};
-  case 'attach_table':return {heading:`${table(operation.target)}에 다음 표 붙이기`,description:`붙일 표 · ${table(operation.nextTarget)}`};
+  case 'attach_table':return {heading:`${table(operation.target)}에 다음 표 붙이기`,
+   description:review.verifiedTableTopology?undefined:`붙일 표 · ${table(operation.nextTarget)}`};
   case 'set_table_header':return {heading:`${table(operation.target)} · 제목 행과 쪽 나눔`,description:`제목 ${operation.headerRows}행\n쪽마다 제목 반복 ${operation.repeatHeader?'켜기':'끄기'}\n${pagination[operation.paginationMode]}`};
   case 'set_table_pagination':return {heading:`${table(operation.target)} · 쪽 나눔`,description:pagination[operation.mode]};
   case 'set_page_setup':return styled(`${section(operation.section)} · 용지·여백`,operation.properties);
@@ -102,9 +177,17 @@ export function describeReferenceOperation(operation:Operation,review:ReferenceC
    description:operation.fillType==='gradient'?`그러데이션 ${operation.color} → ${operation.endColor} · ${operation.angle}°`
     :operation.fillType==='none'?'배경 지우기':`단색 ${operation.color}`};
   case 'set_columns':return {heading:`${section(operation.section)} · 다단`,description:`${operation.count}단\n단 간격 ${operation.spacingMm} mm`};
-  case 'set_section_tabs':return {heading:`${section(operation.section)} · 기본 탭`,description:`${operation.spacingPt} pt`};
-  case 'set_line_numbers':return {heading:`${section(operation.section)} · 줄 번호`,description:operation.enabled?
-   `시작 번호 ${operation.startNumber}\n${operation.countBy}줄마다 표시\n간격 ${operation.distanceMm} mm\n${{page:'쪽마다 새 번호',section:'구역마다 새 번호',continuous:'이어 매기기'}[operation.restart]}`:'줄 번호 끄기'};
+  case 'set_section_tabs':{
+   const heading=`${section(operation.section)} · 기본 탭`;
+   return verifiedSectionSetting(operation.section,'defaultTabSpacingPt')?{heading}:{heading,description:`${operation.spacingPt} pt`};
+  }
+  case 'set_line_numbers':{
+   const heading=`${section(operation.section)} · 줄 번호`;
+   if(verifiedSectionSetting(operation.section,'lineNumbers'))return {heading};
+   const description=operation.enabled?
+    `시작 번호 ${operation.startNumber}\n${operation.countBy}줄마다 표시\n간격 ${operation.distanceMm} mm\n${lineNumberRestartLabels[operation.restart]}`:'줄 번호 끄기';
+   return {heading,description};
+  }
   case 'set_master_page_text':return {heading:`${section(operation.section)} · ${pages[operation.pageKind]} 바탕쪽 문구`,description:[operation.text,
    `위치 왼쪽 ${operation.xMm} mm, 위 ${operation.yMm} mm`,...propertyLines({fontSizePt:operation.fontSizePt,color:operation.color,bold:operation.bold})].join('\n')};
   case 'delete_master_page':return {heading:`${section(operation.section)} · ${pages[operation.pageKind]} 바탕쪽 삭제`};
@@ -125,7 +208,7 @@ export function describeReferenceOperation(operation:Operation,review:ReferenceC
   case 'format_characters':return styled(`${paragraph(operation.target)} · 글자 모양`,operation.properties);
   case 'format_paragraph':return styled(`${paragraph(operation.target)} · 문단 모양`,operation.properties);
   case 'format_paragraph_decoration':return styled(`${paragraph(operation.target)} · 테두리·배경`,operation.properties);
-  case 'set_page_hide':return styled(`${paragraph(operation.target)} · 쪽에서 감출 항목`,operation.properties);
+  case 'set_page_hide':return verifiedPageHide(operation.target,review)??styled(`${paragraph(operation.target)} · 쪽에서 감출 항목`,operation.properties);
   case 'set_paragraph_tabs':return {heading:`${paragraph(operation.target)} · 탭 설정`,description:[
    ...operation.stops.map(stop=>`${stop.positionMm} mm · ${alignment[stop.alignment]} · ${{none:'채움 없음',solid:'실선',dash:'파선',dot:'점선'}[stop.leader]}`),
    `왼쪽 자동 탭 ${operation.autoLeft?'켜기':'끄기'} · 오른쪽 자동 탭 ${operation.autoRight?'켜기':'끄기'}`].join('\n')};

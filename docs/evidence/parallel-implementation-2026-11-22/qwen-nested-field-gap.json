@@ -1,0 +1,493 @@
+{
+  "build": {
+    "customSourceSha256": "285c9cfb01cc2c5a7397727cae56f15eba2185accf138c2a77327c964666a05b",
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698"
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "scope": "one same-length ordinary interval between two equal-named and equal-valued fields in one vertically merged nested cell",
+  "chromeResults": [
+    {
+      "format": "hwp",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "set_table_cell",
+        "target": "s0p1t0c1p1t0",
+        "row": 0,
+        "column": 1,
+        "paragraph": 0,
+        "originalText": "B승인😀e초안😀t승인😀a END",
+        "text": "B승인😀e검토📝t승인😀a END"
+      },
+      "editableFrom": 13,
+      "editableBetweenFields": {
+        "start": 5,
+        "end": 8
+      },
+      "rejectedBothGuardsFieldsSizeAndCombinedChanges": true,
+      "protectedCellRefused": true,
+      "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+      "siblingUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "set_table_cell",
+        "target": "s0p1t0c1p1t0",
+        "row": 0,
+        "column": 1,
+        "paragraph": 0,
+        "originalText": "B승인😀e초안😀t승인😀a END",
+        "text": "B승인😀e검토📝t승인😀a END"
+      },
+      "editableFrom": 13,
+      "editableBetweenFields": {
+        "start": 5,
+        "end": 8
+      },
+      "rejectedBothGuardsFieldsSizeAndCombinedChanges": true,
+      "protectedCellRefused": true,
+      "fieldDefinitionsValuesAndRawPositionsUnchanged": true,
+      "siblingUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    }
+  ],
+  "nativeResults": [
+    {
+      "format": "hwp",
+      "owner": "s0p1t0c1p1t0",
+      "fields": [
+        {
+          "fieldId": 5,
+          "fieldType": "clickhere",
+          "cellField": false,
+          "name": "공통 이름",
+          "guide": "입력 안내",
+          "command": "Clickhere:set:50:Direction:wstring:5:입력 안내 HelpState:wstring:3:도움말  ",
+          "value": "승인😀",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1,
+            "path": [
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 1
+              },
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 0
+              }
+            ]
+          },
+          "startCharIdx": 1,
+          "endCharIdx": 4,
+          "editableInForm": true,
+          "listId": 10,
+          "paraInList": 0,
+          "startPos": 9,
+          "endPos": 12
+        },
+        {
+          "fieldId": 7,
+          "fieldType": "clickhere",
+          "cellField": false,
+          "name": "공통 이름",
+          "guide": "입력 안내",
+          "command": "Clickhere:set:50:Direction:wstring:5:입력 안내 HelpState:wstring:3:도움말  ",
+          "value": "승인😀",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1,
+            "path": [
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 1
+              },
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 0
+              }
+            ]
+          },
+          "startCharIdx": 9,
+          "endCharIdx": 12,
+          "editableInForm": true,
+          "listId": 10,
+          "paraInList": 0,
+          "startPos": 33,
+          "endPos": 36
+        }
+      ],
+      "guards": [
+        [
+          4,
+          {
+            "inField": true,
+            "fieldId": 5,
+            "fieldType": "clickhere",
+            "startCharIdx": 1,
+            "endCharIdx": 4,
+            "isGuide": false,
+            "guideName": "입력 안내",
+            "editableInForm": true
+          }
+        ],
+        [
+          5,
+          {
+            "inField": false
+          }
+        ],
+        [
+          8,
+          {
+            "inField": false
+          }
+        ],
+        [
+          9,
+          {
+            "inField": true,
+            "fieldId": 7,
+            "fieldType": "clickhere",
+            "startCharIdx": 9,
+            "endCharIdx": 12,
+            "isGuide": false,
+            "guideName": "입력 안내",
+            "editableInForm": true
+          }
+        ]
+      ],
+      "style": {
+        "fontFamily": "함초롬바탕",
+        "fontSize": 1000,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "underlineType": "None",
+        "underlineColor": "#000000",
+        "strikethrough": false,
+        "strikeColor": "#000000",
+        "textColor": "#000000",
+        "shadeColor": "#ffffff",
+        "shadowType": 0,
+        "shadowColor": "#b2b2b2",
+        "shadowOffsetX": 10,
+        "shadowOffsetY": 10,
+        "outlineType": 0,
+        "subscript": false,
+        "superscript": false,
+        "emboss": false,
+        "engrave": false,
+        "emphasisDot": 0,
+        "underlineShape": 0,
+        "strikeShape": 0,
+        "kerning": false,
+        "charShapeId": 7,
+        "fontFamilies": [
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕"
+        ],
+        "ratios": [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "spacings": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "relativeSizes": [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "charOffsets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "borderFillId": 2,
+        "borderLeft": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderRight": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderTop": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderBottom": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "fillType": "none",
+        "fillColor": "#ffffff",
+        "patternColor": "#000000",
+        "patternType": 0
+      },
+      "before": "B승인😀e초안😀t승인😀a END",
+      "after": "B승인😀e검토📝t승인😀a END",
+      "sourceSha256": "ee79ad456e986c24ddff3db4ddcd874dd1a0403155ab6f7ed8cde6d041dea509",
+      "savedSha256": "a3ddca5cd192dd72ec99100510654ae2393f1720092ad913f86722e9fcaf4919"
+    },
+    {
+      "format": "hwpx",
+      "owner": "s0p1t0c1p1t0",
+      "fields": [
+        {
+          "fieldId": 5,
+          "fieldType": "clickhere",
+          "cellField": false,
+          "name": "공통 이름",
+          "guide": "입력 안내",
+          "command": "Clickhere:set:50:Direction:wstring:5:입력 안내 HelpState:wstring:3:도움말  ",
+          "value": "승인😀",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1,
+            "path": [
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 1
+              },
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 0
+              }
+            ]
+          },
+          "startCharIdx": 1,
+          "endCharIdx": 4,
+          "editableInForm": true,
+          "listId": 10,
+          "paraInList": 0,
+          "startPos": 9,
+          "endPos": 12
+        },
+        {
+          "fieldId": 7,
+          "fieldType": "clickhere",
+          "cellField": false,
+          "name": "공통 이름",
+          "guide": "입력 안내",
+          "command": "Clickhere:set:50:Direction:wstring:5:입력 안내 HelpState:wstring:3:도움말  ",
+          "value": "승인😀",
+          "location": {
+            "sectionIndex": 0,
+            "paraIndex": 1,
+            "path": [
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 1
+              },
+              {
+                "type": "cell",
+                "controlIndex": 0,
+                "cellIndex": 1,
+                "paraIndex": 0
+              }
+            ]
+          },
+          "startCharIdx": 9,
+          "endCharIdx": 12,
+          "editableInForm": true,
+          "listId": 10,
+          "paraInList": 0,
+          "startPos": 33,
+          "endPos": 36
+        }
+      ],
+      "guards": [
+        [
+          4,
+          {
+            "inField": true,
+            "fieldId": 5,
+            "fieldType": "clickhere",
+            "startCharIdx": 1,
+            "endCharIdx": 4,
+            "isGuide": false,
+            "guideName": "입력 안내",
+            "editableInForm": true
+          }
+        ],
+        [
+          5,
+          {
+            "inField": false
+          }
+        ],
+        [
+          8,
+          {
+            "inField": false
+          }
+        ],
+        [
+          9,
+          {
+            "inField": true,
+            "fieldId": 7,
+            "fieldType": "clickhere",
+            "startCharIdx": 9,
+            "endCharIdx": 12,
+            "isGuide": false,
+            "guideName": "입력 안내",
+            "editableInForm": true
+          }
+        ]
+      ],
+      "style": {
+        "fontFamily": "함초롬바탕",
+        "fontSize": 1000,
+        "bold": true,
+        "italic": false,
+        "underline": false,
+        "underlineType": "None",
+        "underlineColor": "#000000",
+        "strikethrough": false,
+        "strikeColor": "#000000",
+        "textColor": "#000000",
+        "shadeColor": "#ffffff",
+        "shadowType": 0,
+        "shadowColor": "#b2b2b2",
+        "shadowOffsetX": 10,
+        "shadowOffsetY": 10,
+        "outlineType": 0,
+        "subscript": false,
+        "superscript": false,
+        "emboss": false,
+        "engrave": false,
+        "emphasisDot": 0,
+        "underlineShape": 0,
+        "strikeShape": 0,
+        "kerning": false,
+        "charShapeId": 7,
+        "fontFamilies": [
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕",
+          "함초롬바탕"
+        ],
+        "ratios": [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "spacings": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "relativeSizes": [
+          100,
+          100,
+          100,
+          100,
+          100,
+          100,
+          100
+        ],
+        "charOffsets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "borderFillId": 2,
+        "borderLeft": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderRight": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderTop": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "borderBottom": {
+          "type": 0,
+          "width": 0,
+          "color": "#000000"
+        },
+        "fillType": "none",
+        "fillColor": "#ffffff",
+        "patternColor": "#000000",
+        "patternType": 0
+      },
+      "before": "B승인😀e초안😀t승인😀a END",
+      "after": "B승인😀e검토📝t승인😀a END",
+      "sourceSha256": "15d432a71ff7b86b1e008060a1d0d19311b481e641007ba1811066847ebcadbb",
+      "savedSha256": "631234ed9bc99ad0944b6f73e3214ba587ec7b3720aa9340175ab6d1754b75a3"
+    }
+  ],
+  "chromeReportSha256": "4dbbeb58d4402cd9610db98de7d29def1b48943ad88155dbb8b9da1bb4b292c0",
+  "nativeReportSha256": "c095d91ae089c1e2d8dfb3b79808c08be2f50935861b8111496dc469ec6f347b"
+}

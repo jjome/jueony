@@ -1,0 +1,433 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N006"
+  ],
+  "rawResultSha256": "828f2f0603c5d31f6e806b95bf8d5e66bff80200a3b7d53f6dc4863313506fa3",
+  "build": {
+    "customSourceSha256": "f52c5b3aa7f543bfc99e10b641e1664ba0804254f7e44cb750725449ef38a914",
+    "wasmSha256": "e7fed9fc2461823c2a5a2b09b5342474a5d8512fe81a9385e64acca468e09dfe",
+    "patches": 237,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "providerSha256": "0e8000398f49052a5e7c1ac0bc87cfae62def7042223536038d45a7ff2d25aca"
+  },
+  "model": "qwen35-review",
+  "actualRequests": 8,
+  "cases": [
+    {
+      "format": "hwp",
+      "direction": "grow",
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "검😀",
+        "text": "검토😀"
+      },
+      "preview": [
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검😀\"을 \"검토😀\"로 바꿔 주세요.현재 문서hwp-grow-nested-caption.hwp모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검😀\n\n변경 후\n검토😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검😀” → “검토😀”취소확인한 변경 적용",
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검😀\"을 \"검토😀\"로 바꿔 주세요.현재 문서hwp-grow-nested-caption.hwp모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검😀\n\n변경 후\n검토😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검😀” → “검토😀”취소확인한 변경 적용"
+      ],
+      "beforeLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 31.3,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 19.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "afterLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 44.2,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 32.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "neighborCaptionAndCellsUnchanged": true,
+      "overWidthRejectedInPreflight": true,
+      "sourceSha256": "790c21580d2e9475a3e520af85b0e1e6fd195f5863d3b3bacae4df11600152dc",
+      "savedSha256": "b81a8ed3a8927d67ccd110422595e10738f491cb3961fa39b7a63dd59e85189d"
+    },
+    {
+      "format": "hwp",
+      "direction": "shrink",
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "검토😀",
+        "text": "검😀"
+      },
+      "preview": [
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검토😀\"을 \"검😀\"로 바꿔 주세요.현재 문서hwp-shrink-nested-caption.hwp모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검토😀\n\n변경 후\n검😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검토😀” → “검😀”취소확인한 변경 적용",
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검토😀\"을 \"검😀\"로 바꿔 주세요.현재 문서hwp-shrink-nested-caption.hwp모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검토😀\n\n변경 후\n검😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검토😀” → “검😀”취소확인한 변경 적용"
+      ],
+      "beforeLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 44.2,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 32.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "afterLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 31.3,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 176.8,
+              "w": 19.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "neighborCaptionAndCellsUnchanged": true,
+      "overWidthRejectedInPreflight": true,
+      "sourceSha256": "009b8e39e8a4a46e9c13b5f742817cb5facfcd3266a5d5104d97f09e3173d21b",
+      "savedSha256": "7b3f23a7807f1a2df94469847a37dc103c30da3e578441d256434d82ce152cdd"
+    },
+    {
+      "format": "hwpx",
+      "direction": "grow",
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "검😀",
+        "text": "검토😀"
+      },
+      "preview": [
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검😀\"을 \"검토😀\"로 바꿔 주세요.현재 문서hwpx-grow-nested-caption.hwpx모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검😀\n\n변경 후\n검토😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검😀” → “검토😀”취소확인한 변경 적용",
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검😀\"을 \"검토😀\"로 바꿔 주세요.현재 문서hwpx-grow-nested-caption.hwpx모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검😀\n\n변경 후\n검토😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검😀” → “검토😀”취소확인한 변경 적용"
+      ],
+      "beforeLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 31.3,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 19.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "afterLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 44.2,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 32.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "neighborCaptionAndCellsUnchanged": true,
+      "overWidthRejectedInPreflight": true,
+      "sourceSha256": "1b8c9cf933e9590467f20e16b03e2c7ec1307c35fb31c16dc69282c674ab2932",
+      "savedSha256": "1409e7b15c8b98282768516e2696a8589c5894e1ff0259da3073df19cae555fc"
+    },
+    {
+      "format": "hwpx",
+      "direction": "shrink",
+      "operation": {
+        "kind": "replace_nested_caption",
+        "target": "s0p1t0c0p1t0",
+        "paragraph": 0,
+        "originalText": "검토😀",
+        "text": "검😀"
+      },
+      "preview": [
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검토😀\"을 \"검😀\"로 바꿔 주세요.현재 문서hwpx-shrink-nested-caption.hwpx모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검토😀\n\n변경 후\n검😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검토😀” → “검😀”취소확인한 변경 적용",
+        "문서 변경 확인내 요청중첩 표 캡션의 \"검토😀\"을 \"검😀\"로 바꿔 주세요.현재 문서hwpx-shrink-nested-caption.hwpx모델에 제공한 자료1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 캡션 1번째 문단변경 전\n검토😀\n\n변경 후\n검😀사전 검증한 문서 구조 변경1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “검토😀” → “검😀”취소확인한 변경 적용"
+      ],
+      "beforeLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 44.2,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검토😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 32.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "afterLayout": {
+        "screen": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 31.3,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        },
+        "portable": {
+          "page": 0,
+          "left": 167.7,
+          "right": 237.10000000000002,
+          "rows": 1,
+          "within": true,
+          "runs": [
+            {
+              "text": "검😀",
+              "x": 167.7,
+              "y": 180.6,
+              "w": 19.6,
+              "h": 13.3,
+              "charShapeId": 0
+            }
+          ]
+        }
+      },
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "neighborCaptionAndCellsUnchanged": true,
+      "overWidthRejectedInPreflight": true,
+      "sourceSha256": "9f862bade6e6b0e2f2e19b0a5b5eefff996eb8a3698cde7f2f7788defa7ac72d",
+      "savedSha256": "bd4452600c61eed160c3b792be9691259c3d835653cb54168c2f69644529603c"
+    }
+  ],
+  "realFilesProtected": [
+    {
+      "file": "issue5875/nested_table_text_caption.hwp",
+      "format": ".hwp",
+      "captions": 9,
+      "snapshotBytes": 329872,
+      "checkedAt": "launcher eligibility check",
+      "editingDeclinedBeforeModel": true,
+      "originalUnchanged": true,
+      "sha256": "feb7fd1860b5b1b74e1bd75ec28a6d9ed506db41cfb2c789f06955521d183dc6"
+    },
+    {
+      "file": "issue6284/child_policy_top_caption_charts.hwpx",
+      "format": ".hwpx",
+      "captions": 10,
+      "snapshotBytes": 4153447,
+      "checkedAt": "editor preflight; full document snapshot exceeds the launcher input budget",
+      "editingDeclinedBeforeModel": true,
+      "originalUnchanged": true,
+      "sha256": "2e7c0b2701105814e60f670d46a813ea344e39b60416ac14729aec7d364b4c8b"
+    }
+  ],
+  "corpusTransportObservation": {
+    "file": "issue6284/child_policy_top_caption_charts.hwpx",
+    "initialError": "Browser fetch had no launcher response within 100 seconds.",
+    "snapshotBytes": 4153447,
+    "launcherInputLimitBytes": 2000000,
+    "recheckedThrough": "Actual editor preflight, no model call and byte-for-byte source preservation."
+  },
+  "focusedTests": {
+    "passed": 65,
+    "guardSkipped": 1
+  },
+  "typeErrors": 0,
+  "remaining": [
+    "caption creation",
+    "complex captions",
+    "independent Hancom comparison"
+  ]
+}

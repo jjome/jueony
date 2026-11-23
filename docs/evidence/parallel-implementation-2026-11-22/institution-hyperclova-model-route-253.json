@@ -1,0 +1,41 @@
+{
+  "checklist": ["N028", "G131"],
+  "date": "2026-11-23",
+  "scope": "HyperCLOVA native model route authorization and explicitly supplied keys for model changes",
+  "baseline": {
+    "pass": 7,
+    "fail": 2,
+    "reportSha256": "14b709062a8199ca8a252e957174f01c6dfc420cc8a2cca5ccb94a83c58cb907"
+  },
+  "focused": {
+    "pass": 9,
+    "fail": 0,
+    "reportSha256": "6a8acc9bbd3cc229c3e913786b4285df1a2bc33f30a6dc57c8a2241bd4a965f6"
+  },
+  "launcher": {
+    "pass": 152,
+    "fail": 0,
+    "skipped": 0,
+    "reportSha256": "bee1ff40d5edc6d3a08475b2103666176d811b88b1b6de41aa788477b09a0619"
+  },
+  "institutionBuild": {
+    "applicationSourceSha256": "53c4fd6db8d93370bb210f8e1ddfdc35ceb456e2ebeac65d9a873ed93600ea05",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "manifestSha256": "2599d388ebf967f5220dcd2a82bcd716a104803bb7d6f529e56252a4cfb7c947",
+    "typeDiagnostics": 0,
+    "boundaryDiagnostics": 0
+  },
+  "browser": {
+    "version": "Chrome/158.0.8127.37",
+    "reportSha256": "f28923dfac22ff0c5c655b98cdb29dbeb8681ecfb77b9e6b858e789f94c7a7f0",
+    "verified": "Blank institutional defaults, save, synthetic connectivity and read_paragraph capability probes, required key when switching models, and rejection of the second model",
+    "externalRequests": 0
+  },
+  "verified": [
+    "Saving and restoring a connection preserves the configured base address and the chosen model ID",
+    "An allowlist entry for the actual HCX-007 service route authorizes configuration, connection testing, document tool testing and generation",
+    "A connection for a different model is denied before saving or sending a request when the route is absent from the allowlist",
+    "Changing the HyperCLOVA model requires a supplied API key, while renaming the existing connection can keep its saved key"
+  ],
+  "limit": "The production service and adapter used synthetic provider responses. A separate review requires an approved institutional network, endpoint, service model and account."
+}

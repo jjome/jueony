@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-23",
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "R04": {
+    "scope": "The production Studio bridge, public layout query and compatible document command with simulated saving state and a real HWP/HWPX engine.",
+    "baseline": "The public query flushed and read layout while saving, although the compatible command and snapshot rejected that state.",
+    "check": "Both HWP and HWPX skip the layout flush and native read while busy, then inspect normally and preserve bytes and dirty state when saving ends.",
+    "before": {
+      "path": "build/completion-final/r04-layout-query-busy/baseline.json",
+      "sha256": "408f6116105920b887aa0f738bdff6896bc1afa9301be7fb7dfeca25f4b6281f"
+    },
+    "after": {
+      "path": "build/completion-final/r04-layout-query-busy/candidate.json",
+      "sha256": "a510d0c87edd056fb031924217dee20493b3294f2ddf77e9170844841d43df4e"
+    }
+  },
+  "N040": {
+    "scope": "Build and archive synthetic HWP/HWPX review copies with a simulated folder and a concurrent writer creating a same-name empty file after the first lookup.",
+    "baseline": "Aborting our writable stream also deleted the empty entry made by the concurrent writer.",
+    "check": "Both concurrent entries survive the cancelled archive with zero commits. Normal archives preserve the source SHA-256, review memo, attachments and saved copy.",
+    "remainingOnFailedWrite": "A newly created empty destination may remain for the user to identify and clear.",
+    "before": {
+      "path": "build/completion-final/n040-review-archive-race-253/baseline.json",
+      "sha256": "cc3812951c7f49252230edc524cb2735157a04a5c0422fc9a6be2caa373e67cb"
+    },
+    "after": {
+      "path": "build/completion-final/n040-review-archive-race-253/candidate.json",
+      "sha256": "f5a2717c88803adfd7cc3a07c5f46fb2a0ebab75227f906f93e0040a3b630294"
+    }
+  },
+  "integratedReport": {
+    "path": "build/r04-n040-253-integrated.tap",
+    "sha256": "f676a9a6a775b1120124e30e523f5b40b4d5b9b104768cc944736269d586b474",
+    "passed": 29,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

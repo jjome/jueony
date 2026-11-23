@@ -1,0 +1,39 @@
+{
+  "fixture": "build/n016-fixtures/document-end.hwp",
+  "originalDigest": "c0eeffbe6d1bf41d35ad216a6d81e51ee09d63b753941544a1466cd738bf8436",
+  "owner": {
+    "section": 0,
+    "parent": 1,
+    "control": 0,
+    "path": [
+      {
+        "controlIndex": 0,
+        "cellIndex": 0,
+        "cellParaIndex": 1
+      },
+      {
+        "controlIndex": 0,
+        "cellIndex": 1,
+        "cellParaIndex": 0
+      }
+    ]
+  },
+  "layouts": [
+    {
+      "wasmSha256": "c6385ce88f155395cd1dcf66a1ffa46f98daed3f8e3980b9ffcbb1667eb9d341",
+      "beforeY": 236.2,
+      "afterEditY": 240.2,
+      "afterReopenY": 236.2,
+      "saveVerification": "blocked",
+      "reportedContentLosses": 0
+    },
+    {
+      "wasmSha256": "4face8cface996f3e1e06e982f50abf7c36158572581a45ea6f5cf39d77182d3",
+      "beforeY": 236.2,
+      "afterEditY": 236.2,
+      "afterReopenY": 236.2,
+      "saveVerification": "checked",
+      "reportedContentLosses": 0
+    }
+  ]
+}

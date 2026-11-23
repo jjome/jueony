@@ -1,0 +1,135 @@
+{
+  "checklist": [
+    "N043"
+  ],
+  "date": "2026-11-23",
+  "scope": "Actual Windows file-open dialog in one isolated WebView2 editor window per run, ordinary local NTFS files, synthetic HWP and HWPX, no document saves",
+  "cases": [
+    {
+      "format": "hwp",
+      "variant": "official",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "a54fe7e524860effa16c60534cd0ab84d6696bd2ba707913bf3e5cfc0b8addac",
+      "embedded": {
+        "appSourceSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+        "shellSha256": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+        "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8"
+      },
+      "hostBinarySha256": "bddeac488434cdf56195d13e4cef11298f26d4565ed6fd5a76998f35a4faaa79",
+      "actualWindowsOpenPickerCount": 3,
+      "sourceAndAliasWindowsFileId": "2e561f2b561ef377:11aa1f00000002000000000000000000",
+      "sameBytesCopyWindowsFileId": "2e561f2b561ef377:39aa1f00000001000000000000000000",
+      "commonFixtureSha256": "d18ffb78de27246f059c1b48f880e22ebbaf07aa4b7fda31c9ec94e0a11db456",
+      "aliasMatchesNativeIdentity": false,
+      "nativeOpenComparison": false,
+      "aliasReusedDirtyTab": false,
+      "aliasReadCalls": 1,
+      "originalConnectionRevisionAndDirtyTextPreserved": true,
+      "sameBytesCopyOpenedIndependentCleanTab": true,
+      "fileIdsAndBytesUnchanged": true,
+      "nativeWriteCalls": 0,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "variant": "official",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "0bed24656e67f34042cd4c8cb22d18eac9104d432dda5b3ceac0221d795fdb5f",
+      "embedded": {
+        "appSourceSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+        "shellSha256": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+        "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8"
+      },
+      "hostBinarySha256": "bddeac488434cdf56195d13e4cef11298f26d4565ed6fd5a76998f35a4faaa79",
+      "actualWindowsOpenPickerCount": 3,
+      "sourceAndAliasWindowsFileId": "2e561f2b561ef377:6a621f0000001d000000000000000000",
+      "sameBytesCopyWindowsFileId": "2e561f2b561ef377:6b621f0000001a000000000000000000",
+      "commonFixtureSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "aliasMatchesNativeIdentity": false,
+      "nativeOpenComparison": false,
+      "aliasReusedDirtyTab": false,
+      "aliasReadCalls": 1,
+      "originalConnectionRevisionAndDirtyTextPreserved": true,
+      "sameBytesCopyOpenedIndependentCleanTab": true,
+      "fileIdsAndBytesUnchanged": true,
+      "nativeWriteCalls": 0,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwp",
+      "variant": "fixed",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "87e8be0e44f0ce695d8a4e9bffba5806416adbe6807f2b62918698548dc0186c",
+      "embedded": {
+        "appSourceSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+        "shellSha256": "8356be87333931aad2dbb992fa1c71fbef384335ea4e1495532697352f8bb5a4",
+        "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8"
+      },
+      "hostBinarySha256": "1e2b179f069db3b6656d7584c08f6b8e3f4f893180af591d51aba6e5c5709f5b",
+      "actualWindowsOpenPickerCount": 3,
+      "sourceAndAliasWindowsFileId": "2e561f2b561ef377:37ce1f00000001000000000000000000",
+      "sameBytesCopyWindowsFileId": "2e561f2b561ef377:38ce1f00000001000000000000000000",
+      "commonFixtureSha256": "d18ffb78de27246f059c1b48f880e22ebbaf07aa4b7fda31c9ec94e0a11db456",
+      "aliasMatchesNativeIdentity": true,
+      "nativeOpenComparison": true,
+      "aliasReusedDirtyTab": true,
+      "aliasReadCalls": 0,
+      "originalConnectionRevisionAndDirtyTextPreserved": true,
+      "sameBytesCopyOpenedIndependentCleanTab": true,
+      "fileIdsAndBytesUnchanged": true,
+      "nativeWriteCalls": 0,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "variant": "fixed",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "99a41cbbf2813fd383eee152795acf46088484231a0bde9eb289c8c084c10e45",
+      "embedded": {
+        "appSourceSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+        "shellSha256": "8356be87333931aad2dbb992fa1c71fbef384335ea4e1495532697352f8bb5a4",
+        "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8"
+      },
+      "hostBinarySha256": "1e2b179f069db3b6656d7584c08f6b8e3f4f893180af591d51aba6e5c5709f5b",
+      "actualWindowsOpenPickerCount": 3,
+      "sourceAndAliasWindowsFileId": "2e561f2b561ef377:52c11f00000006000000000000000000",
+      "sameBytesCopyWindowsFileId": "2e561f2b561ef377:56c11f00000002000000000000000000",
+      "commonFixtureSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "aliasMatchesNativeIdentity": true,
+      "nativeOpenComparison": true,
+      "aliasReusedDirtyTab": true,
+      "aliasReadCalls": 0,
+      "originalConnectionRevisionAndDirtyTextPreserved": true,
+      "sameBytesCopyOpenedIndependentCleanTab": true,
+      "fileIdsAndBytesUnchanged": true,
+      "nativeWriteCalls": 0,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "variantDetails": {
+    "official": "Unmodified official 245 r2 app embedded in a verification host",
+    "fixed": "Official 245 r2 app with the isolated native open identity candidate"
+  },
+  "isolatedPatchSha256": "7b3741d79ca95a1f26f8f8ace9188a07f9d8185eebcca8dcfcb8aea28cd2861d",
+  "focusedWindowsRust": {
+    "passed": 14,
+    "failed": 0,
+    "logSha256": "cf5271198d30cacf4f600fb93cce57f6da333c4c9305c76fbbb2ba44404f8ace",
+    "checks": [
+      "The aliases must remain regular files with the volume serial and file ID captured when both native tokens were opened",
+      "A replaced source and a distinct equal-byte file are excluded from alias matching",
+      "Both tokens must belong to the calling window",
+      "Ordinary same-path comparison for Save As and the missing-target behavior are preserved",
+      "Non-file and oversized source rejection, same-byte replacement checks and Windows write-denial guards still pass"
+    ]
+  },
+  "limits": [
+    "Externally replaced alias handling and cross-window denial were checked in Rust",
+    "The live flow exercised one window at a time and kept the original editing connection",
+    "The fixture used local NTFS; network shares, non-Windows file alias handling and a path exchange during the final OS write were outside this run"
+  ]
+}

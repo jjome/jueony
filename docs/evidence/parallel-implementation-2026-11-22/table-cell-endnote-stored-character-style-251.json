@@ -1,0 +1,201 @@
+{
+  "item": "N012",
+  "scope": "Stored character style applied to an interior Unicode range of one flat table-cell endnote",
+  "status": "passed",
+  "manual": {
+    "status": "passed",
+    "officialBuild": {
+      "enginePatchCount": 251,
+      "stage": "build/completion-final/default-251/stage.json",
+      "frozenStage": "build/completion-final/table-cell-endnote-style-251/manual-1cbcbcf315be/stage.json",
+      "appSha256": "1cbcbcf315beda173f2dd9abe4d7781b92079026f25b4776a0b4abb7d33b1ecb",
+      "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c"
+    },
+    "chromeReport": {
+      "path": "build/completion-final/n012-cell-endnote-style-248-read/runtime/chrome-4734/report.json",
+      "sha256": "5e17886390665083075037c25c880a6e3b9cc7fce61a27c8cd2766363701a9e2"
+    },
+    "owner": {
+      "section": 0,
+      "parent": 3,
+      "control": 0,
+      "path": [
+        {
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 0
+        }
+      ]
+    },
+    "range": {
+      "paragraph": 0,
+      "originalTextWithoutNumber": "Other😀표Table",
+      "selected": "😀표",
+      "contentScalarRange": [
+        5,
+        7
+      ],
+      "nativeScalarRange": [
+        7,
+        9
+      ],
+      "storedStyleId": 22,
+      "storedCharShapeId": 8
+    },
+    "hwpx": {
+      "acceptedDirections": [
+        "forward",
+        "backward"
+      ],
+      "originalSha256": "9567cad6182a15e3f2e6c94b968dd27bfe5470d2d8930d94dabed90bbaabe8e6",
+      "separateReopenedOutputSha256": "2a23ef29819a98aeb25b367a0a7906db97ffc369aedb9a83d4703b03f9be9498",
+      "proofs": [
+        "Trusted drag and stored-style panel update the selected scalars and preserve selection direction while refreshing the story token.",
+        "One undo and redo preserve the owner, selection direction and exact stored-style assignment.",
+        "Saving a separate copy and reopening it preserves the effective ID and number prefix, with the original file preserved.",
+        "Body text and styles, the sibling note, and the automatic number stay the same.",
+        "The first content scalar, entire excerpt, protected cell, and nested sibling with an incompatible style are rejected."
+      ]
+    },
+    "hwp": {
+      "rejectedDirections": [
+        "forward",
+        "backward"
+      ],
+      "reason": "The rendered note line moves during edited-session repagination.",
+      "originalSha256": "abc788abe91796e15865a47fee41e166f50869f00883d25b9af1efbf69a3cb6d",
+      "unchangedCanonicalSha256": "5135e4d72a4751450d657d99ff571bc0cee8c1ee31f014060063bede53461c99",
+      "proofs": [
+        "Original file and canonical bytes, selection, story, shape assignments, revision, and undo history are unchanged in both directions."
+      ]
+    }
+  },
+  "colorFreeRepagination": {
+    "status": "diagnostic",
+    "path": "build/completion-final/n012-cell-endnote-style-248-read/runtime/chrome-4733/report.json",
+    "sha256": "6a1b302ad590dba6b5ff41deb848ead33a6f9b53f5011ed21c2c2a7959863dd2",
+    "canvasMetricsActive": true,
+    "originalRenderedY": 409.7533333333333,
+    "hwpAfterDirtyRepaginationY": 409.7533333333333,
+    "hwpAfterNormalRawStreamInvalidationY": 413.7533333333333,
+    "hwpRestoredForDiagnosticOnlyY": 409.7533333333333,
+    "hwpxRenderedYAtAllStages": 409.7533333333333,
+    "proofs": [
+      "The HWP move reproduces without applying a style or changing the original note scalars.",
+      "The isolated diagnostic scope restores native state and canonical bytes and leaves its event log unchanged.",
+      "The normal product rejection and the diagnostic renderer comparisons use separate Chrome sessions and builds."
+    ]
+  },
+  "ai": {
+    "status": "isolated-passed",
+    "productionQwenVerified": true,
+    "isolatedBuild": {
+      "appSha256": "bafe845e2d526f2b21dcd9c0955d697bdb657b26e562ab5c418eea919ef6d540",
+      "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "providerContractSha256": "cad47d15eb11aa52d51f97e465515e91fb60f93f6fd6035bc2b29c77c3725648",
+      "appPatchSha256": "f56a0f483854f05e30e44873a53c06372693d918c26105cfcba6195207ee5bfd"
+    },
+    "model": "qwen35-review",
+    "initialIsolatedAttempt": {
+      "status": "failed-before-approval",
+      "report": "build/completion-final/table-cell-endnote-style-251/qwen-4735/report.json",
+      "sha256": "856ba5a9af43c080b12d1b1fe1e3f19abc86eb02de1aabf4b1278acd6a129044",
+      "observation": "Two valid proposals reached cancellation and the wrong-owner rejection. HTTP 200 on the approval attempt carried an incomplete JSON string and the approval dialog stayed closed.",
+      "correction": "Only the new cell-endnote operation gets a 768-token limit and a prompt for one short Korean sentence. Earlier verified stored-style operation types keep the 384-token limit."
+    },
+    "chromeReport": {
+      "path": "build/completion-final/table-cell-endnote-style-251/qwen-4736/report.json",
+      "sha256": "05b187a6bd1e3638cd0eebe7fd38e94c10c0b2c3912ffc2ab8835f6fdf1485ec"
+    },
+    "focusedNativeAndRequestTests": {
+      "passed": 5,
+      "path": "build/n012-cell-endnote-ai-251.tap",
+      "sha256": "06e7015ad465ab5d76d9fb4d25c7bd3246fbfa84bad47f8730f8245ef82e518c"
+    },
+    "hwpxModelCalls": [
+      {
+        "case": "cancel",
+        "status": 200,
+        "finishReason": "stop",
+        "outputTokens": 160
+      },
+      {
+        "case": "wrong-model-owner",
+        "status": 200,
+        "finishReason": "stop",
+        "outputTokens": 172
+      },
+      {
+        "case": "approve-save-reopen-undo",
+        "status": 200,
+        "finishReason": "stop",
+        "outputTokens": 181
+      },
+      {
+        "case": "stale-revision",
+        "status": 200,
+        "finishReason": "stop",
+        "outputTokens": 159
+      }
+    ],
+    "hwpModelCalls": 0,
+    "invalidRequestModelCalls": 0,
+    "invalidHwpxRequests": [
+      "wrong table",
+      "wrong cell",
+      "wrong note",
+      "wrong page",
+      "wrong original",
+      "wrong style",
+      "first content scalar",
+      "whole content"
+    ],
+    "proofs": [
+      "The model receives the explicit request and a single validated operation with its target fingerprint. Document nodes, references and conversation are empty. Other note inventories, owner paths, text, and style definitions are absent.",
+      "The review shows the exact page, table, cell, first note paragraph, original text, selected scalars, and style name. The bytes remain unchanged until approval.",
+      "Approved HWPX writes the same exact style and character shape IDs to a separate saved copy; undo restores the pre-request bytes. Neighboring notes, body, and the automatic number are preserved.",
+      "The genuine model response was copied with only the echoed cell column altered for the rejection control. A subsequent independent body edit also invalidates a displayed approval."
+    ]
+  },
+  "officialAI": {
+    "status": "passed",
+    "stage": "build/completion-final/default-251-r2/stage.json",
+    "frozenStage": "build/completion-final/table-cell-endnote-style-251/ai-03b6c2aa2274/stage.json",
+    "manifestSha256": "dee084628c38f90454c1bada2690b148f5e1c195a202bc8827eca3f195aeac4d",
+    "appSha256": "03b6c2aa227476b7e01637de3032491647c3ea19f448552e24a97090565ac1d1",
+    "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "providerContractSha256": "cad47d15eb11aa52d51f97e465515e91fb60f93f6fd6035bc2b29c77c3725648",
+    "report": "build/completion-final/table-cell-endnote-style-251/qwen-4737/report.json",
+    "reportSha256": "0b467416e525cea5081ab2858e3dc77fa36b6e260df3ea7125a1ebc443dcb1c7",
+    "model": "qwen35-review",
+    "hwpxCalls": 4,
+    "hwpCalls": 0,
+    "invalidHwpxCalls": 0,
+    "outputTokens": {
+      "cancel": 169,
+      "wrongModelOwner": 185,
+      "approve": 204,
+      "staleRevision": 197
+    },
+    "verified": [
+      "All four genuine model responses completed with HTTP 200 and stop, using a single exact scoped operation.",
+      "HWP and eight invalid HWPX requests preserve the document bytes and make no provider calls.",
+      "Unchanged bytes until explicit approval; cancellation, wrong echoed cell owner and stale approval leave documents unchanged.",
+      "Approved HWPX saves and reopens the exact selected native scalar range with style ID 22 and character shape ID 8. The body, neighbor and automatic number stay intact.",
+      "One request undo restores the original canonical bytes. No references, body nodes, history, other note fingerprints, or raw owner paths are sent to the model."
+    ]
+  },
+  "recheck251R3": {
+    "status": "passed",
+    "appSha256": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+    "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "report": "build/completion-final/table-cell-endnote-style-251/qwen-4739/report.json",
+    "reportSha256": "b20df49c9e214239408ecddc870fdfab9ee50edea7021d957a12ab3b634a2906",
+    "outputTokens": {
+      "cancel": 204,
+      "wrong-model-owner": 169,
+      "approve": 193,
+      "stale-revision": 160
+    }
+  }
+}

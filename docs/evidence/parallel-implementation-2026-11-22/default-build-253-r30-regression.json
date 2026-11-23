@@ -1,0 +1,35 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "2c0bfaa24de2c71366aa7e163154c21f9f0402598831981853ac2c878fd253c9",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "0655a0c9feb5d6d1b5e4d21390c77deb56226b71b78430ff1032c9d9afccd5cf"
+  },
+  "editor": {
+    "tests": 2476,
+    "pass": 2475,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "b9002b2c2e9b5a6420031bcf2f1f8f69593b4cfa6d1332acd9941aad71cd6ffd",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 158,
+    "pass": 158,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "25c442215fd0332cc66b2145eeee64da234a303574cdc88f3fd3ca428b9f2643"
+  },
+  "focusedEditorTestsPassed": 60,
+  "focusedReportSha256": "608a56057de7c7b35acaf145a9004206693e78117e19787d5342ca138b427003",
+  "typeDiagnostics": 0,
+  "boundaryFiles": 656,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r29-regression.json", "view-journal-checkpoint-token-253.json", "merged-tab-canvas-witness-253.json", "last-repeated-title-row-insertion-253.json"]
+}

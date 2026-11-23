@@ -1,0 +1,25 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N035"],
+  "status": "integrated-focused-tests-passed",
+  "scope": "Temporary files, the existing reference reader, and a simulated observer callback for the unchanged selected folder. The existing SQLite index is also exercised independently.",
+  "baseline": "The observer callback queued a new scan, and the earlier scan still sent the already deleted file to the index port.",
+  "candidate": "The observer-triggered refresh cancels the pending scan before it sends results to the index port. A write that has already started finishes before the queued refresh writes its replacement.",
+  "baselineReport": {
+    "path": "build/n035-observed-index-baseline.tap",
+    "sha256": "ac538ce901e619cc118a4833c162dd7276403e87f69505c4396a2b5716a835ff"
+  },
+  "editorReport": {
+    "path": "build/n035-observed-index-integrated-253.tap",
+    "sha256": "88a22d3cceecd3bd7fc60a819450605de34c626305e9219ef11da905c0e95485",
+    "passed": 14
+  },
+  "sqliteReport": {
+    "path": "build/n035-observed-index-sqlite-integrated-253.tap",
+    "sha256": "2ae56fde2e9e9c8e31b390d4310fa22f905ef47f83bb16c668082c798e1d2c8c",
+    "passed": 1
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

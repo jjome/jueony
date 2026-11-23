@@ -1,0 +1,328 @@
+{
+  "checklist": [
+    "N014"
+  ],
+  "date": "2026-11-23",
+  "customSourceSha256": "ffec753ab32aa17f91cc3b69ca58759b37a0eb42bcac45da3aecae74b2cfb846",
+  "wasmSha256": "5e363155300b099dfd1e9c83d9bd7ef48be62db679cefcc6a82d19167bbd0eb7",
+  "officialReportSha256": "14209a5d42c4182ebad094960fb28f4f88f98554f1ca897a0b844daac7f60ad8",
+  "browser": "Windows Chrome",
+  "fourRowSelectionRestore": [
+    {
+      "kind": "vertical-four",
+      "format": "hwp",
+      "rowWitnessCount": 4,
+      "fixtureFileSha256": "82526a38f4c5623500b8baa50f1d584ac7b19bf4cd9a3525a40440f27c64b160",
+      "fileSha256AfterInitialSave": "82526a38f4c5623500b8baa50f1d584ac7b19bf4cd9a3525a40440f27c64b160",
+      "recoverySha256FromFirstClick": "6551b7003d02ab0f447392dd2b7098f1292c18e39f3d37784186ba1d51f76562",
+      "selection": {
+        "anchor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 3,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ],
+          "isTextBox": true
+        },
+        "focus": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 1,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "isTextBox": true
+        }
+      },
+      "sameFileBytesAfterInitialSave": true,
+      "separateChromeProcess": true,
+      "siblingTargetRefused": true
+    },
+    {
+      "kind": "vertical-four",
+      "format": "hwpx",
+      "rowWitnessCount": 4,
+      "fixtureFileSha256": "27319efc431f30eb0a253b535f20897ac34b9aa05bae7286982d1c900de7cceb",
+      "fileSha256AfterInitialSave": "dfb9d224f8db75d278121db5e1b4707bfde77e85bd7288fec53bd028bcf866b9",
+      "recoverySha256FromFirstClick": "dfb9d224f8db75d278121db5e1b4707bfde77e85bd7288fec53bd028bcf866b9",
+      "selection": {
+        "anchor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 3,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ],
+          "isTextBox": true
+        },
+        "focus": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 1,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "isTextBox": true
+        }
+      },
+      "sameFileBytesAfterInitialSave": true,
+      "separateChromeProcess": true,
+      "siblingTargetRefused": true
+    },
+    {
+      "kind": "vertical-four-left",
+      "format": "hwp",
+      "rowWitnessCount": 4,
+      "fixtureFileSha256": "72d14fa10e7cdde840c9311b3b8158efd957dc860e1a0dee29dca2b76bd87866",
+      "fileSha256AfterInitialSave": "72d14fa10e7cdde840c9311b3b8158efd957dc860e1a0dee29dca2b76bd87866",
+      "recoverySha256FromFirstClick": "bc07479cf11fe20a993d123df30b388cdc261589a894986855e5aec9f6ae6e01",
+      "selection": {
+        "anchor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 3,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ],
+          "isTextBox": true
+        },
+        "focus": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 1,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "isTextBox": true
+        }
+      },
+      "sameFileBytesAfterInitialSave": true,
+      "separateChromeProcess": true,
+      "siblingTargetRefused": true
+    },
+    {
+      "kind": "vertical-four-left",
+      "format": "hwpx",
+      "rowWitnessCount": 4,
+      "fixtureFileSha256": "7a08db9939e06982694082e62226b8f05ac5578c14542a6c56af542f26fa53de",
+      "fileSha256AfterInitialSave": "f7bf9758c0b7757f1351abd287a3ad242da8015dc9dd9dabbd7fc3ae7bb04be8",
+      "recoverySha256FromFirstClick": "f7bf9758c0b7757f1351abd287a3ad242da8015dc9dd9dabbd7fc3ae7bb04be8",
+      "selection": {
+        "anchor": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 3,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            }
+          ],
+          "isTextBox": true
+        },
+        "focus": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 1,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "isTextBox": true
+        }
+      },
+      "sameFileBytesAfterInitialSave": true,
+      "separateChromeProcess": true,
+      "siblingTargetRefused": true
+    }
+  ],
+  "unsupportedCases": [
+    {
+      "kind": "vertical-four-single",
+      "format": "hwp",
+      "reason": "independent column absent",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-single",
+      "format": "hwpx",
+      "reason": "independent column absent",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-protected",
+      "format": "hwp",
+      "reason": "target cell protected",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-protected",
+      "format": "hwpx",
+      "reason": "target cell protected",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-clipped",
+      "format": "hwp",
+      "reason": "table split across physical pages",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-clipped",
+      "format": "hwpx",
+      "reason": "table split across physical pages",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-missing",
+      "format": "hwp",
+      "reason": "last independent cell absent",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-missing",
+      "format": "hwpx",
+      "reason": "last independent cell absent",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "nested-four",
+      "format": "hwp",
+      "reason": "nested table outside scope",
+      "previousBookmarkRefused": false,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "nested-four",
+      "format": "hwpx",
+      "reason": "nested table outside scope",
+      "previousBookmarkRefused": false,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-hidden",
+      "format": "hwp",
+      "reason": "foreground object covers both actual row hit witnesses",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    },
+    {
+      "kind": "vertical-four-hidden",
+      "format": "hwpx",
+      "reason": "foreground object covers both actual row hit witnesses",
+      "previousBookmarkRefused": true,
+      "sameFileBytesAfterInitialSave": true
+    }
+  ],
+  "savedFileAndRecoverySeparate": true,
+  "allSelectionRestoresKeptRecoveryBytesFromFirstClick": true
+}

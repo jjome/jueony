@@ -1,0 +1,12 @@
+{
+  "date": "2026-11-23",
+  "rawReportSha256": "8c644407740dbd0149c613c942bcdaa52ff00aa4526784029ac91a61d8896d7a",
+  "buildEvidenceSha256": "bda5dee104b0fccb4d66a8d97d7a59e171600f9a2ebee035d1c288fd6b4abf4b",
+  "buildScriptSha256": "136a4a403e981b9879442d9d523d74abd3b7a51aaeadb79720856493e836c1a4",
+  "stageHash": "6f0384369c4f3d3ced364c4148457ae89001341049426a2e03e8e74f32d5fd61",
+  "modifiedLiveSourceHash": "5242c1afe1dcf3e65f3a6616931c3f992077071f2235e77c13df6700536837d4",
+  "implementationHash": "6f0384369c4f3d3ced364c4148457ae89001341049426a2e03e8e74f32d5fd61",
+  "bootAssetMatchesStage": true,
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "proof": "Mutated the isolated live source after copying; the output records and serves the staged original."
+}

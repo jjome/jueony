@@ -1,0 +1,260 @@
+{
+  "applicationSourceSha256": "814f422333c8dd97275d1fdc5efefdde71d04dc306112d67ae3c7d9efe85e810",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "enginePatchCount": 236,
+  "editor": {
+    "tests": 2217,
+    "pass": 2216,
+    "fail": 0,
+    "skipped": 1,
+    "cancelled": 0,
+    "logSha256": "44b2ba507d52872e1ccf81ae0abe76e480af2d02dda5358e257ae313af36d592"
+  },
+  "launcher": {
+    "tests": 107,
+    "pass": 107,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "221fbbd0d3ebf090d599ea418bf53784983f0d7bd9526af7248c9938347c34d3"
+  },
+  "stylePackageFocused": {
+    "tests": 15,
+    "pass": 15,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "15fb7c4ae6bdf53748c7b6e7ac02d8429c3efb393632062e9412235086f398ed"
+  },
+  "typeCheckPassed": true,
+  "editDragAndReopen": [
+    "endnote-section-end.hwp",
+    "endnote-section-end.hwpx",
+    "endnote-document-end.hwp",
+    "endnote-document-end.hwpx"
+  ],
+  "pageBoundary": [
+    {
+      "name": "hwp cell endnote physical page edges",
+      "format": "hwp",
+      "rectPages": [
+        2,
+        3
+      ],
+      "exactBoxes": [
+        {
+          "left": 531.678,
+          "top": 2556.4,
+          "width": 40.5289,
+          "height": 9.38894
+        },
+        {
+          "left": 268.965,
+          "top": 2770.02,
+          "width": 54.4663,
+          "height": 9.38894
+        }
+      ],
+      "forward": true,
+      "reverse": true,
+      "crossOwnerBlocked": true,
+      "threePagesEndpointsOnly": true,
+      "clippedPhysicalPage": 2,
+      "actualPageAtClippedPoint": 3,
+      "clippedBookmarkBoxes": 0,
+      "clippedLogicalSelectionRetained": true,
+      "clippedBookmarkMarks": {
+        "anchor": 0,
+        "focus": 1
+      },
+      "dirty": false,
+      "bytesUnchanged": true
+    },
+    {
+      "name": "hwpx cell endnote physical page edges",
+      "format": "hwpx",
+      "rectPages": [
+        2,
+        3
+      ],
+      "exactBoxes": [
+        {
+          "left": 531.678,
+          "top": 2556.4,
+          "width": 40.5289,
+          "height": 9.38894
+        },
+        {
+          "left": 268.965,
+          "top": 2770.02,
+          "width": 54.4663,
+          "height": 9.38894
+        }
+      ],
+      "forward": true,
+      "reverse": true,
+      "crossOwnerBlocked": true,
+      "threePagesEndpointsOnly": true,
+      "clippedPhysicalPage": 2,
+      "actualPageAtClippedPoint": 3,
+      "clippedBookmarkBoxes": 0,
+      "clippedLogicalSelectionRetained": true,
+      "clippedBookmarkMarks": {
+        "anchor": 0,
+        "focus": 1
+      },
+      "dirty": false,
+      "bytesUnchanged": true
+    }
+  ],
+  "saveAsShortcuts": [
+    {
+      "name": "hwp cell endnote Save As",
+      "owner": {
+        "section": 0,
+        "parent": 1,
+        "path": [
+          {
+            "cellIndex": 0,
+            "cellParaIndex": 1,
+            "controlIndex": 0
+          },
+          {
+            "cellIndex": 1,
+            "cellParaIndex": 0,
+            "controlIndex": 0
+          }
+        ],
+        "control": 0
+      },
+      "menuDefault": "document-end",
+      "originalUnchanged": true,
+      "savedThroughCtrlS": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+      "keyBehaviour": "dialog-cancel-and-persist",
+      "bodyCancelUnchanged": true,
+      "bodyEditAndUndo": true,
+      "bodyPageCommandBlockedInCell": true,
+      "trustedAltV": true
+    },
+    {
+      "name": "hwpx cell endnote Save As",
+      "owner": {
+        "section": 0,
+        "parent": 1,
+        "path": [
+          {
+            "cellIndex": 0,
+            "cellParaIndex": 1,
+            "controlIndex": 0
+          },
+          {
+            "cellIndex": 1,
+            "cellParaIndex": 0,
+            "controlIndex": 0
+          }
+        ],
+        "control": 0
+      },
+      "menuDefault": "document-end",
+      "originalUnchanged": true,
+      "savedThroughCtrlS": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+      "keyBehaviour": "dialog-cancel-and-persist",
+      "bodyCancelUnchanged": true,
+      "bodyEditAndUndo": true,
+      "bodyPageCommandBlockedInCell": true,
+      "trustedAltV": true
+    }
+  ],
+  "unsupportedHwpRetained": "three-column-section-end.hwp",
+  "cachelessBodyEdits": [
+    {
+      "inputFixture": "n016-hwpx-body-boundary-one-section.hwpx",
+      "page": 0,
+      "inputSha256": "a91122069f8d592125c6e59b9f393263393b9230043af04a7bcdfd420bb55ffb",
+      "reopenedSha256": "dd1b1f9ab51475b7313a5a0c3cf87c28052d71b7702bb25eb6642557ffd9cc02",
+      "allTextAndCoordinatesPreserved": true,
+      "sourceReportSha256": "847ec8b4de0bf2b6e7b00c89e1ac612beb644e5aeaf588ea256976d81cc21904"
+    },
+    {
+      "inputFixture": "document-end.hwpx",
+      "page": 1,
+      "inputSha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+      "reopenedSha256": "731737de9ec436cd6ae6cedf878806a0e18493b944e75b07276571fe9bf9533e",
+      "allTextAndCoordinatesPreserved": true,
+      "sourceReportSha256": "2297c16da0af1cbcc8fa1873c3cc9f5f49573470a2e82cddf1efafd9586ec60a"
+    }
+  ],
+  "twoPageRangeWarmBenchmark": {
+    "sameRectangles": true,
+    "results": [
+      {
+        "source": "source-37aa1d48665d5572",
+        "format": "hwp",
+        "wasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+        "medianMs": 18.88239999999996,
+        "samples": [
+          67.08330000000001,
+          20.47750000000019,
+          17.771400000000085,
+          20.73429999999985,
+          18.88239999999996,
+          16.001900000000205,
+          17.776499999999942,
+          19.63449999999989,
+          15.883699999999862
+        ]
+      },
+      {
+        "source": "source-37aa1d48665d5572",
+        "format": "hwpx",
+        "wasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+        "medianMs": 20.559799999999996,
+        "samples": [
+          35.01550000000009,
+          22.24260000000004,
+          17.379400000000032,
+          22.05139999999983,
+          18.675500000000056,
+          16.480600000000095,
+          20.559799999999996,
+          21.245800000000145,
+          17.489299999999957
+        ]
+      },
+      {
+        "source": "source-4ee7a5bd6be210ba",
+        "format": "hwp",
+        "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+        "medianMs": 5.0818000000001575,
+        "samples": [
+          8.618499999999926,
+          6.578199999999924,
+          6.696699999999964,
+          4.775899999999865,
+          5.0818000000001575,
+          4.482600000000048,
+          6.363799999999856,
+          4.67899999999986,
+          4.708700000000135
+        ]
+      },
+      {
+        "source": "source-4ee7a5bd6be210ba",
+        "format": "hwpx",
+        "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+        "medianMs": 4.856500000000096,
+        "samples": [
+          5.664299999999912,
+          4.808700000000044,
+          7.549099999999953,
+          4.522900000000163,
+          4.856500000000096,
+          4.59920000000011,
+          5.45230000000015,
+          4.859699999999975,
+          4.792199999999866
+        ]
+      }
+    ]
+  }
+}

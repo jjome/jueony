@@ -1,0 +1,60 @@
+{
+  "task": "N012",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "5cd946a0c1b0051f987bdbf447c58eaca5db5a4572dd8f994133eea1090a95d2",
+  "localModel": "Qwen",
+  "rawBrowserModelReportSha256": "85fd7cdeef1db410c7c56599ab0276baad0a47f5a63289d28e9846fb23d6e3ce",
+  "rawExistingStyleReportSha256": "41ce874e32e1cfc53c457c99eae1aa5bbe80bc716337c6afcd5d6e001f003240",
+  "focusedTestsPassed": 24,
+  "typescriptDiagnostics": 0,
+  "cases": [
+    {
+      "format": "hwp",
+      "operation": {
+        "kind": "apply_textbox_character_style",
+        "target": "s0p1o0",
+        "originalFingerprint": "f30e7ea86a6864d82e70acfe9d76d8db09946579fc3fb09984e42eb1c23760c1",
+        "storedStyle": {
+          "styleId": 22,
+          "start": 1,
+          "count": 2,
+          "originalText": "😀나"
+        }
+      },
+      "mismatchedSourceRefused": true,
+      "modelApproval": true,
+      "reviewCancelled": true,
+      "userApproved": true,
+      "oneUndoAndRedoExact": true,
+      "savedAndReopened": true,
+      "styleDefinitionAndNeighborUnchanged": true,
+      "sourceSha256": "66b6a45c9c3e7b7bf34ae7ff92266d6bd9295acde55291f3cd9cc6005c0b624c",
+      "savedSha256": "47ed559c45bfc5de7814e052847b2783efe6b24e6e774127e4ae172c98b2174e"
+    },
+    {
+      "format": "hwpx",
+      "operation": {
+        "kind": "apply_textbox_character_style",
+        "target": "s0p1o0",
+        "originalFingerprint": "f30e7ea86a6864d82e70acfe9d76d8db09946579fc3fb09984e42eb1c23760c1",
+        "storedStyle": {
+          "styleId": 22,
+          "start": 1,
+          "count": 2,
+          "originalText": "😀나"
+        }
+      },
+      "mismatchedSourceRefused": true,
+      "modelApproval": true,
+      "reviewCancelled": true,
+      "userApproved": true,
+      "oneUndoAndRedoExact": true,
+      "savedAndReopened": true,
+      "styleDefinitionAndNeighborUnchanged": true,
+      "sourceSha256": "0090c4f15509f0e363ec638ac4a6f081637ac50bba9c46d456136cb1718b035c",
+      "savedSha256": "4ff062ce92b7760fc65e8c822a3e90ab6c4cc04b63566fe82b0f2e97eb79f41b"
+    }
+  ],
+  "pageErrors": [],
+  "externalRequests": []
+}

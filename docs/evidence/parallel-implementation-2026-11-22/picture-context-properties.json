@@ -1,0 +1,14 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "results": [
+    "hwp: root picture right-click uses guarded properties, cancel/apply/reopen/stale",
+    "hwpx: root picture right-click uses guarded properties, cancel/apply/reopen/stale",
+    "root shape right-click keeps its existing properties command"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "5f8c681b9b07b941a8f080617df4a1e6523d41665751ccb3b6ef9b8a83f53828",
+  "engineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec"
+}

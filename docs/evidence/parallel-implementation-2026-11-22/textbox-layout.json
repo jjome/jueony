@@ -1,0 +1,38 @@
+{
+  "build": {
+    "customSourceSha256": "4c72ad63fc42c29437340bcbbeba8136c0b96db85346d0109c1128c46830c50d",
+    "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+  },
+  "checks": [
+    {
+      "format": "hwp",
+      "page": 1,
+      "offset": 6,
+      "textBox": true,
+      "originalUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "page": 1,
+      "offset": 6,
+      "textBox": true,
+      "originalUnchanged": true
+    }
+  ],
+  "paperEdgeProof": [
+    {
+      "format": "hwp",
+      "status": "checked",
+      "findings": 1,
+      "localModel": true
+    },
+    {
+      "format": "hwpx",
+      "status": "checked",
+      "findings": 1,
+      "localModel": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": []
+}

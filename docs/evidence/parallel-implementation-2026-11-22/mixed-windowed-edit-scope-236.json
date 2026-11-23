@@ -1,0 +1,625 @@
+{
+  "checklist": [
+    "N030"
+  ],
+  "date": "2026-11-23",
+  "results": [
+    {
+      "rawReportSha256": "dcf439529f7e92ab27f5e192f049e3dea65bf1c9d82f8361aa46a16e0b18d014",
+      "provider": "mixed-window-review",
+      "actualModel": false,
+      "build": {
+        "app": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+        "engine": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c"
+      },
+      "cases": [
+        {
+          "format": "hwp",
+          "bodyScalars": 151168,
+          "sections": [
+            33,
+            9
+          ],
+          "sourceSha256": "b2e183c787c79b09c4b43bc25ddb48f2731757ef142d1dc4eea236fc5fcd8bde",
+          "savedSha256": "e8093c52ae00e5d9d4b05df02924dd8b7c9ec2cb7ebf4b6a0bcb091f3c8ae5e7",
+          "modelHttpStatuses": [],
+          "savedAndReopened": true,
+          "objectsAndOtherParagraphsPreserved": true,
+          "checked": [
+            {
+              "kind": "list",
+              "errorExpected": false,
+              "readWindows": [
+                {
+                  "name": "list_paragraphs",
+                  "args": {
+                    "section": 1,
+                    "offset": 0
+                  },
+                  "result": {
+                    "section": 1,
+                    "total": 9,
+                    "ids": [
+                      "s1p0",
+                      "s1p1",
+                      "s1p2",
+                      "s1p3",
+                      "s1p4",
+                      "s1p5",
+                      "s1p6",
+                      "s1p7",
+                      "s1p8"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p0",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p0",
+                    "text": "필드앞",
+                    "editable": false,
+                    "length": 27,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "table",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p3",
+                    "start": 2,
+                    "count": 2
+                  },
+                  "result": {
+                    "id": "s1p3",
+                    "text": "표앞",
+                    "editable": false,
+                    "length": 16,
+                    "start": 2,
+                    "end": 4,
+                    "nextOffset": 4
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "object",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p6",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p6",
+                    "text": "개체앞",
+                    "editable": false,
+                    "length": 14,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "mixed",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p7",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p7",
+                    "text": "혼합앞",
+                    "editable": false,
+                    "length": 17,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "cross-target",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                },
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p0",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p0",
+                    "text": "필드앞",
+                    "editable": false,
+                    "length": 27,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "cell-target",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p3",
+                    "start": 2,
+                    "count": 2
+                  },
+                  "result": {
+                    "id": "s1p3",
+                    "text": "표앞",
+                    "editable": false,
+                    "length": 16,
+                    "start": 2,
+                    "end": 4,
+                    "nextOffset": 4
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "tail",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "unread",
+              "errorExpected": true,
+              "readWindows": []
+            },
+            {
+              "kind": "readonly-try",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": false,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "positive",
+              "errorExpected": false,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "format": "hwpx",
+          "bodyScalars": 151168,
+          "sections": [
+            33,
+            9
+          ],
+          "sourceSha256": "1f30995131a744764c49928e8110d3e03c345739eaccb654a59a06f9ef891d09",
+          "savedSha256": "27b29fff8bf9a27bccf7371cfc7488fbc5baebf4f125e7de07d1fec9a0f16c7b",
+          "modelHttpStatuses": [],
+          "savedAndReopened": true,
+          "objectsAndOtherParagraphsPreserved": true,
+          "checked": [
+            {
+              "kind": "list",
+              "errorExpected": false,
+              "readWindows": [
+                {
+                  "name": "list_paragraphs",
+                  "args": {
+                    "section": 1,
+                    "offset": 0
+                  },
+                  "result": {
+                    "section": 1,
+                    "total": 9,
+                    "ids": [
+                      "s1p0",
+                      "s1p1",
+                      "s1p2",
+                      "s1p3",
+                      "s1p4",
+                      "s1p5",
+                      "s1p6",
+                      "s1p7",
+                      "s1p8"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p0",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p0",
+                    "text": "필드앞",
+                    "editable": false,
+                    "length": 27,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "table",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p3",
+                    "start": 2,
+                    "count": 2
+                  },
+                  "result": {
+                    "id": "s1p3",
+                    "text": "표앞",
+                    "editable": false,
+                    "length": 16,
+                    "start": 2,
+                    "end": 4,
+                    "nextOffset": 4
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "object",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p6",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p6",
+                    "text": "개체앞",
+                    "editable": false,
+                    "length": 14,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "mixed",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p7",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p7",
+                    "text": "혼합앞",
+                    "editable": false,
+                    "length": 17,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "cross-target",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                },
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p0",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p0",
+                    "text": "필드앞",
+                    "editable": false,
+                    "length": 27,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "cell-target",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p3",
+                    "start": 2,
+                    "count": 2
+                  },
+                  "result": {
+                    "id": "s1p3",
+                    "text": "표앞",
+                    "editable": false,
+                    "length": 16,
+                    "start": 2,
+                    "end": 4,
+                    "nextOffset": 4
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "tail",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "unread",
+              "errorExpected": true,
+              "readWindows": []
+            },
+            {
+              "kind": "readonly-try",
+              "errorExpected": true,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": false,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "positive",
+              "errorExpected": false,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pageErrors": [],
+      "externalRequests": []
+    },
+    {
+      "rawReportSha256": "dc7480c9ec8d0c8397d68795ae9f92172a9ad3641a001f44c4659b881b1a0b22",
+      "provider": "local-table-size-review",
+      "actualModel": true,
+      "build": {
+        "app": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+        "engine": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c"
+      },
+      "cases": [
+        {
+          "format": "hwpx",
+          "bodyScalars": 121567,
+          "sections": [
+            33,
+            9
+          ],
+          "sourceSha256": "2993ca3bb6d3ae041ca8cff9e87cac2d2ad6ff7f99bfc5ddfcb8da168acdf1a8",
+          "savedSha256": "deab23f7b92427ddeb851a2b50e18d652c29b569a84024ffd5dd18a532e3aff7",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "savedAndReopened": true,
+          "objectsAndOtherParagraphsPreserved": true,
+          "checked": [
+            {
+              "kind": "positive",
+              "errorExpected": false,
+              "readWindows": [
+                {
+                  "name": "read_paragraph",
+                  "args": {
+                    "id": "s1p1",
+                    "start": 2,
+                    "count": 3
+                  },
+                  "result": {
+                    "id": "s1p1",
+                    "text": "검토중",
+                    "editable": true,
+                    "length": 22,
+                    "start": 2,
+                    "end": 5,
+                    "nextOffset": 5
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "pageErrors": [],
+      "externalRequests": []
+    }
+  ],
+  "scopes": [
+    "initial section metadata only",
+    "explicit tool reads only",
+    "no unsupported edits"
+  ],
+  "focusedTests": 26
+}

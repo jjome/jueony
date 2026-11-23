@@ -1,0 +1,146 @@
+{
+  "checklist": [
+    "N006"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+    "wasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "patches": 242,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "providerSha256": "9c0d8129fbe77d63ce1353fff186ec9a5c8ee97c53b9fd836866eafec1783a2c"
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "modelCalls": 8,
+  "rawReportSha256": "69458827e985dac3f74c686fda3a3d83a784a001998d3ba96609afc4f6422d8c",
+  "scopeReportSha256": "cf1a8e69885a741e4449d2b1f1f4312d632443f6234e49e348ffde048e3aaf7c",
+  "scopeCases": [
+    {
+      "format": "hwp",
+      "name": "top",
+      "enabled": true,
+      "pages": 1,
+      "paragraphs": 1,
+      "unchangedOnNegative": false
+    },
+    {
+      "format": "hwp",
+      "name": "side",
+      "enabled": false,
+      "pages": 1,
+      "paragraphs": 1,
+      "unchangedOnNegative": true
+    },
+    {
+      "format": "hwp",
+      "name": "multiple-paragraphs",
+      "enabled": false,
+      "pages": 1,
+      "paragraphs": 2,
+      "unchangedOnNegative": true
+    },
+    {
+      "format": "hwp",
+      "name": "multiple-pages",
+      "enabled": false,
+      "pages": 2,
+      "paragraphs": 1,
+      "unchangedOnNegative": true
+    },
+    {
+      "format": "hwpx",
+      "name": "top",
+      "enabled": true,
+      "pages": 1,
+      "paragraphs": 1,
+      "unchangedOnNegative": false
+    },
+    {
+      "format": "hwpx",
+      "name": "side",
+      "enabled": false,
+      "pages": 1,
+      "paragraphs": 1,
+      "unchangedOnNegative": true
+    },
+    {
+      "format": "hwpx",
+      "name": "multiple-paragraphs",
+      "enabled": false,
+      "pages": 1,
+      "paragraphs": 2,
+      "unchangedOnNegative": true
+    },
+    {
+      "format": "hwpx",
+      "name": "multiple-pages",
+      "enabled": false,
+      "pages": 2,
+      "paragraphs": 1,
+      "unchangedOnNegative": true
+    }
+  ],
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "grow",
+      "oldText": "검😀",
+      "appliedText": "검토😀",
+      "target": "s0p1t0c0p1t0",
+      "lineCount": 1,
+      "approvalCancellationPreservedOriginal": true,
+      "savedAndReopened": true,
+      "undoRedoExact": true,
+      "tableAndNeighborGeometryPreserved": true,
+      "overWidthRejectedBeforeApproval": true,
+      "sourceSha256": "68d26e249c904ce96a2a9323796bf0f47886dd7fe8b1a46803070fc04df9096d",
+      "savedSha256": "e365caf72247eb32ad9bfc3d45f781827c62021e44be15887318d199e4ba33a7"
+    },
+    {
+      "format": "hwp",
+      "scenario": "shrink",
+      "oldText": "검토😀",
+      "appliedText": "검😀",
+      "target": "s0p1t0c0p1t0",
+      "lineCount": 1,
+      "approvalCancellationPreservedOriginal": true,
+      "savedAndReopened": true,
+      "undoRedoExact": true,
+      "tableAndNeighborGeometryPreserved": true,
+      "overWidthRejectedBeforeApproval": true,
+      "sourceSha256": "f4ebd5e80867ca1ae3fd0d00bcf5bfe97564b3c94366b258b459cad40a0b2e82",
+      "savedSha256": "b4f1afcaaecdd75bcc58d68f4d03b0c9c66b88fbc2222f2c175dcaae341ef9e0"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "grow",
+      "oldText": "검😀",
+      "appliedText": "검토😀",
+      "target": "s0p1t0c0p1t0",
+      "lineCount": 1,
+      "approvalCancellationPreservedOriginal": true,
+      "savedAndReopened": true,
+      "undoRedoExact": true,
+      "tableAndNeighborGeometryPreserved": true,
+      "overWidthRejectedBeforeApproval": true,
+      "sourceSha256": "063b11d998ce2dfb39cc0fd1c2c8da438b9291298e5138278f5d0cba4d05a8a8",
+      "savedSha256": "25856c892427181cdd2077215f8d4b6d5d47b94eb3494c08f2d8aeee6575f649"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "shrink",
+      "oldText": "검토😀",
+      "appliedText": "검😀",
+      "target": "s0p1t0c0p1t0",
+      "lineCount": 1,
+      "approvalCancellationPreservedOriginal": true,
+      "savedAndReopened": true,
+      "undoRedoExact": true,
+      "tableAndNeighborGeometryPreserved": true,
+      "overWidthRejectedBeforeApproval": true,
+      "sourceSha256": "c59f8b6afcf41c6993a470318d45445cc853b8956fd00f169c95d0b408c247eb",
+      "savedSha256": "7d17ae256c4d3a55746c98419f73908d2862c10a4f786f226690d21c81c212e0"
+    }
+  ]
+}

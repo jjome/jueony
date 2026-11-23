@@ -1,0 +1,55 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "engineSourceId": "9322d61ad8a21e8d",
+    "patches": 246
+  },
+  "editor": {
+    "tests": 2303,
+    "pass": 2302,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "tapSha256": "c0e8182d7dcdfd312ecd7bbe4f87ecbf3b297c69c1e77021406ef5b2192210d2",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 134,
+    "pass": 134,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "tapSha256": "25acc897767b7838898060266785426c61e7f6324ed8897687269824db301aa6"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 641,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    {
+      "id": "B004",
+      "file": "document-start-assistant-narrow-tabs-245.json"
+    },
+    {
+      "id": "N012",
+      "file": "body-footnote-second-paragraph-style-246.json"
+    },
+    {
+      "id": "N023",
+      "file": "narrow-reference-change-approval-245.json"
+    },
+    {
+      "id": "N038",
+      "file": "qwen-nested-bottom-caption-repeat-245.json"
+    },
+    {
+      "id": "N043",
+      "file": "windows-native-open-hardlink-246.json"
+    }
+  ],
+  "independentHancomVerification": "pending"
+}

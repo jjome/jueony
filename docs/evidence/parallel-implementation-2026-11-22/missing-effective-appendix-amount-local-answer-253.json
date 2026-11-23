@@ -1,0 +1,31 @@
+{
+  "checklist": ["N033"],
+  "date": "2026-11-23",
+  "scope": "Reference-only lookup of one amount in a verified appendix of the named effective edition",
+  "formats": ["hwp", "hwpx"],
+  "searchModes": ["lexical", "SQLite BM25"],
+  "baselineReportSha256": "6a623497e4fc040d781ae5a15358ffd4061fd13deaa1f86ff952aefe9ea615d5",
+  "candidateReportSha256": "9c449a21393a5c9f0f5140e0a5cc9c236d1b676f5577117111d6e08c950dc51c",
+  "candidate": {
+    "nowAnsweredLocally": 16,
+    "unchangedControls": 30,
+    "focusedTestsPassed": 98
+  },
+  "integratedFocusedTestsPassed": 97,
+  "integratedFocusedReportSha256": "9fd4a950d691c5cbacd0ddd24146085bf9ce02e81eacd6a663ed6d1dfae6f7f0",
+  "officialR33Chrome": {
+    "applicationSourceSha256": "a3966ec3264b86d6fb9f78d3fd9fdacf6ae77325becfe4a6cae26e183a2975c7",
+    "reportSha256": "89e851e8fc4cc037c4e224d64b92e9d17a10716d480411a44a07b74fc34ec3ca",
+    "casesPassed": 16,
+    "currentEditionAnswers": 12,
+    "localNoEvidenceAnswers": 4,
+    "noEvidenceGenerationCalls": 0,
+    "observedWorkingDocumentBodyTransfers": 0,
+    "mockProviderCalls": 12,
+    "realModelCalls": 0,
+    "externalRequests": 0,
+    "originalsUnchanged": true
+  },
+  "verified": "With one verified effective edition and no verified amount, the workspace completes the request locally before generation. Available evidence still supplies the original citation. Existing ambiguous edition handling, mixed edit, comparison, unverified and full-text paths retain their behavior. The workspace validator accepts existing records and the defined new reason.",
+  "limit": "Synthetic documents and mocked local generation. The local response requires an exact supported lookup and verified appendix boundaries in every selected source."
+}

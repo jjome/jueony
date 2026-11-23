@@ -1,0 +1,95 @@
+{
+  "customSourceSha256": "9648b34768063f20b875dbae9846ac6cc1993b4b411da33e8a264c5d511c90f1",
+  "engineWasmSha256": "cbbbec98270fe65ad40f9d945834dd63816de8a800e9555caf0726c378bf607c",
+  "browser": "Chrome",
+  "results": [
+    {
+      "name": "endnote-section-end.hwp",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "preservedActiveRootNote": true,
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-section-end.hwpx",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "preservedActiveRootNote": true,
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-document-end.hwp",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "preservedActiveRootNote": true,
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "forward": "forward",
+      "backward": "backward"
+    },
+    {
+      "name": "endnote-document-end.hwpx",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "preservedActiveRootNote": true,
+      "persistedAcrossWorkspaceReloadAndTabSwitch": true,
+      "discardedCompositionAfterLeavingReader": true,
+      "forward": "forward",
+      "backward": "backward"
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": []
+}

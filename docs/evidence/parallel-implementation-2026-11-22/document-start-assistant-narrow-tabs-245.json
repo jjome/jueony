@@ -1,0 +1,164 @@
+{
+  "checklist": [
+    "B004",
+    "N023"
+  ],
+  "date": "2026-11-23",
+  "scenario": "Return to a previous document tab after opening a known recent HWP or HWPX from the File menu",
+  "browser": "Chrome/158.0.8127.37",
+  "fileBroker": "Simulated Windows recent-file registry and broker using synthetic files",
+  "baselineAppSha256": "be424d8c672bbfa7ae1cf88600615442ef9a82cb5734b1a00436545c010de8f2",
+  "isolatedCandidateAppSha256": "e34dfdd4a8d76472f1427dba4060cdad168d6980bf87e8f046a4c7e1dc3eb504",
+  "engineWasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+  "matchingShellJavaScriptSha256": "c6e5c20a1638e8d51d0f3c556ef3f54691ffd471be0c0f72d3ad62b4cb4ba578",
+  "comparisonReportSha256": "74a247b5ead76e483e62c46cd1ec534940c61a0369a781c419e54b46a5db2468",
+  "cssPatchSha256": "ad2dc1057e92c75a23a7e88563d05f4bb71b0b23c24609fea2a25d4548273322",
+  "passedChromeScenarios": 32,
+  "deviceScaleFactor": 1.5,
+  "viewportHeight": 400,
+  "testedWidths": [
+    {
+      "width": 280,
+      "baselineReportSha256": "427c1b56adedca777b22b1127b332cdfbaf0a15d09b95ca2fac4b53b95a270d7",
+      "candidateReportSha256": "083a99998f84ac669cf8133d07924a707827fd0ac7b0b069ffada8f2bcfa5b51"
+    },
+    {
+      "width": 330,
+      "candidateReportSha256": "d41d4476ea1d9055b5ba97ee65f239999e23e9d810ad6d43a49d6e8f75c74c8c"
+    },
+    {
+      "width": 420,
+      "baselineReportSha256": "592ce64f7065ce474c9e87b1b52131270ad0ac7fbd87488fbd6fe40b40f52a1d",
+      "candidateReportSha256": "35d1d80707359844f9090d9f08fc871281e71e466f1ca0a3d70e95d59ef72b30"
+    },
+    {
+      "width": 850,
+      "baselineReportSha256": "286bde107149276ca11c72eb6652254cfcc27499e1a3a959c5859d7133d60b37",
+      "candidateReportSha256": "15003e22bdeadba056e6f5a4c0fccb876a6beb30025f4880413841a123ae2dcf"
+    }
+  ],
+  "cases": [
+    {
+      "width": 280,
+      "format": "hwp",
+      "baselineListWidth": 0.984375,
+      "candidateListWidth": 46.984375,
+      "baselineTrustedClickTarget": "shell-status",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 400,
+      "bothDirectionsVerified": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 280,
+      "format": "hwpx",
+      "baselineListWidth": 0.984375,
+      "candidateListWidth": 46.984375,
+      "baselineTrustedClickTarget": "shell-status",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 400,
+      "bothDirectionsVerified": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 330,
+      "format": "hwp",
+      "candidateListWidth": 75.984375,
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 400,
+      "bothDirectionsVerified": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 330,
+      "format": "hwpx",
+      "candidateListWidth": 75.984375,
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 400,
+      "bothDirectionsVerified": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 420,
+      "format": "hwp",
+      "baselineListWidth": 82.1875,
+      "candidateListWidth": 82.1875,
+      "baselineTrustedClickTarget": "document-tab",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 392,
+      "exactOriginalGeometry": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 420,
+      "format": "hwpx",
+      "baselineListWidth": 82.1875,
+      "candidateListWidth": 82.1875,
+      "baselineTrustedClickTarget": "document-tab",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 392,
+      "exactOriginalGeometry": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 850,
+      "format": "hwp",
+      "baselineListWidth": 301.203125,
+      "candidateListWidth": 301.203125,
+      "baselineTrustedClickTarget": "document-tab",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 392,
+      "exactOriginalGeometry": true,
+      "diskUnchanged": true
+    },
+    {
+      "width": 850,
+      "format": "hwpx",
+      "baselineListWidth": 301.203125,
+      "candidateListWidth": 301.203125,
+      "baselineTrustedClickTarget": "document-tab",
+      "candidateTrustedClickTarget": "document-tab",
+      "statusBottom": 392,
+      "exactOriginalGeometry": true,
+      "diskUnchanged": true
+    }
+  ],
+  "verifiedBehavior": [
+    "The trusted click returned to the previous tab immediately, with independent in-memory document identities and the other tab still dirty",
+    "At 280 CSS pixels the baseline click landed on the save status; selecting the existing Focus Mode made the baseline tab clickable",
+    "At 280 and 330 CSS pixels the candidate exercised both directions using a horizontal wheel scroll and trusted clicks, with the save status inside the viewport",
+    "At 420 and 850 CSS pixels the tab and editor bounds, status position, and click coordinates match the baseline",
+    "A stale source, mismatched read bytes, and reopening a source already bound to the dirty tab were rejected; original file bytes were unchanged"
+  ],
+  "official246Chrome": {
+    "customSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "passedChromeScenarios": 32,
+    "reports": [
+      {
+        "width": 280,
+        "reportSha256": "7d5472b099afb467abe7c5cb6fbe889e6aea815cefc3a094db09cd29b3919f99",
+        "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+        "cases": 8
+      },
+      {
+        "width": 330,
+        "reportSha256": "abae320cd729e99180b5ba4ce072baa7b13922a11b3a8bb0b7ccb8ccb3acf8e4",
+        "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+        "cases": 8
+      },
+      {
+        "width": 420,
+        "reportSha256": "4ac2982b9139ee22fe1f687cf682ca80218ff4bdab57ceb9013081b9932d450b",
+        "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+        "cases": 8
+      },
+      {
+        "width": 850,
+        "reportSha256": "063a6a1825279e9b9f8e6a2df222839af377270920e9d3d1fb57ca4644353c1d",
+        "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+        "cases": 8
+      }
+    ]
+  }
+}

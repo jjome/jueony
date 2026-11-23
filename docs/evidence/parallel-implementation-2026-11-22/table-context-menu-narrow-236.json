@@ -1,0 +1,216 @@
+{
+  "checklist": [
+    "N023"
+  ],
+  "date": "2026-11-23",
+  "environment": "Windows Chrome with CDP overrides for device pixel ratio and visual scale, separate browser profiles",
+  "scope": "Nested editor table menu keyboard and mouse at narrow and ordinary widths",
+  "change": "Reflow labels and shortcuts when the visible editor intersection is below 360 CSS px.",
+  "checked": [
+    "pointer and Shift+F10 menu placement",
+    "trusted horizontal wheel closes the menu",
+    "End scrolls to the final command",
+    "Escape restores focus, cursor and scroll",
+    "tab switch removes old menu"
+  ],
+  "cases": [
+    {
+      "variant": "dsf-236-proof",
+      "rawReportSha256": "7cb87828d38581985fbe930ab08cbf5a66ca6054f9a07da07a0ea789005542f2",
+      "applicationSourceSha256": "a86d7ece1d029f1e309b77ced7a65f47b14ac3d3cd8c34cc07db348b91464f8b",
+      "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "cases": 4,
+      "behaviorErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "viewport": {
+        "width": 760,
+        "height": 690
+      },
+      "metrics": [
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2
+        }
+      ],
+      "clippedLabelStages": 16,
+      "clipping": [
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25,
+          "stage": "firstMouse",
+          "clippedItems": 1,
+          "overflowCssPixels": 16
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25,
+          "stage": "keyboard",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25,
+          "stage": "lastCommand",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25,
+          "stage": "reopened",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2,
+          "stage": "firstMouse",
+          "clippedItems": 1,
+          "overflowCssPixels": 16
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2,
+          "stage": "keyboard",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2,
+          "stage": "lastCommand",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2,
+          "stage": "reopened",
+          "clippedItems": 8,
+          "overflowCssPixels": 142
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25,
+          "stage": "firstMouse",
+          "clippedItems": 1,
+          "overflowCssPixels": 16
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25,
+          "stage": "keyboard",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25,
+          "stage": "lastCommand",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25,
+          "stage": "reopened",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2,
+          "stage": "firstMouse",
+          "clippedItems": 1,
+          "overflowCssPixels": 16
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2,
+          "stage": "keyboard",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2,
+          "stage": "lastCommand",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2,
+          "stage": "reopened",
+          "clippedItems": 21,
+          "overflowCssPixels": 269
+        }
+      ]
+    },
+    {
+      "variant": "dsf-candidate-proof",
+      "rawReportSha256": "6ba7358faa5465e9514195a248a223860a7432fc83bff401693b4332bff2af4c",
+      "applicationSourceSha256": "d56522769e4d588050d8c462c4d1261d00063317670f5af4318baded2e98ecc4",
+      "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "cases": 4,
+      "behaviorErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "viewport": {
+        "width": 760,
+        "height": 690
+      },
+      "metrics": [
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 1.25
+        },
+        {
+          "scale": 1.2,
+          "devicePixelRatio": 2
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 1.25
+        },
+        {
+          "scale": 1.5,
+          "devicePixelRatio": 2
+        }
+      ],
+      "clippedLabelStages": 0
+    },
+    {
+      "variant": "dsf-candidate-wide",
+      "rawReportSha256": "bddfcfa60b18f1c4f13cd7c054370b6a0f7ef2100dae1aff7264d5c339e379eb",
+      "applicationSourceSha256": "d56522769e4d588050d8c462c4d1261d00063317670f5af4318baded2e98ecc4",
+      "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "cases": 2,
+      "behaviorErrors": [],
+      "pageErrors": [],
+      "externalRequests": [],
+      "viewport": {
+        "width": 1280,
+        "height": 950
+      }
+    }
+  ],
+  "remaining": [
+    "physical multi-monitor transitions",
+    "other popup types and independent runtimes"
+  ]
+}

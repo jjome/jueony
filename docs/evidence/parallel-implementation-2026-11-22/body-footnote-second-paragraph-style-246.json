@@ -1,0 +1,576 @@
+{
+  "checklist": [
+    "N012"
+  ],
+  "date": "2026-11-23",
+  "scope": {
+    "story": "ordinary editable body footnote with exactly two paragraphs",
+    "paragraph": 1,
+    "ownerTuple": [
+      "section",
+      "parentParagraph",
+      "control",
+      "page",
+      "footnoteIndex"
+    ],
+    "testedOwner": [
+      0,
+      0,
+      2,
+      0,
+      0
+    ],
+    "samePageSibling": [
+      0,
+      2,
+      0,
+      0,
+      1
+    ],
+    "range": {
+      "start": 1,
+      "end": 3,
+      "units": "Unicode scalar values",
+      "text": "😀째"
+    },
+    "storedStyle": {
+      "name": "각주 강조",
+      "styleId": 22,
+      "charShapeId": 8
+    },
+    "formats": [
+      "hwp",
+      "hwpx"
+    ]
+  },
+  "isolatedCandidate": {
+    "nativePatch": {
+      "path": "build/n012-footnote-second-245-draft.patch",
+      "sha256": "86ddae17c3487c0b5b146f2a8fedbde39b31ff58b9ff688e98d5e6d253d749e6"
+    },
+    "applicationPatch": {
+      "path": "build/n012-second-footnote-style-app-246.patch",
+      "sha256": "dd03e523b5cff30952890867941d501e36d6dd61f9ebd5b630ae7e8c3295d8e8"
+    },
+    "native": {
+      "style": {
+        "path": "build/completion-final/n012-second-footnote-style-245-draft/native-proof.json",
+        "sha256": "fb6d5a6578f5d914c028eecae17057136f6e29101a709edd8940dcd004b1522a"
+      },
+      "layoutRollback": {
+        "path": "build/completion-final/n012-second-footnote-style-245-draft/layout-rollback.json",
+        "sha256": "b46179f0d1483ff1cb2689974b33591eb7ce4a0db4cd0ed900528d2ef184d8e4"
+      },
+      "preservationChecksPerFormat": 39,
+      "reflowFailurePreservedBytes": true,
+      "wrongOwnerPageOrStyleDefinitionRejected": true
+    },
+    "build": {
+      "customSourceSha256": "0d0bd588120a3b88ffa2cda7be30632286fb5057ffad1812e2067538b10c182a",
+      "wasmSha256": "c79d2b5fb398da02c3ce1b494fcb24d19befc120c45f0c9c1a952dafd6fb494c",
+      "sourceId": "n012-draft-86ddae17c3487c0b",
+      "patchCount": 246,
+      "evidence": {
+        "path": "apps/editor/.build/n012-second-footnote-style-app-workspace/apps/editor/evidence/dist-n012-footnote-second-ai-r2/build-evidence.json",
+        "sha256": "8ab186cdf754cb26ada71ff62449b85a3560e8ffa51ce543ded088c9bdc10085"
+      },
+      "nativePatch": {
+        "sha256": "86ddae17c3487c0b5b146f2a8fedbde39b31ff58b9ff688e98d5e6d253d749e6",
+        "name": "n012-footnote-second-245-draft.patch"
+      }
+    },
+    "manual": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-app-246-draft/chrome-ui-r2/proof-4631.json",
+        "sha256": "fda382d2cd30377266d7746eb118f13876e5441b195683d316c3e77613a91dbb"
+      },
+      "cases": [
+        {
+          "format": "hwp",
+          "fixture": {
+            "path": "build/completion-final/n012-two-paragraph-footnote-244/two-paragraph-footnote.hwp",
+            "sha256": "fd8293b5d64c1ff5dfa4d132161310fbaea463c4f58cbea040bea94fce272a9b"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 1,
+          "selection": {
+            "anchor": 3,
+            "focus": 1
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "firstParagraphPreserved": true,
+          "crossParagraphRejected": true,
+          "undoRedo": true,
+          "reopenedSha256": "77bdc3b196e1b02b2a8c6a96e57cdce645370623652d103d0cc561d6481fca15"
+        },
+        {
+          "format": "hwpx",
+          "fixture": {
+            "path": "build/completion-final/n012-two-paragraph-footnote-244/two-paragraph-footnote.hwpx",
+            "sha256": "4c501a07462f3acd63000c49ab5392d5563c06e5fb37638a71b5184e8c9e4d46"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 1,
+          "selection": {
+            "anchor": 3,
+            "focus": 1
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "firstParagraphPreserved": true,
+          "crossParagraphRejected": true,
+          "undoRedo": true,
+          "reopenedSha256": "3aa1daa3ab1587747eba49fd83534b4ea06ae2efdaf88d93ba4586e4d8844fb5"
+        }
+      ]
+    },
+    "legacy": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-app-246-draft/chrome-single-r2/proof-4630.json",
+        "sha256": "ec7781678cf557ccda93395d92483bd6d7ef9ea9c7d8a01cbc5ec2c10b326d2a"
+      },
+      "cases": [
+        {
+          "format": "hwp",
+          "fixture": {
+            "path": "build/n012-body-footnote-origin.hwp",
+            "sha256": "cfdcc198bd64490ecb92694fd3a272273852b88c8c00af59375eb94ddea53987"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 0,
+          "selection": {
+            "anchor": 5,
+            "focus": 3
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "undoRedo": true,
+          "reopenedSha256": "6484f4390b6182c46b33e3e747451e76914f24df554270f4985df12b36878580"
+        },
+        {
+          "format": "hwpx",
+          "fixture": {
+            "path": "build/n012-body-footnote-origin.hwpx",
+            "sha256": "f9f4917324c733aa7f2eba704984ef9b55c904893d87a44c9ff9f0ba2a6f447a"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 0,
+          "selection": {
+            "anchor": 5,
+            "focus": 3
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "undoRedo": true,
+          "reopenedSha256": "b889ac431d3c1377c6dfa8dcb97cb0c8ac7445e5bd541ef430423a68aa132532"
+        }
+      ]
+    },
+    "qwen": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-app-246-draft/chrome-ai-r2/chrome-qwen-4629.json",
+        "sha256": "4f618eb8783f1936c5b008e4a695b0ef9bcc42f4b6a7268d5675fa288b4561ac"
+      },
+      "model": "qwen35-review",
+      "providerSchema": "jueony_verified_stored_style",
+      "modelCalls": [
+        {
+          "scenario": "cancel-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "wrong-model-paragraph",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true,
+          "controlledOmissionOfParagraphRejected": true
+        },
+        {
+          "scenario": "approve-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "cancel-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "approve-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "stale-cas-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "stale-cas-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        }
+      ],
+      "browserExternalRequests": 0,
+      "browserErrors": 0,
+      "rejectedBeforeModel": [
+        "wrong page",
+        "wrong note owner",
+        "wrong paragraph",
+        "wrong stored style name",
+        "wrong original text",
+        "repeated selected text"
+      ],
+      "cases": [
+        {
+          "format": "hwp",
+          "unchangedBeforeApproval": true,
+          "cancelPreservedBytes": true,
+          "reviewIdentifiesSecondParagraph": true,
+          "firstParagraphBodySiblingAndStyleDefinitionsPreserved": true,
+          "savedAndReopenedSha256": "3295094370f04c743f1aa28edf44413120341f24d3b36e10c1cc57681a6a0d5c",
+          "undoRestoredExactSha256": "37510d059ea77ac55e7e035d9dd150c10b3a9a078771d8333b5c0f901c58351d"
+        },
+        {
+          "format": "hwpx",
+          "unchangedBeforeApproval": true,
+          "cancelPreservedBytes": true,
+          "reviewIdentifiesSecondParagraph": true,
+          "firstParagraphBodySiblingAndStyleDefinitionsPreserved": true,
+          "savedAndReopenedSha256": "60ee0dba131d027edcebb6978e556eee4f527dfef92b9c116e7bf0c09c5698cb",
+          "undoRestoredExactSha256": "0b1a103aa01ccdd59d99c8554dfeee88e7faa0f9acc4d816eb73cda010803d82"
+        }
+      ],
+      "approvalRaces": [
+        {
+          "format": "hwp",
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        },
+        {
+          "format": "hwpx",
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        }
+      ]
+    }
+  },
+  "official246": {
+    "status": "passed",
+    "build": {
+      "customSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+      "wasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+      "sourceId": "9322d61ad8a21e8d",
+      "patchCount": 246,
+      "evidence": {
+        "path": "apps/editor/.build/n012-footnote-second-246-official/apps/editor/dist/build-evidence.json",
+        "sha256": "57984689245fc727a9737942c8468aad0b95dc3bf25a085865ce8a1b3cc3a62a"
+      },
+      "nativePatch": {
+        "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-zz-zzzzz-n012-footnote-second-paragraph-style.patch",
+        "sha256": "86ddae17c3487c0b5b146f2a8fedbde39b31ff58b9ff688e98d5e6d253d749e6"
+      }
+    },
+    "manual": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-246-official/manual/proof-4632.json",
+        "sha256": "831d90458b5822b965d54124741e9def3afab4d783554625d5ef3d2b2af749e4"
+      },
+      "cases": [
+        {
+          "format": "hwp",
+          "fixture": {
+            "path": "build/completion-final/n012-two-paragraph-footnote-244/two-paragraph-footnote.hwp",
+            "sha256": "fd8293b5d64c1ff5dfa4d132161310fbaea463c4f58cbea040bea94fce272a9b"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 1,
+          "selection": {
+            "anchor": 3,
+            "focus": 1
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "firstParagraphPreserved": true,
+          "crossParagraphRejected": true,
+          "undoRedo": true,
+          "reopenedSha256": "77bdc3b196e1b02b2a8c6a96e57cdce645370623652d103d0cc561d6481fca15"
+        },
+        {
+          "format": "hwpx",
+          "fixture": {
+            "path": "build/completion-final/n012-two-paragraph-footnote-244/two-paragraph-footnote.hwpx",
+            "sha256": "4c501a07462f3acd63000c49ab5392d5563c06e5fb37638a71b5184e8c9e4d46"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 1,
+          "selection": {
+            "anchor": 3,
+            "focus": 1
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "firstParagraphPreserved": true,
+          "crossParagraphRejected": true,
+          "undoRedo": true,
+          "reopenedSha256": "3aa1daa3ab1587747eba49fd83534b4ea06ae2efdaf88d93ba4586e4d8844fb5"
+        }
+      ]
+    },
+    "legacy": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-246-official/legacy/proof-4633.json",
+        "sha256": "b2cd61659cd5f6af3b0f72a493aa75615d9220a0ed757f9308dd978573f1428a"
+      },
+      "cases": [
+        {
+          "format": "hwp",
+          "fixture": {
+            "path": "build/n012-body-footnote-origin.hwp",
+            "sha256": "cfdcc198bd64490ecb92694fd3a272273852b88c8c00af59375eb94ddea53987"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 0,
+          "selection": {
+            "anchor": 5,
+            "focus": 3
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "undoRedo": true,
+          "reopenedSha256": "6484f4390b6182c46b33e3e747451e76914f24df554270f4985df12b36878580"
+        },
+        {
+          "format": "hwpx",
+          "fixture": {
+            "path": "build/n012-body-footnote-origin.hwpx",
+            "sha256": "f9f4917324c733aa7f2eba704984ef9b55c904893d87a44c9ff9f0ba2a6f447a"
+          },
+          "owner": [
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          "paragraph": 0,
+          "selection": {
+            "anchor": 5,
+            "focus": 3
+          },
+          "styleId": 22,
+          "charShapeId": 8,
+          "exactRangeApplied": true,
+          "neighboringNoteAndBodyPreserved": true,
+          "undoRedo": true,
+          "reopenedSha256": "b889ac431d3c1377c6dfa8dcb97cb0c8ac7445e5bd541ef430423a68aa132532"
+        }
+      ]
+    },
+    "qwen": {
+      "proof": {
+        "path": "build/completion-final/n012-second-footnote-style-246-official/qwen/chrome-qwen-4634.json",
+        "sha256": "708d8a7b11f9e0495b68d1f1c3b09430b0f71730f18fa09308ce74db283cf7a8"
+      },
+      "model": "qwen35-review",
+      "providerSchema": "jueony_verified_stored_style",
+      "modelCalls": [
+        {
+          "scenario": "cancel-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "wrong-model-paragraph",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true,
+          "controlledOmissionOfParagraphRejected": true
+        },
+        {
+          "scenario": "approve-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "cancel-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "approve-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "stale-cas-hwp",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        },
+        {
+          "scenario": "stale-cas-hwpx",
+          "httpStatus": 200,
+          "bodyParagraphs": 0,
+          "references": 0,
+          "operations": 1,
+          "modelEchoedExactOperation": true
+        }
+      ],
+      "browserExternalRequests": 0,
+      "browserErrors": 0,
+      "rejectedBeforeModel": [
+        "wrong page",
+        "wrong note owner",
+        "wrong paragraph",
+        "wrong stored style name",
+        "wrong original text",
+        "repeated selected text"
+      ],
+      "cases": [
+        {
+          "format": "hwp",
+          "unchangedBeforeApproval": true,
+          "cancelPreservedBytes": true,
+          "reviewIdentifiesSecondParagraph": true,
+          "firstParagraphBodySiblingAndStyleDefinitionsPreserved": true,
+          "savedAndReopenedSha256": "3295094370f04c743f1aa28edf44413120341f24d3b36e10c1cc57681a6a0d5c",
+          "undoRestoredExactSha256": "37510d059ea77ac55e7e035d9dd150c10b3a9a078771d8333b5c0f901c58351d"
+        },
+        {
+          "format": "hwpx",
+          "unchangedBeforeApproval": true,
+          "cancelPreservedBytes": true,
+          "reviewIdentifiesSecondParagraph": true,
+          "firstParagraphBodySiblingAndStyleDefinitionsPreserved": true,
+          "savedAndReopenedSha256": "60ee0dba131d027edcebb6978e556eee4f527dfef92b9c116e7bf0c09c5698cb",
+          "undoRestoredExactSha256": "0b1a103aa01ccdd59d99c8554dfeee88e7faa0f9acc4d816eb73cda010803d82"
+        }
+      ],
+      "approvalRaces": [
+        {
+          "format": "hwp",
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        },
+        {
+          "format": "hwpx",
+          "staleApprovalRejected": true,
+          "concurrentChangeBytesPreserved": true
+        }
+      ]
+    },
+    "native": {
+      "style": {
+        "path": "build/completion-final/n012-second-footnote-style-246-official/native/native-proof.json",
+        "sha256": "3ca6ee96aa90c36e19bf8f8e12b635c7504d565609ebecfca97e040efec770c3"
+      },
+      "layoutRollback": {
+        "path": "build/completion-final/n012-second-footnote-style-246-official/native/layout-rollback.json",
+        "sha256": "1c4f2a86552d4c13c39c324d217bd6d04302ff1fba40ddf556f5b878fbe5b250"
+      },
+      "preservationChecksPerFormat": 39,
+      "reflowFailurePreservedBytes": true,
+      "wrongOwnerPageOrStyleDefinitionRejected": true
+    }
+  },
+  "limitations": [
+    "Evidence covers only the second paragraph of the specified two-paragraph body footnote and the existing single-paragraph control.",
+    "The AI request names the page, footnote, second paragraph, full original text, unique range and local stored style. Approval and file saving are separate.",
+    "Footnotes whose semantic owner or visible range cannot be verified remain outside this path. Table-cell endnotes, larger note structures and independent Hancom comparison were outside this run."
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["R12"],
+  "status": "integrated-focused-tests-passed",
+  "scope": "The production unified menu, document lifecycle, workbench exit and dialog code run against a simulated DOM and native IPC.",
+  "baseline": "File menu keyboard navigation followed by Exit and Cancel lost focus whether the DOM blurred the hidden menu item or retained it.",
+  "checks": [
+    "File menu keyboard cancellation returns to the File menu anchor in both DOM focus cases",
+    "Pointer menu cancellation restores the chat control",
+    "Native window close cancellation restores the editor frame",
+    "Dirty revision, recovery bytes and zero save, discard or exit IPC are preserved"
+  ],
+  "baselineReport": {
+    "path": "build/completion-final/r12-exit-menu-focus-node/baseline.tap",
+    "sha256": "ae8e7c8223014f57871a5e378b21786b4ff3e95af1194c002071101e8f645432",
+    "failed": 2
+  },
+  "integratedReport": {
+    "path": "build/r12-exit-focus-253-integrated.tap",
+    "sha256": "19d4f8deb3eb397633b474b2505ca2ae9b614175709c1d43153eaf44ac00df8f",
+    "passed": 19,
+    "failed": 0
+  },
+  "chrome253r7": {
+    "scope": "Real Chrome with the production File menu, synthetic unsaved documents and simulated native IPC.",
+    "applicationSourceSha256": "c766090953acf4267cc761512cca926db77eec5fb9eb88fc52b4af27a5477a22",
+    "passed": 2,
+    "failed": 0,
+    "externalRequests": 0,
+    "report": {
+      "path": "build/completion-final/r12-exit-focus-253-r7-chrome/result.json",
+      "sha256": "59d78d2e923bd93b9e893cd7d49fdffabf94f31ecc6190dd81b691927f434993"
+    }
+  },
+  "targetedBrowserRuns": 1,
+  "targetedNativeGuiRuns": 0
+}

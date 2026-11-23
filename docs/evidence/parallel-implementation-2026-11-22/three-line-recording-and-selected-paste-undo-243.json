@@ -1,0 +1,175 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "55d64ca189f86d6985e2f394a8959567392fda46766b2503025c48a7358d6cef",
+    "wasmSha256": "5e363155300b099dfd1e9c83d9bd7ef48be62db679cefcc6a82d19167bbd0eb7",
+    "patches": 243
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "model": "local-table-size-review",
+  "threeLineReportSha256": "01e3ca3c8562fdbd314b4a6d3a662fe8468b9b2fef2063e918d9d0b1071d60ff",
+  "selectedPasteReportSha256": "6e63f791f8036530aa5522d276aadad73c0e08c8877a61efacd5c1d89bf07810",
+  "baselineReportSha256": "3e75a0d4af6d0213eaf7c47de3981e88e0bf5187d73efe659285dc7163308569",
+  "ordinaryPasteSelection": [
+    {
+      "format": "hwp",
+      "case": "forward",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b",
+        "paragraphs": [
+          "AA first",
+          "second BB"
+        ]
+      }
+    },
+    {
+      "format": "hwp",
+      "case": "reverse",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "25c0d4bca7ba695a1c9b2968cdf350d73949cc7defdd8212c25d43914047f08b",
+        "paragraphs": [
+          "AA first",
+          "second BB"
+        ]
+      }
+    },
+    {
+      "format": "hwp",
+      "case": "single",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "4403b8a489ef4335d7c5e4d9a9920220fe9e76c231380a1c46c65bd738606a54",
+        "paragraphs": [
+          "AA 앞🙂 BB"
+        ]
+      }
+    },
+    {
+      "format": "hwp",
+      "case": "failed"
+    },
+    {
+      "format": "hwp",
+      "case": "collapsed",
+      "restoredInOneUndo": false
+    },
+    {
+      "format": "hwpx",
+      "case": "forward",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "46e0f350cb3502ae8098175377e195a4d06a38013d8ab35ee8e30c9a7e5564de",
+        "paragraphs": [
+          "AA first",
+          "second BB"
+        ]
+      }
+    },
+    {
+      "format": "hwpx",
+      "case": "reverse",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "46e0f350cb3502ae8098175377e195a4d06a38013d8ab35ee8e30c9a7e5564de",
+        "paragraphs": [
+          "AA first",
+          "second BB"
+        ]
+      }
+    },
+    {
+      "format": "hwpx",
+      "case": "single",
+      "restoredInOneUndo": true,
+      "saved": {
+        "sha256": "8f92ff2bf132b09b4dfd10c742375a8ab71942d5660b743179bd2f5f40a1cb72",
+        "paragraphs": [
+          "AA 앞🙂 BB"
+        ]
+      }
+    },
+    {
+      "format": "hwpx",
+      "case": "failed"
+    },
+    {
+      "format": "hwpx",
+      "case": "collapsed",
+      "restoredInOneUndo": false
+    }
+  ],
+  "recording": [
+    {
+      "format": "hwp",
+      "case": "three",
+      "verified": true,
+      "exactUndoRedo": true,
+      "reloadedReplay": true,
+      "changedSourceRefused": true,
+      "savedSha": "144a31cd11d89fcde95b5f4fb483053d15666d8ad791b7073afb7faffeb72aad"
+    },
+    {
+      "format": "hwp",
+      "case": "two",
+      "verified": true,
+      "exactUndoRedo": true,
+      "reloadedReplay": true,
+      "changedSourceRefused": true,
+      "savedSha": "d90b3d90b4b9c894f39d05b4203d421ac8c1d76ba3910bddc1ad4e32cbbea086"
+    },
+    {
+      "format": "hwp",
+      "case": "four",
+      "verified": true
+    },
+    {
+      "format": "hwp",
+      "case": "middle",
+      "verified": true
+    },
+    {
+      "format": "hwp",
+      "case": "selection",
+      "verified": true
+    },
+    {
+      "format": "hwpx",
+      "case": "three",
+      "verified": true,
+      "exactUndoRedo": true,
+      "reloadedReplay": true,
+      "changedSourceRefused": true,
+      "savedSha": "cb64449362ecfac5bc665856104bb57e4890f184dd49ffee334877c445923373"
+    },
+    {
+      "format": "hwpx",
+      "case": "two",
+      "verified": true,
+      "exactUndoRedo": true,
+      "reloadedReplay": true,
+      "changedSourceRefused": true,
+      "savedSha": "d0cc13bbc2a681ffb7bc7e9b3c4f39b8a5c2271a9ad43014b248908005742d2e"
+    },
+    {
+      "format": "hwpx",
+      "case": "four",
+      "verified": true
+    },
+    {
+      "format": "hwpx",
+      "case": "middle",
+      "verified": true
+    },
+    {
+      "format": "hwpx",
+      "case": "selection",
+      "verified": true
+    }
+  ],
+  "modelSawLiteralDocumentOrClipboardContents": false
+}

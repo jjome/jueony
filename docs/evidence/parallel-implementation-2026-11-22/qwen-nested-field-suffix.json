@@ -1,0 +1,48 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "local-table-size-review",
+  "results": [
+    {
+      "format": "hwp",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "set_table_cell",
+        "target": "s0p1t0c1p1t0",
+        "row": 0,
+        "column": 1,
+        "paragraph": 0,
+        "originalText": "B우😀et결재a END",
+        "text": "B우😀et결재a 승인됨😀"
+      },
+      "editableFrom": 8,
+      "rejectedGuardChange": true,
+      "fieldDefinitionsAndValuesUnchanged": true,
+      "siblingUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "httpStatus": 200,
+      "operation": {
+        "kind": "set_table_cell",
+        "target": "s0p1t0c1p1t0",
+        "row": 0,
+        "column": 1,
+        "paragraph": 0,
+        "originalText": "B우😀et결재a END",
+        "text": "B우😀et결재a 승인됨😀"
+      },
+      "editableFrom": 8,
+      "rejectedGuardChange": true,
+      "fieldDefinitionsAndValuesUnchanged": true,
+      "siblingUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "5f8c681b9b07b941a8f080617df4a1e6523d41665751ccb3b6ef9b8a83f53828",
+  "engineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec"
+}

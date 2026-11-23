@@ -1,5 +1,7 @@
 # 편집 엔진 연결 설계
 
+2026-11-23에 정리한 Windows Rust 편집기 구조와 이관 범위는 별도 설계에 있다. 아래는 레거시 편집기의 설계·회귀 자료다. [Rust 네이티브 설계](148-native-rust-architecture.md)
+
 ## 현행 MVP 연결 기준 — 2026-10-09 추가
 
 최신 구현 기준은 [Workspace·채팅·AI MVP 계획](11-workspace-agent-mvp-plan.md)의 4~8절이다. 기존 TypeScript shell과 Rust 런처·로컬 Studio/WASM을 재사용한다. 왼쪽 업무/채팅/폴더, 가운데 채팅, 오른쪽 편집기를 구성하며 사용자와 AI가 같은 열린 engine을 사용한다.

@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "1c6c7dffdb86952057a96f2e801e0b457080eea48d9a813ce8d2950086fa3527",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "b2ad868431ca299179264cf723c276b9d952c00533718d75023940d841db09e8"
+  },
+  "editor": {
+    "tests": 2471,
+    "pass": 2470,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "e0f06f756ba4d5eadca1e135829a21d715cf4bb3a4e33a14ab660b5b3ae4808a",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 157,
+    "pass": 157,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "4ab3a122074a8699aba65540623518ccf2a889dff622e441483e41d298a1d2d1"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 656,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r26-regression.json", "first-repeated-title-row-agent-253.json", "post-apply-page-hide-changes-253.json"]
+}

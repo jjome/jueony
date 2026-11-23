@@ -1,0 +1,430 @@
+[
+  {
+    "file": "section-end.hwp",
+    "caret": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 0,
+        "x": 129.8,
+        "y": 362.9
+      },
+      "control": 0,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 0,
+      "section": 0,
+      "virtualParagraph": 9
+    },
+    "hit": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 0,
+        "x": 129.82666666666665,
+        "y": 362.8733333333333
+      },
+      "control": 0,
+      "hit": true,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 0,
+      "section": 0,
+      "virtualParagraph": 9
+    },
+    "scope": "table-cell-endnote-owner-chain",
+    "owner": {
+      "Endnote": {
+        "after_decoration_letter": 41,
+        "before_decoration_letter": 0,
+        "decoration_is_user_char": false,
+        "list_header_property": 0,
+        "number": 4,
+        "number_shape": 0
+      }
+    },
+    "host": "InnerSecond",
+    "evidence": {
+      "complete": true,
+      "identityKnown": true,
+      "keys": [
+        "complete",
+        "context",
+        "control",
+        "identity",
+        "identityKnown",
+        "kind",
+        "leafHost",
+        "owner",
+        "paragraphs",
+        "parent",
+        "path",
+        "provenance",
+        "scope",
+        "section",
+        "version"
+      ],
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "paragraphs": [
+        "  NestedBeta",
+        "NestedContinuation"
+      ]
+    }
+  },
+  {
+    "file": "section-end.hwpx",
+    "caret": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 0,
+        "x": 129.8,
+        "y": 362.9
+      },
+      "control": 0,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 0,
+      "section": 0,
+      "virtualParagraph": 9
+    },
+    "hit": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 0,
+        "x": 129.82666666666665,
+        "y": 362.8733333333333
+      },
+      "control": 0,
+      "hit": true,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 0,
+      "section": 0,
+      "virtualParagraph": 9
+    },
+    "scope": "table-cell-endnote-owner-chain",
+    "owner": {
+      "Endnote": {
+        "after_decoration_letter": 41,
+        "before_decoration_letter": 0,
+        "decoration_is_user_char": false,
+        "list_header_property": 0,
+        "number": 4,
+        "number_shape": 0
+      }
+    },
+    "host": "InnerSecond",
+    "evidence": {
+      "complete": true,
+      "identityKnown": true,
+      "keys": [
+        "complete",
+        "context",
+        "control",
+        "identity",
+        "identityKnown",
+        "kind",
+        "leafHost",
+        "owner",
+        "paragraphs",
+        "parent",
+        "path",
+        "provenance",
+        "scope",
+        "section",
+        "version"
+      ],
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "paragraphs": [
+        "  NestedBeta",
+        "NestedContinuation"
+      ]
+    }
+  },
+  {
+    "file": "document-end.hwp",
+    "caret": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 1,
+        "x": 129.8,
+        "y": 220.5
+      },
+      "control": 0,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 1,
+      "section": 0,
+      "virtualParagraph": 4
+    },
+    "hit": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 1,
+        "x": 129.82666666666665,
+        "y": 220.47333333333336
+      },
+      "control": 0,
+      "hit": true,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 1,
+      "section": 0,
+      "virtualParagraph": 4
+    },
+    "scope": "table-cell-endnote-owner-chain",
+    "owner": {
+      "Endnote": {
+        "after_decoration_letter": 41,
+        "before_decoration_letter": 0,
+        "decoration_is_user_char": false,
+        "list_header_property": 0,
+        "number": 4,
+        "number_shape": 0
+      }
+    },
+    "host": "InnerSecond",
+    "evidence": {
+      "complete": true,
+      "identityKnown": true,
+      "keys": [
+        "complete",
+        "context",
+        "control",
+        "identity",
+        "identityKnown",
+        "kind",
+        "leafHost",
+        "owner",
+        "paragraphs",
+        "parent",
+        "path",
+        "provenance",
+        "scope",
+        "section",
+        "version"
+      ],
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "paragraphs": [
+        "  NestedBeta",
+        "NestedContinuation"
+      ]
+    }
+  },
+  {
+    "file": "document-end.hwpx",
+    "caret": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 1,
+        "x": 129.8,
+        "y": 220.5
+      },
+      "control": 0,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 1,
+      "section": 0,
+      "virtualParagraph": 4
+    },
+    "hit": {
+      "caret": {
+        "height": 12,
+        "pageIndex": 1,
+        "x": 129.82666666666665,
+        "y": 220.47333333333336
+      },
+      "control": 0,
+      "hit": true,
+      "offset": 2,
+      "paragraph": 0,
+      "parent": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "renderSection": 1,
+      "section": 0,
+      "virtualParagraph": 4
+    },
+    "scope": "table-cell-endnote-owner-chain",
+    "owner": {
+      "Endnote": {
+        "after_decoration_letter": 41,
+        "before_decoration_letter": 0,
+        "decoration_is_user_char": false,
+        "list_header_property": 0,
+        "number": 4,
+        "number_shape": 0
+      }
+    },
+    "host": "InnerSecond",
+    "evidence": {
+      "complete": true,
+      "identityKnown": true,
+      "keys": [
+        "complete",
+        "context",
+        "control",
+        "identity",
+        "identityKnown",
+        "kind",
+        "leafHost",
+        "owner",
+        "paragraphs",
+        "parent",
+        "path",
+        "provenance",
+        "scope",
+        "section",
+        "version"
+      ],
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "paragraphs": [
+        "  NestedBeta",
+        "NestedContinuation"
+      ]
+    }
+  }
+]

@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "8d6b6a5db37c1b6f408c84bb9f1cc33a0d91936ef3fc2bfeeb17f470827d7b96",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "55df06fd35a0774f6d27d9b8bec371b203a89e5d5647c22920c253a9cdaffc65"
+  },
+  "editor": {
+    "tests": 2450,
+    "pass": 2449,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "53c325de3554b49b08a546211d477bc482c929b7642597a6a11da236b9fc7659",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "6548761a49e5ce7379edd5e4497e90aae60dcc4001ad598a4785e726868e62a1"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r20-regression.json", "host-owner-window-edge-native-readback-253.json"]
+}

@@ -39,6 +39,28 @@ async function historyState(){return (await services()).evaluate(()=>{
 });}
 async function edit(value){const f=await services();await f.evaluate(value=>{const ih=window.__integrityServices.getInputHandler(),pos=ih.getCursorPosition();ih.executeOperation({kind:'snapshot',operationType:'integrity-check-edit',operation:w=>{w.insertText(0,0,0,value);return pos;}});},value);}
 async function records(){return page.evaluate(async()=>{const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('jueony-workspaces',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});try{return await new Promise((resolve,reject)=>{const r=db.transaction('documents').objectStore('documents').getAll();r.onsuccess=()=>resolve(r.result.map(d=>({id:d.id,workspaceId:d.workspaceId,name:d.name,dirty:d.dirty,updatedAt:d.updatedAt,viewUpdatedAt:d.viewUpdatedAt,view:d.view,integrity:d.integrity,checkpointToken:d.checkpointToken,bytes:[...d.bytes]})));r.onerror=()=>reject(r.error);});}finally{db.close();}});}
+async function legacyMetadata(update=false){
+ return page.evaluate(async update=>{
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('jueony-workspaces',1);
+   request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+  });
+  try{return await new Promise((resolve,reject)=>{
+   const tx=db.transaction('documents',update?'readwrite':'readonly'),store=tx.objectStore('documents');
+   const request=store.get('integrity-legacy');
+   let metadata;
+   request.onsuccess=()=>{
+    const record=request.result;
+    if(!record?.fixtureMetadata){tx.abort();return;}
+    const value=record.fixtureMetadata;
+    if(update){value.bytes[1]=7;store.put(record);}
+    metadata={date:value.date.toISOString(),bytes:[...value.bytes]};
+   };
+   tx.oncomplete=()=>resolve(metadata);
+   tx.onabort=()=>reject(tx.error??Error('Legacy extension metadata was missing'));
+  });}finally{db.close();}
+ },update);
+}
 async function observeCheckpointTransactions(target){
  await target.evaluate(()=>{
   const start=IDBDatabase.prototype.transaction;
@@ -98,6 +120,7 @@ try{
     const prefix=new TextEncoder().encode(JSON.stringify(['jueony-recovery',1,bad.id,bad.workspaceId,bad.name,bad.dirty,bad.updatedAt,bad.bytes.length])),payload=new Uint8Array(prefix.length+bad.bytes.length);payload.set(prefix);payload.set(bad.bytes,prefix.length);bad.integrity.value=[...new Uint8Array(await crypto.subtle.digest('SHA-256',payload))].map(b=>b.toString(16).padStart(2,'0')).join('');bad.bytes[bad.bytes.length-1]^=1;
     const meta=structuredClone(base);meta.id='integrity-metadata';meta.name='metadata-mismatch.hwpx';const future=structuredClone(base);future.id='integrity-future';future.integrity.version=2;
     const legacy=structuredClone(base);legacy.id='integrity-legacy';legacy.name='legacy-unsealed.hwpx';legacy.dirty=true;delete legacy.integrity;delete legacy.fileConnection;delete legacy.checkpointToken;
+    legacy.fixtureMetadata={date:new Date('2024-09-25T05:00:00.000Z'),bytes:new Uint8Array([2,3,5])};
     await new Promise((resolve,reject)=>{const tx=db.transaction('documents','readwrite');for(const d of [bad,meta,future,legacy])tx.objectStore('documents').put(d);tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error);});
    }finally{db.close();}
   });
@@ -106,7 +129,25 @@ try{
   assert.deepEqual(legacy.bytes,beforeReload.find(d=>d.id===legacy.id).bytes);if(legacy.integrity)assertTag(legacy);
   observations.push({kind:'isolated-damage',invalidIds:ids,recordsRetained:true,healthyAndLegacyOpened:true,legacyVersionAdopted:true});
  });
- await scenario('legacy restored draft gains checksum on next real automatic checkpoint',async()=>{await page.evaluate(()=>[...document.querySelectorAll('.document-tab')].find(e=>e.textContent==='legacy-unsealed.hwpx').click());await services();await edit('LEGACY UPGRADE ');const upgraded=await waitRecord('legacy-unsealed.hwpx',d=>Boolean(d.integrity)&&text(d.bytes).startsWith('LEGACY UPGRADE '));assertTag(upgraded);assert.equal(await(await active()).evaluate(()=>window.jueonyEditor.fileHandle()),null);observations.push({kind:'legacy-upgraded',id:upgraded.id,sha256:hash(upgraded.bytes)});});
+ await scenario('legacy restored draft gains checksum and preserves newer additive metadata',async()=>{
+  await page.evaluate(()=>[...document.querySelectorAll('.document-tab')].find(e=>e.textContent==='legacy-unsealed.hwpx').click());
+  await services();
+  assert.deepEqual(await legacyMetadata(),{date:'2024-09-25T05:00:00.000Z',bytes:[2,3,5]});
+  const updated=await legacyMetadata(true);
+  await edit('LEGACY UPGRADE ');
+  const upgraded=await waitRecord('legacy-unsealed.hwpx',d=>Boolean(d.integrity)&&text(d.bytes).startsWith('LEGACY UPGRADE '));
+  assertTag(upgraded);
+  assert.equal(await(await active()).evaluate(()=>window.jueonyEditor.fileHandle()),null);
+  assert.deepEqual(await legacyMetadata(),updated);
+  await execute(upgraded.view?.fitMode==='fitWidth'?'view:zoom-100':'view:zoom-fit-width');
+  const viewUpdated=await waitRecord('legacy-unsealed.hwpx',d=>d.viewUpdatedAt>upgraded.viewUpdatedAt);
+  assert.deepEqual(viewUpdated.integrity,upgraded.integrity);
+  assert.deepEqual(await legacyMetadata(),updated);
+  await page.reload();await ready(page);
+  assert.deepEqual(await legacyMetadata(),updated);
+  observations.push({kind:'legacy-upgraded',id:upgraded.id,sha256:hash(upgraded.bytes),
+   additiveMetadataPreserved:true,viewOnlyUpdatePreservedMetadata:true});
+ });
  }
  if(!integrityOnly)await scenario('a stale app tab cannot overwrite or discard a newer committed checkpoint',async()=>{
   const parent=page,context=await browser.createBrowserContext();

@@ -1,0 +1,105 @@
+{
+  "task": "N017",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawReportSha256": "6a0727476550e8047303feaeb9263dfa7e0389b91bfef81450249043f56da85c",
+  "isolatedChromeProfiles": true,
+  "distinctBrowserProcesses": true,
+  "tested": "Chrome environment import in two workspaces, restart, and separate profile",
+  "steps": {
+    "beforeA": {
+      "name": "workspace-A.hwp",
+      "pageWidthUnits": 53291,
+      "zoom": 0.84,
+      "fitMode": "none",
+      "ribbon": "편집",
+      "sha256": "62d0327e68850fc74c06058855ee0480c1239f9e03742b8dcfe4b659ddcfe953"
+    },
+    "beforeB": {
+      "name": "workspace-B.hwpx",
+      "pageWidthUnits": 72283,
+      "zoom": 1.26,
+      "fitMode": "none",
+      "ribbon": "편집",
+      "sha256": "1d3efe3ea94bec1ccf56c6002f56fdf7bb37be880c940f5c1f8a3a75403c6c0f"
+    },
+    "importedA": {
+      "name": "workspace-A.hwp",
+      "pageWidthUnits": 53291,
+      "zoom": 0.84,
+      "fitMode": "none",
+      "ribbon": "쪽",
+      "sha256": "62d0327e68850fc74c06058855ee0480c1239f9e03742b8dcfe4b659ddcfe953"
+    },
+    "importedB": {
+      "name": "workspace-B.hwpx",
+      "pageWidthUnits": 72283,
+      "zoom": 1.26,
+      "fitMode": "none",
+      "ribbon": "쪽",
+      "sha256": "1d3efe3ea94bec1ccf56c6002f56fdf7bb37be880c940f5c1f8a3a75403c6c0f"
+    },
+    "rejectedImportB": {
+      "name": "workspace-B.hwpx",
+      "pageWidthUnits": 72283,
+      "zoom": 1.26,
+      "fitMode": "none",
+      "ribbon": "쪽",
+      "sha256": "1d3efe3ea94bec1ccf56c6002f56fdf7bb37be880c940f5c1f8a3a75403c6c0f"
+    },
+    "newA": {
+      "name": "새 문서.hwp",
+      "pageWidthUnits": 63213,
+      "zoom": 0.8080208827717134,
+      "fitMode": "fitWidth",
+      "ribbon": "쪽",
+      "sha256": "329575983cdd8e4dd7c3da2d92ebfe3682c5379aa300e9e3974596a6fa578e6f"
+    },
+    "newB": {
+      "name": "새 문서.hwp",
+      "pageWidthUnits": 63213,
+      "zoom": 0.8080208827717134,
+      "fitMode": "fitWidth",
+      "ribbon": "쪽",
+      "sha256": "a4fe795bf5c11a23a0a8981374d59c46f53472b564492029f00ab7ae943ef6e2"
+    },
+    "controlAfter": {
+      "name": "새 문서.hwp",
+      "pageWidthUnits": 59528,
+      "zoom": 0.8832052412750409,
+      "fitMode": "none",
+      "ribbon": "편집",
+      "sha256": "5060df7ccb1015709025f48e30c78c35b6ef40f7767d017454c0d7edb9873aac"
+    },
+    "restartedA": {
+      "name": "workspace-A.hwp",
+      "pageWidthUnits": 53291,
+      "zoom": 0.84,
+      "fitMode": "none",
+      "ribbon": "쪽",
+      "sha256": "62d0327e68850fc74c06058855ee0480c1239f9e03742b8dcfe4b659ddcfe953"
+    },
+    "restartedB": {
+      "name": "workspace-B.hwpx",
+      "pageWidthUnits": 72283,
+      "zoom": 1.26,
+      "fitMode": "none",
+      "ribbon": "쪽",
+      "sha256": "1d3efe3ea94bec1ccf56c6002f56fdf7bb37be880c940f5c1f8a3a75403c6c0f"
+    },
+    "restartedNew": {
+      "name": "새 문서.hwp",
+      "pageWidthUnits": 63213,
+      "zoom": 0.8080208827717134,
+      "fitMode": "fitWidth",
+      "ribbon": "쪽",
+      "sha256": "c53e9b9f5b3f3a06781d69d633b55d60da1e1658f6b4d5bffedfc91088a0eb6a"
+    }
+  },
+  "unsupportedImportError": "지원하지 않는 환경 파일 또는 버전입니다.",
+  "preferencesUnchangedAfterRejectedImport": true,
+  "sourceDocumentBytesPreserved": true,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "focusedNodeTestsPassed": 57
+}

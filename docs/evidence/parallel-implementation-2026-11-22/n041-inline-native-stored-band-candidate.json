@@ -1,0 +1,291 @@
+{
+  "checklist": [
+    "N041"
+  ],
+  "date": "2026-11-23",
+  "patch": "engine/patches/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-zz-n041-inline-tac-stored-band.patch",
+  "patchSha256": "3cb6b08c755daa47d42ca11fe672b9d2b50a5cd60ae34e082bc10fcb4f5157c2",
+  "validatedBuild": "isolated 239-based dev WASM",
+  "engineWasmSha256": "b08ac3ea7b33dcf83c67b03b7ba0230f95066d45ebbbceff29ab41bdade26a22",
+  "roundtripReportSha256": "516691dbf10ebdbbe526f321aa9f65dd79b35d063700ce4c5e9ec0f8df63cbb6",
+  "negativeReportSha256": "4e36caf03342ac7f4cbb0661b36b7560a9d3f7c24f814e77c31b01bc532b0ff2",
+  "cases": [
+    {
+      "fixture": "public",
+      "input": "브라우저 검사 셀",
+      "sourceSha256": "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2",
+      "stages": {
+        "baseline": {
+          "status": "checked",
+          "pages": 15,
+          "tables": [
+            {
+              "page": 3,
+              "x": 77.5,
+              "y": 299.7,
+              "w": 634.8,
+              "h": 697.2
+            }
+          ]
+        },
+        "grow": {
+          "status": "checked",
+          "pages": 16,
+          "tables": [
+            {
+              "page": 4,
+              "x": 77.5,
+              "y": 115.2,
+              "w": 634.8,
+              "h": 745.2
+            }
+          ]
+        },
+        "repeat": {
+          "status": "checked",
+          "pages": 16,
+          "tables": [
+            {
+              "page": 4,
+              "x": 77.5,
+              "y": 115.2,
+              "w": 634.8,
+              "h": 745.2
+            }
+          ]
+        },
+        "shrink": {
+          "status": "checked",
+          "pages": 15,
+          "tables": [
+            {
+              "page": 3,
+              "x": 77.5,
+              "y": 299.7,
+              "w": 634.8,
+              "h": 697.2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "fixture": "public",
+      "input": "호환성 검사 셀",
+      "sourceSha256": "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2",
+      "stages": {
+        "baseline": {
+          "status": "checked",
+          "pages": 15,
+          "tables": [
+            {
+              "page": 3,
+              "x": 77.5,
+              "y": 299.7,
+              "w": 634.8,
+              "h": 697.2
+            }
+          ]
+        },
+        "grow": {
+          "status": "checked",
+          "pages": 16,
+          "tables": [
+            {
+              "page": 4,
+              "x": 77.5,
+              "y": 115.2,
+              "w": 634.8,
+              "h": 737.2
+            }
+          ]
+        },
+        "repeat": {
+          "status": "checked",
+          "pages": 16,
+          "tables": [
+            {
+              "page": 4,
+              "x": 77.5,
+              "y": 115.2,
+              "w": 634.8,
+              "h": 737.2
+            }
+          ]
+        },
+        "shrink": {
+          "status": "checked",
+          "pages": 15,
+          "tables": [
+            {
+              "page": 3,
+              "x": 77.5,
+              "y": 299.7,
+              "w": 634.8,
+              "h": 697.2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "fixture": "synthetic",
+      "input": "가가",
+      "sourceSha256": "1f915f92aac9cb1bf30d7d9805d06b46f7493f15108dcb0d4821a1e2ee647a4a",
+      "stages": {
+        "baseline": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 13.3
+            }
+          ]
+        },
+        "grow": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 35.3
+            }
+          ]
+        },
+        "repeat": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 35.3
+            }
+          ]
+        },
+        "shrink": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 13.3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "fixture": "synthetic",
+      "input": "가가가",
+      "sourceSha256": "1f915f92aac9cb1bf30d7d9805d06b46f7493f15108dcb0d4821a1e2ee647a4a",
+      "stages": {
+        "baseline": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 13.3
+            }
+          ]
+        },
+        "grow": {
+          "status": "checked",
+          "pages": 3,
+          "tables": [
+            {
+              "page": 2,
+              "x": 13.3,
+              "y": 16,
+              "w": 14.7,
+              "h": 56.7
+            }
+          ]
+        },
+        "repeat": {
+          "status": "checked",
+          "pages": 3,
+          "tables": [
+            {
+              "page": 2,
+              "x": 13.3,
+              "y": 16,
+              "w": 14.7,
+              "h": 56.7
+            }
+          ]
+        },
+        "shrink": {
+          "status": "checked",
+          "pages": 2,
+          "tables": [
+            {
+              "page": 1,
+              "x": 13.3,
+              "y": 37.3,
+              "w": 14.7,
+              "h": 13.3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "boundaryControls": [
+    {
+      "name": "ordinary HWPX inline table",
+      "sourceSha": "7761c3ba7932cc83c4c14b6e16f044fd92395cc7de915206de78385807c5363e",
+      "sameExportSha": "b0ee8ae72a2d8285e34340083cf8780e3457c5d538fba66cc9a7849aaba4d383",
+      "sameLayout": true,
+      "sameLoss": true
+    },
+    {
+      "name": "HWP floating table",
+      "sourceSha": "b772b76ef1d773c8e6857f63eb3dde333c9c0b3457966b985f5adfc258db0fda",
+      "sameExportSha": "ee6a7dff06af10dcb274f2e0ef8265efd2db057ad5a4f15102017f87a889f8bd",
+      "sameLayout": true,
+      "sameLoss": true
+    },
+    {
+      "name": "HWP ordinary body edit",
+      "sourceSha": "14f285f6289ab929c5bcb4b45ea5677c604b5c4eaf8203618957a59ce5b4ddfe",
+      "sameExportSha": "d6f2e30883ec37f3931b6c3da02933a76c3aedb5b590d8a7ed870f53dfb09c6f",
+      "sameLayout": true,
+      "sameLoss": true
+    },
+    {
+      "name": "HWP empty table with native-tagged successor row",
+      "sourceSha": "38f3229d11ab97102d77f714924ae76a420846198bfd8963f1cdc3243ae40f8f",
+      "sameExportSha": "353aaa280f1ccdfcda78a8977e29beeb74b8a61f39cb297b9e544e289f2f8123",
+      "sameLayout": true,
+      "sameLoss": true
+    },
+    {
+      "name": "public MCST HWP open and untouched save",
+      "sourceSha": "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2",
+      "sameExportSha": "f6e1e0dc78677c6e03d309a1e6da696f36e541c835718c105a9717d0d4bb6317",
+      "sameLayout": true,
+      "sameLoss": true
+    }
+  ],
+  "remaining": [
+    "official WASM and default Chrome integration",
+    "independent Hangul comparison"
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "checklist": [
+    "N041"
+  ],
+  "date": "2026-11-23",
+  "engineWasmSha256": "4e58f311a408cccf041edba007357d09857af3107060199971c7ddf9e75f1cf0",
+  "engineSourceId": "bdcccf1a47c5eef5",
+  "applicationSourceSha256": "035550103c1085037aeacdbec403bfc061c0a285449ed0e160a720165c9ecb8b",
+  "originalSha256": "c61a13b249183a675d38d5badfa3af610edcf99a403622440fc81b7f52b348f2",
+  "browser": "Chrome/158.0.8127.37",
+  "nativeReportSha256": "6dce76c9db047040401c2d9338c1f65aa841db90244d9f2f8f63ca677f27eac7",
+  "browserReportSha256": "414c176e35de75942560cf82088bf8ad1f8f0ce1a2a75aa92d9ad1a75af9019b",
+  "corpusReportSha256": "09c3caa7af8b1e42f822c3ab7a14320ff004ee02534820742dfb394609e917dd",
+  "nativeCases": [
+    {
+      "fixture": "public",
+      "pages": [
+        15,
+        16,
+        16,
+        15
+      ],
+      "checks": [
+        "checked",
+        "checked",
+        "checked",
+        "checked"
+      ]
+    },
+    {
+      "fixture": "public",
+      "pages": [
+        15,
+        16,
+        16,
+        15
+      ],
+      "checks": [
+        "checked",
+        "checked",
+        "checked",
+        "checked"
+      ]
+    },
+    {
+      "fixture": "synthetic",
+      "pages": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "checks": [
+        "checked",
+        "checked",
+        "checked",
+        "checked"
+      ]
+    },
+    {
+      "fixture": "synthetic",
+      "pages": [
+        2,
+        3,
+        3,
+        2
+      ],
+      "checks": [
+        "checked",
+        "checked",
+        "checked",
+        "checked"
+      ]
+    }
+  ],
+  "browserCases": [
+    {
+      "label": "browserPrevious",
+      "grow": [
+        {
+          "page": 4,
+          "x": 77.5,
+          "y": 115.2,
+          "w": 634.8,
+          "h": 745.2
+        }
+      ],
+      "shrink": [
+        {
+          "page": 3,
+          "x": 77.5,
+          "y": 299.7,
+          "w": 634.8,
+          "h": 697.2
+        }
+      ],
+      "undoExact": true
+    },
+    {
+      "label": "nodePrevious",
+      "grow": [
+        {
+          "page": 4,
+          "x": 77.5,
+          "y": 115.2,
+          "w": 634.8,
+          "h": 737.2
+        }
+      ],
+      "shrink": [
+        {
+          "page": 3,
+          "x": 77.5,
+          "y": 299.7,
+          "w": 634.8,
+          "h": 697.2
+        }
+      ],
+      "undoExact": true
+    }
+  ],
+  "corpus": {
+    "total": 12,
+    "passed": 12,
+    "failed": 0
+  },
+  "remaining": [
+    "independent Hangul comparison"
+  ]
+}

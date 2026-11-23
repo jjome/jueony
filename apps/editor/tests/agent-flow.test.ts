@@ -1,5 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {runOnce} from '../src/mvp/run-once.ts';
 import {readReferences} from '../src/mvp/references.ts';
 import type {Snapshot} from '../src/mvp/model.ts';
@@ -64,7 +65,7 @@ test('표 편집 승인 화면에는 사본에서 먼저 검증한 결과를 전
   const context={...h.options.context,document:{...base,structure:before},references:[{id:'ref',name:'검수 자료',text:'검수 원문',characters:5,sha256:'0'.repeat(64)}]};
   const editor={...h.options.editor,preflight:async(_base:Snapshot,_proposal:unknown,includeStructure?:boolean)=>{
    events.push('preflight');assert.equal(includeStructure,true);
-   if(mode==='invalid')throw Error('사본 검사 실패');return after;
+   if(mode==='invalid')throw Error('사본 검사 실패');return {before,after};
   }};
   const result=runOnce({...h.options,context,editor,reviewReferenceChanges:async review=>{
    events.push('review');assert.deepEqual(review.verifiedStructure,{before,after});assert.equal(h.counts().applies,0);
@@ -75,6 +76,53 @@ test('표 편집 승인 화면에는 사본에서 먼저 검증한 결과를 전
   else await assert.rejects(result);
   assert.deepEqual(events,mode==='invalid'?['preflight']:['preflight','review']);
   assert.equal(h.counts().applies,mode==='approve'?1:0);
+ }
+});
+test('HWP 셀 미주 저장 스타일은 사본 조판과 저장 증거를 모델 요청보다 먼저 확인한다',async()=>{
+ const target='s0p1t0',originalText='가😀나다라',selectedText='😀나',styleName='문서 강조',fingerprint='a'.repeat(64);
+ const position={target,page:0,row:0,column:0,noteIndex:0,paragraph:0} as const;
+ const source={...position,owner:{section:0,parent:1,control:0,path:[{controlIndex:0,cellIndex:0,cellParaIndex:0}]},
+  fingerprint,textFingerprint:createHash('sha256').update(originalText).digest('hex'),firstOffset:2,pageCount:1};
+ const structure={sections:[],paragraphs:[],tables:[],unsupportedControls:[],styles:[{id:4,name:styleName,type:1}],
+  storedCharacterStyles:{4:{styleId:4,definitionSha256:'b'.repeat(64)}}} as Snapshot['structure'];
+ const operation={kind:'apply_cell_endnote_character_style',...position,originalText,originalFingerprint:fingerprint,
+  storedStyle:{styleId:4,start:1,count:2,originalText:selectedText}} as const;
+ const request=`1쪽 표 ${target}의 1행 1열 셀 첫 번째 미주 첫 번째 문단 "${originalText}"에서 "${selectedText}"에 저장 글자 스타일 "${styleName}"을 적용해 주세요.`;
+ const generation={message:'선택한 미주 글자 스타일을 확인했습니다.',sourceIds:[],operations:[operation]};
+ for(const mode of ['copy-failed','wrong-copy','foreign-reference','stale-copy','cancel','approved','hwpx']){
+  const h=harness(),events:string[]=[];
+  const sourceFormat=mode==='hwpx'?'hwpx':'hwp';
+  const document={...base,sourceFormat,structure,cellEndnoteStyleSources:{[`${target}:r0c0n0p0`]:source}} as Snapshot;
+  const references=mode==='foreign-reference'?[{id:'outside',name:'다른 문서',text:'외부 원문',characters:5,sha256:'0'.repeat(64)}]:[];
+  const editor={...h.options.editor,preflight:async(_base:Snapshot,next:unknown,includeStructure?:boolean)=>{
+   events.push('copy');
+   assert.equal(includeStructure,true);
+   assert.deepEqual((next as typeof generation).operations,[operation]);
+   if(mode==='copy-failed')throw Error('사본 조판 검사 실패');
+   if(mode==='stale-copy')h.setRevision();
+   return {before:structure!,after:structure!,cellEndnoteStyle:{...position,column:mode==='wrong-copy'?1:0,originalText,selectedText,styleName}};
+  }};
+  const options={...h.options,context:{request,document,references,history:[]},editor,
+   port:{generate:async(input:typeof h.options.context)=>{
+    events.push('model');
+    assert.deepEqual(input.document.nodes,[]);
+    assert.deepEqual(input.references,[]);
+    assert.deepEqual(input.history,[]);
+    assert.equal(input.document.sourceFormat,sourceFormat);
+    return generation;
+   }},
+   reviewReferenceChanges:async()=>{
+    events.push('review');
+    assert.equal(h.counts().applies,0);
+    return mode!=='cancel';
+   },
+  };
+  const result=runOnce(options);
+  if(mode==='approved'||mode==='hwpx')assert.equal((await result).receipt?.operationCount,1);
+  else await assert.rejects(result);
+  assert.deepEqual(events,mode==='foreign-reference'?[]:mode==='hwpx'?['model','copy','review']:
+   mode==='approved'||mode==='cancel'?['copy','model','copy','review']:['copy'],mode);
+  assert.equal(h.counts().applies,Number(mode==='approved'||mode==='hwpx'),mode);
  }
 });
 const txt={kind:'file',name:'자료.txt',queryPermission:async()=>'granted',getFile:async()=>new File(['disk'],'자료.txt')};

@@ -1,0 +1,308 @@
+diff --git a/src/renderer/composer/unchanged_native_tac.rs b/src/renderer/composer/unchanged_native_tac.rs
+index 19a4c8cb..d3696fb4 100644
+--- a/src/renderer/composer/unchanged_native_tac.rs
++++ b/src/renderer/composer/unchanged_native_tac.rs
+@@ -2,7 +2,7 @@
+ //! Only selects Native's existing half-spacing policy. This proves neither
+ //! physical fit nor a source-row, reset, origin, or serialization authority.
+ use super::*;
+-use crate::model::raw_provenance::supports_nested_tac_spacing;
++use crate::model::raw_provenance::{supports_nested_tac_spacing, unchanged_reset_input};
+ use crate::renderer::height_measurer::{HeightMeasurer, MeasuredTable};
+ use crate::model::table::{Table, TablePageBreak};
+ fn exact(a:f64,b:f64)->bool{a.is_finite()&&b.is_finite()&&(a-b).abs()<=f64::EPSILON*a.abs().max(b.abs()).max(1.0)*8.0}
+@@ -83,6 +83,25 @@ fn native_empty_tac_spacing(
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Option<&Paragraph>,ci:usize,seg:&LineSeg,
+     measurements:&[MeasuredTable],styles:&ResolvedStyleSet,dpi:f64)->bool{
++    checked_native_tac_spacing(index, para, next, ci, seg, measurements, styles, dpi, false)
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn unchanged_native_tac_paint_spacing(index:usize,para:&Paragraph,next:Option<&Paragraph>,ci:usize,seg:&LineSeg,
++    measurements:&[MeasuredTable],styles:&ResolvedStyleSet,dpi:f64)->bool{
++    checked_native_tac_spacing(index, para, next, ci, seg, measurements, styles, dpi, styles.native_endnote_color_paint_host == Some(index))
++}
++
++fn nested_table_has_detached_endnote(table: &Table) -> bool {
++    table.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|para| &para.controls)
++        .any(|control| matches!(control, Control::Table(child) if
++            child.cells.iter().flat_map(|cell| &cell.paragraphs).flat_map(|para| &para.controls)
++                .any(|inner| matches!(inner, Control::Endnote(_)))))
++}
++
++#[allow(clippy::too_many_arguments)]
++fn checked_native_tac_spacing(index:usize,para:&Paragraph,next:Option<&Paragraph>,ci:usize,seg:&LineSeg,
++    measurements:&[MeasuredTable],styles:&ResolvedStyleSet,dpi:f64,paint:bool)->bool{
+     if ci!=0 || para.controls.len()!=1 || !para.text.is_empty() || para.char_count!=9
+       || !para.char_offsets.is_empty() || para.line_segs.len()!=1
+       || !std::ptr::eq(seg,&para.line_segs[0]) || seg.text_start!=0
+@@ -129,7 +148,26 @@ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Opti
+       || table.common.margin.bottom!=margins[3] {return false;}
+     // The half-spacing formula reads no frame top, width, or available height.
+     // Allocation/overflow checks remain with the existing layout pipeline.
+-    crate::model::raw_provenance::unchanged_native_tac_spacing_input(index,para,next,styles.reset_flow_context,
+-      styles.supplemental_metrics.is_none()&&styles.kerning_measurement_context.is_none()&&styles.horizontal_shaping_context.is_none())
+-      && (!bounded_nested || matches_fresh_nested_measurement(table, measured, styles, dpi))
++    let exact_font_sources = styles.kerning_measurement_context.is_some() || styles.horizontal_shaping_context.is_some();
++    let portable = !exact_font_sources && styles.supplemental_metrics.is_none();
++    if portable {
++        return crate::model::raw_provenance::unchanged_native_tac_spacing_input(index,para,next,styles.reset_flow_context,true)
++            && (!bounded_nested || matches_fresh_nested_measurement(table, measured, styles, dpi));
++    }
++    if !paint || exact_font_sources || !bounded_nested || !nested_table_has_detached_endnote(table)
++        || styles.char_styles.len() > 128 || styles.para_styles.len() > 128 || styles.border_styles.len() > 128
++        || !unchanged_reset_input(index,para,styles.reset_flow_context,true)
++        || !next.is_some_and(|next| unchanged_reset_input(index+1,next,styles.reset_flow_context,true))
++        || !crate::model::raw_provenance::unchanged_native_tac_spacing_input(index,para,next,styles.reset_flow_context,true)
++    {
++        return false;
++    }
++    // An already observed, unchanged table and its immediate successor can
++    // retain the native paint gap when browser metrics don't change table
++    // geometry. The physical allocation budget and stored full-gap successor
++    // rule are unchanged. Detached note glyphs are measured separately.
++    let mut portable_styles = styles.clone();
++    portable_styles.supplemental_metrics = None;
++    matches_fresh_nested_measurement(table, measured, &portable_styles, dpi)
++        && matches_fresh_nested_measurement(table, measured, styles, dpi)
+ }
+diff --git a/src/renderer/composer.rs b/src/renderer/composer.rs
+index a6b8e92c..e6bf198d 100644
+--- a/src/renderer/composer.rs
++++ b/src/renderer/composer.rs
+@@ -645,7 +645,7 @@ pub(crate) fn owned_rowbreak_tac_height(para: &Paragraph, control_index: usize)
+ /// unchanged blank TAC host. No row/cache authority or source geometry is issued.
+ #[path="composer/unchanged_native_tac.rs"]
+ mod unchanged_native_tac;
+-pub(crate) use unchanged_native_tac::unchanged_native_tac_spacing;
++pub(crate) use unchanged_native_tac::{unchanged_native_tac_paint_spacing, unchanged_native_tac_spacing};
+ 
+ pub(crate) fn tac_host_trailing_spacing(
+     para: &Paragraph,
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+index cffffb17..8118e4f6 100644
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -14995,7 +14995,7 @@ impl LayoutEngine {
+                 if let Some(seg) = host_seg {
+                     if seg.line_spacing > 0 {
+                         let native_stored_layout = self.profile.get().hwp5_stored_pagination_layout()
+-                            && (!self.profile.get().session_edited() || (self.profile.get().native_hwp5_layout() && crate::renderer::composer::unchanged_native_tac_spacing(
++                            && (!self.profile.get().session_edited() || (self.profile.get().native_hwp5_layout() && crate::renderer::composer::unchanged_native_tac_paint_spacing(
+                                 para_index,para,paragraphs.get(para_index+1),control_index,seg,measured_tables,
+                                 styles,self.dpi)));
+                         y_offset += if crate::renderer::composer::tac_next_line_full_spacing(
+diff --git a/src/renderer/style_resolver.rs b/src/renderer/style_resolver.rs
+index 59a43861..0b11726d 100644
+--- a/src/renderer/style_resolver.rs
++++ b/src/renderer/style_resolver.rs
+@@ -445,6 +445,7 @@ pub struct ResolvedStyleSet {
+     /// Current read-only reset inputs; never grant row/raw cache permissions.
+     pub(crate) reset_flow_contexts: Vec<Option<[u8; 32]>>,
+     pub(crate) reset_flow_context: Option<[u8; 32]>,
++    pub(crate) native_endnote_color_paint_host: Option<usize>,
+     /// 테두리/배경 스타일 목록 (border_fills[id]에 대응)
+     pub border_styles: Vec<ResolvedBorderStyle>,
+     /// 문단 번호 정의 목록 (numberings[id]에 대응)
+@@ -663,6 +664,7 @@ pub fn resolve_styles_with_variant(
+         section_tab_widths: Vec::new(),
+         reset_flow_contexts: Vec::new(),
+         reset_flow_context: None,
++        native_endnote_color_paint_host: None,
+         border_styles,
+         numberings,
+         bullets,
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+index db7b236b..ab19faac 100644
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -783,6 +783,13 @@ fn bounded_reset_digest<T: Serialize>(value: &T, budget: &mut usize) -> Option<[
+         .then(|| *writer.hash.finalize().as_bytes())
+ }
+ 
++/// An edit-session paint stamp over the exact current section, independent of
++/// raw storage seals. No persisted input or serializer permission is modified.
++pub(crate) fn native_endnote_paint_section_digest(section: &crate::model::document::Section) -> Option<[u8; 32]> {
++    let mut budget = 256 * 1024;
++    bounded_reset_digest(&(&section.section_def, &section.paragraphs), &mut budget)
++}
++
+ impl crate::model::document::Document {
+     /// One current context calculation per pass. No body/cell text participates:
+     /// editing a later paragraph is not evidence that a preceding reset is stale.
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index 183b74fb..71137f45 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -176,6 +176,14 @@ pub(crate) struct RenderNormalizationState {
+     pub(crate) overlay: Arc<RenderNormalizationOverlay>,
+ }
+ 
++/// Paint-only state issued by the bounded native endnote color edit.
++#[derive(Debug, Clone, Copy)]
++pub(crate) struct NativeEndnoteColorPaint {
++    pub(super) section: usize,
++    pub(super) table_host: usize,
++    pub(super) section_digest: [u8; 32],
++}
++
+ /// HWP 문서 핵심 도메인 모델
+ ///
+ /// 문서 데이터, 레이아웃 상태, 설정, 캐시를 포함한다.
+@@ -278,7 +286,8 @@ pub struct DocumentCore {
+     pub(crate) overflow_links_cache:
+         RefCell<HashMap<usize, Vec<queries::doc_tree_nav::OverflowLink>>>,
+     /// Undo/Redo용 Document 스냅샷 저장소 (ID → Document 클론)
+-    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>)>,
++    pub(crate) snapshot_store: Vec<(u32, Document, std::collections::HashSet<RenderPath>, Option<NativeEndnoteColorPaint>)>,
++    pub(crate) native_endnote_color_paint: Option<NativeEndnoteColorPaint>,
+     /// 다음 스냅샷 ID
+     pub(crate) next_snapshot_id: u32,
+     /// [#5769] Undo/Redo용 삭제 조각 저장소 (ID → DeleteFragment).
+@@ -564,6 +573,7 @@ impl DocumentCore {
+             event_log: Vec::new(),
+             overflow_links_cache: RefCell::new(HashMap::new()),
+             snapshot_store: Vec::new(),
++            native_endnote_color_paint: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index b17313d2..3f7313a9 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -397,6 +397,7 @@ impl DocumentCore {
+             event_log: Vec::new(),
+             overflow_links_cache: RefCell::new(HashMap::new()),
+             snapshot_store: Vec::new(),
++            native_endnote_color_paint: None,
+             next_snapshot_id: 0,
+             fragment_store: Vec::new(),
+             next_fragment_id: 0,
+@@ -2064,6 +2065,7 @@ impl DocumentCore {
+         self.para_column_map = Vec::new();
+         self.invalidate_page_tree_cache();
+         self.snapshot_store.clear();
++        self.native_endnote_color_paint = None;
+         self.next_snapshot_id = 0;
+         self.source_format = crate::parser::FileFormat::Hwp;
+         self.validation_report = ValidationReport::new();
+@@ -3661,6 +3663,7 @@ impl DocumentCore {
+             id,
+             self.document.clone(),
+             self.text_reflowed_table_paths_for_snapshot(),
++            self.native_endnote_color_paint,
+         ));
+         // 초과 시 가장 오래된 스냅샷 제거. 상한은 `Self::MAX_SNAPSHOTS` 하나뿐이고
+         // studio 는 `snapshotCapacity()` 로 그 값을 받아 예산을 계산한다(#7002 후속).
+@@ -3695,10 +3698,11 @@ impl DocumentCore {
+         let idx = self
+             .snapshot_store
+             .iter()
+-            .position(|(sid, _, _)| *sid == id)
++            .position(|(sid, _, _, _)| *sid == id)
+             .ok_or_else(|| HwpError::RenderError(format!("스냅샷 {} 없음", id)))?;
+-        let (_, doc, text_reflowed_table_paths) = self.snapshot_store[idx].clone();
++        let (_, doc, text_reflowed_table_paths, native_endnote_color_paint) = self.snapshot_store[idx].clone();
+         self.document = doc;
++        self.native_endnote_color_paint = native_endnote_color_paint;
+         self.restore_text_reflowed_tables_from_snapshot(&text_reflowed_table_paths);
+         self.bump_bin_data_epoch();
+         // 문서를 통째로 갈아끼웠으므로 파생 상태는 전부 새 원본에서 다시 만든다.
+@@ -3708,7 +3712,7 @@ impl DocumentCore {
+ 
+     /// 지정 ID의 스냅샷을 저장소에서 제거하여 메모리를 해제한다.
+     pub fn discard_snapshot_native(&mut self, id: u32) {
+-        self.snapshot_store.retain(|(sid, _, _)| *sid != id);
++        self.snapshot_store.retain(|(sid, _, _, _)| *sid != id);
+     }
+ 
+     pub fn measure_width_diagnostic_native(
+diff --git a/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs b/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs
+index a1845d70..4f576534 100644
+--- a/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs
++++ b/src/document_core/commands/footnote_ops/table_cell_endnote_style.rs
+@@ -1,5 +1,7 @@
+ //! Stored character-style linkage for an ordinary numbered table-cell endnote.
+ use super::{Control, DocumentCore, DocumentEvent, HwpError, Paragraph};
++use crate::document_core::NativeEndnoteColorPaint;
++use crate::model::raw_provenance::{native_endnote_paint_section_digest, supports_nested_tac_spacing};
+ use crate::model::control::AutoNumberType;
+ use serde_json::{json, Value};
+ use std::ops::Range;
+@@ -91,6 +93,27 @@ impl DocumentCore {
+             "page": all["pageIndex"], "prefix": prefix, "placements": [rectangle(all), rectangle(selected)]}))
+     }
+ 
++    fn native_endnote_color_table_host(&self, target: &CellEndnoteStyleTarget<'_>) -> Option<usize> {
++        let profile = self.effective_layout_profile();
++        if !profile.native_hwp5_layout() || profile.session_edited() || profile.hangul2024_layout()
++            || !self.canvas_metrics_active() || self.document.sections.len() != 1 || self.page_count() != 1
++        {
++            return None;
++        }
++        let section = self.document.sections.get(target.section)?;
++        if section.raw_stream.is_none() || section.raw_provenance.is_none() || section.paragraphs.len() > 16 {
++            return None;
++        }
++        // The native palette edit may keep a single earlier proven host's
++        // paint policy when its unchanged immediate successor is before the
++        // edited note's table. More owners or another section stay closed.
++        let mut hosts = section.paragraphs.get(..target.parent)?.iter().enumerate()
++            .filter(|(index, paragraph)| *index + 1 < target.parent &&
++                matches!(paragraph.controls.as_slice(), [Control::Table(table)] if supports_nested_tac_spacing(table)));
++        let (host, _) = hosts.next()?;
++        hosts.next().is_none().then_some(host)
++    }
++
+     pub(crate) fn apply_cell_endnote_style(&mut self, target: &CellEndnoteStyleTarget<'_>, state: &Value) -> Result<bool, HwpError> {
+         let (original, _) = self.cell_endnote_style_source(target)?;
+         let shape = state["charShapeId"].as_u64().and_then(|id| u32::try_from(id).ok()).ok_or_else(invalid)?;
+@@ -106,7 +129,16 @@ impl DocumentCore {
+         // The admissible change only changes color. Keep the source line
+         // segments, recompose the note, and verify the placed range below.
+         let page_count = self.page_count();
++        let candidate_host = self.native_endnote_color_table_host(target);
++        let previous_paint = self.native_endnote_color_paint;
+         let previous = std::mem::replace(&mut self.table_cell_endnote_mut(target.section, target.parent, target.path, target.control)?.paragraphs[0], updated);
++        // A bounded stamp rejects every subsequent section mutation, including
++        // body edits unrelated to the host. Full paragraph and saved row
++        // comparisons are still required at paint time.
++        self.native_endnote_color_paint = candidate_host.and_then(|table_host| {
++            native_endnote_paint_section_digest(&self.document.sections[target.section])
++                .map(|section_digest| NativeEndnoteColorPaint { section: target.section, table_host, section_digest })
++        });
+         let stream = self.document.sections[target.section].raw_stream.take();
+         self.finish_note_content_edit(target.section, render);
+         let after = self.cell_endnote_style_state(target);
+@@ -122,6 +154,7 @@ impl DocumentCore {
+         if let Some(mismatch) = mismatch {
+             self.table_cell_endnote_mut(target.section, target.parent, target.path, target.control)?.paragraphs[0] = previous;
+             self.document.sections[target.section].raw_stream = stream;
++            self.native_endnote_color_paint = previous_paint;
+             self.mark_section_dirty(target.section);
+             if target.section != render { self.mark_section_dirty(render); }
+             self.paginate_if_needed();
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+index e1ae0bae..69806b20 100644
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -7816,7 +7816,16 @@ impl DocumentCore {
+                 )
+             }));
+         let (base_page_content, paragraphs, composed) = self.find_page(page_num)?;
+-        let default_tab_styles = self.styles.for_section(base_page_content.section_index);
++        let mut default_tab_styles = self.styles.for_section(base_page_content.section_index);
++        if let Some(scope) = self.native_endnote_color_paint.filter(|scope|
++            scope.section == base_page_content.section_index && !self.effective_layout_profile().hangul2024_layout())
++        {
++            let digest = crate::model::raw_provenance::native_endnote_paint_section_digest(
++                &self.document.sections[scope.section]);
++            if digest == Some(scope.section_digest) {
++                default_tab_styles.native_endnote_color_paint_host = Some(scope.table_host);
++            }
++        }
+         let overridden_page_content =
+             if let Some((section_idx, is_header, apply_to)) = header_footer_override {
+                 let mut page_content = base_page_content.clone();

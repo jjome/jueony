@@ -9,7 +9,14 @@ export function buildContext(state:WorkspaceState,workspaceId:string,chatId:stri
  const history=chat.messages.slice(-20).map(m=>({...m}));
  if(history.reduce((n,m)=>n+m.text.length,0)>40000)throw new Error('최근 대화가 너무 깁니다. 새 채팅에서 요청해 주세요.');
  if(references.reduce((n,s)=>n+s.text.length,0)>120000)throw new Error('참고 자료 한도 120,000자를 넘습니다. 자료를 줄여 주세요.');
- return {request,document,references,history};
+ let modelDocument=document;
+ if(Object.hasOwn(document,'nestedTopCaptionRemovalTemplateEvidence')||
+    Object.hasOwn(document,'nestedBottomCaptionAttachmentTemplateEvidence')){
+  const {nestedTopCaptionRemovalTemplateEvidence:_localRemovalEvidence,
+    nestedBottomCaptionAttachmentTemplateEvidence:_localAttachmentEvidence,...shareable}=document;
+  modelDocument=shareable;
+ }
+ return {request,document:modelDocument,references,history};
 }
 
 /** Opt-in retrieval; the default buildContext continues sending the full selected sources. */

@@ -1,0 +1,81 @@
+{
+  "model": "local-table-size-review",
+  "applicationSourceSha256": "4add685a8a62b78af291291980bf0769fdd4f140b2019f38c43d7e323562cf5f",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c",
+  "steps": {
+    "downloadedNumberingPackage": true,
+    "imported": {
+      "paragraphStyle": 23,
+      "characterStyle": 22
+    },
+    "paragraphModel": {
+      "httpStatus": 200,
+      "elapsedSeconds": 7,
+      "operations": [
+        {
+          "kind": "apply_paragraph_style",
+          "target": "s0p1",
+          "styleId": 23
+        }
+      ],
+      "error": ""
+    },
+    "headerModel": {
+      "httpStatus": 200,
+      "elapsedSeconds": 12,
+      "operations": [
+        {
+          "kind": "format_header_footer",
+          "section": 0,
+          "story": "header",
+          "pageKind": "odd",
+          "originalText": "가😀나다라",
+          "properties": {
+            "storedStyle": {
+              "styleId": 22,
+              "start": 1,
+              "count": 2,
+              "originalText": "😀나"
+            }
+          }
+        }
+      ],
+      "error": ""
+    },
+    "savedAndReopened": true,
+    "mergedCellModel": {
+      "httpStatus": 200,
+      "elapsedSeconds": 15,
+      "operations": [
+        {
+          "kind": "replace_cell_paragraph",
+          "target": "s0p1t0",
+          "row": 0,
+          "column": 0,
+          "paragraph": 0,
+          "originalText": "가😀나다라",
+          "text": "가😀나다라",
+          "spanFormats": [
+            {
+              "start": 1,
+              "end": 3,
+              "storedStyleId": 22
+            }
+          ]
+        }
+      ],
+      "error": ""
+    },
+    "mergedCellSavedAndReopened": true,
+    "galleryProfile": {
+      "waiting": true,
+      "latestKept": true,
+      "imported": true,
+      "downloaded": true,
+      "slot": 0
+    }
+  },
+  "errors": [],
+  "externalRequests": [],
+  "originalReportSha256": "e09ddf15fd038ff89f240de1b4a82f63dce27b685584cdaa6396898e9f3c2177"
+}

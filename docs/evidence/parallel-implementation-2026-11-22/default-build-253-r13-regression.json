@@ -1,0 +1,39 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "f54e0a9cf62314292ca6bac455a45ebab9e7fd7e9f653e7261227d339f25af9e",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "f1c7599ca14c22e44d433ddffadcd7cd0a9d1c1ff9071a4bf2668a9a6de1dde8"
+  },
+  "editor": {
+    "tests": 2427,
+    "pass": 2426,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "ec3108ac13ef3059c5528f55286eb1c1d7bebfa6c9ed6f307c5d6e6fbc1091ba",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard",
+    "oldSaveMessageExpectationsUpdatedBeforeFullRerun": 2
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "9affcdad250d0655444f4527e5ea7afc32debb683626549be3d6cf3ef40436c3"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r11-regression.json",
+    "offscreen-popup-viewport-253.json",
+    "layout-only-observation-and-stop-253.json",
+    "nested-table-complete-read-evidence-253.json",
+    "committed-save-readback-state-253.json"
+  ]
+}

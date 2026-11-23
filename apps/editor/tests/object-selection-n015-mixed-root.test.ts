@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import test from 'node:test';
+import {unzipSync,zipSync,strToU8} from 'fflate';
 import {
   captureMixedRootSelectionN015,
   restoreMixedRootSelectionN015,
@@ -44,6 +45,55 @@ async function mixedDocument() {
   assert.equal(JSON.parse(document.insertEquation(0, 0, 1, 'a over b', 1100, 255)).ok, true);
   return {HwpDocument, document};
 }
+
+test('N015 restores mixed vectors, equations and images with source-part evidence in both native formats', {skip:!packageRoot},async()=>{
+ for(const vector of ['shape','group']) {
+  const {HwpDocument,document}=await mixedDocument();
+  try{
+   for(const shapeType of (vector==='group'?['rectangle','ellipse']:['rectangle'])){
+    assert.equal(JSON.parse(document.createShapeControl(JSON.stringify({sectionIdx:0,paraIdx:0,charOffset:0,width:5000,height:3000,shapeType}))).ok,true);
+   }
+   if(vector==='group'){
+    const targets=JSON.parse(document.getObjects()).filter((o:any)=>o.kind==='shape').map((o:any)=>({paraIdx:o.para,controlIdx:o.controlIndex}));
+    assert.equal(JSON.parse(document.groupShapes(JSON.stringify({sectionIdx:0,targets}))).ok,true);
+   }
+   for(const format of ['hwp','hwpx']){
+    const save=(d:any)=>format==='hwp'?d.exportHwp():d.exportHwpx();
+    const opened=new HwpDocument(save(document));
+    try{
+     const root=refs(opened),host=JSON.parse(opened.getObjects()).find((o:any)=>o.kind==='shape');
+     const order=[root.image,{sec:0,ppi:host.para,ci:host.controlIndex,type:vector},root.equation];
+     const saved=captureMixedRootSelectionN015(fixture(opened,order).session);
+     assert.ok(saved,`${format} ${vector} capture`);
+     assert.equal(validateMixedRootSelectionBookmarkN015(saved)?.active,2);
+     assert.doesNotMatch(JSON.stringify(saved),/private-image|ellipse|rectangle|a over b/u);
+     const roundTrip=new HwpDocument(save(opened));
+     try{
+      const state=fixture(roundTrip),before=save(roundTrip);
+      const selection=restoreMixedRootSelectionN015(state.session,saved);
+      assert.deepEqual(state.selected(),order);
+      selection.undo();assert.deepEqual(state.selected(),[]);
+      selection.redo();assert.deepEqual(state.selected(),order);
+      assert.deepEqual(save(roundTrip),before);
+      const wrong=order.map(r=>r.type===vector?{...r,type:vector==='shape'?'group':'shape'}:r);
+      assert.equal(captureMixedRootSelectionN015(fixture(roundTrip,wrong).session),undefined);
+      const changed=new Proxy(roundTrip,{get(target,key){
+       if(key==='exportHwpx')return ()=>{
+        const parts=unzipSync(target.exportHwpx());
+        parts['BinData/extra-shape-resource.bin']=strToU8('changed embedded content');
+        return zipSync(parts);
+       };
+       const member=target[key];return typeof member==='function'?member.bind(target):member;
+      }});
+      const stale=fixture(changed);
+      assert.throws(()=>restoreMixedRootSelectionN015(stale.session,saved),/바뀌었습니다/);
+      assert.equal(stale.calls(),0);
+     }finally{roundTrip.free();}
+    }finally{opened.free();}
+   }
+  }finally{document.free();}
+ }
+});
 
 test('N015 restores ordered root equation+image selection through HWP/HWPX with byte-invariant undo/redo', {skip: !packageRoot}, async () => {
   const {HwpDocument, document} = await mixedDocument();

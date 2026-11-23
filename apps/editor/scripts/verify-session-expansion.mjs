@@ -4,12 +4,13 @@ import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
+import {nestedClickHereFixture} from './lib/nested-click-here-fixture.mjs';
 
 const app=resolve(dirname(fileURLToPath(import.meta.url)),'..'),repo=resolve(app,'../..');
 const pkg=resolve(repo,process.env.JUEONY_ENGINE_PACKAGE??'apps/editor/node_modules/@rhwp/core');
 const dist=resolve(app,process.env.JUEONY_TEST_DIST??'evidence/dist-features');
 const out=resolve(repo,process.env.JUEONY_TEST_OUTPUT??'docs/evidence/session-expansion-2026-10-13/browser');
-const port=4214,origin=`http://127.0.0.1:${port}`;
+const port=Number(process.env.JUEONY_TEST_PORT??4214),origin=`http://127.0.0.1:${port}`;
 const {default:init,HwpDocument}=await import(pathToFileURL(resolve(pkg,'rhwp.js')).href);
 await init({module_or_path:await readFile(resolve(pkg,'rhwp_bg.wasm'))});await mkdir(out,{recursive:true});
 if(await fetch(origin+'/api/health').then(()=>true,()=>false))throw new Error(`Test port ${port} is already occupied`);
@@ -45,7 +46,8 @@ async function openBytes(bytes,name){
 }
 async function state(){return (await services()).evaluate(async()=>{
  const api=window.jueonyEditor,s=window.__sessionExpansionServices,c=s.getInputHandler().cursor;
- const bytes=s.wasm.exportHwpx(),digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
+ const bytes=/\.hwp$/iu.test(api.state().name)?s.wasm.exportHwp():s.wasm.exportHwpx();
+ const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(v=>v.toString(16).padStart(2,'0')).join('');
  const ih=s.getInputHandler();
  return {view:api.captureDocumentView(),dirty:api.state().dirty,revision:api.revision(),digest,position:c.getPosition(),picture:c.getSelectedPictureRef(),pictures:c.getSelectedPictureRefs(),block:c.captureCellSelection(),
   keyboard:{active:ih.active,composing:ih.isComposing,form:ih.isFormMode(),requiresPassword:s.wasm.requiresPasswordForSave,context:window.rhwpStudio.automation.getContext(),literalEnabled:window.rhwpStudio.automation.isEnabled('ext:jueony-literal-table-tab'),hint:document.getElementById('jueony-key-hint')?.textContent,focused:document.activeElement?.getAttribute('aria-label')},
@@ -74,6 +76,11 @@ async function checkpointAndReload(saved,label){
   }
   if(kind==='header-footer')return c.headerFooterMode===saved.header&&c.hfParaIdx===saved.view.cursor.caret.paragraph&&c.hfCharOffset===saved.view.cursor.caret.offset;
   if(kind==='footnote')return c.isInFootnote()&&c.fnParaIdx===saved.view.cursor.parentParagraph&&c.fnControlIdx===saved.view.cursor.control&&c.fnInnerParaIdx===saved.view.cursor.caret.paragraph&&c.fnCharOffset===saved.view.cursor.caret.offset;
+  if(kind==='endnote-selection'){
+   const bookmark=saved.view.cursor;
+   return c.isInFootnote()&&c.fnParaIdx===bookmark.parent&&c.fnControlIdx===bookmark.control&&
+    c.fnInnerParaIdx===bookmark.focus.paragraph&&c.fnCharOffset===bookmark.focus.offset&&same(c.getFootnoteSelection(),saved.noteRange);
+  }
   if(kind==='cells')return same(c.captureCellSelection(),saved.block);
   return same(c.getPosition(),saved.position)&&same(c.getSelection(),saved.range);
  },{timeout:20000},saved);
@@ -106,13 +113,22 @@ function imageFixture(){const doc=HwpDocument.createEmpty();try{
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWPgmnbnPwAEpgJ8+MzEcgAAAABJRU5ErkJggg==','base64');
  const ref=parse(doc.insertPicture(0,0,1,'',png,7200,7200,1,1,'png','합성 검수'));return {bytes:doc.exportHwpx(),ref};
 }finally{doc.free();}}
-function equationImageFixture(format){
+function equationImageFixture(format,vector){
  const doc=HwpDocument.createEmpty();
  try{
   doc.createBlankDocument();doc.insertText(0,0,0,'수식·그림 선택 확인');
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWPgmnbnPwAEpgJ8+MzEcgAAAABJRU5ErkJggg==','base64');
   assert.equal(parse(doc.insertPicture(0,0,0,'',png,7200,7200,1,1,'png','합성 검수')).ok,true);
   assert.equal(parse(doc.insertEquation(0,0,1,'a over b',1100,255)).ok,true);
+  if(vector){
+   for(const shapeType of vector==='group'?['rectangle','ellipse']:['rectangle']){
+    assert.equal(parse(doc.createShapeControl(JSON.stringify({sectionIdx:0,paraIdx:0,charOffset:0,width:5000,height:3000,shapeType}))).ok,true);
+   }
+   if(vector==='group'){
+    const targets=parse(doc.getObjects()).filter(o=>o.kind==='shape').map(o=>({paraIdx:o.para,controlIdx:o.controlIndex}));
+    assert.equal(parse(doc.groupShapes(JSON.stringify({sectionIdx:0,targets}))).ok,true);
+   }
+  }
   return format==='hwp'?doc.exportHwp():doc.exportHwpx();
  }finally{doc.free();}
 }
@@ -129,6 +145,28 @@ function headerFixture(isHeader){const doc=HwpDocument.createEmpty();try{
 function noteFixture(){const doc=HwpDocument.createEmpty();try{
  doc.createBlankDocument();doc.insertText(0,0,0,'본문 각주 확인');const ref=parse(doc.insertFootnote(0,0,1));doc.insertTextInFootnote(0,ref.paraIdx,ref.controlIdx,0,2,'가😀나다라');return {bytes:doc.exportHwpx(),ref};
 }finally{doc.free();}}
+function partialFieldFixture(format,owner){
+ const doc=owner==='nested'?nestedClickHereFixture(HwpDocument):HwpDocument.createEmpty();
+ try{
+  if(owner==='nested'){
+   const field=parse(doc.getFieldList()).find(item=>item.location.path?.length===2&&item.value==='우😀');
+   assert.equal(parse(doc.setFieldValue(field.fieldId,'가😀나다')).ok,true);
+   return format==='hwp'?doc.exportHwp():doc.exportHwpx();
+  }
+  doc.createBlankDocument();doc.insertText(0,0,0,'앞뒤');
+  if(owner==='cell'){
+   doc.splitParagraph(0,0,2);
+   const {paraIdx,controlIdx}=parse(doc.createTable(0,1,0,1,2));
+   doc.insertTextInCell(0,paraIdx,controlIdx,0,0,0,'앞뒤');
+   doc.insertTextInCell(0,paraIdx,controlIdx,1,0,0,'이웃 셀');
+   doc.insertClickHereFieldInCell(0,paraIdx,controlIdx,0,0,1,false,'입력 안내','검수 메모','검수용 입력란',true);
+  }else{
+   doc.insertClickHereField(0,0,1,'입력 안내','검수 메모','검수용 입력란',true);
+  }
+  doc.setFieldValueByName('검수용 입력란','가😀나다');
+  return format==='hwp'?doc.exportHwp():doc.exportHwpx();
+ }finally{doc.free();}
+}
 function bodyFixture(text){const doc=HwpDocument.createEmpty();try{doc.createBlankDocument();doc.insertText(0,0,0,text);return doc.exportHwpx();}finally{doc.free();}}
 async function chord(...keys){for(const key of keys.slice(0,-1))await page.keyboard.down(key);await page.keyboard.press(keys.at(-1));for(const key of keys.slice(0,-1).reverse())await page.keyboard.up(key);}
 async function createTab(){
@@ -169,24 +207,29 @@ try{
   const saved=await settledState();assert.equal(saved.view.cursor?.kind,'picture-object');await checkpointAndReload(saved,'picture');
   await assertStaleRejected(saved,ref=>{const ih=window.__sessionExpansionServices.getInputHandler();ih.cursor.exitPictureObjectSelection();ih.cursor.moveTo({sectionIndex:0,paragraphIndex:0,charOffset:0});ih.wasm.borrowDocumentHandle().setPictureProperties(0,ref.paraIdx,ref.controlIdx,JSON.stringify({width:14400}));ih.updateCaret();},()=>!window.__sessionExpansionServices.getInputHandler().cursor.isInPictureObjectSelection(),'picture',image.ref);
  });
- for(const format of ['hwp','hwpx'])for(const kind of ['equation','mixed'])await scenario(`${format} root ${kind} object selection persists actual restart and rejects changed content`,async()=>{
+ for(const format of ['hwp','hwpx'])for(const kind of ['equation','mixed','shape','group'])await scenario(`${format} root ${kind} object selection persists actual restart and rejects changed content`,async()=>{
   const label=`root-${kind}-${format}`;
-  const frame=await openBytes(equationImageFixture(format),`session-${label}.${format}`);
+  const vector=kind==='shape'||kind==='group';
+  const frame=await openBytes(equationImageFixture(format,vector?kind:undefined),`session-${label}.${format}`);
   await frame.evaluate(kind=>{
    const s=window.__sessionExpansionServices,ih=s.getInputHandler(),c=ih.cursor;
    const objects=JSON.parse(ih.wasm.borrowDocumentHandle().getObjects());
    const equation=objects.find(value=>value.kind==='equation'),image=objects.find(value=>value.kind==='picture');
    ih.selectPictureObject(0,equation.para,equation.controlIndex,'equation');
-   if(kind==='mixed'){
+   if(kind!=='equation'){
     c.togglePictureObjectSelection(0,image.para,image.controlIndex,'image');
+    if(kind==='shape'||kind==='group'){
+     const vector=objects.find(value=>value.kind==='shape');
+     c.togglePictureObjectSelection(0,vector.para,vector.controlIndex,kind);
+    }
     ih.renderPictureObjectSelection();
     s.eventBus.emit('picture-object-selection-changed',true);
     s.eventBus.emit('command-state-changed');
    }
   },kind);
   const saved=await settledState();
-  assert.equal(saved.view.cursor?.kind,kind==='mixed'?'mixed-root-object-selection':'single-root-equation-selection');
-  assert.deepEqual(saved.pictures.map(ref=>ref.type),kind==='mixed'?['equation','image']:['equation']);
+  assert.equal(saved.view.cursor?.kind,kind==='equation'?'single-root-equation-selection':'mixed-root-object-selection');
+  assert.deepEqual(saved.pictures.map(ref=>ref.type),vector?['equation','image',kind]:kind==='mixed'?['equation','image']:['equation']);
   await checkpointAndReload(saved,label);
   await assertStaleRejected(saved,()=>{
    const ih=window.__sessionExpansionServices.getInputHandler();
@@ -217,6 +260,88 @@ try{
   const saved=await settledState();assert.equal(saved.view.cursor?.kind,'footnote');assert.equal(saved.view.cursor.anchor.offset,5);await checkpointAndReload(saved,'footnote');
   await assertStaleRejected(saved,ref=>{const ih=window.__sessionExpansionServices.getInputHandler();ih.cursor.exitFootnoteMode();ih.cursor.clearSelection();ih.cursor.moveTo({sectionIndex:0,paragraphIndex:0,charOffset:0});ih.wasm.insertTextInFootnote(0,ref.paraIdx,ref.controlIdx,0,2,'변경');ih.updateCaret();},()=>!window.__sessionExpansionServices.getInputHandler().cursor.isInFootnote(),'footnote',note.ref);
  });
+ for(const format of ['hwp','hwpx'])await scenario(format+' body endnote reverse cross-paragraph selection survives restart and rejects a changed note',async()=>{
+  const doc=HwpDocument.createEmpty();let ref,bytes;
+  try{
+   doc.createBlankDocument();doc.insertText(0,0,0,'미주가 있는 본문');
+   ref=parse(doc.insertEndnote(0,0,1));
+   doc.insertTextInFootnote(0,ref.paraIdx,ref.controlIdx,0,2,'미😀주');
+   doc.splitParagraphInFootnote(0,ref.paraIdx,ref.controlIdx,0,4);
+   doc.insertTextInFootnote(0,ref.paraIdx,ref.controlIdx,1,2,'둘째');
+   bytes=format==='hwp'?doc.exportHwp():doc.exportHwpx();
+  }finally{doc.free();}
+  const frame=await openBytes(bytes,'session-endnote.'+format);
+  await frame.evaluate(ref=>{
+   const s=window.__sessionExpansionServices,ih=s.getInputHandler(),c=ih.cursor;
+   const host=ih.wasm.borrowDocumentHandle(),info=JSON.parse(host.getNoteEditInfo(0,ref.paraIdx,ref.controlIdx));
+   c.moveTo({sectionIndex:0,paragraphIndex:ref.paraIdx,charOffset:1});
+   c.enterFootnoteMode(0,ref.paraIdx,ref.controlIdx,info.footnoteIndex,info.pageNum);
+   c.setFnCursorPosition(1,2);c.setFnAnchor();c.setFnCursorPosition(0,3);ih.updateCaret();
+   s.eventBus.emit('footnoteModeChanged',true);s.eventBus.emit('command-state-changed');
+  },ref);
+  const saved=await settledState(),label='endnote-'+format;
+  assert.equal(saved.view.cursor?.kind,'endnote-selection');
+  assert.equal(saved.view.cursor.anchor.paragraph,1);assert.equal(saved.view.cursor.focus.paragraph,0);
+  await checkpointAndReload(saved,label);
+  await assertStaleRejected(saved,ref=>{
+   const ih=window.__sessionExpansionServices.getInputHandler();ih.cursor.exitFootnoteMode();
+   ih.cursor.clearSelection();ih.cursor.moveTo({sectionIndex:0,paragraphIndex:0,charOffset:0});
+   ih.wasm.insertTextInFootnote(0,ref.paraIdx,ref.controlIdx,0,2,'다른');ih.updateCaret();
+  },()=>!window.__sessionExpansionServices.getInputHandler().cursor.isInFootnote(),label,ref);
+ });
+ for(const format of ['hwp','hwpx'])for(const owner of ['body','cell','nested'])for(const direction of ['forward','backward']){
+  await scenario(`${format} ${owner} ClickHere partial ${direction} selection survives restart and refuses a changed value`,async()=>{
+   const label=`partial-clickhere-${owner}-${direction}-${format}`;
+   const frame=await openBytes(partialFieldFixture(format,owner),label+'.'+format);
+   const [start,end]=await frame.evaluate(({owner,direction})=>{
+    const s=window.__sessionExpansionServices,ih=s.getInputHandler(),cursor=ih.cursor;
+    const native=ih.wasm.borrowDocumentHandle(),field=JSON.parse(native.getFieldList()).find(item=>item.value==='가😀나다');
+    const sectionIndex=field.location.sectionIndex,paragraphIndex=field.location.paraIndex;
+    const [start,end]=[field.startCharIdx+1,field.endCharIdx-1];
+    const charOffset=direction==='forward'?start:end;
+    if(owner!=='body'){
+     const path=field.location.path.map(step=>({controlIndex:step.controlIndex,cellIndex:step.cellIndex,cellParaIndex:step.paraIndex}));
+     cursor.moveTo({sectionIndex,parentParaIndex:paragraphIndex,paragraphIndex:path.at(-1).cellParaIndex,charOffset,...path[0],cellPath:path});
+    }else cursor.moveTo({sectionIndex,paragraphIndex,charOffset});
+    ih.updateCaret();
+    ih.focus();
+    return [start,end];
+   },{owner,direction});
+   await page.bringToFront();
+   await frame.evaluate(()=>window.jueonyEditor.focusEditor());
+   await frame.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='문서 편집 입력');
+   for(let offset=start;offset<end;offset++)await chord('Shift',direction==='forward'?'ArrowRight':'ArrowLeft');
+   const saved=await settledState(),bookmark=saved.view.cursor;
+   assert.equal(bookmark?.kind,'clickhere-partial-selection');
+   assert.equal(bookmark.owner,owner==='body'?'body':'cell');
+   if(owner!=='body')assert.equal(bookmark.path.length,owner==='nested'?2:1);
+   assert.equal(bookmark.direction,direction);
+   assert.deepEqual([bookmark.selectionStart,bookmark.selectionEnd],[start,end]);
+   assert.doesNotMatch(JSON.stringify(bookmark),/가😀나다|검수용 입력란|검수 메모/u);
+   await checkpointAndReload(saved,label);
+   await assertStaleRejected(saved,fieldId=>{
+    const ih=window.__sessionExpansionServices.getInputHandler();
+    ih.cursor.clearSelection();
+    ih.cursor.moveTo({sectionIndex:0,paragraphIndex:0,charOffset:0});
+    const result=JSON.parse(ih.wasm.borrowDocumentHandle().setFieldValue(fieldId,'가😀마라'));
+    if(!result.ok)throw Error('Could not change the selected field');
+    ih.updateCaret();
+   },()=>{
+    const cursor=window.__sessionExpansionServices.getInputHandler().cursor;
+    const position=cursor.getPosition();
+    return !cursor.hasSelection()&&position.sectionIndex===0&&position.paragraphIndex===0&&position.parentParaIndex===undefined&&position.charOffset===0;
+   },label,bookmark.fieldId);
+   if(format==='hwpx'&&owner==='body'&&direction==='forward'){
+    const live=await services(),before=await state();
+    await live.evaluate(()=>window.jueonyEditor.focusEditor());
+    await page.keyboard.type('X');
+    const edited=await settledState();
+    assert.equal(edited.dirty,true,'a real body edit still marks the document dirty');
+    assert.notEqual(edited.digest,before.digest,'a real edit changes the serialized document');
+    await writeFile(resolve(out,'partial-clickhere-real-edit.json'),JSON.stringify({before,edited},null,2));
+   }
+  });
+ }
  await scenario('trusted Ctrl+Tab and Ctrl+Shift+Tab cycle document tabs, wrap and preserve each body cursor without editing',async()=>{
   let frame=await openBytes(bodyFixture('첫째 문서 본문'),'session-tab-first.hwpx');
   await frame.evaluate(()=>{const ih=window.__sessionExpansionServices.getInputHandler();ih.cursor.moveTo({sectionIndex:0,paragraphIndex:0,charOffset:2});ih.updateCaret();});
@@ -262,6 +387,6 @@ try{
   await writeFile(resolve(out,'document-cycle-guards.json'),JSON.stringify({text,after:await state()},null,2));
  });
  if(pageErrors.length)failures.push({name:'page errors',errors:pageErrors});if(consoleErrors.length)failures.push({name:'console errors',errors:consoleErrors});if(externalRequests.length)failures.push({name:'offline assets',externalRequests});
- await writeFile(resolve(out,'result.json'),JSON.stringify({results,failures,pageErrors,consoleErrors,externalRequests,dialogs,build:await page.evaluate(()=>fetch('/build-evidence.json').then(r=>r.json())),note:'Headless Edge isolated profile; actual workspace IndexedDB/OPFS restart. Synthetic fixtures, test-only automation extension. No native Hancom parity assertion.'},null,2));if(failures.length)process.exitCode=1;
+ await writeFile(resolve(out,'result.json'),JSON.stringify({browser:await browser.version(),results,failures,pageErrors,consoleErrors,externalRequests,dialogs,build:await page.evaluate(()=>fetch('/build-evidence.json').then(r=>r.json())),note:'Isolated browser profile with actual workspace IndexedDB/OPFS restart, synthetic fixtures and a test-only automation extension.'},null,2));if(failures.length)process.exitCode=1;
 }catch(error){console.error(error);process.exitCode=1;await page?.screenshot({path:resolve(out,'fatal.png')}).catch(()=>{});await writeFile(resolve(out,'fatal.json'),JSON.stringify({error:String(error),stack:error.stack,results,failures,pageErrors,consoleErrors,externalRequests},null,2));}
 finally{await browser?.close();server.kill();}

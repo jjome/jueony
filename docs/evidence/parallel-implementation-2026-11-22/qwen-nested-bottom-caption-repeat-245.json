@@ -1,0 +1,149 @@
+{
+  "checklist": [
+    "N038"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "55eb021f77e7499e10ec1666061336b91471bcf997a30a76ea1c064f0f1db2b1",
+    "wasmSha256": "330b0d182e15796d62ead243fed768e412bfa45162f672178b5a33f744c6f2c8",
+    "patches": 245,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "providerSha256": "2c0410f194e7ef2cc723fc27a51634b164a99dcb49c8474b33cbe7fedf4128fd"
+  },
+  "model": "qwen35-review",
+  "scope": "Version 7; one single-line Bottom caption resize in one-level nested table in a one-page HWP/HWPX",
+  "captureModelCalls": 8,
+  "replayModelCalls": 0,
+  "errors": 0,
+  "externalRequests": 0,
+  "browser": "Chrome/158.0.8127.37",
+  "cases": [
+    {
+      "format": "hwp",
+      "direction": "grow",
+      "rawReportSha256": "9009339cac807e976e707685aff1dd5e2b84d93ffba44c3f05ac349c899ce830",
+      "originTable": "s0p1t0c0p1t0",
+      "targetTable": "s0p2t0c0p1t0",
+      "localCaptionFingerprint": "1a7287ec17e3b72a635e26aa3a1ccba5b5d86017ecd6a8c606b0ddf2d1602067",
+      "independentTargetExplicitlySelected": true,
+      "unverifiedOriginalAndStyleRejected": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "startingDiskSha256": "8fb1ffd1670ea8562ad2efe0b765df89b5180ba662f7d2dfe53f857c77f890db",
+      "savedTargetSha256": "b162269f8836e5325ec949e8b8242cf3f1020b7250ccd6adcb29636c6e28dd84",
+      "confirmedSourceDiskSha256": "e365caf72247eb32ad9bfc3d45f781827c62021e44be15887318d199e4ba33a7",
+      "approvalRaceKeptConcurrentChanges": true
+    },
+    {
+      "format": "hwpx",
+      "direction": "grow",
+      "rawReportSha256": "2868eacd17bf2f10ae8bfff226f16567951d2dfa1eeb42ab85b93f43dbfdac66",
+      "originTable": "s0p1t0c0p1t0",
+      "targetTable": "s0p2t0c0p1t0",
+      "localCaptionFingerprint": "add187d3b6d4fedbe37ff3d1d0c82a52b67982e51f4e74bf0f745109ff027610",
+      "independentTargetExplicitlySelected": true,
+      "unverifiedOriginalAndStyleRejected": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "startingDiskSha256": "e59e5606c2425012b98bc74ae28bd269ae022ceb90dd146f736608f6c84ecb8a",
+      "savedTargetSha256": "7b7ec6405de054bd057fa8ad4dbda3988c99f1b81c6130303bde535541356ca1",
+      "confirmedSourceDiskSha256": "25856c892427181cdd2077215f8d4b6d5d47b94eb3494c08f2d8aeee6575f649",
+      "approvalRaceKeptConcurrentChanges": true
+    },
+    {
+      "format": "hwp",
+      "direction": "shrink",
+      "rawReportSha256": "4b8546ac277960dd5f7d5df3d87ee99c58a9910965a814e2f166b3974719527b",
+      "originTable": "s0p1t0c0p1t0",
+      "targetTable": "s0p2t0c0p1t0",
+      "localCaptionFingerprint": "bce5c7477744b07df697d3eb443f28b9c9058f2936a178a924a1affab2df81f4",
+      "independentTargetExplicitlySelected": true,
+      "unverifiedOriginalAndStyleRejected": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "startingDiskSha256": "ecba40ae313efae198ba14961571abfe2c5b7b35e2c7339aada84c7d4a577a35",
+      "savedTargetSha256": "8eaead1083d5b7ae58c85e5e9f8217963bee886118c02695bca759f69fcb2a67",
+      "confirmedSourceDiskSha256": "b4f1afcaaecdd75bcc58d68f4d03b0c9c66b88fbc2222f2c175dcaae341ef9e0",
+      "approvalRaceKeptConcurrentChanges": true
+    },
+    {
+      "format": "hwpx",
+      "direction": "shrink",
+      "rawReportSha256": "31ac9c9462a1f2af8103e5eb784423457e453fe22cb35ca5beb1eddc0bd1eaf0",
+      "originTable": "s0p1t0c0p1t0",
+      "targetTable": "s0p2t0c0p1t0",
+      "localCaptionFingerprint": "d0309e351ce062928a267d00d8f658c52521e38e1d8034bbcde35902d90fdad4",
+      "independentTargetExplicitlySelected": true,
+      "unverifiedOriginalAndStyleRejected": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "startingDiskSha256": "7b7ec6405de054bd057fa8ad4dbda3988c99f1b81c6130303bde535541356ca1",
+      "savedTargetSha256": "345b19613c16e7bc0cb685e070afd05767fe0332e3c75dc70d1b1c16128abb54",
+      "confirmedSourceDiskSha256": "7d17ae256c4d3a55746c98419f73908d2862c10a4f786f226690d21c81c212e0",
+      "approvalRaceKeptConcurrentChanges": true
+    }
+  ],
+  "official246": {
+    "status": "verified",
+    "app": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "engine": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "initialModelCalls": 8,
+    "replayModelCalls": 0,
+    "cases": [
+      {
+        "format": "hwp",
+        "direction": "grow",
+        "chrome": "Chrome/158.0.8127.37",
+        "rawReportSha256": "2d63b2c3494ee22c7aa94828e6f14db098290b12cbbd02d7a2c0d3729e304de6",
+        "sourceTarget": "s0p1t0c0p1t0",
+        "chosenTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "b162269f8836e5325ec949e8b8242cf3f1020b7250ccd6adcb29636c6e28dd84",
+        "exactUndo": true,
+        "revisionRaceKeptOtherEdit": true
+      },
+      {
+        "format": "hwp",
+        "direction": "shrink",
+        "chrome": "Chrome/158.0.8127.37",
+        "rawReportSha256": "2f18c17f7982adef545b3208d2d6398a8aa85a7a828945d8daf1d0488bd35106",
+        "sourceTarget": "s0p1t0c0p1t0",
+        "chosenTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "8eaead1083d5b7ae58c85e5e9f8217963bee886118c02695bca759f69fcb2a67",
+        "exactUndo": true,
+        "revisionRaceKeptOtherEdit": true
+      },
+      {
+        "format": "hwpx",
+        "direction": "grow",
+        "chrome": "Chrome/158.0.8127.37",
+        "rawReportSha256": "eb5fc423fdf00d31ad54edbfc8500924019e1777eb9e92fceb11130e86960c5a",
+        "sourceTarget": "s0p1t0c0p1t0",
+        "chosenTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "7b7ec6405de054bd057fa8ad4dbda3988c99f1b81c6130303bde535541356ca1",
+        "exactUndo": true,
+        "revisionRaceKeptOtherEdit": true
+      },
+      {
+        "format": "hwpx",
+        "direction": "shrink",
+        "chrome": "Chrome/158.0.8127.37",
+        "rawReportSha256": "bfa14c1fd7729c4eb1e3c3db2d3fdf79308b6441a6f8fa9824f5a5c090b888aa",
+        "sourceTarget": "s0p1t0c0p1t0",
+        "chosenTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "345b19613c16e7bc0cb685e070afd05767fe0332e3c75dc70d1b1c16128abb54",
+        "exactUndo": true,
+        "revisionRaceKeptOtherEdit": true
+      }
+    ]
+  },
+  "focusedTests": {
+    "passed": 56,
+    "failed": 0,
+    "skipped": 1,
+    "reportSha256": "a8e0fdfbbfb0fb6f1933ed5be5417593e4efaecc6fcd8a2c9489b09fe7427b5c"
+  }
+}

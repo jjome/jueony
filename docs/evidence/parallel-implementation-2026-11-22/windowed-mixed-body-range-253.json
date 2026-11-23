@@ -1,0 +1,42 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N030"],
+  "status": "integrated-focused-tests-passed",
+  "engineSourceId": "8205045129c13fc7",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "patchCount": 253,
+  "formats": ["hwp", "hwpx"],
+  "scope": "One directly read range strictly inside one character-format run of an ordinary mixed-format paragraph, with equal Unicode scalar and UTF-16 lengths and no embedded fields or controls.",
+  "baseline": "Passing the mixed-format paragraph to the existing whole-paragraph execution made all three character runs use its first character format.",
+  "checks": [
+    "the two changed characters are inside the middle run",
+    "saved character-run positions, formats, neighboring text and paragraph format survive both exports",
+    "crossing the format boundary, changing length, protected or structured text, stale evidence and unread ranges are rejected",
+    "the wire receives requested text and an edit constraint, without the paragraph-wide format fingerprint"
+  ],
+  "nativeBeforeAndAfter": {
+    "path": "build/completion-final/n030-mixed-body-range-253/native-baseline.json",
+    "sha256": "583f97fef1b93309aa34b63b5de9807964f3dac7d10cb5bee3bec7af19ade42a",
+    "savedPreservationChecks": 38
+  },
+  "integratedReport": {
+    "path": "build/n030-windowed-mixed-body-253-integrated.tap",
+    "sha256": "2f20898417355dbe35e481bfb23cc491de5c4eccc0d4b5d7c73195a2044d7663",
+    "passed": 41,
+    "failed": 0
+  },
+  "chrome253r8": {
+    "applicationSourceSha256": "17b6261da210b410c512364452089ad7001a4d010b0a6febce551a0bad5b2b5d",
+    "formatsPassed": ["hwp", "hwpx"],
+    "documentLengthPerFormat": 132347,
+    "mockProviderRequests": 4,
+    "unreadRangeRejectedAndOriginalPreserved": true,
+    "characterAndParagraphFormatsPreservedAfterReopen": true,
+    "report": {
+      "path": "build/completion-final/n030-mixed-body-window-253-r8-browser/result.json",
+      "sha256": "54e469b392d1b46aef62c6c1d139926a93342f1e710f762defad7341d01131f0"
+    }
+  },
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

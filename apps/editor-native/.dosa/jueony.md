@@ -1,0 +1,19 @@
+# Jueony 공개 계약
+
+이 문서는 예정된 `apps/editor-native/src/jueony.rs`와 대응한다. Windows 앱과 도구 호출자는 문서의 생성·열기·편집·저장·출력을 요청한다. 파일 형식, 문서·버전 ID, 선택 범위, 편집이 끝났는지와 파일 저장이 확인됐는지가 공개 약속이다. [전체 설계](../../../docs/148-native-rust-architecture.md)
+
+## 자기 계약과 사용 계약
+
+| 호출 목적 | 정상 결과 | 실패와 효과 |
+| --- | --- | --- |
+| `open(Config)` | 준비 완료된 불투명 `Jueony` 반환 | 준비 실패 시 자원 정리와 실행 가능 여부 반환. |
+| `create_document(NewDocument)` · `open_document(OpenDocument)` | 편집 가능한 문서 ID와 첫 버전 반환 | 손상·형식·읽기 권한·취소를 구별. 실패한 요청의 세션을 열지 않음. |
+| `edit_document(EditRequest)` | 변경 결과와 새 문서 버전 반환 | 오래된 버전·범위·미지원·실행 실패를 구별. 요청 단위로 원문과 선택을 보존. |
+| `save_document(SaveDocument)` | 실제 파일의 쓰기·재열기 검증을 마친 `SaveReceipt` 반환 | 외부 수정·권한·취소·갱신 이후 결과 불확실을 구별. 확인된 결과로만 바인딩과 변경 상태를 갱신. |
+| `export_document(ExportDocument)` | 요청한 문서 버전의 출력 결과 반환 | 출력 경로 및 배치를 확인하고 출력 실패를 반환. 인쇄는 Windows 큐 제출 결과를 물리 인쇄 완료와 구별. |
+
+이름은 첫 구현의 후보안이다. 파일 대화상자, TSF, 요청 wire 형식은 호출 앱의 경계에서 해석한다. 공개 계약에 Win32 핸들, `rhwp-wrap` 문서, 저장소 객체, provider getter를 노출하지 않는다. UI 이벤트 루프는 시간이 걸리는 요청을 비동기로 실행할 수 있다. 파사드 결과에 기록한 단계에서 완료를 판단한다. 작업 접수나 화면 상태 갱신만으로 저장·출력 완료를 표시하지 않는다.
+
+## 로컬 IPR · 열기
+
+사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

@@ -1,0 +1,50 @@
+{
+  "checklist": [
+    "B004"
+  ],
+  "date": "2026-11-23",
+  "scenario": "Scoped B004 candidate using the official 243 native engine and unchanged Windows broker",
+  "appPatchSha256": "be5772181e2fd54ebf516c1445307ea6d6f1d5d3fcaeb5199d5343f6107b03ee",
+  "engineWasmSha256": "5e363155300b099dfd1e9c83d9bd7ef48be62db679cefcc6a82d19167bbd0eb7",
+  "nativeFiles": [
+    {
+      "format": "hwp",
+      "reportSha256": "d93e04f50baf075ec1d7d84396f38da488f98b8c4f122ebd745bc79d45bfa4a7",
+      "browser": "Edg/157.0.4341.60",
+      "hostExeSha256": "9377c3291104f829ca4335d5d223c8651e7071d63fe07b9c5cd8480c539e11fd",
+      "embeddedShellSha256": "6bad141003b6f5a9fff93832cc77377361a4c816e5fc929cb3fa5c1cc6b1e226",
+      "originalSha256": "a881ee15778f95ce454d37211d10552dfa7ab9592a780f69a26b10760501d41d",
+      "newBoundOwner": true,
+      "fileIdentityPreserved": true,
+      "unchangedDirtyTab": true,
+      "externalDriftRefused": true,
+      "saveCalls": 0
+    },
+    {
+      "format": "hwpx",
+      "reportSha256": "113411da476d10c09068411134e666abde6c3a5370d309468187ee65af4aea38",
+      "browser": "Edg/157.0.4341.60",
+      "hostExeSha256": "9377c3291104f829ca4335d5d223c8651e7071d63fe07b9c5cd8480c539e11fd",
+      "embeddedShellSha256": "6bad141003b6f5a9fff93832cc77377361a4c816e5fc929cb3fa5c1cc6b1e226",
+      "originalSha256": "df260b8583e5719d0ca4e2f32b3f5e572029b97973827936a0905a7b643ab26b",
+      "newBoundOwner": true,
+      "fileIdentityPreserved": true,
+      "unchangedDirtyTab": true,
+      "externalDriftRefused": true,
+      "saveCalls": 0
+    }
+  ],
+  "isolatedChromeReportSha256": "c39cdd8a7572a557a499f8ad31475a158be62d98780449bb23dff06b0259e16e",
+  "isolatedChromeCaseCount": 8,
+  "existingRecentMenuReportSha256": "19e51117842ac53014c7a63798ac5c7e8ab93f2ae99437243f2aae2e1e9dd539",
+  "existingRecentMenuCaseCount": 9,
+  "official244Chrome": {
+    "fileBroker": "simulated Windows file broker",
+    "browser": "Chrome/158.0.8127.37",
+    "casesPassed": 8,
+    "reportSha256": "92aa4a4657758d6683ea87588a8183197c145eac0fed7da3360a17affd52e315",
+    "customSourceSha256": "ff24348b56a8889bbdb3d032383c2b5287ace00acfdd1f45921ed0349f93dfd2",
+    "engineWasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+    "servedShellSha256": "03b8592e5f60e3a0cdd357c9e7e28107aeb990e8bcb51536fd2790d1372ac1c0"
+  }
+}

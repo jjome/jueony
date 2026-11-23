@@ -1,0 +1,36 @@
+{
+  "checklist": ["N007"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "baselineNativeSha256": "cb2eeef966c824ea871de16b3379c735f54d248c95e56b04e1d28d41b4805214",
+  "candidateNativeSha256": "5e2e1df2539fb99d32feaff65805bd54a02c117ce3ff7937e3ab1bcc80cb0915",
+  "candidateEditorTestsPassed": 47,
+  "candidateLauncherTestsPassed": 9,
+  "approvedOrCancelledCases": 8,
+  "rejectedBeforeApproval": 4,
+  "rejectedBeforeModel": 8,
+  "actualLocalModelR30": {
+    "reportSha256": "b5c0f80cf3d262026dd22a7188a42740e43147d1e0b04c7361150de7f39f5343",
+    "chromeCasesPassed": 8,
+    "modelCalls": 10,
+    "externalRequests": 0,
+    "verified": "HWP and HWPX plain and horizontally merged title variants across one and two pages. Four successful edits check cancel, approval, exact undo and redo and save and reopen. Two page-growth cases stop before approval and two three-page sources stop before model invocation.",
+    "remainingUiIssue": "The page-count rejection can still refer to the first repeated title although this operation targets the last title."
+  },
+  "postR30WordingFix": {"status": "applied-and-focused-tested", "reportSha256": "fc68c417fa95232ac5185415f6b89a754a97ae717de9c4b052925a0e151bf278", "testsPassed": 2},
+  "actualLocalModelR31": {
+    "reportSha256": "05f16f18fb297a8fb221bbfdb9c08ffa136f082d9d31153f4139f799f0790160",
+    "applicationSourceSha256": "595b9146d509d05f49f1be9304682a5501b15bb6fdd9aeccf5fe7ce51c5a79c8",
+    "chromeCasesPassed": 8,
+    "modelCalls": 10,
+    "externalRequests": 0,
+    "verified": "The HWP 1-to-2-page and HWPX 2-to-3-page cases reject before approval with the same corrected repeated-title warning. Memory and disk bytes are unchanged. Four insertions and two existing three-page rejections retain their r30 behavior."
+  },
+  "verified": [
+    "The request and a single attachment identify the existing last repeating title, matching one-based row and exact new values",
+    "HWP and HWPX, with a plain repeated title or a single horizontal merge in the last title, retain title classification, both title copies where applicable, other cell text and format and the original page count",
+    "Cancel, revision changes, undo and redo, save and reopen, and preventing insertion before approval when the result would change page count are verified"
+  ],
+  "limit": "Candidate tests used the official WASM with synthetic documents and a mock model. Captions, protected cells, three pages, vertical merges and unsupported title layouts are outside the proven insertion scope."
+}

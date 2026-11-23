@@ -14,8 +14,10 @@ export function createReferenceIndexRefresh(
   let queued:Promise<void>|undefined;
   let extracted=new Map<string,ExtractedReference>();
 
-  async function refresh():Promise<void>{
+  async function refresh(reason?:'filesystem-change'):Promise<void>{
     if(active){
+      // A disk event invalidates this scan. The queued scan still waits for any issued write.
+      if(reason==='filesystem-change')active.request.abort();
       queued??=active.done.then(()=>{
         queued=undefined;
         return refresh();

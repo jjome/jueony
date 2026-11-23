@@ -1,0 +1,141 @@
+{
+  "status": "passed",
+  "checklist": [
+    "N040"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "952ade17f4ab4c1f67165e15f13f5cf968f9b6ce22cbae05c1459e304054c13d",
+    "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+    "sourceId": "32875d6170422448",
+    "patchCount": 249,
+    "nativePatchSha256": "9ac582a4a269ba8c913eb1b07496b8d07eadfec4e64cd59c6f5e8a441cbb8a48",
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273"
+  },
+  "baseline": {
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "sourceId": "52613b588847f580"
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "nativeCases": 2,
+  "browserCases": 2,
+  "successfulModelCalls": 2,
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "2b77623eddba96cd53ba69594782086c466357c11b3e75205d4dfda229f5efbb",
+      "crampedSourceSha256": "0ce211e1c84eda9a88a691a9927bf4f862d23115605fcd7b7a8fcdd053b0cec7",
+      "baseline248": {
+        "pageCount": 2,
+        "visibleStoryParagraphOccurrences": 13,
+        "lowMarginsUnverifiedOccurrences": 7,
+        "overflowAfterFill": {
+          "story": "odd-footer",
+          "page": 1,
+          "paragraph": 4
+        }
+      },
+      "native249": {
+        "outputSha256": "38866a8be60c72455ab6d9581ca95f9e74f1afdd0cc4e4c45d42d2ad184973f3",
+        "liveAndReopenedVerified": true,
+        "markersAndMixedRunsPreserved": true,
+        "rejections": [
+          "cramped source",
+          "clipping after filling original roomy source",
+          "hidden field",
+          "split marker style",
+          "more than four paragraphs",
+          "total text over 4,000 scalars"
+        ]
+      },
+      "chrome249": {
+        "outputSha256": "7b5365e73a017aa311c518cd4b8cfd35ddc9cf0e75fe3ed27e517a13018f82ca",
+        "reviewedBeforeCopy": true,
+        "savedAndReopened": true,
+        "sourceUnchanged": true,
+        "bodyEvenFooterAndFormattingPreserved": true,
+        "modelCalls": 1,
+        "negativeCasesCalledModel": false,
+        "saveDestination": "isolated Chrome OPFS"
+      },
+      "wire": {
+        "requestKeys": [
+          "fields",
+          "notes"
+        ],
+        "requestedFieldNames": [
+          "안내"
+        ],
+        "schema": "jueony_form_draft",
+        "httpStatus": 200,
+        "documentTextAndManualValuesExcluded": true
+      }
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "fe815260281c96eedb72b9d5331aea86978dbc76627dcbf5feaf79378f73e2b7",
+      "crampedSourceSha256": "9dbc75b8ae46f2fd081c54621aeb1f8512466e78dd04fa2ff19cfd72708ad92e",
+      "baseline248": {
+        "pageCount": 2,
+        "visibleStoryParagraphOccurrences": 13,
+        "lowMarginsUnverifiedOccurrences": 7,
+        "overflowAfterFill": {
+          "story": "odd-footer",
+          "page": 1,
+          "paragraph": 4
+        }
+      },
+      "native249": {
+        "outputSha256": "2c4bbcbbeec8eefbfee3a9e54d1415be2dcb23ac686f57c217d30ee8a9611be4",
+        "liveAndReopenedVerified": true,
+        "markersAndMixedRunsPreserved": true,
+        "rejections": [
+          "cramped source",
+          "clipping after filling original roomy source",
+          "hidden field",
+          "split marker style",
+          "more than four paragraphs",
+          "total text over 4,000 scalars"
+        ]
+      },
+      "chrome249": {
+        "outputSha256": "108de95c6b6d5bb8deadb3816f16b00ca6682a655fa6b972eacdc19d81de207d",
+        "reviewedBeforeCopy": true,
+        "savedAndReopened": true,
+        "sourceUnchanged": true,
+        "bodyEvenFooterAndFormattingPreserved": true,
+        "modelCalls": 1,
+        "negativeCasesCalledModel": false,
+        "saveDestination": "isolated Chrome OPFS"
+      },
+      "wire": {
+        "requestKeys": [
+          "fields",
+          "notes"
+        ],
+        "requestedFieldNames": [
+          "안내"
+        ],
+        "schema": "jueony_form_draft",
+        "httpStatus": 200,
+        "documentTextAndManualValuesExcluded": true
+      }
+    }
+  ],
+  "proof": {
+    "baseline": {
+      "path": "build/completion-final/n040-four-paragraph-248/report.json",
+      "sha256": "2ac264fef290aa5b0f1a7f3608e2d3606132fa8292916f51f3148d2b46bf5e62"
+    },
+    "native": {
+      "path": "build/completion-final/n040-four-paragraph-249/native/report.json",
+      "sha256": "6184dffeac270fe7ba07c63c767ab6ad6aa865386978b5096fa564443247db63"
+    },
+    "chrome": {
+      "path": "build/completion-final/n040-four-paragraph-249/chrome-4728/result.json",
+      "sha256": "5ff0812f8a3e69431188b8052b721b1956ac7be06c6facb4882963d3418f6b91"
+    }
+  },
+  "scope": "Synthetic HWP and HWPX institution templates. Four visible header and odd-footer paragraphs, with unchanged even footer and body. Chrome uses isolated OPFS for the copy."
+}

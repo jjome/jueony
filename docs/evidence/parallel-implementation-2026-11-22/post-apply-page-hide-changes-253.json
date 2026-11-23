@@ -1,0 +1,16 @@
+{
+  "checklist": ["N029"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "scope": "Applied Agent change receipt shows verified page hide flag changes",
+  "baselineFocusedSha256": "7300f68ce15af5f04f051ec7cb86432072a7ffe014fcb89a318f248f214e4c39",
+  "candidateFocusedSha256": "e50612774c7cc4c49fb920b9ff2941166e1ecd1a33cdc86a568db112fd097f50",
+  "focusedPass": 20,
+  "integratedR27ChromeSha256": "2f34041ce4a0a41dbf48f0f4fb41df313b7191d6f9e4c53dc14cff84549b5387",
+  "verified": [
+    "Change details open the structural diff for the actual second page with the old and new header and footer hide settings",
+    "An unchanged border hide setting does not appear, and the first page and original body remain intact after saving and reopening",
+    "Identical settings, shifted page ownership, and changed body text do not produce inferred page hide entries"
+  ],
+  "limit": "Chrome on Windows with the official WASM and synthetic inputs and model response. The post-apply summary requires unchanged body and matching paragraph and physical-page addresses."
+}

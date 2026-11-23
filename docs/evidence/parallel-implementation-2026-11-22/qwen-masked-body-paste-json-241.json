@@ -1,0 +1,177 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "applicationSourceSha256": "b8eb3029f4d1eaf20c7651ac6f25957532c094856db1fe2c6b0a601213e9a3f3",
+  "baselineMalformedModelReportSha256": "43834addecfacfab49f65ea51f736864608c3743b11706603be9d9e382b1726f",
+  "exactSchema": "jueony_recorded_body_paste",
+  "actualModelCalls": 2,
+  "cases": [
+    {
+      "reportSha256": "ca40a59cb35c50fe19c2aa0f938363f62d8e6443fd5bb859ce8cf5e7b735da41",
+      "model": "qwen35-review",
+      "format": "hwp",
+      "maskedInput": {
+        "instruction": "불러온 편집 기록의 아래 명령과 입력값 표식을 동일한 순서와 값으로 돌려주세요. 실제 본문과 입력값은 편집기가 적용합니다. 다른 편집이나 인용은 포함하지 마세요.\n{\"operations\":[{\"kind\":\"replace_body_text\",\"target\":\"s0p1\",\"start\":10,\"count\":0,\"text\":\"[[RECORDED_TEXT_1]]\"},{\"kind\":\"insert_body_paragraphs\",\"after\":\"s0p1\",\"paragraphs\":[\"[[RECORDED_PARAGRAPH_2_1]]\"]}]}",
+        "document": {
+          "revision": "alignment-record",
+          "name": "불러온 본문 편집 기록",
+          "nodes": [
+            {
+              "id": "s0p1",
+              "section": 0,
+              "paragraph": 1,
+              "text": "편집 대상 문단",
+              "editable": true,
+              "codePointLength": 8
+            }
+          ],
+          "limitations": []
+        },
+        "references": [],
+        "conversation": []
+      },
+      "requestSha256": "337977d31a579b1723ad1dc96fef8c0ebf3d00043da138b99b1a6b034baf4ed9",
+      "responseFormat": {
+        "type": "json_schema",
+        "json_schema": {
+          "name": "jueony_recorded_body_paste",
+          "strict": true,
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "message",
+              "sourceIds",
+              "operations"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "sourceIds": {
+                "enum": [
+                  []
+                ]
+              },
+              "operations": {
+                "enum": [
+                  [
+                    {
+                      "kind": "replace_body_text",
+                      "target": "s0p1",
+                      "start": 10,
+                      "count": 0,
+                      "text": "[[RECORDED_TEXT_1]]"
+                    },
+                    {
+                      "kind": "insert_body_paragraphs",
+                      "after": "s0p1",
+                      "paragraphs": [
+                        "[[RECORDED_PARAGRAPH_2_1]]"
+                      ]
+                    }
+                  ]
+                ]
+              }
+            }
+          }
+        }
+      },
+      "queuedBytesUnchanged": true,
+      "waitingOnActualResultBytesUnchanged": true,
+      "diskUnchangedBeforeApply": true,
+      "reviewShown": false,
+      "modelCalls": 1,
+      "modelReturnedExactMarkedOperations": true,
+      "appliedExactTwoCommands": true,
+      "oneUndoRestoresExactBytes": true,
+      "redoRestoresExpectedTextAndFormats": true,
+      "diskUnchangedAfterApply": true
+    },
+    {
+      "reportSha256": "8791bcd74dd811f895980c492651c937125e146d237ffec88e13bfc6872da310",
+      "model": "qwen35-review",
+      "format": "hwpx",
+      "maskedInput": {
+        "instruction": "불러온 편집 기록의 아래 명령과 입력값 표식을 동일한 순서와 값으로 돌려주세요. 실제 본문과 입력값은 편집기가 적용합니다. 다른 편집이나 인용은 포함하지 마세요.\n{\"operations\":[{\"kind\":\"replace_body_text\",\"target\":\"s0p1\",\"start\":10,\"count\":0,\"text\":\"[[RECORDED_TEXT_1]]\"},{\"kind\":\"insert_body_paragraphs\",\"after\":\"s0p1\",\"paragraphs\":[\"[[RECORDED_PARAGRAPH_2_1]]\"]}]}",
+        "document": {
+          "revision": "alignment-record",
+          "name": "불러온 본문 편집 기록",
+          "nodes": [
+            {
+              "id": "s0p1",
+              "section": 0,
+              "paragraph": 1,
+              "text": "편집 대상 문단",
+              "editable": true,
+              "codePointLength": 8
+            }
+          ],
+          "limitations": []
+        },
+        "references": [],
+        "conversation": []
+      },
+      "requestSha256": "337977d31a579b1723ad1dc96fef8c0ebf3d00043da138b99b1a6b034baf4ed9",
+      "responseFormat": {
+        "type": "json_schema",
+        "json_schema": {
+          "name": "jueony_recorded_body_paste",
+          "strict": true,
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "message",
+              "sourceIds",
+              "operations"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "sourceIds": {
+                "enum": [
+                  []
+                ]
+              },
+              "operations": {
+                "enum": [
+                  [
+                    {
+                      "kind": "replace_body_text",
+                      "target": "s0p1",
+                      "start": 10,
+                      "count": 0,
+                      "text": "[[RECORDED_TEXT_1]]"
+                    },
+                    {
+                      "kind": "insert_body_paragraphs",
+                      "after": "s0p1",
+                      "paragraphs": [
+                        "[[RECORDED_PARAGRAPH_2_1]]"
+                      ]
+                    }
+                  ]
+                ]
+              }
+            }
+          }
+        }
+      },
+      "queuedBytesUnchanged": true,
+      "waitingOnActualResultBytesUnchanged": true,
+      "diskUnchangedBeforeApply": true,
+      "reviewShown": false,
+      "modelCalls": 1,
+      "modelReturnedExactMarkedOperations": true,
+      "appliedExactTwoCommands": true,
+      "oneUndoRestoresExactBytes": true,
+      "redoRestoresExpectedTextAndFormats": true,
+      "diskUnchangedAfterApply": true
+    }
+  ]
+}

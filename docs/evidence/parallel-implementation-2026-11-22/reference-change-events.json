@@ -1,0 +1,65 @@
+{
+  "verified": [
+    "the real persistent FTS index reused unchanged files and omitted an unselected fourth folder",
+    "moving away a directly selected Windows file removed only that file from the index",
+    "the Windows ACL denial removed that folder and retained the other approved folder",
+    "same-length same-timestamp Windows file replacement was detected by content hash",
+    "creating and deleting a child of a selected directory updated only that child",
+    "restored Windows permission reindexed its file and launcher restart preserved the correctly scoped SQLite rows",
+    "a native Windows filesystem notification indexed a selected child creation, edit and deletion without a timer tick or refresh click",
+    "an unsupported image and corrupted UTF-8 child preserved healthy index rows, and repairing the child indexed it again automatically",
+    "unselected and later deselected Windows folders triggered no index request while the remaining selected folder continued updating",
+    "a directly selected Windows file was observed without registering its parent or indexing a sibling",
+    "the real local model cited the selected Windows file, then answered with its newly indexed number after a native change in the same chat",
+    "the chat received the new approved content and no unselected evidence"
+  ],
+  "model": {
+    "model": "local-table-size-review",
+    "answers": [
+      {
+        "value": "935",
+        "answer": "자료식별자 변경후 승인번호 935\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "citations": [
+          "kept/facts.txt · 추출문 1–1줄 · 18자 · 모델이 참조 표시\n선택한 원본 중 관련 구간만 전달. 구간은 추출 텍스트의 UTF-16 [0, 18) 범위입니다. 이 구간의 문단·셀 주소는 확인되지 않았습니다. 원본 ID: b0c701d1-30b9-428e-abc9-b19dd41854e5/kept/facts.txt. 구간 SHA-256: 62d0c6862c53884ee46ca3c02fcf048188c68ec258da5f66055639cf6e9cd06a."
+        ],
+        "sources": [
+          {
+            "id": "chunk:c32d0229093984416e1b038925e90da05e81f6b6cbf516a46550983592d69f9f",
+            "text": "자료식별자 변경후 승인번호 935"
+          }
+        ],
+        "phases": [
+          "lookup",
+          "lookup",
+          "lookup",
+          "read-only"
+        ]
+      },
+      {
+        "value": "47826",
+        "answer": "47826\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "citations": [
+          "kept/facts.txt · 추출문 1–1줄 · 20자 · 모델이 참조 표시\n선택한 원본 중 관련 구간만 전달. 구간은 추출 텍스트의 UTF-16 [0, 20) 범위입니다. 이 구간의 문단·셀 주소는 확인되지 않았습니다. 원본 ID: b0c701d1-30b9-428e-abc9-b19dd41854e5/kept/facts.txt. 구간 SHA-256: 3401244e5c080ba116661a7741932a0d90ed0c47ebedfdb4c2c40b8d8679cfb2."
+        ],
+        "sources": [
+          {
+            "id": "chunk:30ac21b02866c9dbe7ff7bd79154c8893f7c735b890e7f8ac735c2ed22fcd938",
+            "text": "자료식별자 변경후 승인번호 47826"
+          }
+        ],
+        "phases": [
+          "lookup",
+          "lookup",
+          "read-only"
+        ]
+      }
+    ]
+  },
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "eec418b3429a0fce1661111f34c9439a079fed3a81b6575e3beb3dad4a5bf236"
+}

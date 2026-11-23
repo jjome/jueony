@@ -1,0 +1,50 @@
+{
+  "built": {
+    "source": "source-n016-cell-edit-draft",
+    "target": "target/n016-cell-edit-draft-check",
+    "officialEngineSource": "76895e2e9c3a3691",
+    "officialEngineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec",
+    "officialManifestSha256": "80cd69e7a563d95d4ffe4cfafc174031c399820bac8479e1c4134e42bec80345",
+    "sourcePatchSha256": "b68099b6228502f5aba1f677a33f17050b8ff4290bc4073f77aa544ec3d5fe07",
+    "cargoLockSha256": "fb7bb5f4f8baf2e7c3d4f4dff8106e4fb6aaec0a9a8e1f4e1b463ea44a9f0ad2",
+    "buildCommand": "cargo build --locked --target wasm32-unknown-unknown --release --lib -p rhwp",
+    "toolchain": "1.93.1-x86_64-pc-windows-gnu",
+    "bindgen": "wasm-bindgen 0.2.127",
+    "profile": {
+      "optLevel": 1,
+      "lto": false,
+      "codegenUnits": 16
+    },
+    "builtAt": "2026-11-22T13:30:29.3984001Z",
+    "rawWasmSha256": "f19c9485eede57294d17ff85d39e961bbd47ce19a643bdd9d5566a3a8ac1143a",
+    "wasmSha256": "0bb5cf3b4ef81eabb34db3ea0d9653c4f7945420b21a570bb57f5720b147c011",
+    "jsSha256": "a828510ac5035739f001a0a81d0ad50643a4abc2483084d06509c44ee06d5b46"
+  },
+  "verification": {
+    "fixturePass": 2,
+    "editPass": 4,
+    "protectionPass": 2,
+    "failed": 0,
+    "skipped": 0,
+    "tap": "build/n016-cell-endnote-edit-draft-runtime.tap",
+    "tapSha256": "73eee919cd2553c8f38dee9748352a02e69e6a592b792d1560a9d020ba0f2e26",
+    "testSha256": "f0c5d0938ec1df8d4d76f1f486f76efd6d27421dafd26d88be86e8db84f69be1",
+    "differential": {
+      "officialHwpSectionEnd": {
+        "firstReopenDeltaPx": -4,
+        "secondReopenDeltaPx": 0,
+        "unaffectedRunXDeltaPx": 0
+      },
+      "draftHwpSectionEnd": {
+        "firstReopenDeltaPx": -4,
+        "secondReopenDeltaPx": 0,
+        "unaffectedRunXDeltaPx": 0
+      },
+      "uneditedControlDeltaPx": 0,
+      "noteLineRecordsUnchanged": true,
+      "diagnostic": "build/n016-cell-endnote-edit-layout-diagnostic.json",
+      "officialControl": "build/n016-cell-endnote-layout-230-control.json"
+    },
+    "official230FilesMatchManifest": true
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "ad03634710062bf46ccae0f326458cb9819ee465a3cad7bd61768d83b597e1e1",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "ec9bf13fc0bc47c609991bbb22471ebcbdb8e6c5d70e558a1430b5a7ff9273d3"
+  },
+  "editor": {
+    "tests": 2453,
+    "pass": 2452,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "979bc7a50e3bfb337653ccf9002d96225c815562ea89d31aa28bf0a59913aede",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "79385f546336e8a54e3734ea78275d49bd9db3b16aa5c5faf38eaef77eab223a"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r21-regression.json", "revoked-reference-access-and-lost-save-response-253.json"]
+}

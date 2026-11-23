@@ -1,0 +1,378 @@
+{
+  "checklist": [
+    "N006"
+  ],
+  "date": "2026-11-23",
+  "status": "official-252-passed",
+  "scope": "Remove one existing ordinary Top caption from an owned nested table on one page. Preserve the original parent cell, unrelated text and objects, sibling captions, and source bytes until an explicit save. Only the target table and its cell text may rise by the stored line plus gap.",
+  "baseline251": {
+    "engineSourceId": "ac6e09cc41e1a41d",
+    "enginePatchCount": 251,
+    "engineWasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "priorScopeProbe": {
+      "path": "build/completion-final/n006-top-caption-delete-249/deletion-proof.json",
+      "sha256": "198620b4b15de185f9c7d151e1a58ea6ec6e4b4a3daabb2e808431fb5e1cc7e7"
+    },
+    "priorBehavior": "The old flat caption-removal API has no nested owner path and can remove an unrelated root drawing caption. The caption-text API leaves an empty caption."
+  },
+  "candidate": {
+    "enginePatchCount": 252,
+    "appSha256": "72e12cb4830c484f859e744ceae0b97d565bb266836407b013d728e96da4051f",
+    "engineWasmSha256": "34cabb654117c4e6aa70bcda845a469685a09d0297285713ee8f31565f7e43db",
+    "manifestSha256": "6ecffdede66eee24b40bc40f468a613163609fe969f1b2eb4d581f9050eb79a7",
+    "nativePatch": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/n006-top-caption-delete-native-251.patch",
+      "sha256": "7f0e5957dabc394451bfd5a5c0255d9bfc0c75b37d0ad5c7b0ca573be56bc3fb"
+    },
+    "applicationPatch": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/n006-top-caption-delete-app-251.patch",
+      "sha256": "c33f98b2c525278a7751d9c8b93cb45ec14ef1be9da1663784c35e31bf063bbc"
+    },
+    "actualApiProof": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/actual-removal-proof.json",
+      "sha256": "2a5dfb55ed7dc03b8ee3f577555e8ed708ba2ac2c944902fb1b4a0114df4d9d4"
+    },
+    "nativePositive": 2,
+    "nativeUnchangedRejections": 14,
+    "rustTypeCheckPassed": true,
+    "stagedTypeCheckPassed": true,
+    "debugOnly": true
+  },
+  "firstAttempt": {
+    "browserPid": 50304,
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/chrome/result.json",
+      "sha256": "fdf401469bef1df33865a49e2ed329109b048b25ba9dec1cca1cb57492786f81"
+    },
+    "note": "The browser serialized away an undefined caption-story property after successful removal. The first harness stopped on the Node versus Chrome property representation. Both sides are compared after the same absence check in the completed run."
+  },
+  "chrome": {
+    "browser": "Chrome/158.0.8127.37",
+    "renderingMetrics": "Portable metrics in the actual Chrome session.",
+    "summary": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/chrome-proof.json",
+      "sha256": "b318169e60ae5546d7cf523aa91e6995fd57afdedb536a3c639399ac4d84646a"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/chrome-r2/result.json",
+      "sha256": "a167ce494c9dc71d82d623030706a5afba769e83de33d99f81fa16c46669e7c3"
+    },
+    "fixtures": {
+      "path": "build/completion-final/n006-top-caption-delete-candidate-251/chrome-fixtures/fixtures.json",
+      "sha256": "58139ad1a6bb483381b64f1fc061806aa2927fcac759cc9682fea0cd810430f3"
+    },
+    "successes": [
+      {
+        "format": "hwp",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 178.2,
+            "height": 13.3
+          }
+        },
+        "sourceSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+        "savedSha256": "97924e1b272761de8070540b6f0e3f67d18671db7ff440b2cb837f7fdf1e365f",
+        "shift": -17.099999999999994,
+        "canvas": false,
+        "cancelUnchanged": true,
+        "approved": true,
+        "undoRedo": true,
+        "saveAndReopen": true
+      },
+      {
+        "format": "hwpx",
+        "hit": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 2,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 0
+            }
+          ],
+          "cursorRect": {
+            "pageIndex": 0,
+            "x": 200.4,
+            "y": 178.2,
+            "height": 13.3
+          }
+        },
+        "sourceSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "savedSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1",
+        "shift": -17.099999999999994,
+        "canvas": false,
+        "cancelUnchanged": true,
+        "approved": true,
+        "undoRedo": true,
+        "saveAndReopen": true
+      }
+    ],
+    "rejections": [
+      {
+        "format": "hwp",
+        "mode": "other-owner",
+        "unchanged": true,
+        "sameCaptionAtBothOwners": true,
+        "targetMovedWhileConfirming": true
+      },
+      {
+        "format": "hwp",
+        "mode": "protected",
+        "menuAvailable": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwp",
+        "mode": "collision",
+        "unchanged": true,
+        "onlyRaisedTableOverlaps": true
+      },
+      {
+        "format": "hwpx",
+        "mode": "other-owner",
+        "unchanged": true,
+        "sameCaptionAtBothOwners": true,
+        "targetMovedWhileConfirming": true
+      },
+      {
+        "format": "hwpx",
+        "mode": "protected",
+        "menuAvailable": true,
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "mode": "collision",
+        "unchanged": true,
+        "onlyRaisedTableOverlaps": true
+      }
+    ],
+    "externalBrowserRequests": 0,
+    "modelRequests": 0,
+    "browserErrors": 0
+  },
+  "isolatedAI": {
+    "status": "passed",
+    "scope": "One explicitly named same-page nested table with an exact quoted existing plain Top caption. The app checks the native owner and stored caption, verifies reverse layout and export on a copy, and awaits explicit approval and the same live revision before applying.",
+    "browser": "Chrome/158.0.8127.37",
+    "appSha256": "3a1b3e2af6b365ed4d65319b08a8ea3d6f8ac503864037fac7fe24a00599967d",
+    "engineWasmSha256": "34cabb654117c4e6aa70bcda845a469685a09d0297285713ee8f31565f7e43db",
+    "enginePatchCount": 252,
+    "manifestSha256": "35b136978e22f82943167da9460e3bdf239e715940288d8a7ff61c457d2504ca",
+    "debugOnly": true,
+    "browserTestedPatch": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-candidate-251/n006-top-caption-delete-ai-251.patch",
+      "sha256": "189ad6cfdacffa38b80f88b9e8cad4cca6f71e142698ca0237e9066e3b8af3ea"
+    },
+    "integrationRebase": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-candidate-251/n006-top-caption-delete-ai-251-r3.patch",
+      "sha256": "94b2a48c5eaeef2bb1e7fe2c2d64726b52c4c5236f378b18a155817b31939c14",
+      "preservedExistingGates": [
+        "Await scoped cell-endnote work only for a cell-endnote style request",
+        "Require a verified preflight preview for supported two-page cell subdivision with a reference"
+      ],
+      "strictApplyCheckPassed": true,
+      "focusedEditorChecksPassed": 4
+    },
+    "browserRawReport": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-candidate-251/chrome-qwen/result.json",
+      "sha256": "b5754cc2d2e9f9f30566b246366d86063ba60033dd51b77bf76e57ef3e8c5043"
+    },
+    "actualLocalModel": {
+      "id": "qwen35-review",
+      "requestCount": 4,
+      "successfulRequests": 4,
+      "promptTokensPerRequest": 119,
+      "mask": {
+        "target": "caption-target",
+        "originalText": "[[TOP_CAPTION_TEXT]]"
+      },
+      "excludedFromWire": [
+        "Native table ID and path",
+        "Existing caption and other document text",
+        "File name",
+        "Chat history and references",
+        "Native comparison token"
+      ],
+      "cases": [
+        {
+          "format": "hwp",
+          "cancelUnchanged": true,
+          "bytesAndRevisionUnchangedUntilApproval": true,
+          "shiftPx": -17.1,
+          "undoRedo": true,
+          "saveAndReopen": true,
+          "sourceSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+          "savedSha256": "97924e1b272761de8070540b6f0e3f67d18671db7ff440b2cb837f7fdf1e365f"
+        },
+        {
+          "format": "hwpx",
+          "cancelUnchanged": true,
+          "bytesAndRevisionUnchangedUntilApproval": true,
+          "shiftPx": -17.1,
+          "undoRedo": true,
+          "saveAndReopen": true,
+          "sourceSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+          "savedSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1"
+        }
+      ]
+    },
+    "browserControls": {
+      "wrongOwnersRejectedBeforeProvider": 2,
+      "deterministicWrongEchoRejections": 2,
+      "externalBrowserRequests": 0,
+      "browserErrors": 0
+    },
+    "nativeAndRevisionControls": {
+      "mode": "Production agent plus real isolated WASM, with mock model and review callbacks.",
+      "positiveCases": 2,
+      "unchangedRejections": 12,
+      "revisionConflicts": [
+        "HWP revision changed during approval",
+        "HWPX revision changed during approval"
+      ],
+      "verifiedUnchangedBytesAndPlacement": true,
+      "rawReport": {
+        "path": "build/completion-final/n006-top-caption-delete-ai-candidate-251/native-ai-result.json",
+        "sha256": "ba1188b07ddd9a5c3811bb406d87472642f18a73aae59392163b1886dd8f7853"
+      }
+    },
+    "focusedLauncherChecksPassed": 49
+  },
+  "officialManual252": {
+    "status": "passed",
+    "appSha256": "7dda47c87ddd897d9d601c2d3e38f90a8c7d2b9352280b079ee26d9ca8cfb507",
+    "engineSourceId": "c58f163fb165c324",
+    "enginePatchCount": 252,
+    "engineWasmSha256": "76c4bb8b1bf86a2c76b4e31c1457aed162ea7daa2ecf7e77c9fc77ed225c26a3",
+    "manifestSha256": "8c2c56d14cbd0eea1eec6047f267501661aed07067ef6831a3cb29a48f079dd8",
+    "browser": "Chrome/158.0.8127.37",
+    "browserPort": 5797,
+    "stage": {
+      "path": "build/completion-final/n006-top-caption-delete-official-252/stage.json",
+      "sha256": "1dc795aec9d18bf05e3d0e2626dbf16adfc0b1f256c685240ea8abc2c165aa4d"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-delete-official-252/chrome-252/result.json",
+      "sha256": "d5d67ec39f0246fb2049a888bbe6da5cbfc878c3f65569686ede28b8b3ebd692"
+    },
+    "approved": 2,
+    "unchangedRejections": 6,
+    "rejectedInBothFormats": [
+      "Changed owner while confirmation was open, with identical caption text at both owners",
+      "Protected cell",
+      "Collision from the target's upward shift"
+    ],
+    "formats": [
+      {
+        "format": "hwp",
+        "shiftPx": -17.1,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "saveAndReopen": true,
+        "sourceSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+        "savedSha256": "97924e1b272761de8070540b6f0e3f67d18671db7ff440b2cb837f7fdf1e365f"
+      },
+      {
+        "format": "hwpx",
+        "shiftPx": -17.1,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "saveAndReopen": true,
+        "sourceSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+        "savedSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1"
+      }
+    ],
+    "modelRequests": 0,
+    "externalBrowserRequests": 0,
+    "browserErrors": 0
+  },
+  "officialAI252": {
+    "status": "passed",
+    "appSha256": "7dda47c87ddd897d9d601c2d3e38f90a8c7d2b9352280b079ee26d9ca8cfb507",
+    "engineSourceId": "c58f163fb165c324",
+    "enginePatchCount": 252,
+    "engineWasmSha256": "76c4bb8b1bf86a2c76b4e31c1457aed162ea7daa2ecf7e77c9fc77ed225c26a3",
+    "manifestSha256": "8c2c56d14cbd0eea1eec6047f267501661aed07067ef6831a3cb29a48f079dd8",
+    "browser": "Chrome/158.0.8127.37",
+    "browserPort": 5798,
+    "integrationPatchSha256": "94b2a48c5eaeef2bb1e7fe2c2d64726b52c4c5236f378b18a155817b31939c14",
+    "frozenBuild": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-official-252/provenance.json",
+      "sha256": "dab23a43456a841a2cf17f25c989b922e3c7c1e43bd9835c522f6650d9777722"
+    },
+    "summary": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-official-252/result.json",
+      "sha256": "e261ea58a1c18dacb361dc5355f1c95d9b7b52f30a14ccc1883ff567b04502c3"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n006-top-caption-delete-ai-official-252/chrome-qwen-252/result.json",
+      "sha256": "84c97e85a5b28f241f2a7226301c9ed5eac32b34604b99e2dbb97c19a64bb1e3"
+    },
+    "localQwen": {
+      "model": "qwen35-review",
+      "successfulRequests": 4,
+      "requestBodySha256": "071274391c354449fb05ac94202e12f00765ef9e5920f57b43f7cb369e94f834",
+      "promptTokensPerRequest": 119,
+      "formats": [
+        {
+          "format": "hwp",
+          "cancelUnchanged": true,
+          "bytesAndRevisionUnchangedUntilApproval": true,
+          "shiftPx": -17.1,
+          "undoRedo": true,
+          "saveAndReopen": true,
+          "sourceSha256": "284c3ac38fd7fb5cb3ac49b585b9e5321a5f07ded53a729ed291eaa08f848099",
+          "savedSha256": "97924e1b272761de8070540b6f0e3f67d18671db7ff440b2cb837f7fdf1e365f"
+        },
+        {
+          "format": "hwpx",
+          "cancelUnchanged": true,
+          "bytesAndRevisionUnchangedUntilApproval": true,
+          "shiftPx": -17.1,
+          "undoRedo": true,
+          "saveAndReopen": true,
+          "sourceSha256": "45657a09436246f35ab01545537442024b3c5d5f6052dbb94df65c1b04b8b315",
+          "savedSha256": "90b167c3bfd5b5a11cfce5448413f1a24882a408383587335f54e7c8840b0ea1"
+        }
+      ]
+    },
+    "wrongOwnersRejectedBeforeProvider": 2,
+    "deterministicWrongEchoRejections": 2,
+    "revisionConflictEvidence": "isolatedAI.nativeAndRevisionControls",
+    "externalBrowserRequests": 0,
+    "browserErrors": 0
+  }
+}

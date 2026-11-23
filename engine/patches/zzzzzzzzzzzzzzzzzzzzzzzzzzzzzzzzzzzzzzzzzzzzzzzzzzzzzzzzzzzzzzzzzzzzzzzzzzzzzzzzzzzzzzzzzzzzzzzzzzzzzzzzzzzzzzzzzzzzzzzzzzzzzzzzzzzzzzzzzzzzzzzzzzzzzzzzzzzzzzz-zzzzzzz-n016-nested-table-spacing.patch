@@ -1,0 +1,180 @@
+diff --git a/src/model/native_tac_spacing_input126.rs b/src/model/native_tac_spacing_input126.rs
+index 7c71a222..1b99239e 100644
+--- a/src/model/native_tac_spacing_input126.rs
++++ b/src/model/native_tac_spacing_input126.rs
+@@ -1,9 +1,77 @@
+ //! Read-only parsed input for Native's pre-existing half-spacing rule only.
+ //! Absolute root vpos is not an input of that rule. All other root row fields,
+-//! complete nested payloads and exact definitions remain bound. No row, origin,
++//! complete table layout inputs and exact definitions remain bound. The story
++//! of a supported endnote is laid out outside the table that owns its marker.
++//! No row, origin,
+ //! reset, raw reuse, serializer or CompletedRows permission is issued here.
+ use super::*;
+ use crate::model::{paragraph::{Paragraph,LineSeg,ColumnBreakType},control::Control};
++use crate::model::table::{Table, TablePageBreak};
++
++pub(crate) fn supports_nested_tac_spacing(table: &Table) -> bool {
++    supports_tac_table(table, true)
++}
++
++fn supports_tac_table(table: &Table, allow_child: bool) -> bool {
++    if table.row_count != 1 || table.col_count != 2 || table.cells.len() != 2
++        || table.page_break != TablePageBreak::None || table.cell_spacing != 0
++        || table.repeat_header || table.caption.is_some() || !table.zones.is_empty()
++        || !table.common.treat_as_char || table.common.allow_overlap
++        || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
++        || table.common.locked || table.common.size_protect
++        || table.common.width == 0 || table.common.height == 0
++        || table.common.width >= 0x8000_0000 || table.common.height >= 0x8000_0000
++    {
++        return false;
++    }
++    let mut child_seen = false;
++    for (column, cell) in table.cells.iter().enumerate() {
++        if cell.row != 0 || usize::from(cell.col) != column || cell.row_span != 1 || cell.col_span != 1
++            || cell.dirty_flag || cell.cell_protect() || cell.is_header || cell.field_name.is_some()
++            || cell.width == 0 || cell.height == 0 || cell.width >= 0x8000_0000 || cell.height >= 0x8000_0000
++            || !(1..=2).contains(&cell.paragraphs.len())
++        {
++            return false;
++        }
++        for paragraph in &cell.paragraphs {
++            let [row] = paragraph.line_segs.as_slice() else { return false; };
++            if !ordinary_text(paragraph) || paragraph.stored_text_partition_is_dirty()
++                || paragraph.cell_format_vpos_dirty || row.text_start != 0 || row.line_height <= 0
++                || row.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++            {
++                return false;
++            }
++            match paragraph.controls.as_slice() {
++                [] => {},
++                [Control::Endnote(note)] if (1..=2).contains(&note.paragraphs.len())
++                    && note.paragraphs.iter().all(|part| ordinary_text(part)
++                        && matches!(part.controls.as_slice(), [] | [Control::AutoNumber(_)])) => {},
++                [Control::Table(child)] if allow_child && !child_seen && paragraph.text.is_empty()
++                    && supports_tac_table(child, false) => { child_seen = true; },
++                _ => return false,
++            }
++        }
++    }
++    child_seen == allow_child
++}
++
++fn ordinary_text(paragraph: &Paragraph) -> bool {
++    paragraph.text.len() <= 256 && paragraph.field_ranges.is_empty() && paragraph.range_tags.is_empty()
++        && paragraph.orphan_field_ends.is_empty()
++}
++
++fn strip_detached_endnote_stories(table: &mut Table) {
++    for control in table.cells.iter_mut().flat_map(|cell| &mut cell.paragraphs)
++        .flat_map(|paragraph| &mut paragraph.controls)
++    {
++        match control {
++            Control::Endnote(note) => note.paragraphs.clear(),
++            Control::Table(child) => strip_detached_endnote_stories(child),
++            _ => {},
++        }
++    }
++}
++
+ pub(super) fn input(index:usize,paragraph:&Paragraph,next:Option<&Paragraph>,context:[u8;32],budget:&mut usize)->Option<[u8;32]>{
+     let next=next?;let next_index=index.checked_add(1)?;let next_tag=next.line_segs.first().map(|row|row.tag);
+     // NoStoredFirstRow is a spacing-policy equivalence class: either there
+@@ -34,7 +102,22 @@ pub(super) fn input(index:usize,paragraph:&Paragraph,next:Option<&Paragraph>,con
+       native_frame_observation:_,reset_flow_observation:_,range_tags,field_ranges,orphan_field_ends,controls,
+       ctrl_data_records,char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,
+       numbering_restart,stored_text_partition_dirty:_,cell_format_vpos_dirty:_,cell_vpos_reset:_,numbering_marker:_}=paragraph;
+-    bounded_reset_digest(&(("rhwp-native-tac-half-spacing-policy-2",context,index,next_index,"NoStoredFirstRow"),
++    // The table keeps its marker and native geometry. Only the detached note
++    // story is omitted from this spacing comparison. Export and reopen still
++    // verify the story itself independently of its owner's half-spacing.
++    let projected_controls = match controls.as_slice() {
++        [Control::Table(table)] if supports_nested_tac_spacing(table) => {
++            let mut projected = table.clone();
++            strip_detached_endnote_stories(&mut projected);
++            Some([Control::Table(projected)])
++        },
++        _ => None,
++    };
++    let (policy, controls) = match &projected_controls {
++        Some(projected) => ("rhwp-native-tac-nested-half-spacing-policy-1", projected.as_slice()),
++        None => ("rhwp-native-tac-half-spacing-policy-2", controls.as_slice()),
++    };
++    bounded_reset_digest(&((policy,context,index,next_index,"NoStoredFirstRow"),
+       (char_count,control_mask,para_shape_id,style_id,column_type,raw_break_type,page_break_synthesized,text,char_offsets,char_shapes),
+       (hwpx_axis_shift,layout_only_fill_lines,range_tags,field_ranges,orphan_field_ends,controls,ctrl_data_records),
+       (char_count_msb,raw_header_extra,has_para_text,tab_extended,title_marks,markpen_marks,numbering_restart),
+diff --git a/src/model/raw_provenance.rs b/src/model/raw_provenance.rs
+index 17bfae52..db7b236b 100644
+--- a/src/model/raw_provenance.rs
++++ b/src/model/raw_provenance.rs
+@@ -727,6 +727,7 @@ pub(crate) struct ResetFlowObservation {
+ 
+ #[path="native_tac_spacing_input126.rs"]
+ mod native_tac_spacing_input;
++pub(crate) use native_tac_spacing_input::supports_nested_tac_spacing;
+ const RESET_INPUT_MAX_BYTES: usize = 2 * 1024 * 1024;
+ const RESET_INPUT_PASS_BYTES: usize = 16 * 1024 * 1024;
+ const RESET_INPUT_MAX_DEPTH: usize = 64;
+diff --git a/src/renderer/composer/unchanged_native_tac.rs b/src/renderer/composer/unchanged_native_tac.rs
+index ed34fc9a..c1f0a33c 100644
+--- a/src/renderer/composer/unchanged_native_tac.rs
++++ b/src/renderer/composer/unchanged_native_tac.rs
+@@ -2,7 +2,8 @@
+ //! Only selects Native's existing half-spacing policy. This proves neither
+ //! physical fit nor a source-row, reset, origin, or serialization authority.
+ use super::*;
+-use crate::renderer::height_measurer::MeasuredTable;
++use crate::model::raw_provenance::supports_nested_tac_spacing;
++use crate::renderer::height_measurer::{HeightMeasurer, MeasuredTable};
+ use crate::model::table::{Table, TablePageBreak};
+ fn exact(a:f64,b:f64)->bool{a.is_finite()&&b.is_finite()&&(a-b).abs()<=f64::EPSILON*a.abs().max(b.abs()).max(1.0)*8.0}
+ 
+@@ -33,6 +34,18 @@ fn matches_stored_height(table: &Table, measured: &MeasuredTable, dpi: f64) -> b
+     let padded = declared.checked_add(cell.effective_vertical_padding_hu(&table.padding));
+     padded.is_some_and(|height| exact(measured.total_height, hwpunit_to_px(height, dpi)))
+ }
++
++fn matches_fresh_nested_measurement(table: &Table, measured: &MeasuredTable, styles: &ResolvedStyleSet, dpi: f64) -> bool {
++    // Do not use baseline_row_heights: warm pagination may have floored the
++    // result to that cache. Re-measure the unchanged source tree independently
++    // under the native unedited profile, with no warm cache or render overlay.
++    let cold = HeightMeasurer::new(dpi).with_native_hwp5(true)
++        .measure_table(table, measured.para_index, measured.control_index, styles);
++    measured.total_height == cold.total_height && measured.row_heights == cold.row_heights
++        && measured.cumulative_heights == cold.cumulative_heights && measured.cell_spacing == cold.cell_spacing
++        && measured.caption_height == cold.caption_height && measured.page_break == cold.page_break
++        && measured.row_block_start == cold.row_block_start && measured.row_block_end == cold.row_block_end
++}
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Option<&Paragraph>,ci:usize,seg:&LineSeg,
+     measurements:&[MeasuredTable],styles:&ResolvedStyleSet,dpi:f64)->bool{
+@@ -51,6 +64,9 @@ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Opti
+     let Control::Table(table)=&para.controls[0]else{return false;};
+     let mut owners=measurements.iter().filter(|m|m.para_index==index&&m.control_index==ci);
+     let Some(measured)=owners.next()else{return false;};if owners.next().is_some(){return false;}
++    let ordinary_cells = table.cells.iter().all(|cell| !cell.dirty_flag
++        && cell.paragraphs.iter().all(|part| part.controls.is_empty() && part.field_ranges.is_empty()));
++    let bounded_nested = !ordinary_cells && supports_nested_tac_spacing(table);
+     if measured.para_index!=index || measured.control_index!=ci
+       || !table.common.treat_as_char || table.page_break!=TablePageBreak::None
+       || table.caption.is_some() || table.repeat_header || table.common.allow_overlap
+@@ -60,9 +76,9 @@ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Opti
+       || measured.caption_height!=0.0 || measured.row_heights.len()!=table.row_count as usize
+       || measured.row_heights.iter().any(|h|!h.is_finite()||*h<=0.0)
+       || measured.cumulative_heights.len()!=measured.row_heights.len()+1
+-      || !matches_stored_height(table,measured,dpi)
++      || !(bounded_nested || (ordinary_cells && matches_stored_height(table,measured,dpi)))
+       || !exact(*measured.cumulative_heights.last().unwrap_or(&f64::NAN),measured.total_height)
+-      || table.cells.iter().any(|c|c.dirty_flag||c.paragraphs.iter().any(|p|!p.controls.is_empty()||!p.field_ranges.is_empty())) {return false;}
++      {return false;}
+     if !measured.cell_spacing.is_finite() || measured.cell_spacing<0.0 || measured.cumulative_heights.first()!=Some(&0.0){return false;}
+     let mut cursor=0.0;
+     for (i,height) in measured.row_heights.iter().enumerate(){
+@@ -78,4 +94,5 @@ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Opti
+     // Allocation/overflow checks remain with the existing layout pipeline.
+     crate::model::raw_provenance::unchanged_native_tac_spacing_input(index,para,next,styles.reset_flow_context,
+       styles.supplemental_metrics.is_none()&&styles.kerning_measurement_context.is_none()&&styles.horizontal_shaping_context.is_none())
++      && (!bounded_nested || matches_fresh_nested_measurement(table, measured, styles, dpi))
+ }

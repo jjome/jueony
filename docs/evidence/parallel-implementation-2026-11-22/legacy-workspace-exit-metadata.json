@@ -1,0 +1,16 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "customSourceSha256": "73315e71e552789813c2035dc41b9cf6ed9146c395de63cdb3f655064d54e44d",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c",
+  "verified": [
+    "Cancelling a sidebar resize restores the displayed divider and preserves the committed pane split.",
+    "A stale rename of the same workspace reports a conflict and commits no partial changes.",
+    "The editor and a second IndexedDB client preserve independently added chat, directory capability, workspace title, pane split, focus mode and unknown v1 data.",
+    "Exit commit and compensating rollback restore the prior checkpoint while retaining a newer legacy extension.",
+    "A fresh editor restores the combined settings, workspace, chats and linked directory.",
+    "A newer or damaged record written after launch is preserved when the user next changes a setting.",
+    "A seeded v1 workspace restores the chat and interrupted run once, bound folder, pane split and ordered document tabs; its saved macro replays and survives restart."
+  ],
+  "errors": [],
+  "externalRequests": []
+}

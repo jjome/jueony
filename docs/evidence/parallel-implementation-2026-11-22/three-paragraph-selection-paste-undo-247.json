@@ -1,0 +1,227 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "scenario": "Trusted Ctrl+V replacing a selection across three adjacent plain body paragraphs on one page, followed by Ctrl+Z and Ctrl+Shift+Z",
+  "baseline": {
+    "build": {
+      "customSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+      "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+      "enginePatchCount": 247,
+      "applicationSourceCommit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+      "builtAt": "2026-11-23T00:11:34.147Z",
+      "pasteFailurePatchSha256": "431c24a6b41323005bfa6cc46bb7b7fc785ce2d9e38e973179de40cfe60a3345",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n005-hwp-pair-official-247/dist/build-evidence.json",
+      "fullManifestSha256": "8c7d217d7f352b5d4c13f5eb64a6df9177487a0dfa96d3e723242b92409f0350"
+    },
+    "reportSha256": "4e00cf4fd97a5e27d3cd617728526b62f699686e177e61ef66218fcb166ee2f8",
+    "cases": 4,
+    "restoredInOneUndo": false,
+    "originalParagraphs": [
+      "보존할 제목",
+      "AA ",
+      "Middle🙂",
+      "X BB",
+      "서식을 유지할 뒷 문단"
+    ],
+    "paragraphsAfterOneUndo": [
+      "보존할 제목",
+      "AA first",
+      " BB",
+      "서식을 유지할 뒷 문단"
+    ],
+    "paragraphsAfterFiveUndo": [
+      "보존할 제목",
+      "AA  BB",
+      "서식을 유지할 뒷 문단"
+    ]
+  },
+  "isolatedCandidate": {
+    "build": {
+      "customSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+      "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+      "enginePatchCount": 247,
+      "applicationSourceCommit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+      "builtAt": "2026-11-23T00:18:59.681Z",
+      "pasteFailurePatchSha256": "0a5d4df74656a6c53e0310e88cee287f9a275253302f8247872dd83a7b54e2f7",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n039-three-body-paste-247/app/apps/editor/evidence/dist-n039-three-body-paste/build-evidence.json",
+      "fullManifestSha256": "5e500bf330e6519f190bf3f49c2ca1ab39539ff524d5bc5c019d641e05b56c04"
+    },
+    "integrablePatchSha256": "a0ce12535fe950096b5e8e6925e74015123d58abf8f71ce6138679bd75a808ce",
+    "reportSha256": "a5e4da29c4f5de25bb16372f4a5764c0f9610a7934e515e42aa9ddea2c25ce21",
+    "cases": [
+      {
+        "format": "hwp",
+        "mode": "forward",
+        "originalSha256": "8a65b26b70883bf52ffe115901b079497c6db66b4b3cec859c9d7a967904e2fa",
+        "originalBoundariesTextAndStylesRestored": true,
+        "oneUndoExactBytes": true,
+        "redoAndReopened": true,
+        "savedSha256": "8d8831be46078c925f6d4b06a746c6ae3d9b901672ceef3332d850472b989606"
+      },
+      {
+        "format": "hwp",
+        "mode": "reverse",
+        "originalSha256": "8a65b26b70883bf52ffe115901b079497c6db66b4b3cec859c9d7a967904e2fa",
+        "originalBoundariesTextAndStylesRestored": true,
+        "oneUndoExactBytes": true,
+        "redoAndReopened": true,
+        "savedSha256": "8d8831be46078c925f6d4b06a746c6ae3d9b901672ceef3332d850472b989606"
+      },
+      {
+        "format": "hwp",
+        "mode": "failed",
+        "originalBytesAndSelectionRestored": true
+      },
+      {
+        "format": "hwpx",
+        "mode": "forward",
+        "originalSha256": "a83cb63af8b338cc3a43b5e77c4fcf57788380bd7b18ba7d84f372098757ac4f",
+        "originalBoundariesTextAndStylesRestored": true,
+        "oneUndoExactBytes": true,
+        "redoAndReopened": true,
+        "savedSha256": "f4ee2c72cbecc417ac1e5e0cb64c77d4a3f94efbfd592cf8e1a3a004299f3875"
+      },
+      {
+        "format": "hwpx",
+        "mode": "reverse",
+        "originalSha256": "a83cb63af8b338cc3a43b5e77c4fcf57788380bd7b18ba7d84f372098757ac4f",
+        "originalBoundariesTextAndStylesRestored": true,
+        "oneUndoExactBytes": true,
+        "redoAndReopened": true,
+        "savedSha256": "f4ee2c72cbecc417ac1e5e0cb64c77d4a3f94efbfd592cf8e1a3a004299f3875"
+      },
+      {
+        "format": "hwpx",
+        "mode": "failed",
+        "originalBytesAndSelectionRestored": true
+      }
+    ]
+  },
+  "regression": {
+    "ordinaryTwoParagraphs": {
+      "cases": 6,
+      "reportSha256": "60c050204db5c426d0bbe1b90d857a69d627106581a6d3a930b9c956f6704500"
+    },
+    "middleTable": {
+      "cases": 2,
+      "sameLegacyPasteAndUndoStates": true,
+      "baselineReportSha256": "5e78cd30661ccb4a4d4a155f4a6bee834abf5ea1ee82a035be54c3b1bcc597b7",
+      "candidateReportSha256": "e74335b029af9fc0d329d8cbddcdf951c07702fd6b9bf5ff9e1a01bdf11efa09"
+    }
+  },
+  "partwayFailureTiming": {
+    "clock": "Chrome iframe performance.now; elapsed milliseconds from observed trusted clipboard event",
+    "reportSha256": "4aa877869393e7870736faa3cdff9c1692b4d45ae6e4b005ae9b3e9b123e1c7d",
+    "consoleErrors": [
+      "[paste:plain-selection] Error: 문단을 나누지 못했습니다.",
+      "[paste:plain-selection] Error: 문단을 나누지 못했습니다."
+    ],
+    "cases": [
+      {
+        "format": "hwp",
+        "keyDownToTrustedPasteMs": 0.6,
+        "firstLineInserted": {
+          "text": "first",
+          "paragraph": 1,
+          "scalarOffset": 3,
+          "afterPasteMs": 4.1
+        },
+        "splitFailure": {
+          "paragraph": 1,
+          "scalarOffset": 8,
+          "afterPasteMs": 4.2
+        },
+        "originalBytesSelectionAndHistoryKept": true,
+        "notice": "붙이지 못했습니다. 원본을 유지했습니다."
+      },
+      {
+        "format": "hwpx",
+        "keyDownToTrustedPasteMs": 0.4,
+        "firstLineInserted": {
+          "text": "first",
+          "paragraph": 1,
+          "scalarOffset": 3,
+          "afterPasteMs": 5
+        },
+        "splitFailure": {
+          "paragraph": 1,
+          "scalarOffset": 8,
+          "afterPasteMs": 5.1
+        },
+        "originalBytesSelectionAndHistoryKept": true,
+        "notice": "붙이지 못했습니다. 원본을 유지했습니다."
+      }
+    ]
+  },
+  "official247R2": {
+    "status": "passed",
+    "build": {
+      "customSourceSha256": "b547f6fa87e716bb4a7386c7e2ad12de8218fb32173351a6eacdc9baa5afc68c",
+      "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+      "enginePatchCount": 247,
+      "applicationSourceCommit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+      "builtAt": "2026-11-23T00:28:58.664Z",
+      "pasteFailurePatchSha256": "0a5d4df74656a6c53e0310e88cee287f9a275253302f8247872dd83a7b54e2f7",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n039-three-body-paste-official-247-r2/dist/build-evidence.json",
+      "fullManifestSha256": "1bec6163a547295293ddf080f2334e2ef22d35bfd89eb1f035ff5eef2b8d322e"
+    },
+    "summarySha256": "6f398c9973af97de9ac49ecfe2c544fe850ef288204004acb34a1629ae9286e4",
+    "reports": {
+      "threeParagraphs": {
+        "cases": 6,
+        "reportSha256": "8605a150444468bfa7c6df3b9593de97c1b698354cd6f8c98dcc6ed344b39417"
+      },
+      "middleControl": {
+        "cases": 2,
+        "reportSha256": "9c23c6efbfb4e0aa2a30ae55fef0ade7efa0c9e92ecd8c3ed69d18bd7abefa98",
+        "sameLegacyPasteAndUndoStates": true
+      },
+      "twoParagraphs": {
+        "cases": 6,
+        "reportSha256": "f9c7d5b58da4e18222c6083926c87e2bb6b4129ab221861e50660a81f465c03e"
+      }
+    },
+    "partwayFailureTiming": [
+      {
+        "format": "hwp",
+        "keyDownToTrustedPasteMs": 0.7,
+        "firstLineInserted": {
+          "text": "first",
+          "paragraph": 1,
+          "scalarOffset": 3,
+          "afterPasteMs": 4.7
+        },
+        "splitFailure": {
+          "paragraph": 1,
+          "scalarOffset": 8,
+          "afterPasteMs": 4.9
+        },
+        "originalBytesSelectionAndHistoryKept": true,
+        "notice": "붙이지 못했습니다. 원본을 유지했습니다."
+      },
+      {
+        "format": "hwpx",
+        "keyDownToTrustedPasteMs": 0.5,
+        "firstLineInserted": {
+          "text": "first",
+          "paragraph": 1,
+          "scalarOffset": 3,
+          "afterPasteMs": 5.2
+        },
+        "splitFailure": {
+          "paragraph": 1,
+          "scalarOffset": 8,
+          "afterPasteMs": 5.2
+        },
+        "originalBytesSelectionAndHistoryKept": true,
+        "notice": "붙이지 못했습니다. 원본을 유지했습니다."
+      }
+    ]
+  }
+}

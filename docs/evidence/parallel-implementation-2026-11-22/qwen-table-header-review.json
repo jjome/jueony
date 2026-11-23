@@ -1,0 +1,185 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "launcher": {
+    "sourceCommit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+    "sha256": "73c503ee6251baab319e1a18d76c5971547252afbcf4389d2793a53830ca358f",
+    "files": {
+      "configure-hyperclova.mjs": "c2db8fb2bf298ae9a119547bb01020759351cdc69d73cdd0b80c48a7d83710db",
+      "connection-store.mjs": "bf7375aa75aa00086234ec17af8b0b014661fd70518c4db90e79c27f9c59713b",
+      "contracts/document-wire-schema.mjs": "c1c7c80a88676aa74c093444ed63215b759653002bc246c5c43db5d568393bf9",
+      "credential-protect.ps1": "5a1c9175d1a1964896bd83d51f5e61c5513630025f82f9ebdca5d248cae8351c",
+      "document-cli.mjs": "75eab06090efb9d539488987d98220e0a5906853de09b4778e7216e7b1863a89",
+      "providers/anthropic-schema.mjs": "ba1926d7d3d356a7e58b1a11ef58070d572869ef22fb8debc9dc077affe75ee1",
+      "providers/anthropic.mjs": "131a672e94db2572520c80f2b7afb38b51a5b941314427a20570dd42f926e139",
+      "providers/connection-test.mjs": "45bc4908b2ea210b85cf919f2a2ee1d26ae532e06bd13b103a095031ded7a0f4",
+      "providers/control-contract.mjs": "ba315da98059122d793c13f806e6d5699dc7ecaba643a7decb8859c915d6f1c1",
+      "providers/document-tool-continuations.mjs": "a58d106c43399304e26fe3704d6a5edaa9faa6c5df345eba1b4b8ca38e151d35",
+      "providers/document-tool-contract.mjs": "f6fe0caa7197b25d6b29ee4df7fab373f6abb24e7cdeb97587a83dbe5772d560",
+      "providers/endpoint-policy.mjs": "3e516b33d56a0d1e090aad2af71e0c46069c24b3ccbd162d83934bd0c8505589",
+      "providers/gemini.mjs": "49fed5d5a472b0803c2ce5737cd9c560e71c3475afc2aaf0c2a5d30cb08d7d44",
+      "providers/generation-contract.mjs": "a6023e5b9abf4eb3cb81db52db7f34409aa42960c580775d8c7d37856ea27798",
+      "providers/hyperclova.mjs": "f6ad5aeed6879f11643f8878d85fb2239ba02719685b36cb48eafc3fcc509c34",
+      "providers/local-model-discovery.mjs": "ddfc9e8d99a18c87609ed51e8a2ed841493051e7efe3d3f150ab2e7651683ef2",
+      "providers/local-stored-style.mjs": "fa206b389acbbb82d736517bc5c5fe9bc3aefaa823cbd420a1e8991c2037968d",
+      "providers/local-table-pagination.mjs": "07067bd6d2cbd40d16d10a0014577f51df919bcc36d4d82bf9627bc3e958b8c2",
+      "providers/native-common.mjs": "8da0f3a98c140812f14465a2882413aa58def84c50dd54b84c8aa715737d5786",
+      "providers/openai-compatible.mjs": "5a697014f270716f484637695b7a3f5d821d7f4d7b3038f2e47e023b0397cddc",
+      "providers/openai-responses.mjs": "b2f7e78d4da9e58719be5f6858467e66c6c75c0f25c07d7ebba06444411f9d11",
+      "providers/paragraph-contract.mjs": "de0078c631318c36f0ce9e07c590f4f7501d704105d029771722a3856f4aff93",
+      "providers/provider-error.mjs": "63049794a504474c46c508da051aeeaeeb560843fffc2ab29b6d319b0cdc2cb5",
+      "providers/registry.mjs": "42d14cc61320735d3d2d04b304078af85895c5f7b57eb46491b1c736503b4f39",
+      "server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+      "services/connection-test.mjs": "96b4480c35b2b3a0f2ee7144b5cdb53b549033daefc109ebb7cd77ad883a15b3",
+      "services/document-copy.mjs": "92a8454877f4118ea8a6eeed9922af473db9467b330fb0ac2316ce3672266786",
+      "services/gemini-oauth.mjs": "84402575f6cf0ebaba725ac157b7ad4add5dc2067f6d9a5f00b38cea3e7b5a28",
+      "services/model-service.mjs": "691f52e30b824a4928c09383c4f8ed8a2fa9cef67326ff76e928c27777442e61",
+      "services/reference-index.mjs": "ad323c5d72226da9acef19a89abff6bf02403286489bb9eeacc1780d5c348bf9",
+      "verify-server.mjs": "89e852c137e01cfeb8ad6e66975e1dc7f17737defe9d158fd043f9c5f4519c48"
+    },
+    "unchangedDuringRun": true
+  },
+  "app": {
+    "customSourceSha256": "465556d9ca90d29ef44cdde519c68905958fe61252389f865d2a4d03d3e3e75b",
+    "applicationSourceCommit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+    "applicationSourceDirty": true,
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+    "enginePatchCount": 233,
+    "engineBuildMode": "native-review-no-opt",
+    "files": {
+      "build-evidence.json": "e27b9296d70a8010c412f4bbd73702edc81338c0da4a948ff56542530deff680",
+      "index.html": "44b85c3edb2f9758afcfce47424f7273bda0385cb9ef261c880caf5619f57ee6",
+      "editor.html": "596b3646d886b5386d549702ccd082ca4a494b23776f14b5ea4049946fcb6f9c",
+      "assets/index-DDh3_Q4o.js": "0e041feba4f580ed618a21475a08cd79119258384a7c904f6eede78c9ffa02a2",
+      "assets/editor-E8ggVs3Q.js": "20eec0b118ffc42f14d216d9145b64f72eff06f75d75ae1ea4badc8fc75b6447",
+      "assets/rhwp_bg-f03HyJL_.wasm": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698"
+    },
+    "servedFilesMatch": true
+  },
+  "instruction": "첨부 자료를 근거로 첫 번째 표의 제목 행을 1행으로 지정하고, 쪽마다 제목 반복을 켜고, 쪽 나눔을 행 단위로 설정해 주세요. 두 번째 표와 본문은 그대로 둬 주세요.",
+  "results": [
+    {
+      "sha256": "2233d64ad115d05076bad0c7ebb903cb70f8fbea8c61c1dbe3f77a24af4ac980",
+      "format": "hwpx",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (24행 × 2열) · 제목 행 0행 → 1행, 쪽 나눔 나누지 않음 → 행 단위, 쪽마다 제목 반복 꺼짐 → 켜짐 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "savedAndReopened": true,
+      "repeatedOnPages": [
+        {
+          "page": 0,
+          "coordinates": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ],
+          "headerText": "반복제목-N029"
+        },
+        {
+          "page": 1,
+          "coordinates": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ],
+          "headerText": "반복제목-N029"
+        }
+      ],
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "2ef59fc5e17e3f53cbb210de01d334be01854a172b5b53c125afb47dbaa4d58c",
+      "savedSha256": "22a57afdc22ac91943a424a9962930c3ad530821f79d77731c6eb9a3dcec99c6",
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 256,
+        "total_tokens": 305,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "headerRows": 1,
+        "repeatHeader": true,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      },
+      "modelCalls": 1,
+      "errors": [],
+      "externalRequests": []
+    },
+    {
+      "sha256": "a1f0af348c58c0343484715ce0d1a098dca82ad591c3a623b7074ca2e3fa84cc",
+      "format": "hwp",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (24행 × 2열) · 제목 행 0행 → 1행, 쪽 나눔 나누지 않음 → 행 단위, 쪽마다 제목 반복 꺼짐 → 켜짐 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "savedAndReopened": true,
+      "repeatedOnPages": [
+        {
+          "page": 0,
+          "coordinates": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ],
+          "headerText": "반복제목-N029"
+        },
+        {
+          "page": 1,
+          "coordinates": [
+            [
+              0,
+              0
+            ],
+            [
+              0,
+              1
+            ]
+          ],
+          "headerText": "반복제목-N029"
+        }
+      ],
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "4e4a94e0e1ef9e7839f6993464a8785c3bf5db925be045babab71864a57982e4",
+      "savedSha256": "2d6629fbfe03e3b656b1e71f20dc18e626e99612ea94a69430ea452b048d7260",
+      "usage": {
+        "completion_tokens": 49,
+        "prompt_tokens": 256,
+        "total_tokens": 305,
+        "prompt_tokens_details": {
+          "cached_tokens": 252
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "headerRows": 1,
+        "repeatHeader": true,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      },
+      "modelCalls": 1,
+      "errors": [],
+      "externalRequests": []
+    }
+  ],
+  "sourceReportSha256": "b6755cb610ee49738f65270cf928a857e80d355d1e232ae6447429cbfd6ee614"
+}

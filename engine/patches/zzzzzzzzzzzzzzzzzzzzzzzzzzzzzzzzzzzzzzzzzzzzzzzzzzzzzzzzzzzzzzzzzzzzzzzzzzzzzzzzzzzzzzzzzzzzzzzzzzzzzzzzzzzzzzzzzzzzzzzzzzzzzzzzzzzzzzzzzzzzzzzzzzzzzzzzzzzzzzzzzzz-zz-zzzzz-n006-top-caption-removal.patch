@@ -1,0 +1,228 @@
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach.rs b/src/document_core/commands/table_ops/nested_caption_attach.rs
+--- a/src/document_core/commands/table_ops/nested_caption_attach.rs
++++ b/src/document_core/commands/table_ops/nested_caption_attach.rs
+@@ -8,6 +8,8 @@ use crate::model::table::Table;
+ use crate::renderer::hwpunit_to_px;
+ use serde_json::{json, Value};
+ 
++mod removal;
++
+ fn unavailable() -> HwpError {
+     HwpError::RenderError("새 캡션을 붙일 중첩 표의 소유 경로와 한 쪽 배치를 확인할 수 없습니다.".into())
+ }
+@@ -63,6 +65,13 @@ fn same_cells(boxes: &[Value], control: &Value) -> bool {
+     })
+ }
+ 
++fn reads_target_cell(row: &Value, section: usize, parent: usize, path: &Path, owner: &Value) -> bool {
++    row["secIdx"] == section && row["parentParaIdx"] == parent
++        && row["cellPath"].as_array().is_some_and(|steps| steps.len() == 2 && steps[0] == *owner
++            && steps[1]["controlIndex"] == path[1].0
++            && steps[1]["cellIndex"].as_u64().is_some_and(|cell| cell < TABLE_CAPTION_CELL_SENTINEL as u64))
++}
++
+ struct Placement {
+     fixed: Value,
+     runs: Vec<Value>,
+@@ -109,10 +118,7 @@ fn verify_top_placement(
+         return None;
+     }
+     let owner_prefix = &path_value(&path[..1])[0];
+-    let is_target_text = |row: &&Value| row["secIdx"] == section && row["parentParaIdx"] == parent
+-        && row["cellPath"].as_array().is_some_and(|steps| steps.len() == 2 && steps[0] == *owner_prefix
+-            && steps[1]["controlIndex"] == path[1].0
+-            && steps[1]["cellIndex"].as_u64().is_some_and(|cell| cell < TABLE_CAPTION_CELL_SENTINEL as u64));
++    let is_target_text = |row: &&Value| reads_target_cell(row, section, parent, path, owner_prefix);
+     let (old_text, old_other): (Vec<_>, Vec<_>) = before.fixed[3].as_array()?.iter().partition(is_target_text);
+     let (new_text, new_other): (Vec<_>, Vec<_>) = after.fixed[3].as_array()?.iter().partition(is_target_text);
+     if old_other != new_other || !translated_rows(&old_text, &new_text, dy)
+@@ -132,7 +138,7 @@ fn verify_top_placement(
+ }
+ 
+ impl DocumentCore {
+-    fn plain_nested_caption_attach_source(
++    fn plain_nested_caption_source(
+         &self, section: usize, parent: usize, path: &Path,
+     ) -> Option<(&Table, &Paragraph)> {
+         let &[(outer_control, owner_cell, owner_para), (inner_control, 0, 0)] = path else { return None; };
+@@ -154,7 +160,7 @@ impl DocumentCore {
+             return None;
+         }
+         let table = self.nested_axis_table(section, parent, path)?;
+-        if table.caption.is_some() || !table.common.treat_as_char || table.row_count > 8
++        if !table.common.treat_as_char || table.row_count > 8
+             || table.col_count > 8 || table.cells.len() > 32 || table.common.width == 0
+             || table.common.width > i32::MAX as u32 || table.cells.iter().any(|cell| {
+                 cell.row_span != 1 || cell.col_span != 1 || cell.text_direction != 0
+@@ -215,7 +221,8 @@ impl DocumentCore {
+     fn inspect_plain_nested_caption_for(
+         &self, section: usize, parent: usize, path: &Path, direction: CaptionDirection,
+     ) -> Result<Value, HwpError> {
+-        let (table, root) = self.plain_nested_caption_attach_source(section, parent, path).ok_or_else(unavailable)?;
++        let (table, root) = self.plain_nested_caption_source(section, parent, path)
++            .filter(|(table, _)| table.caption.is_none()).ok_or_else(unavailable)?;
+         let placement = self.plain_nested_caption_placement(section, parent, path)?;
+         if !placement.runs.is_empty() { return Err(unavailable()); }
+         let style = self.document.doc_info.styles.first().filter(|style| style.style_type == 0)
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -3810,6 +3810,24 @@ impl HwpDocument {
+             .map(|value| value.to_string()).map_err(Into::into)
+     }
+ 
++    #[wasm_bindgen(js_name = inspectNestedTableTopCaptionRemoval)]
++    pub fn inspect_nested_table_top_caption_removal_js(
++        &self, section: u32, parent: u32, path_json: &str,
++    ) -> Result<String, JsValue> {
++        let path = parse_cell_path_arg(path_json)?;
++        self.inspect_nested_table_top_caption_removal(section as usize, parent as usize, &path)
++            .map(|value| value.to_string()).map_err(Into::into)
++    }
++
++    #[wasm_bindgen(js_name = removePlainNestedTableTopCaption)]
++    pub fn remove_plain_nested_table_top_caption_js(
++        &mut self, section: u32, parent: u32, path_json: &str, request: &str,
++    ) -> Result<String, JsValue> {
++        let path = parse_cell_path_arg(path_json)?;
++        self.remove_plain_nested_table_top_caption(section as usize, parent as usize, &path, request)
++            .map(|value| value.to_string()).map_err(Into::into)
++    }
++
+     #[wasm_bindgen(js_name = canEditNestedTableAxis)]
+     pub fn can_edit_nested_table_axis(&self, section: u32, para: u32, path_json: &str) -> bool {
+         parse_cell_path_arg(path_json).ok().is_some_and(|path|
+diff --git a/src/document_core/commands/table_ops/nested_caption_attach/removal.rs b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
+new file mode 100644
+--- /dev/null
++++ b/src/document_core/commands/table_ops/nested_caption_attach/removal.rs
+@@ -0,0 +1,129 @@
++//! Remove exactly one verified plain Top caption from its owned nested table.
++use super::{box_size, inside, overlaps, parse_json, path_value, reads_target_cell, same_cells,
++    verify_top_placement, CaptionDirection, DocumentCore, HwpError, Path, Placement, Value,
++    TABLE_CAPTION_CELL_SENTINEL};
++use serde_json::json;
++
++fn unavailable() -> HwpError {
++    HwpError::RenderError("지울 위쪽 캡션의 소유 경로, 기존 문구 또는 이동 후 배치를 확인할 수 없습니다.".into())
++}
++
++struct RemovalPlan {
++    layout: Placement,
++    caption: Value,
++    text: String,
++    token: String,
++}
++
++fn clear_raised_table(placement: &Placement, section: usize, parent: usize, path: &Path) -> Option<()> {
++    let boxes = placement.fixed[1].as_array()?;
++    let controls = placement.fixed[2]["controls"].as_array()?;
++    let mut targets = controls.iter().filter(|control| control["type"] == "table" && same_cells(boxes, control));
++    let target = targets.next()?;
++    if targets.next().is_some() { return None; }
++    let table = box_size(target)?;
++    if !inside(table, placement.owner_box) || !inside(table, (0.0, 0.0, placement.paper.0, placement.paper.1)) {
++        return None;
++    }
++    let ancestor = json!([section, parent, path[0].0]);
++    let owner = &path_value(&path[..1])[0];
++    let obstacles = controls.iter().filter(|row| !std::ptr::eq(*row, target) && row["stableIndex"] != ancestor)
++        .chain(placement.fixed[3].as_array()?.iter().filter(|run| {
++            run["text"].as_str().is_some_and(|text| !text.is_empty()) && !reads_target_cell(run, section, parent, path, owner)
++        }));
++    for obstacle in obstacles {
++        if overlaps(table, box_size(obstacle)?) { return None; }
++    }
++    Some(())
++}
++
++impl DocumentCore {
++    fn plan_nested_top_caption_removal(
++        &self, section: usize, parent: usize, path: &Path,
++    ) -> Result<RemovalPlan, HwpError> {
++        let (table, root) = self.plain_nested_caption_source(section, parent, path).ok_or_else(unavailable)?;
++        let stored = table.caption.as_ref().filter(|caption| caption.direction == CaptionDirection::Top
++            && caption.spacing == 283 && !caption.include_margin
++            && caption.width == table.common.width && caption.max_width == table.common.width).ok_or_else(unavailable)?;
++        let [paragraph] = stored.paragraphs.as_slice() else { return Err(unavailable()); };
++        let text = &paragraph.text;
++        if text.is_empty() || text.trim() != text || text.chars().count() > 160
++            || text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
++        {
++            return Err(unavailable());
++        }
++        let layout = self.plain_nested_caption_placement(section, parent, path)?;
++        let [run] = layout.runs.as_slice() else { return Err(unavailable()); };
++        let caption = parse_json(self.table_axis_caption_evidence(section, parent, path)?)?;
++        if caption["kind"] != "plain" || caption["direction"] != "Top" || caption["text"] != text.as_str()
++            || caption["lines"].as_array().is_none_or(|lines| lines.len() != 1)
++            || caption["runs"].as_array().is_none_or(|runs| runs.len() != 1)
++            || run["charStart"] != 0 || run["text"] != text.as_str()
++        {
++            return Err(unavailable());
++        }
++        let evidence = json!(["remove-plain-nested-top-caption-v1", section, parent, path, root, caption, layout.fixed, run]);
++        let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++        Ok(RemovalPlan { layout, caption, text: text.clone(), token })
++    }
++
++    pub(crate) fn inspect_nested_table_top_caption_removal(
++        &self, section: usize, parent: usize, path: &Path,
++    ) -> Result<Value, HwpError> {
++        let plan = self.plan_nested_top_caption_removal(section, parent, path)?;
++        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        Ok(json!({"section":section,"parent":parent,"path":path_value(path),"captionPath":path_value(&caption_path),
++            "page":0,"direction":"Top","text":plan.text,"token":plan.token}))
++    }
++
++    pub(crate) fn remove_plain_nested_table_top_caption(
++        &mut self, section: usize, parent: usize, path: &Path, request: &str,
++    ) -> Result<Value, HwpError> {
++        #[derive(serde::Deserialize)]
++        #[serde(deny_unknown_fields)]
++        struct Request { token: String }
++        let Request { token } = serde_json::from_str(request).map_err(|_| unavailable())?;
++        let plan = self.plan_nested_top_caption_removal(section, parent, path)?;
++        if plan.token != token { return Err(unavailable()); }
++        let before_stories = parse_json(self.get_document_story_information_native()?)?;
++        let original = self.document.sections[section].clone();
++        let caption_path = [path[0], (path[1].0, TABLE_CAPTION_CELL_SENTINEL, 0)];
++        let result = (|| {
++            let table = self.resolve_table_mut_by_cell_path(section, parent, path)?;
++            table.caption = None;
++            table.common.attr &= !(1u32 << 29);
++            self.document.sections[section].raw_stream = None;
++            self.recompose_section(section);
++            self.paginate_if_needed();
++            let after = self.plain_nested_caption_placement(section, parent, path)?;
++            if !after.runs.is_empty() || self.table_axis_caption_evidence(section, parent, path)? != "null" {
++                return Err(unavailable());
++            }
++            // The existing attach proof establishes the inverse of the only allowed movement.
++            // Deletion also has to check the area occupied by the raised table.
++            verify_top_placement(&after, &plan.layout, section, parent, path, &plan.layout.runs[0], &plan.caption, self.dpi)
++                .ok_or_else(unavailable)?;
++            clear_raised_table(&after, section, parent, path).ok_or_else(unavailable)?;
++            let after_stories = parse_json(self.get_document_story_information_native()?)?;
++            let caption_story = format!("section/{section}/body/p/{parent}/control/{}/cell/{}/p/{}/control/{}/caption/p/0",
++                path[0].0, path[0].1, path[0].2, path[1].0);
++            let (removed, others): (Vec<_>, Vec<_>) = before_stories["paragraphs"].as_array().ok_or_else(unavailable)?
++                .iter().partition(|row| row["path"] == caption_story);
++            let [caption] = removed.as_slice() else { return Err(unavailable()); };
++            if caption["story"] != "caption" || caption["text"] != plan.text
++                || before_stories["objects"] != after_stories["objects"]
++                || !after_stories["paragraphs"].as_array().ok_or_else(unavailable)?.iter().eq(others)
++            {
++                return Err(unavailable());
++            }
++            Ok(json!({"ok":true,"section":section,"parent":parent,"path":path_value(path),"captionPath":path_value(&caption_path),
++                "page":0,"direction":"Top","text":plan.text}))
++        })();
++        if result.is_err() {
++            self.document.sections[section] = original;
++            self.recompose_section(section);
++            self.paginate_if_needed();
++        }
++        result
++    }
++}

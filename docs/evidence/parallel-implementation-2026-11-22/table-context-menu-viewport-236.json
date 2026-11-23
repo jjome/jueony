@@ -1,0 +1,100 @@
+{
+  "baseline": {
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "results": [
+      {
+        "scale": 1.2,
+        "scroll": 1359,
+        "menuAfterReturn": true,
+        "menuAfterScroll": true,
+        "positionAtZoom": {
+          "left": 879.765625,
+          "top": 148,
+          "right": 1221.125,
+          "bottom": 1145
+        },
+        "viewportAtZoom": {
+          "left": 0,
+          "top": 0,
+          "width": 1066.6666259765625,
+          "height": 791.6666259765625,
+          "scale": 1.2000000476837158
+        },
+        "containedAtZoom": false
+      },
+      {
+        "scale": 1.5,
+        "scroll": 1980,
+        "menuAfterReturn": true,
+        "menuAfterScroll": true,
+        "positionAtZoom": {
+          "left": 889.640625,
+          "top": 148,
+          "right": 1231,
+          "bottom": 1145
+        },
+        "viewportAtZoom": {
+          "left": 0,
+          "top": 0,
+          "width": 853.3333740234375,
+          "height": 633.3333740234375,
+          "scale": 1.5
+        },
+        "containedAtZoom": false
+      }
+    ],
+    "sourceReportSha256": "840806973937bb8d82e00aba84e0cdd6735acd0bb52bd82b7cb29ee11bbf2c33"
+  },
+  "fixed": {
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "results": [
+      {
+        "scale": 1.2,
+        "scroll": 1359,
+        "menuAfterReturn": false,
+        "menuAfterScroll": false,
+        "positionAtZoom": {
+          "left": 717.296875,
+          "top": 156,
+          "right": 1058.65625,
+          "bottom": 748.625
+        },
+        "viewportAtZoom": {
+          "left": 0,
+          "top": 0,
+          "width": 1066.6666259765625,
+          "height": 791.6666259765625,
+          "scale": 1.2000000476837158
+        },
+        "containedAtZoom": true,
+        "keyboardMenuItemCount": 21,
+        "lastKeyboardCommand": "table:delete",
+        "menuInternalScrollAfterEnd": 404
+      },
+      {
+        "scale": 1.5,
+        "scroll": 1980,
+        "menuAfterReturn": false,
+        "menuAfterScroll": false,
+        "positionAtZoom": {
+          "left": 587,
+          "top": 156,
+          "right": 845.328125,
+          "bottom": 592.546875
+        },
+        "viewportAtZoom": {
+          "left": 0,
+          "top": 0,
+          "width": 853.3333740234375,
+          "height": 633.3333740234375,
+          "scale": 1.5
+        },
+        "containedAtZoom": true,
+        "keyboardMenuItemCount": 21,
+        "lastKeyboardCommand": "table:delete",
+        "menuInternalScrollAfterEnd": 560
+      }
+    ],
+    "sourceReportSha256": "b89b16baf2ac180b3fd6bb37b228b63d6082d9427a32b422ddfe49698cc1925c"
+  }
+}

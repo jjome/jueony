@@ -17,6 +17,10 @@ const checkedLabel=(value:unknown)=>typeof value==='string'&&value.trim()&&value
 function readRaw(storage:StoragePort):string|null{try{return storage.getItem(STYLE_GALLERY_PROFILE_KEY);}catch{throw new StyleGalleryPortableStorageError('스타일마당 프로필을 읽지 못했습니다.','uncertain');}}
 function current(storage:StoragePort):{raw:string|null;profile?:StyleGalleryProfile}{const raw=readRaw(storage);return{raw,...(raw===null?{}:{profile:parseStyleGalleryProfile(raw)})};}
 function pretty(value:unknown){return JSON.stringify(value,null,2);}
+function isCompetingProfile(raw:string|null,expectedSha256:string):boolean{
+  if(raw===null)return true;
+  try{return digest(parseStyleGalleryProfile(raw))!==expectedSha256;}catch{return false;}
+}
 
 export function exportPortableStyleGalleryProfile(storage:StoragePort):string{
   const value=current(storage).profile;if(!value)throw new Error('내보낼 스타일마당 프로필이 없습니다.');return pretty(value);
@@ -49,6 +53,9 @@ export function commitPortableStyleGalleryImport(storage:StoragePort,preview:Sty
     if(after!==next||digest(parseStyleGalleryProfile(after))!==preview.profileSha256)throw new Error('readback');
   }catch{
     let observed:string|null;try{observed=readRaw(storage);}catch{throw new StyleGalleryPortableStorageError('스타일마당 저장 결과를 확인하지 못했습니다. 설정을 다시 열어 확인하세요.','uncertain');}
+    if(observed!==before&&isCompetingProfile(observed,preview.profileSha256)){
+      throw new StyleGalleryPortableStorageError('스타일마당 설정이 다른 곳에서 바뀌었습니다. 설정을 다시 열어 확인하세요.','uncertain');
+    }
     if(observed!==before){try{if(before===null)storage.removeItem(STYLE_GALLERY_PROFILE_KEY);else storage.setItem(STYLE_GALLERY_PROFILE_KEY,before);}catch{throw new StyleGalleryPortableStorageError('스타일마당 저장 실패 후 기존 설정을 복원하지 못했습니다.','uncertain');}
       try{if(readRaw(storage)!==before)throw new Error('readback');}catch{throw new StyleGalleryPortableStorageError('스타일마당 저장 실패 후 기존 설정을 복원하지 못했습니다.','uncertain');}}
     throw new StyleGalleryPortableStorageError('스타일마당 프로필을 저장하지 못했습니다. 기존 설정을 유지합니다.','unchanged');

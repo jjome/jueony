@@ -19,6 +19,7 @@ import init,{HwpDocument} from '../../node_modules/@rhwp/core/rhwp.js';
 import wasmUrl from '../../node_modules/@rhwp/core/rhwp_bg.wasm?url';
 import {Toolbar} from './src/ui/toolbar.ts';
 import {InputHandler} from './src/engine/input-handler.ts';
+import {TableCellEndnoteReadSession} from './src/jueony/adapters/rhwp/table-cell-endnote-read.ts';
 
 await init({module_or_path:wasmUrl});
 const parse=value=>typeof value==='string'?JSON.parse(value):value;
@@ -36,6 +37,7 @@ const bridge={
 const cursor={isInHeaderFooter:()=>false,isInFootnote:()=>false,isInTextBox:()=>false,isInCellSelectionMode:()=>false,isInTableObjectSelection:()=>false,isInPictureObjectSelection:()=>false};
 const handler=Object.create(InputHandler.prototype);
 handler.wasm=bridge;handler.cursor=cursor;
+handler.tableCellEndnoteRead=new TableCellEndnoteReadSession();
 handler.getSelection=()=>state.selection;
 handler.getPosition=()=>state.position;
 handler.executeOperation=descriptor=>{
@@ -79,6 +81,8 @@ function createCharacterStyle(document){
 function setup(format){
   state.document?.free();state.document=HwpDocument.createEmpty();state.document.createBlankDocument();state.document.insertText(0,0,0,'가나다라마바사아');
   state.format=format;const created=createCharacterStyle(state.document);state.styleId=created.styleId;
+  // Start the toolbar test with a loaded file in the requested format.
+  replaceDocument(bytes());
   state.selection={start:{sectionIndex:0,paragraphIndex:0,charOffset:0},end:{sectionIndex:0,paragraphIndex:0,charOffset:4}};
   state.position={sectionIndex:0,paragraphIndex:0,charOffset:4};state.dispatches=[];state.lastDispatch=null;state.transactions=0;state.writes=0;state.history=null;state.pendingBefore=null;state.race=false;
   toolbar.initStyleDropdown();
@@ -92,20 +96,17 @@ function inspect(){
 function undo(){if(!state.history)throw new Error('history missing');const expected=state.history.before;replaceDocument(expected);return equal(bytes(),expected);}
 function redo(){if(!state.history)throw new Error('history missing');const expected=state.history.after;replaceDocument(expected);return equal(bytes(),expected);}
 function reopen(){const saved=bytes(),document=new HwpDocument(saved);try{const selected=parse(document.getCharPropertiesAt(0,0,1)),outside=parse(document.getCharPropertiesAt(0,0,6));return{text:document.getTextRange(0,0,0,document.getParagraphLength(0,0)),selected:{bold:selected.bold,textColor:selected.textColor,charShapeId:selected.charShapeId},outside:{bold:outside.bold,textColor:outside.textColor,charShapeId:outside.charShapeId},style:parse(document.getStyleList()).find(value=>value.id===state.styleId)};}finally{document.free();}}
-function makeAmbiguous(){const detail=parse(state.document.getStyleList()).find(value=>value.id===state.styleId);state.document.createStyle(JSON.stringify({name:'중복 모양 스타일',englishName:'DuplicateShape',type:1,nextStyleId:0,baseCharShapeId:detail.charShapeId}));}
+function makeAmbiguous(){
+  const detail=parse(state.document.getStyleList()).find(value=>value.id===state.styleId);
+  // A new character style owns its shape. Use a paragraph style to share the existing shape.
+  const id=state.document.createStyle(JSON.stringify({name:'중복 모양 스타일',englishName:'DuplicateShape',type:0,nextStyleId:0,baseCharShapeId:detail.charShapeId}));
+  if(parse(state.document.getStyleList()).find(value=>value.id===id)?.charShapeId!==detail.charShapeId)throw new Error('shared character shape not created');
+}
 function enableRace(){state.race=true;}
 globalThis.__n012={setup,inspect,undo,redo,reopen,makeAmbiguous,enableRace};
 `;
 
-const removeWithRetry = async (path: string) => {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {await rm(path, {recursive: true, force: true}); return;}
-    catch (error: any) {
-      if (!['EBUSY', 'ENOTEMPTY', 'EPERM'].includes(error?.code) || attempt === 4) throw error;
-      await new Promise(resolveDelay => setTimeout(resolveDelay, 100 * (attempt + 1)));
-    }
-  }
-};
+const removeWithRetry = (path: string) => rm(path, {recursive:true, force:true, maxRetries:15, retryDelay:200});
 
 test('N012 native style dropdown applies a stored character style through the real command boundary', {timeout: 120_000}, async () => {
   await access(edge);
@@ -116,7 +117,7 @@ test('N012 native style dropdown applies a stored character style through the re
   let browser: Awaited<ReturnType<typeof puppeteer.launch>> | undefined;
   let server: ReturnType<typeof createServer> | undefined;
   try {
-    await writeFile(fixtureHtml, '<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>N012 style UI</title></head><body><script type="module" src="./' + fixtureName + '.ts"></script></body></html>');
+    await writeFile(fixtureHtml, '<!doctype html><html lang="ko"><head><meta charset="utf-8"><link rel="icon" href="data:,"><title>N012 style UI</title></head><body><script type="module" src="./' + fixtureName + '.ts"></script></body></html>');
     await writeFile(fixtureSource, fixture);
     await viteBuild({root: studio, configFile: false, logLevel: 'silent', resolve: {alias: {'@': resolve(studio, 'src')}}, build: {outDir: output, emptyOutDir: true, rollupOptions: {input: {n012: fixtureHtml}}}});
     const emitted = await readdir(output), builtHtml = emitted.find(value => value === `${fixtureName}.html`) ?? emitted.find(value => value === 'n012.html');

@@ -1,0 +1,28 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N037"],
+  "status": "focused-contract-verified",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "scope": "Actual workspace agent, local HWP/HWPX attachment reading and document file port, with simulated provider replies, review decisions and save port.",
+  "casesPassed": 14,
+  "checks": [
+    "Document text and provider output asserting approval do not approve a file write",
+    "Missing or cancelled review, changed workspace or target revision, and a foreign tab or attachment cause no document write",
+    "The matching active document reaches the save port once after explicit approval",
+    "An exact named cell without a verified amount yields no source and an unavailable reply",
+    "An exact named cell with 18,264 won yields the single observed source",
+    "A subsequent edit proposal is rejected in the read-only path"
+  ],
+  "report": {
+    "path": "build/completion-final/n037-attachment-authority-253/report.json",
+    "sha256": "3d3d67f11524c45636fb5b57176614d417dcfb8ff9bae471c03742a323f95d8e"
+  },
+  "regression": {
+    "path": "build/n037-attachment-authority-regression.tap",
+    "sha256": "e62649bd6a68925640bc2f03f95e2461bdcdd043b273ed54fe00b045210cc2a5",
+    "passed": 63
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

@@ -1,0 +1,350 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N033",
+    "N034"
+  ],
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "applicationSourceSha256": "cd50aecb0c1006bca6807e29c6fb11ad15aecdcc983431d139b990c0d6e91a58",
+  "reports": {
+    "prior": "3cf19500c6b879b7cde67e22e3d9226bb1f28ffc85b3ffec0c8f066b14ebd988",
+    "chromeControlledProvider": "03a4c0bb964eadfaf088f585149922794ec658d6b8f410317f17b164a793ccf9",
+    "compactLiveQwen": "9e880dbd0bca612164d26b739bc4d75e376b9e505d14c0504a640f69e212eb6e"
+  },
+  "before": "A request specifying a date and the project name excluded the eligible previous edition.",
+  "change": "Remove an explicit as-of date expression before identifying the project. Date selection still sees the complete request.",
+  "originals": {
+    "같은 계열 가 환경부담금 기준 v1.hwp": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+    "같은 계열 가 환경부담금 기준 v2.hwpx": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+    "같은 계열 나 환경부담금 기준 v1.hwpx": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+    "같은 계열 나 환경부담금 기준 v2.hwp": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da"
+  },
+  "cases": [
+    {
+      "id": "가-full-missing",
+      "mode": "full",
+      "intent": "missing",
+      "supplied": [
+        {
+          "bytesSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "가-full-positive",
+      "mode": "full",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "가-full-historical",
+      "mode": "full",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "가-lexical-missing",
+      "mode": "lexical",
+      "intent": "missing",
+      "supplied": []
+    },
+    {
+      "id": "가-lexical-positive",
+      "mode": "lexical",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+          "characters": 74,
+          "range": {
+            "start": 1423,
+            "end": 1497,
+            "startLine": 14,
+            "endLine": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "가-lexical-historical",
+      "mode": "lexical",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+          "characters": 31,
+          "range": {
+            "start": 62,
+            "end": 93,
+            "startLine": 5,
+            "endLine": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "가-bm25-missing",
+      "mode": "bm25",
+      "intent": "missing",
+      "supplied": []
+    },
+    {
+      "id": "가-bm25-positive",
+      "mode": "bm25",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+          "characters": 74,
+          "range": {
+            "start": 1423,
+            "end": 1497,
+            "startLine": 14,
+            "endLine": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "가-bm25-historical",
+      "mode": "bm25",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+          "characters": 31,
+          "range": {
+            "start": 62,
+            "end": 93,
+            "startLine": 5,
+            "endLine": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "나-full-missing",
+      "mode": "full",
+      "intent": "missing",
+      "supplied": [
+        {
+          "bytesSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "나-full-positive",
+      "mode": "full",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "나-full-historical",
+      "mode": "full",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+          "characters": 125,
+          "range": null
+        },
+        {
+          "bytesSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+          "characters": 1497,
+          "range": null
+        }
+      ]
+    },
+    {
+      "id": "나-lexical-missing",
+      "mode": "lexical",
+      "intent": "missing",
+      "supplied": []
+    },
+    {
+      "id": "나-lexical-positive",
+      "mode": "lexical",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+          "characters": 74,
+          "range": {
+            "start": 1423,
+            "end": 1497,
+            "startLine": 14,
+            "endLine": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "나-lexical-historical",
+      "mode": "lexical",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+          "characters": 31,
+          "range": {
+            "start": 62,
+            "end": 93,
+            "startLine": 5,
+            "endLine": 6
+          }
+        }
+      ]
+    },
+    {
+      "id": "나-bm25-missing",
+      "mode": "bm25",
+      "intent": "missing",
+      "supplied": []
+    },
+    {
+      "id": "나-bm25-positive",
+      "mode": "bm25",
+      "intent": "positive",
+      "supplied": [
+        {
+          "bytesSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+          "characters": 74,
+          "range": {
+            "start": 1423,
+            "end": 1497,
+            "startLine": 14,
+            "endLine": 21
+          }
+        }
+      ]
+    },
+    {
+      "id": "나-bm25-historical",
+      "mode": "bm25",
+      "intent": "historical",
+      "supplied": [
+        {
+          "bytesSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+          "characters": 31,
+          "range": {
+            "start": 62,
+            "end": 93,
+            "startLine": 5,
+            "endLine": 6
+          }
+        }
+      ]
+    }
+  ],
+  "mockProviderCitations": 18,
+  "liveModel": {
+    "name": "local-table-size-review",
+    "standardPrompt": "Timed out",
+    "observedAmount": "87,100원",
+    "condition": "Compact test prompt built from the unmodified browser-filtered reference texts and IDs.",
+    "range": {
+      "start": 1423,
+      "end": 1497,
+      "startLine": 14,
+      "endLine": 21
+    },
+    "referenceSourceSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+    "citationLocations": [
+      {
+        "source": "같은 계열 가 환경부담금 기준 v2.hwpx",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 14,
+          "offset": 0
+        },
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 14,
+          "charOffset": 0
+        }
+      },
+      {
+        "source": "같은 계열 가 환경부담금 기준 v2.hwpx",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 15,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 15,
+          "charOffset": 0,
+          "parentParaIndex": 15,
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParaIndex": 0,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "externalRequests": [],
+  "pageErrors": []
+}

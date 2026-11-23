@@ -1,0 +1,33 @@
+{
+  "checklist": ["N021", "N031", "N032"],
+  "date": "2026-11-23",
+  "documentToolLoop": {
+    "runtime": "Document tools and workspace run logic with synthetic model and document ports",
+    "baselineReportSha256": "75d0de7be24136980b6d14b77369c7455b77a5239ab49ad6389f7b108ce8eea3",
+    "focusedPass": 54,
+    "focusedFail": 0,
+    "focusedReportSha256": "bd4519ee2ae7bc32f479cd96957a1bdb555adadd852a266bbb752a061ce93e40",
+    "verified": [
+      "Combined body and page lookup reuses the layout given to the model and performs one inspection",
+      "An ordinary body lookup with no layout tool call performs zero layout reads",
+      "Cancellation after mutation retains its applied editing receipt and skips the follow-up inspection",
+      "A filename hit with an empty or whitespace excerpt is not returned or counted as citation evidence",
+      "A nonblank filename hit remains available for citation repair"
+    ],
+    "actualModelCalls": 0
+  },
+  "protectedCellBold": {
+    "formats": ["hwp", "hwpx"],
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "keyboardAliases": ["Ctrl+B", "Alt+Shift+B"],
+    "baselineProtectedCasesChanged": 8,
+    "protectedCasesWithBytesSelectionAndHistoryPreserved": 8,
+    "ordinaryCasesWithSuccessfulUndoRedoAndReopen": 4,
+    "existingShortcutTestsPassed": 26,
+    "baselineReportSha256": "f7f6be739a1ce8faca80deedd8c931b769af9a835c28154927cf6a3cc5134255",
+    "candidateReportSha256": "e8e564d26804bf00027937e292576448f93385e3c9958eea98d4fc2267e3fd1c",
+    "integratedR18ReportSha256": "3857e9bdf9fd123fb981d76cc39d2380e0abace3f1ea93474bfa4e3dd22c55d4",
+    "integratedR18CommandsChecked": 18,
+    "limit": "The targeted test uses actual generated command routing and native WASM in Node. Alignment and independent Hancom behavior remain separate."
+  }
+}

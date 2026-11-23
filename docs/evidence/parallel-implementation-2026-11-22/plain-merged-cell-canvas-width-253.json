@@ -1,0 +1,34 @@
+{
+  "checklist": ["N004"],
+  "date": "2026-11-23",
+  "scope": "Same-length plain paragraph replacement in a witnessed merged body cell of a one-page document",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "applicationSourceSha256": "595b9146d509d05f49f1be9304682a5501b15bb6fdd9aeccf5fe7ce51c5a79c8",
+  "manifestSha256": "d601445556b95c92df64126f757f318bf1fd67f67c3065c51bb4ae9fa2feebe8",
+  "baselineR30": {
+    "reportSha256": "1f1e89483c0d88801df32ffd247d93c9d4441aafffc5f769e0325091add80a7b",
+    "cases": 14,
+    "successfulEdits": 6,
+    "unchangedRejections": 8
+  },
+  "isolatedCandidateReportSha256": "87ea097f0005a6b56dc77462875ab0f7bcf39ea3a3825ae60cca23c8e4d481b0",
+  "nativeEngine": {
+    "reportSha256": "1c20f65e3cc525103514d457a9a79de84f570967cc397b254cbfb2ec3c9a9cd4",
+    "casesPassed": 14,
+    "verified": "Rejects a stale fingerprint, another document or cell, and changes in layout beyond horizontal advances in the witnessed cell. An adjacent line movement during the edit restores the original bytes."
+  },
+  "officialR31Chrome": {
+    "reportSha256": "745a86033a21df4fb6590804799d654a7e749f6978effb7322ec7ca29661aefc",
+    "casesPassed": 14,
+    "successfulEdits": 8,
+    "unchangedRejections": 6,
+    "newSuccesses": ["hwp plain emoji", "hwpx plain emoji"],
+    "existingSaveHashesUnchanged": 6,
+    "savedFilesMatchingTheIsolatedCandidate": 8,
+    "actualModelCalls": 0,
+    "externalRequests": 0,
+    "verified": "Both new cases preserve neighboring runs and table geometry, match exact undo and redo, and save and reopen in the original format."
+  },
+  "limit": "Uses synthetic documents, mocked generation and official WASM. Different merged rows, length changes, and broader protected or multi-page layouts are outside this new allowance."
+}

@@ -8,22 +8,20 @@
     "TASK": 246
   },
   "implementation": {
-    "DONE": 198,
-    "PARTIAL": 47,
-    "MISSING": 1
+    "DONE": 203,
+    "PARTIAL": 43
   },
   "verification": {
-    "DONE": 62,
-    "PARTIAL": 181,
-    "NOT_RUN": 3
+    "DONE": 67,
+    "PARTIAL": 177,
+    "NOT_RUN": 2
   },
   "agent": {
     "NA": 125,
-    "CONNECTED": 107,
-    "PARTIAL": 13,
-    "NOT_CONNECTED": 1
+    "CONNECTED": 111,
+    "PARTIAL": 10
   },
-  "completedTaskRows": 62,
+  "completedTaskRows": 67,
   "productCompletionPercent": null,
   "note": "상위 항목·세부 작업은 중복 집계하지 않는다. 한글 전체 기능/동등성의 진행률이 아니다."
 }

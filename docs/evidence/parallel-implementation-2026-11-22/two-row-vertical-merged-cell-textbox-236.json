@@ -1,0 +1,89 @@
+{
+  "task": "N014",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawComparisonSha256": "53385feb6c9c7ef1338e9a070d817e121b7574a789dca57dd5ae0c0772187990",
+  "baselineAndCandidateChromeMatrix": 12,
+  "boundedBuildChromeMatrix": 6,
+  "focusedNodeTestsPassed": 24,
+  "verifiedGeometry": "Single physical page, two-row table, one vertically merged cell, plain horizontal text box",
+  "cases": [
+    {
+      "kind": "vertical",
+      "format": "hwp",
+      "bookmark": "cell-textbox",
+      "tabReturn": true,
+      "restart": true,
+      "distinctBrowserProcesses": true,
+      "sourceSha256": "24c7aa2f09842d7190a56c66412e54480b4de404ec4675b714b63bdf6fa4603a",
+      "cellBounds": {
+        "x": 396.9,
+        "y": 157.4,
+        "w": 279.7,
+        "h": 128.9
+      }
+    },
+    {
+      "kind": "vertical",
+      "format": "hwpx",
+      "bookmark": "cell-textbox",
+      "tabReturn": true,
+      "restart": true,
+      "distinctBrowserProcesses": true,
+      "sourceSha256": "03f96b96b8d8bc04d124e90a0ec16df9119b50ae23913c2fc3b30965e045dc26",
+      "cellBounds": {
+        "x": 396.9,
+        "y": 157.4,
+        "w": 279.7,
+        "h": 128.9
+      }
+    },
+    {
+      "kind": "vertical-single",
+      "format": "hwp",
+      "bookmark": "cell-textbox",
+      "tabReturn": true,
+      "restart": true,
+      "distinctBrowserProcesses": true,
+      "sourceSha256": "0bc8f47e7da00cc86b12c0ba8c59dcaa6c669dd2eadd00c0497c5cbf055d4707",
+      "cellBounds": {
+        "x": 117.2,
+        "y": 157.4,
+        "w": 559.4,
+        "h": 111.8
+      }
+    },
+    {
+      "kind": "vertical-single",
+      "format": "hwpx",
+      "bookmark": "cell-textbox",
+      "tabReturn": true,
+      "restart": true,
+      "distinctBrowserProcesses": true,
+      "sourceSha256": "2b573ab59f127006248bc2fb585269ec1f1ee659b4f369fcd2f970724a98087b",
+      "cellBounds": {
+        "x": 117.2,
+        "y": 157.4,
+        "w": 559.4,
+        "h": 111.8
+      }
+    },
+    {
+      "kind": "vertical-three",
+      "format": "hwp",
+      "bookmark": null,
+      "tabReturn": false,
+      "restart": false,
+      "distinctBrowserProcesses": null,
+      "sourceSha256": "7b38e22a54fad2b367dc19cb77468784f743d05c793ca8710b47bb429ad64d4d"
+    },
+    {
+      "kind": "vertical-three",
+      "format": "hwpx",
+      "bookmark": null,
+      "tabReturn": false,
+      "restart": false,
+      "distinctBrowserProcesses": null,
+      "sourceSha256": "7a87a60fd3e056c6558173232669b970032444cc70ac376959b1a273fd68c7aa"
+    }
+  ]
+}

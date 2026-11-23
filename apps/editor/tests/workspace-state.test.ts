@@ -27,6 +27,18 @@ test('legacy v1 and fresh empty states validate without adding optional new fiel
   assert.strictEqual(validateAppState(state), state); assert.equal(JSON.stringify(state), before);
   assert.equal(state.agentWidth, undefined); assert.equal(state.workspaces[0].documentOrder, undefined);
 });
+test('persisted retrieval accepts each local no-answer reason and rejects unknown reasons', () => {
+  const state=fixture();
+  state.runs[0].status='completed';
+  const retrieval={mode:'lexical',selectedSourceCount:3,indexedChunkCount:3,matchedChunkCount:0,sentCharacters:0,totalSourceCharacters:30,hits:[],warnings:['조회 결과']};
+  for(const reason of [undefined,'conflicting-editions','missing-effective-appendix-amount']){
+    state.runs[0].retrieval={...retrieval,reason};
+    const serialized=JSON.stringify(state),reopened=JSON.parse(serialized);
+    assert.equal(JSON.stringify(validateAppState(reopened)),serialized);
+  }
+  state.runs[0].retrieval={...retrieval,reason:'unknown-no-answer'};
+  rejected(state,/retrieval\.reason/u);
+});
 test('unknown additive fields and live file handles are preserved without invoking permissions', () => {
   const state = fixture(); const handle = { kind: 'directory', name: '자료', entries() {}, queryPermission() { throw new Error('must not call'); } };
   state.folders.push({ id: 'folder', workspaceId: 'a', name: '자료', handle });

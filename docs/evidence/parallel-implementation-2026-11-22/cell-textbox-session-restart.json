@@ -1,0 +1,26 @@
+{
+  "results": [
+    "hwpx: actual session caret and forward/backward selection restore without bytes/dirty/focus changes",
+    "hwp: actual session caret and forward/backward selection restore without bytes/dirty/focus changes",
+    "hwpx: rotated textbox reverse selection restores exact story path and geometry",
+    "hwp: rotated textbox reverse selection restores exact story path and geometry",
+    "hwpx: captioned textbox body restores its reverse selection with the caption kept separate",
+    "hwp: captioned textbox body restores its reverse selection with the caption kept separate",
+    "textbox selection persists through actual workspace reload and document-tab switching",
+    "hwpx: table cell textbox restores exact caret and selection and rejects a sibling address",
+    "hwp: table cell textbox restores exact caret and selection and rejects a sibling address",
+    "hwpx: table cell textbox selection persists through workspace reload and tab switching",
+    "hwp: table cell textbox selection persists through workspace reload and tab switching",
+    "Chrome IME edits in unsaved textbox retain bytes, dirty flag and Unicode caret after restart",
+    "equal-length text, paragraph/character style and box identity edits refuse old selection",
+    "wrong paths and fingerprints leave safe body cursor unchanged; unknown saved kind never activates another object",
+    "group/field/locked/unknown-protection stories never persist as plain textbox",
+    "user input during asynchronous view settle retains its new body caret and cancels stale restore"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "4b0875aa876dcf2f91361fe8dcef96d0d33e5878624020814533055a542afdb7",
+  "engineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec"
+}

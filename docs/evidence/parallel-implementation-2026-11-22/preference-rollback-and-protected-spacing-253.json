@@ -1,0 +1,59 @@
+{
+  "checklist": ["N017", "N022"],
+  "date": "2026-11-23",
+  "engine": {
+    "patches": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "settingsImport": {
+    "entryPoint": "importSettingsBackup with createPreferencesFacade and synthetic Storage",
+    "scenario": "After two keys are written, a third write fails. A separate editor has saved a font preference in the same profile.",
+    "baseline": {
+      "pass": 8,
+      "fail": 1,
+      "reportSha256": "99b245e425f1c9f5155dc94c27e3f56fcbd479f276c892fbd4a2fd3afe40f999"
+    },
+    "candidate": {
+      "pass": 110,
+      "fail": 0,
+      "reportSha256": "877f7916ce9830b642b1fb91f5dbe13d0468349ea5fc2362f56d19a23a4bd8ea"
+    },
+    "integratedSettingsBackupSuite": {
+      "pass": 9,
+      "fail": 0,
+      "reportSha256": "33c1d65fa67a0f12011dbbc79183c14f1df8645ba1ac4c4c9cba3da2ce78d5e7"
+    },
+    "verified": [
+      "Keeps the other editor's new font setting and legacy extension field",
+      "Restores the import-owned paper-default value and leaves a different profile untouched",
+      "Rejects a stale retry and accepts a newly confirmed retry",
+      "HWP and HWPX paper-default round trip in the focused suite"
+    ],
+    "limit": "Storage ownership comparison and restoration are separate operations."
+  },
+  "protectedCellSpacing": {
+    "entryPoint": "Generated Studio InputHandler and CursorState with Native WASM and the protected-cell resolver",
+    "formats": ["hwp", "hwpx"],
+    "baseline": {
+      "protectedCellMutations": 8,
+      "reportSha256": "0366003286ddaa63b3e588232b1f16c3e7769776b34f1708425eb7dd7bf374bf"
+    },
+    "candidate": {
+      "protectedCellBytesAndUndoPreserved": 8,
+      "ordinaryBodyAndCellScenariosPassed": 16,
+      "existingShortcutTestsPassed": 15,
+      "reportSha256": "4d090a45d4c8fa7c90724a63e3e5a838cf0725929a517d1c0e60c0f4ed105aa6"
+    },
+    "integratedR16": {
+      "protectedCellBytesAndUndoPreserved": 8,
+      "ordinaryBodyAndCellScenariosPassed": 16,
+      "reportSha256": "326cedd5328aee49dadf57e30816c90cd6f1745d97387e30cb91b0990476430c"
+    },
+    "verified": [
+      "Protected click-only selection leaves margins, serialized bytes and undo history intact",
+      "Ordinary body and cell selection applies the specified one-point change and preserves first-line indent and unrelated paragraphs",
+      "Ordinary formatting remains one undo step and survives save and reopen"
+    ],
+    "limit": "The focused run covers direct protected-cell click selection. Browser interaction, mixed manual cell blocks and independent Hancom comparison remain outside this run."
+  }
+}

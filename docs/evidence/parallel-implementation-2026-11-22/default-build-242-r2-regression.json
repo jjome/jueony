@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-23",
+  "patchCount": 242,
+  "engineSourceId": "0e999438e16d585b",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "applicationSourceSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+  "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+  "buildManifestSha256": "ac3bbe3c5b542ac1a1d3dd10f98b9655ee4d5a89b48c382afd54d0f021219603",
+  "editor": {
+    "tests": 2285,
+    "pass": 2284,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "logSha256": "c5404c0e240852be20f04785ec6c7e535192a8bd5b5b7f2e2d88bd8042c09826"
+  },
+  "launcher": {
+    "tests": 128,
+    "pass": 128,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "logSha256": "d78403104b8ae321fd2f7bce323aca447f8d4b2f5f3031c602d7dcadf037b4c6"
+  },
+  "checklistTestsPassed": 12,
+  "typeCheckDiagnostics": 0,
+  "moduleBoundaryDiagnostics": 0,
+  "moduleBoundaryFiles": 633,
+  "engineOnlySkip": "Validation on an unpatched engine without the nested caption path contract",
+  "regressionRechecks": [
+    "current 65-operation wire schema",
+    "native toolbar fixture initialization and canonical save baseline",
+    "Windows WebView2 save failure and recovery",
+    "row-split object selection",
+    "manual and Qwen body footnote style",
+    "document start chooser",
+    "Bottom nested caption growth and shrink"
+  ]
+}

@@ -1,0 +1,135 @@
+{
+  "checklist": [
+    "B093"
+  ],
+  "date": "2026-11-23",
+  "rawReportSha256": "cd7d461afe03c20d2bf45c7f0716ca43471de3caa29c7c055de0a6a34e70350d",
+  "nativeProcess": "bound to a sibling body paragraph and reviewed physical page",
+  "inheritedRawLimit": "HWP to HWPX conversion retains Command; independent Hangul interpretation pending",
+  "applicationSourceSha256": "a95bbcbc9a0e29111f047f33f19726109490e6ac1540b4d495ac72dbd991119d",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "3ea37c123609353d69538d25776dbe47b8fd911dd3b7f576b96fce7b90d25cd8",
+      "savedSha256": "b3aa137b4b72336a16ae654264e494434a93e607a39dd342a6b585d0058df266",
+      "changed": {
+        "fieldId": 1162908871,
+        "fieldType": "crossref",
+        "cellField": false,
+        "name": "",
+        "guide": "",
+        "command": "?업무_위치;6;0;0;0;",
+        "value": "27",
+        "location": {
+          "sectionIndex": 0,
+          "paraIndex": 1
+        },
+        "startCharIdx": 3,
+        "endCharIdx": 5,
+        "editableInForm": false,
+        "listId": 0,
+        "paraInList": 1,
+        "startPos": 11,
+        "endPos": 13
+      },
+      "canceledUnchanged": true,
+      "invalidNumberUnchanged": true,
+      "oneUndoRedo": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "b1bb09540dbd42201e10a5717ec4125783d637ced3755e7461862c4b4e007eab",
+      "savedSha256": "ba87e3429a5471c8969124a663d8c9962a745e7d506fbb9115070cdf30129890",
+      "changed": {
+        "fieldId": 1162908871,
+        "fieldType": "crossref",
+        "cellField": false,
+        "name": "",
+        "guide": "",
+        "command": "?업무_위치;6;0;0;0;",
+        "value": "27",
+        "location": {
+          "sectionIndex": 0,
+          "paraIndex": 1
+        },
+        "startCharIdx": 3,
+        "endCharIdx": 5,
+        "editableInForm": false,
+        "listId": 0,
+        "paraInList": 1,
+        "startPos": 11,
+        "endPos": 13
+      },
+      "canceledUnchanged": true,
+      "invalidNumberUnchanged": true,
+      "oneUndoRedo": true,
+      "savedAndReopened": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "browser": "Chrome/158.0.8127.37",
+  "unavailableWithoutField": true,
+  "insertions": [
+    {
+      "format": "hwp",
+      "sourceSha256": "74392320d87b5c944458eebd6c65afc1fccc591737d795dd9ea60a8b8c44ed0e",
+      "savedSha256": "dc22ba1e31b7cca17cfdad9801102841e4e741f9c4b5ea539d13932f0403db63",
+      "field": {
+        "fieldId": 1,
+        "fieldType": "crossref",
+        "cellField": false,
+        "name": "",
+        "guide": "",
+        "command": "?업무_위치;6;0;0;0;",
+        "value": "2",
+        "location": {
+          "sectionIndex": 0,
+          "paraIndex": 1
+        },
+        "startCharIdx": 5,
+        "endCharIdx": 6,
+        "editableInForm": false,
+        "listId": 0,
+        "paraInList": 1,
+        "startPos": 13,
+        "endPos": 14
+      },
+      "canceledUnchanged": true,
+      "oneUndoRedo": true,
+      "savedAndReopened": true,
+      "bookmarkPage": 2
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "f8df273b7b4acd84cdd4c4066a69f125ecff03d2a69a7883c51a153689699bdf",
+      "savedSha256": "c63e3b99f4807abfe7d0437f48a62319b6a8cc1cf7be85374f3b16c58171add0",
+      "field": {
+        "fieldId": 1,
+        "fieldType": "crossref",
+        "cellField": false,
+        "name": "",
+        "guide": "",
+        "command": "?업무_위치;6;0;0;0;",
+        "value": "2",
+        "location": {
+          "sectionIndex": 0,
+          "paraIndex": 1
+        },
+        "startCharIdx": 5,
+        "endCharIdx": 6,
+        "editableInForm": false,
+        "listId": 0,
+        "paraInList": 1,
+        "startPos": 13,
+        "endPos": 14
+      },
+      "canceledUnchanged": true,
+      "oneUndoRedo": true,
+      "savedAndReopened": true,
+      "bookmarkPage": 2
+    }
+  ]
+}

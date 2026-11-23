@@ -1,0 +1,74 @@
+{
+  "checklist": [
+    "N012"
+  ],
+  "date": "2026-11-23",
+  "provider": "qwen35-review",
+  "applicationSourceSha256": "d47aeac187c7604b9e248c2f40a3f6a52e006463b3bba94b4eda8a178d919366",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "rawReportSha256": "93444661a4b58aafc218254f92790bfddbb93dae847c581b068da0b371a1c8f3",
+  "modelCalls": [
+    {
+      "scenario": "cancel-hwp",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0
+    },
+    {
+      "scenario": "wrong-model-owner",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0,
+      "controlledChangedOwner": [
+        0,
+        1
+      ]
+    },
+    {
+      "scenario": "approve-hwp",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0
+    },
+    {
+      "scenario": "cancel-hwpx",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0
+    },
+    {
+      "scenario": "approve-hwpx",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0
+    },
+    {
+      "scenario": "stale-cas",
+      "status": 200,
+      "bodyParagraphs": 0,
+      "unrelatedFootnotes": 0
+    }
+  ],
+  "approvalStaleRevisionRejected": true,
+  "concurrentChangePreserved": true,
+  "cases": [
+    {
+      "format": "hwp",
+      "approvalUntouchedUntilClick": true,
+      "canceledUnchanged": true,
+      "missingOwnerRejectedBeforeModel": true,
+      "savedAndReopened": true,
+      "undoExactBytes": true,
+      "savedSha256": "53aa04698fdf18c8ef9024a7b7f9d60d3bcc21de21a5215a044b1c122e64842e"
+    },
+    {
+      "format": "hwpx",
+      "approvalUntouchedUntilClick": true,
+      "canceledUnchanged": true,
+      "missingOwnerRejectedBeforeModel": true,
+      "savedAndReopened": true,
+      "undoExactBytes": true,
+      "savedSha256": "9331f9b65f4bd25249660709933fc9602eaad613fafa1a7623c47612222569e5"
+    }
+  ]
+}

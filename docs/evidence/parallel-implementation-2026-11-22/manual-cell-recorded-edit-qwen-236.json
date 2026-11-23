@@ -1,0 +1,53 @@
+{
+  "task": "N039",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "061e035b9dad1bd0831d11fb6a3011f06ab9b9e196182333d276c604c9025c8c",
+  "rawReportSha256": "9bb51913cac0e2a551e8b9a07575b0ea44d73f47d21e7e1dcd3ea248196948ea",
+  "rawCellResponseReportSha256": "5fb88340e339aa4006ef58565845812d19a81452698884865d8c50b93bfbf668",
+  "realLocalQwenChromeCases": 8,
+  "manualCellCases": [
+    {
+      "format": "hwp",
+      "manualCell": true,
+      "keyboardAndIme": true,
+      "sameCellSelection": true,
+      "plainTextPaste": true,
+      "selectionCut": true,
+      "maskedOriginalAndValue": true,
+      "neighborPreserved": true,
+      "saved": true,
+      "originalRestored": true,
+      "undoRestoredCursor": true
+    },
+    {
+      "format": "hwpx",
+      "manualCell": true,
+      "keyboardAndIme": true,
+      "sameCellSelection": true,
+      "plainTextPaste": true,
+      "selectionCut": true,
+      "maskedOriginalAndValue": true,
+      "neighborPreserved": true,
+      "saved": true,
+      "originalRestored": true,
+      "undoRestoredCursor": true
+    }
+  ],
+  "localQwenContextTokens": 4096,
+  "focusedLauncherTestsPassed": 40,
+  "focusedEditorTestsPassed": 16,
+  "mockBrowserCasesPassed": 8,
+  "cellPromptCharacters": {
+    "previousSystem": 60267,
+    "system": 509,
+    "userUnchanged": 405
+  },
+  "coldPromptTokens": {
+    "previous": 12758,
+    "compact": 249
+  },
+  "actualRawOperationsUsed": true,
+  "rejectionOfIncorrectOperationsKept": true,
+  "errors": [],
+  "externalRequests": []
+}

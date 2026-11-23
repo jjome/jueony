@@ -97,11 +97,13 @@ apps/editor/scripts/integration/
 
 ## 남은 이관
 
-1. `shell.ts`에는 자료 트리 렌더링, 메시지·실행 기록, 문서 열기/닫기/복구의 일부 조정이 남아 있다. 현재 facade 호출을 유지하며 UI controller와 Session/RunRepository 경계로 더 옮긴다.
-2. 저장 어댑터는 기존 v1 업무 상태를 한 쓰기 순서에서 보존한다. 실행 기록과 반복 작업은 현재 업무 범위를 확인하는 저장 계약을 사용한다. 업무·폴더·환경 영역별 부분 갱신 계약과 여러 프로세스의 동시 쓰기 병합이 남아 있다.
+2026년 11월 22일 통합 검수에서 업무 전환의 처리 순서를 Session에 옮겼다. 문서 탭 연결과 준비 중인 탭의 DOM 수명은 iframe 어댑터와 탭 수명 처리가 맡고, 손상된 복구본은 보존한 채 정상 탭을 선택한다. 저장소는 기존 v1 복구본의 부가 필드를 보존한다. 종료 확인과 복구본 일괄 갱신·원복은 창 종료 조립 코드로 옮겼다. 독립 창 실행과 화면 연결 일부는 셸에 남아 있다. [업무 전환과 복구](evidence/parallel-implementation-2026-11-22/workbench-lifecycle.json) · [구형 상태 보존](evidence/parallel-implementation-2026-11-22/legacy-workspace-exit-metadata.json) · [종료 트랜잭션](evidence/parallel-implementation-2026-11-22/workbench-exit-transaction.json)
+
+1. 파일 열기·저장·닫기, 복구본 쓰기 순서와 암호 보호 전환은 `document-files`에서 처리한다. AI 요청의 문맥 조립, 단일·반복·조회 실행, 채팅별 결과와 복구 오류 기록도 화면에서 분리했다. `shell.ts`에는 창·탭의 생성, 보기 복원과 화면 이벤트 연결이 남았다. [파일·복구 검증](evidence/parallel-implementation-2026-11-22/file-open-close-recovery.json) · [실행 기록 검증](evidence/parallel-implementation-2026-11-22/run-history-restart.json)
+2. 업무·채팅과 창 배치에는 별도의 저장 계약이 있다. IndexedDB 어댑터는 한 트랜잭션에서 최신 v1 레코드를 읽고 변경된 항목만 병합한다. 서로 다른 채팅 메시지, 업무 이름, 폴더, 화면 설정을 함께 보존하고 같은 속성의 충돌은 사용자에게 알린다. Chrome 편집기와 별도 저장 클라이언트로 동시 저장, 재실행, 손상·상위 버전 보존을 확인했다. [검증 결과](evidence/parallel-implementation-2026-11-22/workspace-slices.json)
 3. Document에는 query/edit/interaction 계약이 적용됐다. 전체 lifecycle·selection·save receipt를 목표 계약의 `documentId/epoch` 형태로 바꾸는 작업은 남아 있다. 현재는 기존 document generation/revision/탭 scope 검사를 보존한다.
 4. iframe 연결은 typed adapter로 옮겼지만 같은 origin의 직접 연결이다. `contentWindow` 크기/포커스 이벤트, Studio bootstrap 패치, 일부 native adapter의 `any`는 남아 있다. 외부 MCP 및 독립 프로세스 transport는 별도 작업이다.
-5. 자료 파일 읽기는 파일 adapter, 검색은 References 모듈로 분리했다. 자료 등록/추출의 전체 Metadata/Parser/Repository Port 통합은 다음 단계다.
+5. 선택 자료와 백그라운드 색인은 `ReferenceFacade.read`를 통해 등록·파일 파서·추출 캐시를 공유한다. 선택한 업무와 채팅의 소유권을 먼저 확인하고, 열려 있는 미저장 문서를 우선한다. Windows 폴더 권한 변경, 파일 이동, SQLite 재시작과 Chrome 편집기의 원본 보존을 확인했다. [Windows 검증](evidence/parallel-implementation-2026-11-22/reference-windows.json) · [열린 문서 검증](evidence/parallel-implementation-2026-11-22/reference-workspace.json)
 
 이 항목들은 새 기능과 함께 무조건 한꺼번에 바꾸지 않는다. 해당 모듈을 확장할 때 공개 계약과 보존 검사를 먼저 추가하고 호환 파일을 제거한다. F6 동작 충돌, content-loss 보고만으로 완전 보존을 증명할 수 없는 점 등 기존 호환성 결함은 [한글 비교 목록](29-hangul-2024-comparison.md)에서 계속 관리한다.
 

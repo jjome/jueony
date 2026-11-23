@@ -1,0 +1,97 @@
+--- a/src/document_core/commands/agent_header_footer.rs
++++ b/src/document_core/commands/agent_header_footer.rs
+@@ -11,4 +11,7 @@
+ impl DocumentCore{
+     fn agent_hf_source(&self,section:usize,header:bool,apply:u8)->Result<(usize,usize,&Paragraph),HwpError>{
++        self.agent_hf_run_source(section,header,apply,false)
++    }
++    fn agent_hf_run_source(&self,section:usize,header:bool,apply:u8,mixed:bool)->Result<(usize,usize,&Paragraph),HwpError>{
+         if apply>2{return Err(fail("Invalid header/footer parity"));}
+         let sec=self.document.sections.get(section).ok_or_else(||fail("Invalid section"))?;
+@@ -27,6 +30,61 @@
+         if p.text.chars().count()>4000||p.text.chars().any(char::is_control)||!p.controls.is_empty()||!p.ctrl_data_records.is_empty()||!p.range_tags.is_empty()||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.markpen_marks.is_empty()||!p.tab_extended.is_empty()||![0,10,12].contains(&p.raw_header_extra.len())||(p.raw_header_extra.len()==12&&p.raw_header_extra[10..].iter().any(|b|*b!=0))||p.numbering_restart.is_some()||p.char_offsets.len()!=p.text.chars().count(){return Err(fail("필드·개체·탭·표식·긴 원본 머리말/꼬리말은 읽기 전용입니다."));}
+         let cs=p.char_shapes.first().map(|r|r.char_shape_id).unwrap_or(0);
+-        if p.char_shapes.iter().any(|r|r.char_shape_id!=cs)||self.document.doc_info.char_shapes.get(cs as usize).is_none()||self.document.doc_info.para_shapes.get(p.para_shape_id as usize).is_none(){return Err(fail("혼합 글자 서식 또는 잘못된 서식 참조는 변경하지 않습니다."));}
++        if p.char_shapes.iter().any(|r|(!mixed&&r.char_shape_id!=cs)||self.document.doc_info.char_shapes.get(r.char_shape_id as usize).is_none())||self.document.doc_info.char_shapes.get(cs as usize).is_none()||self.document.doc_info.para_shapes.get(p.para_shape_id as usize).is_none(){return Err(fail("혼합 글자 서식 또는 잘못된 서식 참조는 변경하지 않습니다."));}
+         Ok((pi,ci,p))
++    }
++    /// A token for the stored display runs in a plain header/footer. Mixed
++    /// character styles are allowed here; the whole-text editor still requires
++    /// a uniform shape so its existing edit and preservation contract holds.
++    pub fn stored_style_hf_state(&self, section: usize, header: bool, apply: u8) -> Result<String, HwpError> {
++        let (_, _, p) = self.agent_hf_run_source(section, header, apply, true)?;
++        let info = &self.document.doc_info;
++        let ids: std::collections::BTreeSet<_> = p.char_shapes.iter().map(|r| r.char_shape_id).collect();
++        let shapes: Vec<_> = ids.iter().map(|id| (*id, &info.char_shapes[*id as usize])).collect();
++        let evidence = serde_json::json!([section, header, apply, p, &info.para_shapes[p.para_shape_id as usize], shapes]);
++        let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++        // The UI preflight reopens an exported copy. Layout caches and parser
++        // provenance may differ there, but the text and linked run IDs must match.
++        let links: Vec<_> = (0..p.text.chars().count()).map(|i|p.char_shape_id_at(i).unwrap_or(0)).collect();
++        let semantic = serde_json::json!([section,header,apply,p.text,p.para_shape_id,links]);
++        let fingerprint=blake3::hash(semantic.to_string().as_bytes()).to_hex().to_string();
++        Ok(serde_json::json!({"text":p.text,"token":token,"fingerprint":fingerprint}).to_string())
++    }
++
++    pub fn apply_stored_style_hf(&mut self, section:usize, header:bool, apply:u8, json:&str) -> Result<String,HwpError> {
++        #[derive(serde::Deserialize)]
++        #[serde(rename_all="camelCase", deny_unknown_fields)]
++        struct Request {style_id:u8, char_shape_id:u16, start:usize, count:usize, token:String}
++        let r:Request=serde_json::from_str(json).map_err(|_|fail("저장 글자 스타일 선택 범위를 확인하세요."))?;
++        let state:serde_json::Value=serde_json::from_str(&self.stored_style_hf_state(section,header,apply)?)
++            .map_err(|_|fail("머리말/꼬리말 상태를 읽지 못했습니다."))?;
++        if state["token"].as_str()!=Some(&r.token){return Err(fail("머리말/꼬리말이 바뀌었습니다. 다시 선택하세요."));}
++        let info=&self.document.doc_info;
++        let style=info.styles.get(usize::from(r.style_id)).ok_or_else(||fail("저장 글자 스타일이 없습니다."))?;
++        if style.style_type!=1 || style.char_shape_id!=r.char_shape_id
++            || info.char_shapes.get(usize::from(r.char_shape_id)).is_none()
++            || info.styles.iter().filter(|s|s.char_shape_id==r.char_shape_id).count()!=1 {
++            return Err(fail("저장 글자 스타일의 고유 정의를 확인하지 못했습니다."));
++        }
++        let (pi,ci,p)=self.agent_hf_run_source(section,header,apply,true)?;
++        let length=p.text.chars().count();
++        let end=r.start.checked_add(r.count).filter(|end|r.count>0 && *end<=length)
++            .ok_or_else(||fail("머리말/꼬리말의 선택 범위를 확인하세요."))?;
++        let mut changed=p.clone();
++        let shape=u32::from(r.char_shape_id);
++        changed.try_map_char_shape_range(r.start,end,|_| Ok::<_,HwpError>(shape))?;
++        for offset in 0..length {
++            let expected=if (r.start..end).contains(&offset){Some(shape)}else{p.char_shape_id_at(offset)};
++            if changed.char_shape_id_at(offset)!=expected{return Err(fail("선택 범위의 글자 모양을 확인하지 못했습니다."));}
++        }
++        match &mut self.document.sections[section].paragraphs[pi].controls[ci]{
++            Control::Header(h)=>h.paragraphs[0]=changed,
++            Control::Footer(f)=>f.paragraphs[0]=changed,
++            _=>return Err(fail("머리말/꼬리말의 위치가 바뀌었습니다.")),
++        }
++        self.reflow_hf_paragraph(section,header,apply,0);
++        self.document.sections[section].raw_stream=None;
++        self.rebuild_section(section);
++        self.event_log.push(crate::model::event::DocumentEvent::CharFormatChanged{section,para:0,start:r.start,end});
++        Ok(serde_json::json!({"ok":true}).to_string())
+     }
+     fn agent_hf_token(&self,section:usize,header:bool,apply:u8)->Result<String,HwpError>{
+--- a/src/document_core/commands/header_footer_ops.rs
++++ b/src/document_core/commands/header_footer_ops.rs
+@@ -1093,5 +1093,5 @@
+ 
+     /// 머리말/꼬리말 문단 리플로우
+-    fn reflow_hf_paragraph(
++    pub(super) fn reflow_hf_paragraph(
+         &mut self,
+         section_idx: usize,
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -1265,4 +1265,12 @@
+     pub fn set_agent_paragraph_tabs(&mut self,section:usize,paragraph:usize,json:&str)->Result<String,JsValue>{self.core.set_agent_paragraph_tabs_native(section,paragraph,json).map_err(|e|e.into())}
+ 
++    #[wasm_bindgen(js_name = getStoredStyleHeaderFooter)]
++    pub fn get_stored_style_header_footer(&self,section:usize,header:bool,apply:u8)->Result<String,JsValue>{
++        self.core.stored_style_hf_state(section,header,apply).map_err(|e|e.into())
++    }
++    #[wasm_bindgen(js_name = applyStoredStyleHeaderFooter)]
++    pub fn apply_stored_style_header_footer(&mut self,section:usize,header:bool,apply:u8,json:&str)->Result<String,JsValue>{
++        self.core.apply_stored_style_hf(section,header,apply,json).map_err(|e|e.into())
++    }
+     #[wasm_bindgen(js_name = getAgentHeaderFooter)]
+     pub fn get_agent_header_footer(&self,section:usize,header:bool,apply:u8)->Result<String,JsValue>{self.core.get_agent_header_footer_native(section,header,apply).map_err(|e|e.into())}

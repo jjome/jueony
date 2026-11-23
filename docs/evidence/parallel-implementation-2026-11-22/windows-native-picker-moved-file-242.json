@@ -1,0 +1,43 @@
+{
+  "checklist": [
+    "N043"
+  ],
+  "date": "2026-11-23",
+  "browser": "Edg/157.0.4341.60",
+  "build": {
+    "appSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+    "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+    "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1"
+  },
+  "hostBinarySha256": "6d60a2c4eb9f876c0e4cad06392a7d424976b4cfe26724a9611585504e6a5fc6",
+  "rawReportSha256": "fde6a84784e0bfcfeeb4f1bda5ae7f558982ff7b46329c311c0e6335287314c4",
+  "expectedSourceConflictDiagnostics": 2,
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceAndReplacementSha256": "5803c4256f405da29f3aa6af6394b4057e5fe5cb4825d469c1ccf4a9a4e19754",
+      "savedCopySha256": "798eec2e421ab134c876477fc9468362222b3660c77c021b4b059708973f71e3",
+      "distinctWindowsFileIds": true,
+      "openedThroughWindowsPicker": true,
+      "twoWindowsSavePickers": true,
+      "samePathRejectedByOriginalBinding": true,
+      "originalAndReplacementPreserved": true,
+      "differentDirectorySameNameSaved": true,
+      "savedAndReopened": true,
+      "pageErrors": 0
+    },
+    {
+      "format": "hwpx",
+      "sourceAndReplacementSha256": "c6c2570c10765dc75f8f02f3e4f03af82812e60c4d9bcaed09549b436fd65fe7",
+      "savedCopySha256": "2ace7f8e139d9628828a0b4ca2ef8332c43c5761149caa90a2ae6623765e3735",
+      "distinctWindowsFileIds": true,
+      "openedThroughWindowsPicker": true,
+      "twoWindowsSavePickers": true,
+      "samePathRejectedByOriginalBinding": true,
+      "originalAndReplacementPreserved": true,
+      "differentDirectorySameNameSaved": true,
+      "savedAndReopened": true,
+      "pageErrors": 0
+    }
+  ]
+}

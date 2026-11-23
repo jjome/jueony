@@ -1,0 +1,73 @@
+{
+  "task": "N007",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "8cc9a24e79593341007012e80bd6002daaf930560aa474f63299a0f753d9a721",
+  "baseAppSourceSha256": "5cd946a0c1b0051f987bdbf447c58eaca5db5a4572dd8f994133eea1090a95d2",
+  "rawBaselineSha256": "bd77f5b66d81ebf51991efe08d91d119ab325afd2dd11c040ef6eec36463e518",
+  "rawVerifiedSha256": "cee4a76dc8bbe0108bd91a5a6e2731f3cfde94a0d0f786a3149ceca39e25ccd7",
+  "provider": "Actual local Qwen",
+  "modelCalls": 4,
+  "baselinePromptTokens": 40202,
+  "verifiedFirstPromptTokens": 196,
+  "focusedTestsPassed": 29,
+  "success": [
+    {
+      "format": "hwp",
+      "beforePages": 1,
+      "afterPages": 1,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "bold": true,
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "sourceSha256": "9e4f495d2c3163a28462680635ccf75681ee6363505252ad424100a1d4b63653",
+      "savedSha256": "da0826b49fe9d13a0bb080fcc4cde9608e1334d59ea567e2b6ed520d143fbeb4"
+    },
+    {
+      "format": "hwpx",
+      "beforePages": 1,
+      "afterPages": 1,
+      "mergedOwner": {
+        "text": "반복 제목 가나다",
+        "bold": true,
+        "beforeSpan": 2,
+        "afterSpan": 1,
+        "beforeHeight": 8700,
+        "afterHeight": 4200
+      },
+      "approvalPreflightUnchanged": true,
+      "cancelUnchanged": true,
+      "oneUndoAndRedo": true,
+      "savedAndReopened": true,
+      "sourceSha256": "7333769c82bf4709ecf66384000e8cf2011d6975692bc16738b6e73232f712c0",
+      "savedSha256": "7170e79747c0ee9656704586b46bfcc6c69c49ca062f9f2c846d423d1be5e627"
+    }
+  ],
+  "refusedBeforeModel": [
+    {
+      "format": "hwp",
+      "mode": "complex"
+    },
+    {
+      "format": "hwp",
+      "mode": "crossing"
+    },
+    {
+      "format": "hwpx",
+      "mode": "complex"
+    },
+    {
+      "format": "hwpx",
+      "mode": "crossing"
+    }
+  ],
+  "errors": [],
+  "externalRequests": []
+}

@@ -5,6 +5,8 @@ import {resolve} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import test from 'node:test';
 import type {HwpDocument as HwpDocumentType} from '@rhwp/core';
+import {nestedClickHereFixture} from '../scripts/lib/nested-click-here-fixture.mjs';
+import {capturePartialClickHereBookmark, restorePartialClickHereBookmark, type FieldSelectionSessionInputN016} from '../src/adapters/rhwp/session-field-selection-n016.ts';
 import {
   captureCellPartialClickHereSelectionN016,
   restoreCellPartialClickHereSelectionN016,
@@ -21,6 +23,67 @@ const {HwpDocument} = engine as typeof import('@rhwp/core');
 await engine.default({module_or_path: await readFile(resolve(enginePackage, 'rhwp_bg.wasm'))});
 
 const digest = (value: Uint8Array): string => createHash('sha256').update(value).digest('hex');
+
+test('N016 nested partial ClickHere requires the exact unlocked parent chain and field owner', {
+  skip: typeof HwpDocument.prototype.insertClickHereFieldByPath !== 'function',
+}, () => {
+  const doc = nestedClickHereFixture(HwpDocument);
+  try {
+    for (const format of ['hwp', 'hwpx'] as const) {
+      const reopened = new HwpDocument(bytes(doc, format));
+      try {
+        const fields = JSON.parse(reopened.getFieldList());
+        const field = fields.find((item: any) => item.value === '우😀');
+        const sibling = fields.find((item: any) => item.value === '좌😀');
+        const path = field.location.path.map((step: any) => ({
+          controlIndex: step.controlIndex, cellIndex: step.cellIndex, cellParaIndex: step.paraIndex,
+        }));
+        const base = {sectionIndex: field.location.sectionIndex, parentParaIndex: field.location.paraIndex,
+          paragraphIndex: path.at(-1).cellParaIndex, ...path[0], cellPath: path};
+        const start = {...base, charOffset: field.startCharIdx + 1};
+        const end = {...base, charOffset: field.endCharIdx};
+        const body = {sectionIndex: 0, paragraphIndex: 0, charOffset: 0};
+        type Position = ReturnType<FieldSelectionSessionInputN016['getCursorPosition']>;
+        let focus: Position = end;
+        let anchor: Position | undefined = start;
+        let moved = 0;
+        let locked = false;
+        const cursor = {
+          hasSelection: () => Boolean(anchor), getSelection: () => anchor ? {anchor, focus} : null,
+          isInHeaderFooter: () => false, isInFootnote: () => false, isInTextBox: () => false,
+          isInTableObjectSelection: () => false, isInPictureObjectSelection: () => false,
+        };
+        const handle = new Proxy(reopened, {get(target, key) {
+          if (key === 'getControls' && locked) return () => JSON.stringify(JSON.parse(reopened.getControls()).map((item: any) =>
+            item.list === 0 && item.ctrlId === 'tbl' ? {...item, props: {...item.props, Lock: 1}} : item));
+          const member = Reflect.get(target, key);
+          return typeof member === 'function' ? member.bind(target) : member;
+        }});
+        const input: FieldSelectionSessionInputN016 = {
+          cursor, getCursorPosition: () => focus, wasm: {borrowDocumentHandle: () => handle},
+          restoreSessionSelection(next, first) { focus = next; anchor = first; moved += 1; return true; },
+        };
+        const original = bytes(reopened, format);
+        const bookmark = capturePartialClickHereBookmark(input);
+        assert.ok(bookmark && bookmark.owner === 'cell');
+        assert.deepEqual(bookmark.path, path);
+        assert.equal(bookmark.direction, 'forward');
+        assert.doesNotMatch(JSON.stringify(bookmark), /우😀|공통 이름/u);
+        focus = body; anchor = undefined;
+        assert.equal(restorePartialClickHereBookmark(input, {...bookmark, fieldId: sibling.fieldId}), false);
+        locked = true;
+        assert.equal(restorePartialClickHereBookmark(input, bookmark), false);
+        assert.equal(moved, 0);
+        locked = false;
+        assert.equal(restorePartialClickHereBookmark(input, bookmark), true);
+        assert.deepEqual(cursor.getSelection(), {anchor: start, focus: end});
+        assert.deepEqual(bytes(reopened, format), original);
+        focus = start; anchor = end;
+        assert.equal(capturePartialClickHereBookmark(input)?.direction, 'backward');
+      } finally { reopened.free(); }
+    }
+  } finally { doc.free(); }
+});
 
 function createDocument(): HwpDocumentType {
   const document = HwpDocument.createEmpty();

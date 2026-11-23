@@ -1,0 +1,16 @@
+{
+  "verified": [
+    "the real persistent FTS index reused unchanged files and omitted an unselected fourth folder",
+    "moving away a directly selected Windows file removed only that file from the index",
+    "the Windows ACL denial removed that folder and retained the other approved folder",
+    "same-length same-timestamp Windows file replacement was detected by content hash",
+    "creating and deleting a child of a selected directory updated only that child",
+    "restored Windows permission reindexed its file and launcher restart preserved the correctly scoped SQLite rows",
+    "the chat received the new approved content and no unselected evidence"
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "6f8688f888f997b7f7b626ea9bff014d1035c7d8220d3c5d2949ca4e70188342",
+  "engineWasmSha256": "2ee40ab0e6f8053cf7af68526c4b5fb496d1ff45424cda01c5b05eb57b41714a",
+  "originalReportSha256": "20a2ee5e3b0b209058f2be041e33b565069c5055b773210773eac54064c14186"
+}

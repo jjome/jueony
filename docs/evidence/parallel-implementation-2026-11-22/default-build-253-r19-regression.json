@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "c0b123ec73656f51760eada3783de7342cc6bdd2c3c6a60e8f333ac1fcb18e13",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "0ba231f9ea13224344e6f8f223b77ecf1189f578db6aa847cb7d4d412dac5a6d"
+  },
+  "editor": {
+    "tests": 2440,
+    "pass": 2439,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "70a1e36f30cfafa70d11724f3a2e13f743265721648ece43caade1dfc652422c",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "335cfe2335ea3fa5b41ff37b262eef222bc6e2684d3cd76b50ebe51a2cbd7d80"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r18-regression.json", "strict-render-redo-repeated-title-draft-253.json"]
+}

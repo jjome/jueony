@@ -1,0 +1,1084 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N016"
+  ],
+  "baseEngineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "engineWasmSha256": "8747eaeeb6176e0e485910b0503859b9198bc3761eca080e177a9282c3c8cfd2",
+  "applicationSourceSha256": "9c613531c8c09d5aeec3656e7bb59a4fb7037ff5b86fd53ed216a8b4425b7a91",
+  "nativeBaselineSha256": "8374fed149936a2bda46d002d50d6ad4ebb7651770f3921c295ffa7777dad9d7",
+  "nativeResultSha256": "49e1b93b5017f6745c3243e998e104aa976fb0e5aa87139ceb04482efb3f6e1e",
+  "chromeResultSha256": "f3fb7ae00fd40f722c2d804b8c8bbfa52927c33b718274dc303e0a65e1d5c6bd",
+  "browserCases": [
+    {
+      "file": "natural-3.hwp",
+      "originalSha256": "6c8755e512987c0218bb439fc51018ad68472ecd865afe7bd0adffecd7fd50bf",
+      "pages": [
+        2,
+        3,
+        4
+      ],
+      "nativeComplete": true,
+      "forwardOverlay": [
+        2,
+        3,
+        4
+      ],
+      "backwardOverlay": [
+        2,
+        3,
+        4
+      ],
+      "siblingRange": [],
+      "range": {
+        "version": 1,
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "focus": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "storyFingerprint": "21fe03884640167af6abae41405d6c7cef681078b3cc17281407d760dc145b3c"
+      }
+    },
+    {
+      "file": "natural-4.hwp",
+      "originalSha256": "a8b03ab968337d2057039434355fb0298556139d8a0462c0c56e993b0b35f8b6",
+      "pages": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "nativeComplete": false,
+      "forwardOverlay": [],
+      "backwardOverlay": [],
+      "siblingRange": [],
+      "range": {
+        "version": 1,
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "focus": {
+          "paragraph": 3,
+          "offset": 3
+        },
+        "storyFingerprint": "2746f7c9d9b4d0b0fbb0e1cf0aa4efafaa81c8af3df9fa95a5c177ebea9b5056"
+      }
+    },
+    {
+      "file": "note-220.hwp",
+      "outcome": "outside paper range withheld"
+    },
+    {
+      "file": "natural-3.hwpx",
+      "originalSha256": "42f75e50eece041a4e9bd28d49f6db7fc123cdc176358b4c2889610ab998cd4a",
+      "pages": [
+        2,
+        3,
+        4
+      ],
+      "nativeComplete": true,
+      "forwardOverlay": [
+        2,
+        3,
+        4
+      ],
+      "backwardOverlay": [
+        2,
+        3,
+        4
+      ],
+      "siblingRange": [],
+      "range": {
+        "version": 1,
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "focus": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "storyFingerprint": "84dda62624d4c5c50d5a2ba85d6ddbb6fafad3d139729191a74b784ccf0e69b1"
+      }
+    },
+    {
+      "file": "natural-4.hwpx",
+      "originalSha256": "9f21ebe5de812601c5d5c403c2d29e239800fa8a076fa215c953baf218b9ab08",
+      "pages": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "nativeComplete": false,
+      "forwardOverlay": [],
+      "backwardOverlay": [],
+      "siblingRange": [],
+      "range": {
+        "version": 1,
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "focus": {
+          "paragraph": 3,
+          "offset": 3
+        },
+        "storyFingerprint": "93ff773df2b1e3ff1d31ebd074c000ad38a26de0b4be36395de25393d8367196"
+      }
+    },
+    {
+      "file": "note-220.hwpx",
+      "outcome": "outside paper range withheld"
+    }
+  ],
+  "browserRestartSha256": "882a45cc7b0d4770c162c619a9ade852382ff4615584827b9ca4b3c9f3164571",
+  "restoredAfterBrowserRestart": [
+    {
+      "name": "natural-3.hwp",
+      "count": 3,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "storyFingerprint": "21fe03884640167af6abae41405d6c7cef681078b3cc17281407d760dc145b3c"
+      },
+      "sourceSha256": "6c8755e512987c0218bb439fc51018ad68472ecd865afe7bd0adffecd7fd50bf",
+      "workspaceSha256": "26443779b8deed0d2f982d109d289162945435a5b08526a9b8d65fc4428a6935",
+      "start": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "tab": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "restart": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "wrongOwnerRefused": true,
+      "adjacentCollapsed": true
+    },
+    {
+      "name": "natural-3.hwp",
+      "count": 3,
+      "direction": "backward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "storyFingerprint": "21fe03884640167af6abae41405d6c7cef681078b3cc17281407d760dc145b3c"
+      },
+      "sourceSha256": "6c8755e512987c0218bb439fc51018ad68472ecd865afe7bd0adffecd7fd50bf",
+      "workspaceSha256": "26443779b8deed0d2f982d109d289162945435a5b08526a9b8d65fc4428a6935",
+      "start": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "tab": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "restart": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "wrongOwnerRefused": true,
+      "adjacentCollapsed": true
+    },
+    {
+      "name": "natural-3.hwpx",
+      "count": 3,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "storyFingerprint": "84dda62624d4c5c50d5a2ba85d6ddbb6fafad3d139729191a74b784ccf0e69b1"
+      },
+      "sourceSha256": "42f75e50eece041a4e9bd28d49f6db7fc123cdc176358b4c2889610ab998cd4a",
+      "workspaceSha256": "42f75e50eece041a4e9bd28d49f6db7fc123cdc176358b4c2889610ab998cd4a",
+      "start": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "tab": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "restart": {
+        "focus": {
+          "page": 4,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": true
+          }
+        ]
+      },
+      "wrongOwnerRefused": true,
+      "adjacentCollapsed": true
+    },
+    {
+      "name": "natural-3.hwpx",
+      "count": 3,
+      "direction": "backward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 2,
+          "offset": 3
+        },
+        "storyFingerprint": "84dda62624d4c5c50d5a2ba85d6ddbb6fafad3d139729191a74b784ccf0e69b1"
+      },
+      "sourceSha256": "42f75e50eece041a4e9bd28d49f6db7fc123cdc176358b4c2889610ab998cd4a",
+      "workspaceSha256": "42f75e50eece041a4e9bd28d49f6db7fc123cdc176358b4c2889610ab998cd4a",
+      "start": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "tab": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "restart": {
+        "focus": {
+          "page": 2,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 4,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": [
+          {
+            "page": 2,
+            "width": 41.640625,
+            "height": 9.078125,
+            "viewportVisible": true
+          },
+          {
+            "page": 3,
+            "width": 66.328125,
+            "height": 9.078125,
+            "viewportVisible": false
+          },
+          {
+            "page": 4,
+            "width": 17.3125,
+            "height": 9.078125,
+            "viewportVisible": false
+          }
+        ]
+      },
+      "wrongOwnerRefused": true,
+      "adjacentCollapsed": true
+    },
+    {
+      "name": "natural-4.hwp",
+      "count": 4,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 3,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "storyFingerprint": "2746f7c9d9b4d0b0fbb0e1cf0aa4efafaa81c8af3df9fa95a5c177ebea9b5056"
+      },
+      "sourceSha256": "a8b03ab968337d2057039434355fb0298556139d8a0462c0c56e993b0b35f8b6",
+      "workspaceSha256": "13a0cf9fc91edda359f6c01af75ca4cb48005ecae6bac3fd9a50db484ecb01ab",
+      "start": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "tab": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "restart": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "wrongOwnerRefused": false,
+      "adjacentCollapsed": false
+    },
+    {
+      "name": "note-220.hwp",
+      "count": 0,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 1,
+          "offset": 11
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 7492
+        },
+        "storyFingerprint": "da6bbe1ad274fd982a78c85db2d57702a513c49b2d29390026f18dff735fa15e"
+      },
+      "sourceSha256": "70403a445fee316e93b67f338da4864ba2cc86084b8a08a65fcc102cdec0f486",
+      "workspaceSha256": "b1c04e49c23ed6f0511a74d30da51ee67e59dc580bb97ca358bccedfaaa1e8d2",
+      "start": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "tab": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "restart": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "wrongOwnerRefused": false,
+      "adjacentCollapsed": false
+    },
+    {
+      "name": "natural-4.hwpx",
+      "count": 4,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 3,
+          "offset": 3
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 3
+        },
+        "storyFingerprint": "93ff773df2b1e3ff1d31ebd074c000ad38a26de0b4be36395de25393d8367196"
+      },
+      "sourceSha256": "9f21ebe5de812601c5d5c403c2d29e239800fa8a076fa215c953baf218b9ab08",
+      "workspaceSha256": "9f21ebe5de812601c5d5c403c2d29e239800fa8a076fa215c953baf218b9ab08",
+      "start": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "tab": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "restart": {
+        "focus": {
+          "page": 5,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "anchor": {
+          "page": 2,
+          "width": 1,
+          "height": 9.078125,
+          "viewportVisible": false
+        },
+        "range": []
+      },
+      "wrongOwnerRefused": false,
+      "adjacentCollapsed": false
+    },
+    {
+      "name": "note-220.hwpx",
+      "count": 0,
+      "direction": "forward",
+      "bookmark": {
+        "version": 1,
+        "kind": "cell-endnote-selection",
+        "owner": {
+          "section": 0,
+          "parent": 1,
+          "control": 0,
+          "path": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "focus": {
+          "paragraph": 1,
+          "offset": 11
+        },
+        "anchor": {
+          "paragraph": 0,
+          "offset": 7492
+        },
+        "storyFingerprint": "ada1e1c25ca3c7b702ac43aa84a12b9c10cd4b3c2de91b0098ed9d00b3627a49"
+      },
+      "sourceSha256": "978cea399352b5812cb23386f001268c9d5fa38ac107dc1d46c52dc989ccc2b6",
+      "workspaceSha256": "978cea399352b5812cb23386f001268c9d5fa38ac107dc1d46c52dc989ccc2b6",
+      "start": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "tab": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "restart": {
+        "focus": {
+          "page": 3,
+          "width": 2,
+          "height": 9.078125,
+          "viewportVisible": true
+        },
+        "range": []
+      },
+      "wrongOwnerRefused": false,
+      "adjacentCollapsed": false
+    }
+  ],
+  "testScope": "Consecutive pages of the same table-cell endnote, with no selection paint for a clipped endpoint or a fourth page.",
+  "preservation": [
+    "body editor cursor and selection",
+    "original document and recovery content"
+  ],
+  "remaining": [
+    "independent Hancom comparison",
+    "physical Korean IME"
+  ]
+}

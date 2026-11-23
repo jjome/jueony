@@ -1,0 +1,224 @@
+{
+  "results": [
+    {
+      "format": "hwp",
+      "recordedKeyboard": true,
+      "committedComposition": true,
+      "sectionEndParagraphs": true,
+      "replayed": "json-import",
+      "modelPlaceholder": true,
+      "originalRestored": true
+    },
+    {
+      "format": "hwpx",
+      "recordedKeyboard": true,
+      "committedComposition": true,
+      "sectionEndParagraphs": true,
+      "replayed": "workspace-reload",
+      "modelPlaceholder": true,
+      "originalRestored": true
+    },
+    {
+      "crossParagraphRecordingRefused": true,
+      "userUndoAvailable": true
+    },
+    {
+      "format": "hwp",
+      "manualCell": true,
+      "keyboardAndIme": true,
+      "sameCellSelection": true,
+      "maskedOriginalAndValue": true,
+      "neighborPreserved": true,
+      "saved": true,
+      "originalRestored": true,
+      "undoRestoredCursor": true
+    },
+    {
+      "format": "hwpx",
+      "manualCell": true,
+      "keyboardAndIme": true,
+      "sameCellSelection": true,
+      "maskedOriginalAndValue": true,
+      "neighborPreserved": true,
+      "saved": true,
+      "originalRestored": true,
+      "undoRestoredCursor": true
+    }
+  ],
+  "providerCalls": [
+    {
+      "operations": [
+        {
+          "kind": "replace_body_text",
+          "target": "s0p0",
+          "start": 0,
+          "count": 9,
+          "text": "[[RECORDED_TEXT_1]]"
+        },
+        {
+          "kind": "format_paragraph",
+          "target": "s0p0",
+          "properties": {
+            "alignment": "center"
+          }
+        },
+        {
+          "kind": "insert_body_paragraphs",
+          "after": "s0p1",
+          "paragraphs": [
+            "[[RECORDED_PARAGRAPH_3_1]]",
+            "[[RECORDED_PARAGRAPH_3_2]]"
+          ]
+        }
+      ],
+      "altered": true,
+      "localModel": false
+    },
+    {
+      "operations": [
+        {
+          "kind": "replace_body_text",
+          "target": "s0p0",
+          "start": 0,
+          "count": 9,
+          "text": "[[RECORDED_TEXT_1]]"
+        },
+        {
+          "kind": "format_paragraph",
+          "target": "s0p0",
+          "properties": {
+            "alignment": "center"
+          }
+        },
+        {
+          "kind": "insert_body_paragraphs",
+          "after": "s0p1",
+          "paragraphs": [
+            "[[RECORDED_PARAGRAPH_3_1]]",
+            "[[RECORDED_PARAGRAPH_3_2]]"
+          ]
+        }
+      ],
+      "altered": false,
+      "localModel": true
+    },
+    {
+      "operations": [
+        {
+          "kind": "replace_body_text",
+          "target": "s0p0",
+          "start": 0,
+          "count": 9,
+          "text": "[[RECORDED_TEXT_1]]"
+        },
+        {
+          "kind": "format_paragraph",
+          "target": "s0p0",
+          "properties": {
+            "alignment": "center"
+          }
+        },
+        {
+          "kind": "insert_body_paragraphs",
+          "after": "s0p1",
+          "paragraphs": [
+            "[[RECORDED_PARAGRAPH_3_1]]",
+            "[[RECORDED_PARAGRAPH_3_2]]"
+          ]
+        }
+      ],
+      "altered": true,
+      "localModel": false
+    },
+    {
+      "operations": [
+        {
+          "kind": "replace_body_text",
+          "target": "s0p0",
+          "start": 0,
+          "count": 9,
+          "text": "[[RECORDED_TEXT_1]]"
+        },
+        {
+          "kind": "format_paragraph",
+          "target": "s0p0",
+          "properties": {
+            "alignment": "center"
+          }
+        },
+        {
+          "kind": "insert_body_paragraphs",
+          "after": "s0p1",
+          "paragraphs": [
+            "[[RECORDED_PARAGRAPH_3_1]]",
+            "[[RECORDED_PARAGRAPH_3_2]]"
+          ]
+        }
+      ],
+      "altered": false,
+      "localModel": true
+    },
+    {
+      "operations": [
+        {
+          "kind": "set_table_cell",
+          "target": "s0p1t0",
+          "row": 0,
+          "column": 0,
+          "originalText": "[[ORIGINAL_CELL_1]]",
+          "text": "[[RECORDED_TEXT_1]]"
+        }
+      ],
+      "altered": true,
+      "localModel": false
+    },
+    {
+      "operations": [
+        {
+          "kind": "set_table_cell",
+          "target": "s0p1t0",
+          "row": 0,
+          "column": 0,
+          "originalText": "[[ORIGINAL_CELL_1]]",
+          "text": "[[RECORDED_TEXT_1]]"
+        }
+      ],
+      "altered": false,
+      "localModel": true
+    },
+    {
+      "operations": [
+        {
+          "kind": "set_table_cell",
+          "target": "s0p1t0",
+          "row": 0,
+          "column": 0,
+          "originalText": "[[ORIGINAL_CELL_1]]",
+          "text": "[[RECORDED_TEXT_1]]"
+        }
+      ],
+      "altered": true,
+      "localModel": false
+    },
+    {
+      "operations": [
+        {
+          "kind": "set_table_cell",
+          "target": "s0p1t0",
+          "row": 0,
+          "column": 0,
+          "originalText": "[[ORIGINAL_CELL_1]]",
+          "text": "[[RECORDED_TEXT_1]]"
+        }
+      ],
+      "altered": false,
+      "localModel": true
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "847feabf0b1fa2a10df2e1e48c5d8eef4c9529d88d5032ec2b3a9319bd32facf"
+}

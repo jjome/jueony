@@ -1,0 +1,105 @@
+{
+  "checklist": [
+    "R03",
+    "R12"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 248 app and a separately built startup ownership candidate in actual Chrome on Windows with synthetic HWPX fixtures",
+  "browserExecution": {
+    "webLocks": "real Chromium Web Locks scoped to the claimed document window",
+    "workspaceAndRecovery": "real IndexedDB document-window storage and recovery state",
+    "originalFile": "real OPFS FileSystemFileHandle, deterministic synthetic HWPX",
+    "injected": "native document-window context and readiness IPC, native readiness rejection after recovery, and scoped IndexedDB open failure before workspace initialization"
+  },
+  "cases": [
+    {
+      "variant": "baseline",
+      "rawReportSha256": "661b1c7dc874bbe373692cf50b86fab151eb5a0971e123dff5c72982ce43f8c4",
+      "baselineAppSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+      "studioPatchSha256": "07b7d5714ef62e4ca15abcc7ca4470d912cc1842e3827b4f95fc7a93fe88380f",
+      "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+      "recovery": {
+        "format": "hwpx",
+        "originalFileSha256": "35976d1246886e0a575ee6f60ed8df23a19d53d88cdb65bb956fcfbd10f8024f",
+        "dirtyCheckpointSha256": "10fac3c429f53e488f49e0579e0d6980fe697fb2c4e5cd0469a021666d17da12",
+        "originalIndexedDbDocumentIdPreserved": true,
+        "openDocumentDirtyTextPreserved": true,
+        "originalOpfsHandleAndFingerprintPreserved": true
+      },
+      "failureAfterRecoveryDuringNativeReady": {
+        "workspaceWriterLockHeld": false,
+        "documentSurfaceBlocked": true,
+        "headerFocusControlDisabled": false,
+        "focusModeBeforeClick": false,
+        "focusModeAfterClick": true,
+        "replacementAnnouncedReadyWhileFailedWindowWasOpen": true,
+        "replacementAcquiredWriterAfterFailedWindowClosed": true
+      },
+      "failureBeforeWorkspaceLoaded": {
+        "workspaceWriterLockHeld": false,
+        "nativeReadyCalled": false,
+        "sameScopeRetryAcquiredWriterWithFailedWindowStillOpen": true,
+        "retryRecoveredOwnedEditor": true
+      },
+      "pageErrors": 0
+    },
+    {
+      "variant": "candidate",
+      "rawReportSha256": "155460e3715ec21814a97d5570f4e5f4beb70e1cc5e0acb246287420078991b1",
+      "baselineAppSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+      "studioPatchSha256": "07b7d5714ef62e4ca15abcc7ca4470d912cc1842e3827b4f95fc7a93fe88380f",
+      "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+      "candidatePatchSha256": "bc77a8220b4b1c40ce44b35b040ce9d1aa5c2f8e52efe1f5f1f9b2632f3f4782",
+      "candidateShellSourceSha256": "f11eb577e1c0da0019ce9f3e8def11be03a9e61b43dfc72c136166d2b3072764",
+      "recovery": {
+        "format": "hwpx",
+        "originalFileSha256": "35976d1246886e0a575ee6f60ed8df23a19d53d88cdb65bb956fcfbd10f8024f",
+        "dirtyCheckpointSha256": "10fac3c429f53e488f49e0579e0d6980fe697fb2c4e5cd0469a021666d17da12",
+        "originalIndexedDbDocumentIdPreserved": true,
+        "openDocumentDirtyTextPreserved": true,
+        "originalOpfsHandleAndFingerprintPreserved": true
+      },
+      "failureAfterRecoveryDuringNativeReady": {
+        "workspaceWriterLockHeld": true,
+        "documentSurfaceBlocked": true,
+        "headerFocusControlDisabled": true,
+        "focusModeBeforeClick": false,
+        "focusModeAfterClick": false,
+        "replacementAnnouncedReadyWhileFailedWindowWasOpen": false,
+        "replacementAcquiredWriterAfterFailedWindowClosed": true
+      },
+      "failureBeforeWorkspaceLoaded": {
+        "workspaceWriterLockHeld": false,
+        "nativeReadyCalled": false,
+        "sameScopeRetryAcquiredWriterWithFailedWindowStillOpen": true,
+        "retryRecoveredOwnedEditor": true
+      },
+      "pageErrors": 0
+    }
+  ],
+  "focusedChecks": {
+    "testsPassed": 40,
+    "testsFailed": 0,
+    "tapSha256": "fb47cd0f1dff9f670acc0826cf400af6d3de0b655265ba4f8df88c67d6516506",
+    "candidateTypescriptDiagnostics": 0
+  },
+  "limits": [
+    "Window identity and registry IPC responses were simulated. The test did not induce a failure in the actual Windows Tauri registry",
+    "The recovery connection here is a persisted Chrome OPFS handle. Native process-local file authority and Windows picker behavior were outside this test",
+    "The two competing pages used the same simulated independent window ID to exercise the real browser writer lock",
+    "The candidate was built separately from the official 248 app. The official 248 r2 integration is a separate verification"
+  ],
+  "official248R2": {
+    "status": "passed",
+    "appSourceSha256": "f42ac42cefed2768ffd681973eedd5d18893b78d8eb961136b9c3ae7b4239e08",
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "rawReportSha256": "d82b74ecb8ce6708b22f3a0171bbadf5bf9e552874c4d0cf8116bf779ce599da",
+    "pageErrors": 0,
+    "lateReadyFailureRetainedWriter": true,
+    "failedWindowTitleButtonsBlocked": true,
+    "focusModeUnchanged": true,
+    "secondWindowPausedWhileWriterHeld": true,
+    "closedFailureReleasedWriterAndRecoveredDirtyDocumentAndOriginalConnection": true,
+    "earlyStorageFailureReleasedWriterForRetryBesideFailedWindow": true
+  }
+}

@@ -1,0 +1,223 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "provider": "local deterministic capture",
+  "registeredSourceNames": [
+    "자전거 기준 v1.txt",
+    "자전거 기준 v2.txt",
+    "버스 기준.txt"
+  ],
+  "cases": [
+    {
+      "mode": "full",
+      "question": "gap",
+      "toggles": {
+        "retrieve": false,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/버스 기준.txt",
+          "characters": 55
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+          "characters": 71
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+          "characters": 92
+        }
+      ],
+      "summary": null
+    },
+    {
+      "mode": "full",
+      "question": "missing",
+      "toggles": {
+        "retrieve": false,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/버스 기준.txt",
+          "characters": 55
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+          "characters": 71
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+          "characters": 92
+        }
+      ],
+      "summary": null
+    },
+    {
+      "mode": "full",
+      "question": "current",
+      "toggles": {
+        "retrieve": false,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/버스 기준.txt",
+          "characters": 55
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+          "characters": 71
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+          "characters": 92
+        }
+      ],
+      "summary": null
+    },
+    {
+      "mode": "full",
+      "question": "archive",
+      "toggles": {
+        "retrieve": false,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/버스 기준.txt",
+          "characters": 55
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt",
+          "characters": 71
+        },
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt",
+          "characters": 92
+        }
+      ],
+      "summary": null
+    },
+    {
+      "mode": "lexical",
+      "question": "gap",
+      "toggles": {
+        "retrieve": true,
+        "ranked": false
+      },
+      "sent": [],
+      "summary": "자료 검색: 0개 구간 · 0자 전달"
+    },
+    {
+      "mode": "lexical",
+      "question": "missing",
+      "toggles": {
+        "retrieve": true,
+        "ranked": false
+      },
+      "sent": [],
+      "summary": "자료 검색: 0개 구간 · 0자 전달"
+    },
+    {
+      "mode": "lexical",
+      "question": "current",
+      "toggles": {
+        "retrieve": true,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+          "characters": 92
+        }
+      ],
+      "summary": "자료 검색: 1개 구간 · 92자 전달"
+    },
+    {
+      "mode": "lexical",
+      "question": "archive",
+      "toggles": {
+        "retrieve": true,
+        "ranked": false
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+          "characters": 71
+        }
+      ],
+      "summary": "자료 검색: 1개 구간 · 71자 전달"
+    },
+    {
+      "mode": "bm25",
+      "question": "gap",
+      "toggles": {
+        "retrieve": true,
+        "ranked": true
+      },
+      "sent": [],
+      "fts": {
+        "candidateCount": 3,
+        "hitCount": 3
+      },
+      "summary": "자료 검색: 0개 구간 · 0자 전달"
+    },
+    {
+      "mode": "bm25",
+      "question": "missing",
+      "toggles": {
+        "retrieve": true,
+        "ranked": true
+      },
+      "sent": [],
+      "fts": {
+        "candidateCount": 3,
+        "hitCount": 3
+      },
+      "summary": "자료 검색: 0개 구간 · 0자 전달"
+    },
+    {
+      "mode": "bm25",
+      "question": "current",
+      "toggles": {
+        "retrieve": true,
+        "ranked": true
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v2.txt · 추출문 1–5줄",
+          "characters": 92
+        }
+      ],
+      "fts": {
+        "candidateCount": 3,
+        "hitCount": 3
+      },
+      "summary": "자료 검색: 1개 구간 · 92자 전달"
+    },
+    {
+      "mode": "bm25",
+      "question": "archive",
+      "toggles": {
+        "retrieve": true,
+        "ranked": true
+      },
+      "sent": [
+        {
+          "name": "n033-mode-fixtures/자전거 기준 v1.txt · 추출문 1–3줄",
+          "characters": 71
+        }
+      ],
+      "fts": {
+        "candidateCount": 3,
+        "hitCount": 3
+      },
+      "summary": "자료 검색: 1개 구간 · 71자 전달"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "01569c5e0b76cda974b6658c0f7cfe222416d55184858009a145113ab4be6f3a",
+  "engineWasmSha256": "f7817af405a9d0cfb77ea2dab8858c28a4778af2d6ddd7d65edafd7e68ba5b35"
+}

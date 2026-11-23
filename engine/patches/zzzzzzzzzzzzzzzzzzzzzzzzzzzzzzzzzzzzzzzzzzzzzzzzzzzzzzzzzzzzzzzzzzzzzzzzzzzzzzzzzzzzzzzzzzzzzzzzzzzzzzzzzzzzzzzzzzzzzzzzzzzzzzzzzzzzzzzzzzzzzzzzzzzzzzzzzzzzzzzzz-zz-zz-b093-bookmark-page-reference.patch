@@ -1,0 +1,245 @@
+diff --git a/src/document_core/commands/document.rs b/src/document_core/commands/document.rs
+index 6c31fe09..b17313d2 100644
+--- a/src/document_core/commands/document.rs
++++ b/src/document_core/commands/document.rs
+@@ -409,6 +409,7 @@ impl DocumentCore {
+             active_field: None,
+             para_offset: Vec::new(),
+             source_format,
++            opened_with_password: password.is_some(),
+             hml_metadata,
+             validation_report,
+         };
+diff --git a/src/document_core/mod.rs b/src/document_core/mod.rs
+index b7f2fdf1..0ac48ab5 100644
+--- a/src/document_core/mod.rs
++++ b/src/document_core/mod.rs
+@@ -308,6 +308,8 @@ pub struct DocumentCore {
+     pub(crate) para_offset: Vec<i32>,
+     /// 원본 파일 형식 — 저장 시 형식 분기용
+     pub(crate) source_format: crate::parser::FileFormat,
++    /// Records the password-open entry point even if the HWPX IR no longer has encryption metadata.
++    pub(crate) opened_with_password: bool,
+     /// HML 입력에서만 유지되는 버전·인코딩·손실 진단.
+     pub(crate) hml_metadata: Option<crate::parser::HmlImportMetadata>,
+     /// HWPX 비표준 감지 등 문서 검증 경고.
+@@ -573,6 +575,7 @@ impl DocumentCore {
+             active_field: None,
+             para_offset: Vec::new(),
+             source_format: crate::parser::FileFormat::Hwp,
++            opened_with_password: false,
+             hml_metadata: None,
+             validation_report: validation::ValidationReport::new(),
+         }
+diff --git a/src/document_core/queries/bookmark_query.rs b/src/document_core/queries/bookmark_query.rs
+index 38e45f44..b9618406 100644
+--- a/src/document_core/queries/bookmark_query.rs
++++ b/src/document_core/queries/bookmark_query.rs
+@@ -18,6 +18,31 @@ struct BookmarkInfo {
+ }
+ 
+ impl DocumentCore {
++    pub(super) fn matches_root_bookmark_b093(
++        &self,
++        name: &str,
++        section: usize,
++        paragraph: usize,
++        control: usize,
++        offset: usize,
++    ) -> bool {
++        let mut matches = self.collect_bookmarks().into_iter().filter(|item| item.name == name);
++        let Some(bookmark) = matches.next() else { return false };
++        if matches.next().is_some() || (bookmark.sec, bookmark.para, bookmark.ctrl_idx, bookmark.char_pos)
++            != (section, paragraph, control, offset)
++        {
++            return false;
++        }
++        let Some(owner) = self.document.sections.get(section).and_then(|s| s.paragraphs.get(paragraph)) else {
++            return false;
++        };
++        matches!(owner.controls.get(control), Some(Control::Bookmark(bookmark)) if bookmark.name == name)
++            && owner.controls.iter().all(|control| matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Bookmark(_)))
++            && owner.field_ranges.is_empty()
++            && offset < owner.text.chars().count()
++            && bookmark_raw_start(owner, control).is_ok()
++    }
++
+     /// 문서 내 모든 책갈피 목록을 JSON으로 반환
+     pub fn get_bookmarks_native(&self) -> Result<String, HwpError> {
+         let bookmarks = self.collect_bookmarks();
+diff --git a/src/document_core/queries/field_query.rs b/src/document_core/queries/field_query.rs
+index 0f15548f..9e96303f 100644
+--- a/src/document_core/queries/field_query.rs
++++ b/src/document_core/queries/field_query.rs
+@@ -120,6 +120,111 @@ impl ListWalk {
+ }
+ 
+ impl DocumentCore {
++    /// Insert a stored PAGE field targeting a witnessed body bookmark.
++    /// The caller supplies the displayed number it expects at this edit. The native layout
++    /// must agree before and after reflow. The value is never substituted as plain text.
++    pub fn insert_cross_reference_b093_native(
++        &mut self,
++        location: (usize, usize, usize),
++        bookmark_name: &str,
++        bookmark: (usize, usize, usize, usize),
++        display: &str,
++    ) -> Result<String, HwpError> {
++        use crate::parser::FileFormat;
++        let invalid = |message: &str| HwpError::InvalidField(message.into());
++        let (section_index, para_index, offset) = location;
++        let (bookmark_section, bookmark_para, bookmark_control, bookmark_offset) = bookmark;
++        if !matches!(self.source_format, FileFormat::Hwp | FileFormat::Hwpx)
++            || self.opened_with_password || self.document.header.encrypted || self.document.header.distribution
++            || self.document.provenance.hwp3_lineage
++        {
++            return Err(invalid("일반 HWP/HWPX 문서의 보호되지 않은 본문만 편집할 수 있습니다."));
++        }
++        if self.batch_mode || self.deferred_pagination_descriptor.is_some() {
++            return Err(invalid("책갈피가 있는 쪽의 조판이 아직 확정되지 않았습니다."));
++        }
++        if self.document.sections.len() != 1 || section_index != 0 || bookmark_section != 0 || para_index == bookmark_para {
++            return Err(invalid("한 구역의 별도 일반 본문 문단과 책갈피가 필요합니다."));
++        }
++        let section = &self.document.sections[0];
++        if self.document.doc_properties.page_start_num > 1 || section.section_def.page_num > 1
++            || section.section_def.page_num_type != 0 || section.section_def.text_direction != 0
++            || section.paragraphs.iter().flat_map(|para| &para.controls)
++                .any(|ctrl| matches!(ctrl, Control::NewNumber(_) | Control::PageNumCtrl(_)))
++        {
++            return Err(invalid("기본 쪽 번호가 아닌 문서의 책갈피 쪽을 확정할 수 없습니다."));
++        }
++        if bookmark_name.trim() != bookmark_name || bookmark_name.is_empty() || bookmark_name.encode_utf16().count() > 100
++            || bookmark_name.chars().any(|c| c.is_control() || matches!(c, ';' | '?' | '#' | '\u{2028}' | '\u{2029}' | '\u{fffe}' | '\u{ffff}'))
++            || !self.matches_root_bookmark_b093(bookmark_name, bookmark_section, bookmark_para, bookmark_control, bookmark_offset)
++        {
++            return Err(invalid("책갈피 이름 또는 일반 본문의 정확한 저장 주소가 다릅니다."));
++        }
++        let owner = section.paragraphs.get(para_index).ok_or_else(|| invalid("삽입할 본문 문단이 없습니다."))?;
++        let owner_len = owner.text.chars().count();
++        if offset == 0 || offset >= owner_len || owner_len > 1024 || owner.text.chars().any(char::is_control)
++            || !owner.controls.is_empty() || !owner.field_ranges.is_empty() || !owner.range_tags.is_empty()
++            || !owner.markpen_marks.is_empty()
++        {
++            return Err(invalid("다른 필드나 개체·표시가 없는 일반 본문 문장 안에서만 삽입할 수 있습니다."));
++        }
++        let page_at = |core: &Self| -> Result<u32, HwpError> {
++            match core.find_pages_for_paragraph(bookmark_section, bookmark_para)?.as_slice() {
++                [page] => page.checked_add(1).ok_or_else(|| invalid("책갈피의 쪽 번호 범위를 벗어났습니다.")),
++                _ => Err(invalid("책갈피 본문이 있는 한 쪽을 확인할 수 없습니다.")),
++            }
++        };
++        let page = page_at(self)?;
++        if display != page.to_string() {
++            return Err(invalid("요청한 표시값이 현재 책갈피 쪽 번호와 다릅니다."));
++        }
++        let field_id = self.next_click_here_field_id();
++        if field_id > u32::MAX - 2 {
++            return Err(invalid("충돌하지 않는 상호참조 ID를 배정할 수 없습니다."));
++        }
++        let command = format!("?{};6;0;0;0;", bookmark_name);
++        let xml = self.source_format == FileFormat::Hwpx;
++        let mut replacement = owner.clone();
++        insert_click_here_field_in_para(&mut replacement, offset, field_id, "", "", "", false)?;
++        Self::replace_field_text_model(&mut replacement, 0, display)?;
++        replacement.controls[0] = Control::Field(Field {
++            field_type: FieldType::CrossRef,
++            command: command.clone(),
++            ctrl_id: tags::FIELD_CROSSREF,
++            field_id,
++            instance_id: xml.then_some(field_id + 1),
++            parameters: if xml { cross_reference_page_parameters_b093(bookmark_name, &command) } else { Default::default() },
++            ..Default::default()
++        });
++        replacement.field_ranges[0].end_field_id = if xml { field_id + 1 } else { 0 };
++        raw_slot_gaps(&replacement)?;
++
++        let location = FieldLocation { section_index, para_index, nested_path: Vec::new() };
++        let stored_end = self.field_body_flow_end(&location);
++        // Rollback only the affected section. A temporary public snapshot can evict the
++        // oldest entry in the caller's undo history at snapshot capacity.
++        let before = self.document.sections[section_index].clone();
++        self.document.sections[section_index].paragraphs[para_index] = replacement;
++        self.document.sections[section_index].raw_stream = None;
++        let checked = self.reflow_field_location_after_edit(&location, stored_end).and_then(|_| {
++            self.recompose_section(section_index);
++            self.paginate_if_needed();
++            if page_at(self)? != page {
++                return Err(invalid("상호참조 삽입 후 책갈피 쪽이 바뀌었습니다."));
++            }
++            Ok(())
++        });
++        if let Err(error) = checked {
++            self.document.sections[section_index] = before;
++            self.rebuild_derived_state();
++            return Err(error);
++        }
++        self.event_log.push(DocumentEvent::TextInserted {
++            section: section_index, para: para_index, offset, len: display.len(),
++        });
++        Ok(format!("{{\"ok\":true,\"fieldId\":{},\"charOffset\":{},\"command\":{}}}", field_id, offset, json_escape(&command)))
++    }
++
+     /// 문서 전체에서 모든 필드를 검색하여 목록으로 반환한다.
+     pub fn collect_all_fields(&self) -> Vec<FieldInfo> {
+         self.collect_fields_and_lists().0
+@@ -2722,6 +2827,26 @@ fn validate_memo_input(text: &str, author: &str) -> Result<(), HwpError> {
+     Ok(())
+ }
+ 
++fn cross_reference_page_parameters_b093(name: &str, command: &str) -> crate::model::control::ParameterList {
++    use crate::model::control::{Parameter, ParameterList};
++    let string = |name: &str, value: &str| Parameter::String {
++        name: Some(name.to_string()), value: value.to_string(), preserve_space: false,
++    };
++    ParameterList {
++        name: Some(String::new()),
++        items: vec![
++            Parameter::Boolean { name: Some("Fiexde".into()), value: true, lexical: Some("1".into()) },
++            Parameter::Integer { name: Some("Prop".into()), value: 0 },
++            string("Command", command),
++            string("RefPath", &format!("?{};", name)),
++            string("RefType", "TARGET_BOOKMARK"),
++            string("RefContentType", "OBJECT_TYPE_PAGE"),
++            Parameter::Boolean { name: Some("RefHyperLink".into()), value: false, lexical: Some("false".into()) },
++            string("RefOpenType", "HWPHYPERLINK_JUMP_CURRENTTAB"),
++        ],
++    }
++}
++
+ fn memo_author(command: &str) -> Option<&str> {
+     let mut parts = command.split('/');
+     if parts.next()? != "MEMO" {
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index df2b3b67..7aa34576 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -5573,6 +5573,28 @@ impl HwpDocument {
+         .map_err(|e| e.into())
+     }
+ 
++    /// 일반 본문에 책갈피 쪽 번호를 표시하는 저장 상호참조를 삽입한다.
++    #[wasm_bindgen(js_name = insertCrossReferenceB093)]
++    pub fn insert_cross_reference_b093_api(
++        &mut self,
++        section: u32,
++        paragraph: u32,
++        offset: u32,
++        bookmark_name: &str,
++        bookmark_section: u32,
++        bookmark_paragraph: u32,
++        bookmark_control: u32,
++        bookmark_offset: u32,
++        display: &str,
++    ) -> Result<String, JsValue> {
++        self.insert_cross_reference_b093_native(
++            (section as usize, paragraph as usize, offset as usize),
++            bookmark_name,
++            (bookmark_section as usize, bookmark_paragraph as usize, bookmark_control as usize, bookmark_offset as usize),
++            display,
++        ).map_err(|error| error.into())
++    }
++
+     /// 본문 단일 지점에 MEMO 필드를 삽입한다.
+     #[wasm_bindgen(js_name = insertCommentAtCursorV1)]
+     pub fn insert_comment_at_cursor_v1_api(

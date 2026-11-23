@@ -1,0 +1,25 @@
+{
+  "build": {
+    "customSourceSha256": "c76cd3b516637fb2c0ea123ae8cbc80e338a448f3d7b5f39aeaacc401986a464",
+    "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+  },
+  "institutionForm": {
+    "format": "hwpx",
+    "verifiedDocumentOpenedAsSeparateCopy": true,
+    "savedMemoRead": true,
+    "headerAndOddFooterFilled": true,
+    "unmarkedEvenFooterPreserved": true,
+    "mergedCellStylesPreserved": true,
+    "plainCellParagraphsAndStylesPreserved": true,
+    "storedNameVerifiesFullZip": true,
+    "repackedMemoRejected": true,
+    "proof": "opened a provided form, proposed only its explicitly tagged empty narrative field, and kept the original file byte-exact; cell text and mixed styles survived in the downloaded draft, and the archive inspector accepted all original files and identified the altered attachment. A browser storage directory substituted for the picker received one byte-identical ZIP across two archiving requests."
+  },
+  "institutionModelProof": {
+    "providerModel": "local-table-size-review",
+    "text": "회의에 필요한 검토 자료를 미리 제출합니다.",
+    "onlyVirtualFields": true
+  },
+  "errors": [],
+  "externalRequests": []
+}

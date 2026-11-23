@@ -1,0 +1,204 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "scenario": "Trusted Ctrl+V replaces adjacent control-free ordinary body paragraphs in a document with one section and one page",
+  "testedSelectedParagraphCounts": [
+    4,
+    8
+  ],
+  "rangePolicy": "The selection must be ordered and inside the actual section paragraph count. Endpoint scalar offsets and text in every selected paragraph are checked. No fixed paragraph count is used.",
+  "baseline247R2": {
+    "build": {
+      "customSourceSha256": "b547f6fa87e716bb4a7386c7e2ad12de8218fb32173351a6eacdc9baa5afc68c",
+      "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+      "enginePatchCount": 247,
+      "integrationPasteFailurePatchSha256": "0a5d4df74656a6c53e0310e88cee287f9a275253302f8247872dd83a7b54e2f7",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n039-three-body-paste-official-247-r2/dist/build-evidence.json",
+      "fullManifestSha256": "1bec6163a547295293ddf080f2334e2ef22d35bfd89eb1f035ff5eef2b8d322e"
+    },
+    "afterOneUndo": [
+      "보존할 제목",
+      "AA first",
+      " BB",
+      "서식을 유지할 뒷 문단"
+    ],
+    "afterFiveUndo": [
+      "보존할 제목",
+      "AA  BB",
+      "서식을 유지할 뒷 문단"
+    ]
+  },
+  "isolatedCandidate": {
+    "build": {
+      "customSourceSha256": "b547f6fa87e716bb4a7386c7e2ad12de8218fb32173351a6eacdc9baa5afc68c",
+      "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+      "enginePatchCount": 247,
+      "integrationPasteFailurePatchSha256": "860ccdc21d57cfc07debb3de79b93a7c5100efed2f12a69693492a80965fed21",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n039-contiguous-body-paste-247-r2/app/apps/editor/evidence/dist-n039-contiguous-body-paste/build-evidence.json",
+      "fullManifestSha256": "0a012b7010c357b4bb62f8bd2312813766da3d678bdf80fb834333390dddfe8a"
+    },
+    "integrablePatchSha256": "cab230e1e5984058f799c466765006b9d0f2fc75789cc468e10b243a043884e1"
+  },
+  "chromeCases": [
+    {
+      "selectedParagraphs": 4,
+      "baseline": {
+        "undoFailureCases": 4,
+        "reportSha256": "846af358910def623cff5893de056c6db0b72533d659a333d9808656fc10b84c"
+      },
+      "candidate": {
+        "reportSha256": "696419019f6c080e52b92053f3fc9e9f498810d3a5c601c535c764b71242e8b7",
+        "cases": [
+          {
+            "format": "hwp",
+            "mode": "forward",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "9b040a88b6aceaa22dd9bf599f130c946044ab51998941ba5ca829b3a1f17ef9"
+          },
+          {
+            "format": "hwp",
+            "mode": "reverse",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "9b040a88b6aceaa22dd9bf599f130c946044ab51998941ba5ca829b3a1f17ef9"
+          },
+          {
+            "format": "hwp",
+            "mode": "failed",
+            "originalBytesStylesSelectionAndHistoryKept": true
+          },
+          {
+            "format": "hwpx",
+            "mode": "forward",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "cf144fbe30c76fb0125d45ed6fe6986c2e8598c514cd197cfffe86f7bea3ac58"
+          },
+          {
+            "format": "hwpx",
+            "mode": "reverse",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "cf144fbe30c76fb0125d45ed6fe6986c2e8598c514cd197cfffe86f7bea3ac58"
+          },
+          {
+            "format": "hwpx",
+            "mode": "failed",
+            "originalBytesStylesSelectionAndHistoryKept": true
+          }
+        ]
+      }
+    },
+    {
+      "selectedParagraphs": 8,
+      "baseline": {
+        "undoFailureCases": 4,
+        "reportSha256": "bb867aeb8c624d3a378e5e7995768437be62430660c75921a4753e5c71d61be7"
+      },
+      "candidate": {
+        "reportSha256": "7c21dfb53acda8c4e999dd8db24c2fe79128891e0b25b95901589a25a284cbab",
+        "cases": [
+          {
+            "format": "hwp",
+            "mode": "forward",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "c5499e2938c57a011688d11821ab1139e2a9a19f860383c7e0ed71d8dad3f9a6"
+          },
+          {
+            "format": "hwp",
+            "mode": "reverse",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "c5499e2938c57a011688d11821ab1139e2a9a19f860383c7e0ed71d8dad3f9a6"
+          },
+          {
+            "format": "hwp",
+            "mode": "failed",
+            "originalBytesStylesSelectionAndHistoryKept": true
+          },
+          {
+            "format": "hwpx",
+            "mode": "forward",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "cf144fbe30c76fb0125d45ed6fe6986c2e8598c514cd197cfffe86f7bea3ac58"
+          },
+          {
+            "format": "hwpx",
+            "mode": "reverse",
+            "restoredOriginalBoundariesTextAndStyles": true,
+            "oneUndoExactBytes": true,
+            "redoAndReopened": true,
+            "savedSha256": "cf144fbe30c76fb0125d45ed6fe6986c2e8598c514cd197cfffe86f7bea3ac58"
+          },
+          {
+            "format": "hwpx",
+            "mode": "failed",
+            "originalBytesStylesSelectionAndHistoryKept": true
+          }
+        ]
+      }
+    }
+  ],
+  "middleTable": {
+    "selectedParagraphCount": 8,
+    "cases": 2,
+    "allExistingPasteAndUndoStatesIdentical": true,
+    "baselineReportSha256": "fd179538f66604d0a3a8b563440b9cb32527c72c05e67527ddbb832251e89bca",
+    "candidateReportSha256": "0ea4336ca969efc04b9054eb25881a2dee03588329c4ae3b862cf056a6bd4b03",
+    "observedLegacyUndoSteps": 5
+  },
+  "rangeGuards": {
+    "cases": 21,
+    "reportSha256": "7272d6a4736b65ca6f5229ca82570ebda58561ca6220d564d9bf469acc3f7661",
+    "verification": "Generated branch tested with simulated native ranges. Positive control-free, empty interior and larger ranges. Reversed, out-of-range, invalid scalar offsets, interior objects, multi-page and multi-section inputs stayed on the existing path."
+  },
+  "designProofSha256": "3d85e88f937bd01d81f96d53d2b081e8e3930e4b85c8980f25d8ab2eec31f27b",
+  "official248": {
+    "status": "passed",
+    "build": {
+      "customSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+      "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+      "enginePatchCount": 248,
+      "integrationPasteFailurePatchSha256": "860ccdc21d57cfc07debb3de79b93a7c5100efed2f12a69693492a80965fed21",
+      "clipboardEventPatchSha256": "63bba751a57f46979dcd883809049add9a8b983cc34f4c06484455298d15b71a",
+      "fullManifestPath": "build/completion-final/n039-contiguous-body-paste-official-248/dist/build-evidence.json",
+      "fullManifestSha256": "fedb96a49ccc8ff60face2f0e249b3ad52f7aaeb14900254f1a831878db55b36"
+    },
+    "summarySha256": "110d0a08584366997bc6a84ce03164014ae19b2fdb7a5e0a45dfc7b0d90fa117",
+    "reports": {
+      "ordinarySelections": [
+        {
+          "selectedParagraphs": 4,
+          "cases": 6,
+          "reportSha256": "df81ef7102599d4b595589faf12826d82a12593958698efa05b9c50890d001f7"
+        },
+        {
+          "selectedParagraphs": 8,
+          "cases": 6,
+          "reportSha256": "7bf2d4f93da9fdff49969e09953f9baca063ddf45b42c8129e48d29bb75655dc"
+        }
+      ],
+      "middleControl": {
+        "selectedParagraphs": 8,
+        "cases": 2,
+        "reportSha256": "ff2e83d48f4f2c68918cb233ec9f00f5faf9c4e5d44d1baf7be459d7a966de66",
+        "sameLegacyPasteAndUndoStates": true
+      }
+    }
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "checklist": [
+    "N012"
+  ],
+  "date": "2026-11-23",
+  "patches": 242,
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "applicationSourceSha256": "d47aeac187c7604b9e248c2f40a3f6a52e006463b3bba94b4eda8a178d919366",
+  "reports": {
+    "native": "0fd910a3a62cfbe69916af048dc6320045cb88a9591d6714757e63bab293e328",
+    "browser": "b211837aeae87a8abe47c31fbd4bcdf751016c4a37f5abb837296fac759e6bef",
+    "crossPage": "bc033f6220551ad459f07c8dd6b2c5f0b4d410be1edbeb8b1c35421ad7770057"
+  },
+  "samePageDifferentOwnerVerified": true,
+  "sameIndexDifferentPageVerified": true,
+  "underlyingRange": "one native root body footnote, plain single paragraph",
+  "cases": [
+    {
+      "format": "hwp",
+      "target": [
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      "sibling": [
+        0,
+        1,
+        0,
+        0,
+        1
+      ],
+      "backwardUnicodeRange": [
+        5,
+        3
+      ],
+      "changedShapeIds": [
+        0,
+        0,
+        0,
+        8,
+        8,
+        0,
+        0
+      ],
+      "shapeIdsAfterUpdatingDefinition": [
+        0,
+        0,
+        0,
+        9,
+        9,
+        0,
+        0
+      ],
+      "fontDefinitionLinkPreserved": true,
+      "bodyAndSiblingUnchanged": true,
+      "oneStepUndoAndRedo": true,
+      "nativeInvalidRangeAndOwnerRejected": true,
+      "reflowStaleSelectionRejected": true,
+      "actualBrowserSaveReopened": true,
+      "savedSha256": "6484f4390b6182c46b33e3e747451e76914f24df554270f4985df12b36878580"
+    },
+    {
+      "format": "hwpx",
+      "target": [
+        0,
+        0,
+        2,
+        0,
+        0
+      ],
+      "sibling": [
+        0,
+        1,
+        0,
+        0,
+        1
+      ],
+      "backwardUnicodeRange": [
+        5,
+        3
+      ],
+      "changedShapeIds": [
+        0,
+        0,
+        0,
+        8,
+        8,
+        0,
+        0
+      ],
+      "shapeIdsAfterUpdatingDefinition": [
+        0,
+        0,
+        0,
+        9,
+        9,
+        0,
+        0
+      ],
+      "fontDefinitionLinkPreserved": true,
+      "bodyAndSiblingUnchanged": true,
+      "oneStepUndoAndRedo": true,
+      "nativeInvalidRangeAndOwnerRejected": true,
+      "reflowStaleSelectionRejected": true,
+      "actualBrowserSaveReopened": true,
+      "savedSha256": "b889ac431d3c1377c6dfa8dcb97cb0c8ac7445e5bd541ef430423a68aa132532"
+    }
+  ]
+}

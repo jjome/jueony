@@ -1,0 +1,232 @@
+{
+  "build": {
+    "customSourceSha256": "d442f1c68f0d1077e10ace431ca6f2f635ecd29285533c574bfe96235f3dd409",
+    "engineWasmSha256": "4de0f906ba571925c24a1797a326b41a578cb6cdd9f1e4048e63bf0868dd0698",
+    "patchCount": 233,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273"
+  },
+  "model": "qwen35-review",
+  "provider": "actual local Qwen",
+  "requests": [
+    {
+      "input": {
+        "fields": [
+          "안내"
+        ],
+        "notes": "회의 전에 주간 서류를 확인해 주세요."
+      },
+      "schema": "jueony_form_draft",
+      "httpStatus": 200,
+      "usage": {
+        "completion_tokens": 23,
+        "prompt_tokens": 136,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "returnedValues": {
+        "안내": "회의 전에 주간 서류를 확인해 주세요."
+      }
+    },
+    {
+      "input": {
+        "fields": [
+          "안내"
+        ],
+        "notes": "회의 전에 주간 서류를 확인해 주세요."
+      },
+      "schema": "jueony_form_draft",
+      "httpStatus": 200,
+      "usage": {
+        "completion_tokens": 23,
+        "prompt_tokens": 136,
+        "total_tokens": 159,
+        "prompt_tokens_details": {
+          "cached_tokens": 132
+        }
+      },
+      "returnedValues": {
+        "안내": "회의 전에 주간 서류를 확인해 주세요."
+      }
+    }
+  ],
+  "cases": [
+    {
+      "format": "hwp",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "text": "발신 (지원과) · 보존 머리말",
+          "shapeIds": [
+            0,
+            0,
+            0,
+            7,
+            7,
+            7,
+            7,
+            7,
+            0,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 보존 꼬리말",
+          "shapeIds": [
+            0,
+            0,
+            0,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            0,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "af9f2ec4c565f42a8c2ae6570fe0710fd3abe793fb0ec2b4c15f2b2c98a97a8b",
+      "savedSha256": "9ec0c876218e4918d4ae67d701e337f4c686aa4eaaf79c593b13f9c9aa997f8a",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    },
+    {
+      "format": "hwpx",
+      "draft": "회의 전에 주간 서류를 확인해 주세요.",
+      "stories": [
+        {
+          "isHeader": true,
+          "parity": 0,
+          "owner": {
+            "paragraph": 0,
+            "control": 2
+          },
+          "text": "발신 (지원과) · 보존 머리말",
+          "shapeIds": [
+            0,
+            0,
+            0,
+            7,
+            7,
+            7,
+            7,
+            7,
+            0,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        },
+        {
+          "isHeader": false,
+          "parity": 2,
+          "owner": {
+            "paragraph": 0,
+            "control": 3
+          },
+          "text": "회람 (회의 전에 주간 서류를 확인해 주세요.) · 보존 꼬리말",
+          "shapeIds": [
+            0,
+            0,
+            0,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            7,
+            0,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8,
+            8
+          ]
+        }
+      ],
+      "originalBytesUnchanged": true,
+      "savedAndReopened": true,
+      "restrictedMarkerRefusedBeforeModelCall": true,
+      "sourceSha256": "e4530580aaf172173ebbfdc54588b6553b1a1154ddbc9f76d0dda606eadad160",
+      "savedSha256": "831eb0be5b8ce4d6ece1fc1410855ae0527d7cf7457fc591fe0260d8324c6fc0",
+      "saveDestination": "separate Chrome OPFS file returned by the isolated picker"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "browser": "Chrome/158.0.8127.37",
+  "sourceReportSha256": "93270480950bdc24744a661a0489461167d619b690e898e8419951aa681b8571"
+}

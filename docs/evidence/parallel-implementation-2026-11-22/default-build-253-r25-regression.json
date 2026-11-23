@@ -1,0 +1,38 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "38b02a5308e74d187cad14fad5f08c75b53138c0f132b3faeeea9b53ffbf3f33",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "80377f236c73f5aa79afa8357b96390d8ee15f4947741952b2eb16cfcb5ce281"
+  },
+  "editor": {
+    "tests": 2465,
+    "pass": 2464,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "9d0186de8041cd5bf16b5d2cf77356029fad20fec8ae561b54f13469dbe7edcc",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 153,
+    "pass": 153,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "86fd8ac6424eceb75699ab7652a844f87aa14cb9783254af2b9ce04e3bf66602"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": [
+    "default-build-253-r24-regression.json",
+    "institution-hyperclova-model-route-253.json",
+    "merged-tab-and-page-hide-review-253.json",
+    "repeated-title-first-body-insert-253.json"
+  ]
+}

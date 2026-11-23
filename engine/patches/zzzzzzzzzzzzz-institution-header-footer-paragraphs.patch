@@ -1,0 +1,63 @@
+--- a/src/document_core/commands/agent_header_footer.rs
++++ b/src/document_core/commands/agent_header_footer.rs
+@@ -13,6 +13,12 @@
+         self.agent_hf_run_source(section,header,apply,false)
+     }
+     fn agent_hf_run_source(&self,section:usize,header:bool,apply:u8,mixed:bool)->Result<(usize,usize,&Paragraph),HwpError>{
++        let (pi, ci, paragraphs) = self.agent_hf_plain_source(section, header, apply, mixed, 1)?;
++        Ok((pi, ci, &paragraphs[0]))
++    }
++
++    fn agent_hf_plain_source(&self,section:usize,header:bool,apply:u8,mixed:bool,max_paragraphs:usize)
++        -> Result<(usize,usize,&[Paragraph]),HwpError> {
+         if apply>2{return Err(fail("Invalid header/footer parity"));}
+         let sec=self.document.sections.get(section).ok_or_else(||fail("Invalid section"))?;
+         let mut found=Vec::new();
+@@ -25,13 +31,27 @@
+         // A four-byte HF extra is the standard instance ID (also materialized by HWPX).
+         // PARA_HEADER may add a zero change-tracking suffix after its instance ID.
+         // Preserve these exact bytes; nonzero tracking and unknown tails remain readonly.
+-        if self.document.provenance.hwp3_lineage||paras.len()!=1||attr&!3!=0||![0,4].contains(&extra.len())||list!=0||text_ref!=0||num_ref!=0{return Err(fail("여러 문단·추가 속성의 머리말/꼬리말은 읽기 전용입니다."));}
+-        let p=&paras[0];
+-        if p.text.chars().count()>4000||p.text.chars().any(char::is_control)||!p.controls.is_empty()||!p.ctrl_data_records.is_empty()||!p.range_tags.is_empty()||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.markpen_marks.is_empty()||!p.tab_extended.is_empty()||![0,10,12].contains(&p.raw_header_extra.len())||(p.raw_header_extra.len()==12&&p.raw_header_extra[10..].iter().any(|b|*b!=0))||p.numbering_restart.is_some()||p.char_offsets.len()!=p.text.chars().count(){return Err(fail("필드·개체·탭·표식·긴 원본 머리말/꼬리말은 읽기 전용입니다."));}
+-        let cs=p.char_shapes.first().map(|r|r.char_shape_id).unwrap_or(0);
+-        if p.char_shapes.iter().any(|r|(!mixed&&r.char_shape_id!=cs)||self.document.doc_info.char_shapes.get(r.char_shape_id as usize).is_none())||self.document.doc_info.char_shapes.get(cs as usize).is_none()||self.document.doc_info.para_shapes.get(p.para_shape_id as usize).is_none(){return Err(fail("혼합 글자 서식 또는 잘못된 서식 참조는 변경하지 않습니다."));}
+-        Ok((pi,ci,p))
++        if self.document.provenance.hwp3_lineage||paras.is_empty()||paras.len()>max_paragraphs||attr&!3!=0||![0,4].contains(&extra.len())||list!=0||text_ref!=0||num_ref!=0{return Err(fail("여러 문단·추가 속성의 머리말/꼬리말은 읽기 전용입니다."));}
++        for p in paras {
++            if p.text.chars().count()>4000||p.text.chars().any(char::is_control)||!p.controls.is_empty()||!p.ctrl_data_records.is_empty()||!p.range_tags.is_empty()||!p.field_ranges.is_empty()||!p.orphan_field_ends.is_empty()||!p.title_marks.is_empty()||!p.markpen_marks.is_empty()||!p.tab_extended.is_empty()||![0,10,12].contains(&p.raw_header_extra.len())||(p.raw_header_extra.len()==12&&p.raw_header_extra[10..].iter().any(|b|*b!=0))||p.numbering_restart.is_some()||p.char_offsets.len()!=p.text.chars().count(){return Err(fail("필드·개체·탭·표식·긴 원본 머리말/꼬리말은 읽기 전용입니다."));}
++            let cs=p.char_shapes.first().map(|r|r.char_shape_id).unwrap_or(0);
++            if p.char_shapes.iter().any(|r|(!mixed&&r.char_shape_id!=cs)||self.document.doc_info.char_shapes.get(r.char_shape_id as usize).is_none())||self.document.doc_info.char_shapes.get(cs as usize).is_none()||self.document.doc_info.para_shapes.get(p.para_shape_id as usize).is_none(){return Err(fail("혼합 글자 서식 또는 잘못된 서식 참조는 변경하지 않습니다."));}
++        }
++        Ok((pi,ci,paras))
+     }
++    /// Returns the exact plain paragraph text and stored style links used by an institution form.
++    pub fn institution_hf_paragraphs(&self,section:usize,header:bool,apply:u8)->Result<String,HwpError> {
++        let (_, _, paras) = self.agent_hf_plain_source(section,header,apply,true,2)?;
++        let rows: Vec<_> = paras.iter().enumerate().map(|(index,p)| {
++            let length = p.text.chars().count();
++            let links: Vec<_> = (0..length).map(|i| p.char_shape_id_at(i).unwrap_or(0)).collect();
++            let evidence = serde_json::json!([section,header,apply,index,p.text,p.para_shape_id,links]);
++            let fingerprint = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++            serde_json::json!({"text":p.text,"fingerprint":fingerprint})
++        }).collect();
++        Ok(serde_json::json!({"paragraphs":rows}).to_string())
++    }
++
+     /// A token for the stored display runs in a plain header/footer. Mixed
+     /// character styles are allowed here; the whole-text editor still requires
+     /// a uniform shape so its existing edit and preservation contract holds.
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -1286,6 +1286,11 @@
+     pub fn get_agent_paragraph_tabs(&self,section:usize,paragraph:usize)->Result<String,JsValue>{self.core.get_agent_paragraph_tabs_native(section,paragraph).map_err(|e|e.into())}
+     #[wasm_bindgen(js_name = setAgentParagraphTabs)]
+     pub fn set_agent_paragraph_tabs(&mut self,section:usize,paragraph:usize,json:&str)->Result<String,JsValue>{self.core.set_agent_paragraph_tabs_native(section,paragraph,json).map_err(|e|e.into())}
++
++    #[wasm_bindgen(js_name = getInstitutionHeaderFooterParagraphs)]
++    pub fn get_institution_header_footer_paragraphs(&self,section:usize,header:bool,apply:u8)->Result<String,JsValue> {
++        self.core.institution_hf_paragraphs(section,header,apply).map_err(|e|e.into())
++    }
+ 
+     #[wasm_bindgen(js_name = getStoredStyleHeaderFooter)]
+     pub fn get_stored_style_header_footer(&self,section:usize,header:bool,apply:u8)->Result<String,JsValue>{

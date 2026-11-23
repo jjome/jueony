@@ -1,6 +1,11 @@
 export const SCRIPT_MACRO_B142_SCHEMA = 'jueony.script-macro' as const;
 export const SCRIPT_MACRO_B142_VERSION = 1 as const;
 export const SCRIPT_MACRO_BODY_TEXT_COMMAND = 'edit:body-text' as const;
+export const SCRIPT_MACRO_CELL_TEXT_COMMAND = 'edit:table-cell-text' as const;
+export const SCRIPT_MACRO_APPEND_PARAGRAPH_COMMAND = 'edit:append-body-paragraph' as const;
+export const SCRIPT_MACRO_TWO_LINE_PASTE_COMMAND = 'edit:paste-two-body-lines' as const;
+export const SCRIPT_MACRO_ADJACENT_SELECTION_PASTE_COMMAND = 'edit:paste-adjacent-body-selection' as const;
+export const isStoredMacroSource=(value:string)=>/^(?:caret-neutral-)?sha256:[a-f0-9]{64}$/u.test(value);
 
 export const SCRIPT_MACRO_B142_LIMITS = Object.freeze({
   maximumSteps: 64,

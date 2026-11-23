@@ -1,0 +1,359 @@
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -323,6 +323,23 @@
+     let last = line_runs.len() - 1;
+     let r = &line_runs[last];
+     (last, r.char_start + r.char_count)
++}
++
++fn table_endnote_offset_basis(
++    note: &crate::model::footnote::Endnote, paragraph: usize,
++) -> Option<(&crate::model::paragraph::Paragraph, usize, usize)> {
++    let source = note.paragraphs.get(paragraph)?;
++    if source.controls.iter().any(|control| !matches!(control, Control::AutoNumber(_))) {
++        return None;
++    }
++    if paragraph != 0 {
++        return Some((source, 0, 0));
++    }
++    let trim = source.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00A0}' | '\u{2007}')).count();
++    let prefix = note_marker_text(
++        note.number, note.number_shape, note.before_decoration_letter, note.after_decoration_letter,
++    ).chars().count() + 1;
++    Some((source, trim, prefix))
+ }
+ 
+ impl DocumentCore {
+@@ -5936,21 +5953,11 @@
+         let note = crate::renderer::pagination::endnote_at_path(
+             &owner_section.paragraphs, parent, control, path,
+         ).ok_or_else(unavailable)?;
+-        let source = note.paragraphs.get(paragraph).ok_or_else(unavailable)?;
+-        if offset > source.text.chars().count()
+-            || source.controls.iter().any(|control| !matches!(control, Control::AutoNumber(_)))
+-        {
++        let (source, trim, prefix) = table_endnote_offset_basis(note, paragraph).ok_or_else(unavailable)?;
++        if offset > source.text.chars().count() {
+             return Err(unavailable());
+         }
+-        let render_offset = if paragraph == 0 {
+-            let trimmed = source.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00A0}' | '\u{2007}')).count();
+-            let prefix = note_marker_text(
+-                note.number, note.number_shape, note.before_decoration_letter, note.after_decoration_letter,
+-            ).chars().count();
+-            offset.checked_sub(trimmed).ok_or_else(unavailable)? + prefix + 1
+-        } else {
+-            offset
+-        };
++        let render_offset = offset.checked_sub(trim).ok_or_else(unavailable)? + prefix;
+         let mut locations = self.pagination.iter().enumerate().flat_map(|(render_section, pagination)| {
+             let matches = move |source: &crate::renderer::pagination::EndnoteParaSource| {
+                 source.section_index == section && source.para_index == parent
+@@ -5978,15 +5985,87 @@
+                 let caret: serde_json::Value = serde_json::from_str(&rect).map_err(|_| unavailable())?;
+                 return Ok(serde_json::json!({
+                     "section": section, "parent": parent, "control": control,
+-                    "path": path.iter().map(|&(table, cell, para)| serde_json::json!({
+-                        "controlIndex": table, "cellIndex": cell, "cellParaIndex": para,
+-                    })).collect::<Vec<_>>(),
++                    "path": crate::renderer::pagination::table_endnote_path_json(path),
+                     "paragraph": paragraph, "offset": offset, "renderSection": render_section,
+                     "virtualParagraph": virtual_paragraph, "caret": caret,
+                 }));
+             }
+         }
+         Err(unavailable())
++    }
++
++    /// Hit only ink contributed by an exact table-cell endnote. Virtual
++    /// paragraph numbers never serve as editable source addresses.
++    pub(crate) fn hit_test_table_cell_endnote(
++        &self, page: u32, x: f64, y: f64,
++    ) -> Result<serde_json::Value, HwpError> {
++        use crate::renderer::render_tree::RenderNodeType;
++
++        let miss = || serde_json::json!({"hit": false});
++        if !x.is_finite() || !y.is_finite() {
++            return Ok(miss());
++        }
++        let (render_section, local_page) = self.find_section_for_page(page);
++        let Some((section, pagination)) = self.document.sections.get(render_section)
++            .zip(self.pagination.get(render_section)) else { return Ok(miss()); };
++        let Some(layout) = pagination.pages.get(local_page) else { return Ok(miss()); };
++        let tree = self.build_page_tree_cached(page)?;
++        let mut stack: Vec<_> = tree.root.children.iter()
++            .filter(|node| matches!(node.node_type, RenderNodeType::Body { .. })).collect();
++        let mut hit = None;
++        while let Some(node) = stack.pop() {
++            if !node.visible || node.editor_only {
++                continue;
++            }
++            stack.extend(&node.children);
++            let RenderNodeType::TextRun(run) = &node.node_type else { continue; };
++            let (Some(virtual_para), Some(char_start)) = (run.para_index, run.char_start)
++                else { continue; };
++            let bbox = node.bbox;
++            if run.section_index != Some(render_section) || run.cell_context.is_some()
++                || run.rotation != 0.0 || run.is_vertical || run.text.is_empty()
++                || run.display_text.is_some() || run.char_overlap.is_some()
++                || !(x >= bbox.x && x < bbox.x + bbox.width && y >= bbox.y && y < bbox.y + bbox.height) {
++                continue;
++            }
++            let Some(source) = virtual_para.checked_sub(section.paragraphs.len())
++                .and_then(|index| pagination.endnote_para_sources.get(index)) else { continue; };
++            if source.cell_path.is_empty() || !layout.column_contents.iter()
++                .flat_map(|column| column.items.iter()).any(|item| item.para_index() == virtual_para) {
++                continue;
++            }
++            let Some(owner_section) = self.document.sections.get(source.section_index) else { continue; };
++            let Some(note) = crate::renderer::pagination::endnote_at_path(
++                &owner_section.paragraphs, source.para_index, source.control_index, &source.cell_path,
++            ) else { continue; };
++            let Some((paragraph, trim, prefix)) = table_endnote_offset_basis(note, source.note_para_index)
++                else { continue; };
++            let positions = run.replay_positions_for(&run.text);
++            let count = run.text.chars().count();
++            if positions.len() != count + 1 {
++                continue;
++            }
++            let local_offset = find_char_at_x(&positions, x - bbox.x).min(count);
++            let Some(offset) = (char_start + local_offset).checked_sub(prefix).map(|value| value + trim)
++                .filter(|&offset| offset <= paragraph.text.chars().count()) else { continue; };
++            if hit.is_some() {
++                return Ok(miss());
++            }
++            let caret = serde_json::json!({
++                "pageIndex": page,
++                "x": bbox.x + positions[local_offset],
++                "y": bbox.y + run.baseline - run.style.font_size * 0.8,
++                "height": run.style.font_size,
++            });
++            hit = Some(serde_json::json!({
++                "hit": true, "section": source.section_index, "parent": source.para_index,
++                "control": source.control_index,
++                "path": crate::renderer::pagination::table_endnote_path_json(&source.cell_path),
++                "paragraph": source.note_para_index, "offset": offset, "renderSection": render_section,
++                "virtualParagraph": virtual_para, "caret": caret,
++            }));
++        }
++        Ok(hit.unwrap_or_else(miss))
+     }
+ 
+     /// 각주 내 커서 위치 (커서 렉트) 계산
+--- a/src/renderer/pagination.rs
++++ b/src/renderer/pagination.rs
+@@ -161,6 +161,12 @@
+ 
+         walk(section_index, para_index, control_index, control, &mut Vec::new(), visit);
+     }
++}
++
++pub(crate) fn table_endnote_path_json(path: &[(usize, usize, usize)]) -> Vec<serde_json::Value> {
++    path.iter().map(|&(table, cell, para)| serde_json::json!({
++        "controlIndex": table, "cellIndex": cell, "cellParaIndex": para,
++    })).collect()
+ }
+ 
+ pub(crate) fn endnote_at_path<'a>(
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -49,6 +49,25 @@
+ /// 어떤 렌더 export가 교체 가능한 경계 뒤에 있는지 선언하는 곳 (#4577, #4642).
+ mod render_patch_boundary;
+ mod template_automation;
++fn parse_table_endnote_path(path_json: &str) -> Result<Vec<(usize, usize, usize)>, &'static str> {
++    #[derive(serde::Deserialize)]
++    #[serde(rename_all = "camelCase", deny_unknown_fields)]
++    struct Step {
++        control_index: usize,
++        cell_index: usize,
++        cell_para_index: usize,
++    }
++    let invalid_path = || "표 셀 미주 경로 형식이 올바르지 않습니다.";
++    if path_json.len() > 1024 {
++        return Err(invalid_path());
++    }
++    let steps: Vec<Step> = serde_json::from_str(path_json).map_err(|_| invalid_path())?;
++    if steps.is_empty() || steps.len() > 8 {
++        return Err(invalid_path());
++    }
++    Ok(steps.into_iter().map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect())
++}
++
+ mod session_story;
+ 
+ impl From<HwpError> for JsValue {
+@@ -5307,23 +5326,7 @@
+         note_para_idx: u32,
+         char_offset: u32,
+     ) -> Result<String, JsValue> {
+-        #[derive(serde::Deserialize)]
+-        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+-        struct Step {
+-            control_index: usize,
+-            cell_index: usize,
+-            cell_para_index: usize,
+-        }
+-        let invalid_path = || JsValue::from_str("표 셀 미주 경로 형식이 올바르지 않습니다.");
+-        if path_json.len() > 1024 {
+-            return Err(invalid_path());
+-        }
+-        let steps: Vec<Step> = serde_json::from_str(path_json).map_err(|_| invalid_path())?;
+-        if steps.is_empty() || steps.len() > 8 {
+-            return Err(invalid_path());
+-        }
+-        let path: Vec<_> = steps.into_iter()
+-            .map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect();
++        let path = parse_table_endnote_path(path_json).map_err(JsValue::from_str)?;
+         self.core.table_cell_endnote_caret(
+             section_idx as usize,
+             parent_para_idx as usize,
+@@ -5332,6 +5335,13 @@
+             note_para_idx as usize,
+             char_offset as usize,
+         ).map(|value| value.to_string()).map_err(Into::into)
++    }
++
++    /// Exact click on text rendered from a table-cell endnote.
++    #[wasm_bindgen(js_name = hitTestTableCellEndnote)]
++    pub fn hit_test_table_cell_endnote(&self, page: u32, x: f64, y: f64) -> Result<String, JsValue> {
++        self.core.hit_test_table_cell_endnote(page, x, y)
++            .map(|value| value.to_string()).map_err(Into::into)
+     }
+ 
+     /// 각주/미주 내부 커서 렉트 계산
+--- a/src/wasm_api/session_story.rs
++++ b/src/wasm_api/session_story.rs
+@@ -90,8 +90,132 @@
+  context.push(json!({"paragraph":pi,"text":p.text,"paragraphProperties":para_evidence(core,p,r.section)?,"host":host,"controlKinds":kinds}));}
+  Ok(json!({"version":1,"scope":"cursor-owner-and-neighbor-paragraphs","complete":true,"identityKnown":true,"identity":identity,"kind":r.kind,"section":r.section,"parent":parent,"control":control,"applyTo":r.apply_to,"owner":owner_meta,"context":context,"paragraphs":paragraphs,"provenance":{"kind":"generated-paragraph-record-identities","story":story_ids,"context":context_ids}}))
+ }
++
++fn cell_endnote_host(
++    core: &DocumentCore, p: &Paragraph, section: usize, chars: &mut usize, runs: &mut usize,
++) -> Result<Value, String> {
++    let length = p.text.chars().count();
++    *chars += length;
++    if *chars > 100000 || p.char_offsets.len() != length
++        || !p.field_ranges.is_empty() || !p.orphan_field_ends.is_empty()
++        || !p.range_tags.is_empty() || !p.title_marks.is_empty() || !p.markpen_marks.is_empty()
++        || p.ctrl_data_records.iter().any(Option::is_some)
++        || p.controls.len() != 1 {
++        return Err(fail("unsupported cell endnote host paragraph"));
++    }
++    let header = &p.raw_header_extra;
++    if ![0, 10, 12].contains(&header.len()) || (header.len() == 12 && header[10..].iter().any(|b| *b != 0)) {
++        return Err(fail("unknown cell endnote host identity"));
++    }
++    let identity = clean_identity(if header.len() >= 10 { &header[6..10] } else { &[] })?;
++    let id_at = |offset| {
++        if p.char_shapes.is_empty() { Some(0) } else { p.char_shape_id_at(offset) }
++    };
++    let mut characters = Vec::new();
++    let mut start = 0;
++    while start < length {
++        let id = id_at(start).ok_or_else(|| fail("missing cell host character properties"))?;
++        let mut end = start + 1;
++        while end < length && id_at(end) == Some(id) { end += 1; }
++        *runs += 1;
++        if *runs > 4096 { return Err(fail("oversized cell host character runs")); }
++        characters.push(json!({"start": start, "end": end, "properties": char_evidence(core, id)?}));
++        start = end;
++    }
++    let style = core.document.doc_info.styles.get(p.style_id as usize)
++        .ok_or_else(|| fail("invalid cell host named style"))?;
++    let style_para = Paragraph { para_shape_id: style.para_shape_id, ..Paragraph::default() };
++    Ok(json!({
++        "identity": identity, "text": p.text, "paragraph": para_evidence(core, p, section)?,
++        "characters": characters,
++        "endCharacters": char_evidence(core, id_at(length).ok_or_else(|| fail("missing cell host end format"))?)?,
++        "style": {"localName": style.local_name, "englishName": style.english_name,
++                  "paragraph": para_evidence(core, &style_para, section)?,
++                  "characters": char_evidence(core, style.char_shape_id as u32)?},
++    }))
++}
++
++fn observe_table_cell_endnote(
++    core: &DocumentCore, section: usize, parent: usize, control: usize, path: &[(usize, usize, usize)],
++) -> Result<Value, String> {
++    if core.document.header.encrypted || core.document.header.distribution || core.document.provenance.hwp3_lineage {
++        return Err(fail("protected or legacy source"));
++    }
++    let mut host = core.document.sections.get(section).and_then(|s| s.paragraphs.get(parent))
++        .ok_or_else(|| fail("missing table endnote root paragraph"))?;
++    let mut context = Vec::with_capacity(path.len());
++    let mut chars = 0;
++    let mut runs = 0;
++    for &(table_index, cell_index, cell_para_index) in path {
++        let Some(Control::Table(table)) = host.controls.get(table_index) else {
++            return Err(fail("missing table endnote container"));
++        };
++        let cell = table.cells.get(cell_index).ok_or_else(|| fail("missing table endnote cell"))?;
++        if table.common.locked || table.caption.is_some() || !table.zones.is_empty()
++            || table.raw_ctrl_data.len() > 256 || table.raw_table_record_extra.len() > 256
++            || table.common.raw_extra.len() > 256 || cell.raw_list_extra.len() > 256
++            || cell.field_name.is_some() || cell.text_direction != 0 {
++            return Err(fail("unsupported table endnote container metadata"));
++        }
++        context.push(json!({
++            "host": cell_endnote_host(core, host, section, &mut chars, &mut runs)?,
++            "table": {"properties": table.common, "rows": table.row_count, "columns": table.col_count,
++                      "spacing": table.cell_spacing, "padding": table.padding, "pageBreak": table.page_break,
++                      "border": border_evidence(core, table.border_fill_id)?,
++                      "nativeControl": table.raw_ctrl_data, "nativeTable": table.raw_table_record_extra},
++            "cell": {"row": cell.row, "column": cell.col, "rowSpan": cell.row_span, "columnSpan": cell.col_span,
++                     "width": cell.width, "height": cell.height, "padding": cell.padding,
++                     "innerMargin": cell.apply_inner_margin, "header": cell.is_header,
++                     "align": cell.vertical_align, "wrap": cell.line_wrap, "nativeList": cell.raw_list_extra,
++                     "border": border_evidence(core, cell.border_fill_id)?},
++        }));
++        host = cell.paragraphs.get(cell_para_index).ok_or_else(|| fail("missing table endnote host"))?;
++    }
++    let Some(Control::Endnote(note)) = host.controls.get(control) else {
++        return Err(fail("missing table cell endnote"));
++    };
++    if note.list_header_property != 0 || note.paragraphs.is_empty() || note.paragraphs.len() > 1024 {
++        return Err(fail("unsupported table cell endnote list"));
++    }
++    let leaf_host = cell_endnote_host(core, host, section, &mut chars, &mut runs)?;
++    let mut story = Vec::with_capacity(note.paragraphs.len());
++    let mut story_ids = Vec::with_capacity(note.paragraphs.len());
++    for p in &note.paragraphs {
++        let mut value = paragraph(core, p, section, &mut chars, &mut runs)?;
++        let identity = value.get_mut("metadata").and_then(Value::as_object_mut)
++            .and_then(|metadata| metadata.remove("identity")).ok_or_else(|| fail("missing story provenance"))?;
++        story_ids.push(identity);
++        story.push(value);
++    }
++    Ok(json!({
++        "version": 1, "scope": "table-cell-endnote-owner-chain", "complete": true, "identityKnown": true,
++        "kind": "endnote", "section": section, "parent": parent, "control": control,
++        "path": crate::renderer::pagination::table_endnote_path_json(path),
++        "identity": clean_identity(&note.instance_id.to_le_bytes())?,
++        "owner": {"Endnote": {"number": note.number, "number_shape": note.number_shape,
++            "before_decoration_letter": note.before_decoration_letter, "after_decoration_letter": note.after_decoration_letter,
++            "list_header_property": note.list_header_property, "decoration_is_user_char": note.decoration_is_user_char}},
++        "context": context, "leafHost": leaf_host, "paragraphs": story,
++        "provenance": {"kind": "generated-paragraph-record-identities", "story": story_ids},
++    }))
++}
++
+ #[wasm_bindgen]
+ impl HwpDocument{
++    /// Read the semantic note story and the exact table/cell owner chain.
++    #[wasm_bindgen(js_name = getTableCellEndnoteStoryEvidence)]
++    pub fn get_table_cell_endnote_story_evidence(
++        &self, section: u32, parent: u32, path_json: &str, control: u32,
++    ) -> String {
++        let result = super::parse_table_endnote_path(path_json).map_err(fail).and_then(|path| {
++            observe_table_cell_endnote(&self.core, section as usize, parent as usize, control as usize, &path)
++        });
++        match result {
++            Ok(value) => value.to_string(),
++            Err(reason) => json!({"version": 1, "complete": false, "reason": reason}).to_string(),
++        }
++    }
++
+  /// Exact read-only semantic story graph for guarded session restoration.
+  #[wasm_bindgen(js_name=getSessionStoryEvidence)]
+  pub fn get_session_story_evidence(&self,options_json:&str)->String{

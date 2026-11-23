@@ -1,0 +1,40 @@
+{
+  "checklist": [
+    "N033"
+  ],
+  "date": "2026-11-23",
+  "customSourceSha256": "ff24348b56a8889bbdb3d032383c2b5287ace00acfdd1f45921ed0349f93dfd2",
+  "engineWasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+  "officialChromeWithDeterministicResponses": [
+    {
+      "scope": "period",
+      "reportSha256": "6f7043a85b0ac883da8050bae6ae1bc40120c3e4b67a8e1efbf7c7e281e3723a",
+      "cases": 20,
+      "preciseCitations": 16,
+      "noAnswer": 4,
+      "ftsRequests": 10,
+      "originalsUnchanged": true
+    },
+    {
+      "scope": "as-of-project",
+      "reportSha256": "8c9f0fb4ef40178bc5f0d1f6cca6bdd038e7309966bd12e08f47d7edebe9e802",
+      "cases": 24,
+      "preciseCitations": 16,
+      "noAnswer": 8,
+      "ftsRequests": 12,
+      "originalsUnchanged": true
+    }
+  ],
+  "actualLocalQwen": {
+    "model": "local-table-size-review",
+    "browser": "Chrome/158.0.8127.37",
+    "reportSha256": "28e91171d66726a51a75dd398976262f5484acd2168bd22795f6589fb0ce04be",
+    "cases": 8,
+    "historicalAsOfCases": 4,
+    "citationLocations": 12,
+    "singleSelectedAppendix": true,
+    "activeDocumentContentSent": false,
+    "schema": "jueony_appendix_amount",
+    "originalsUnchanged": true
+  }
+}

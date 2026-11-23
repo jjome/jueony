@@ -1,0 +1,34 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N039"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "Replay a local manual edit recording containing ordinary text changes on both sides of an existing tab in one plain body paragraph.",
+  "baseline": "The recording succeeded, but collapsing the edits incorporated the existing tab into the insertion text and the ordinary edit validator rejected the replay.",
+  "checks": ["four previously rejected cases retain the existing tab and the document formats", "one snapshot supports a single undo to the exact original bytes and a redo", "both formats save and reopen", "existing table-cell cases are verified separately", "ordinary model preparation retains the existing validation rules"],
+  "nativeBaseline": {
+    "path": "build/completion-final/n039-manual-tabs-253/baseline-native.jsonl",
+    "sha256": "7a330d8c06a563f6d46b5464c27e17d286465ea00fa2fdff6bae6fce4b62654d",
+    "replayRejected": 4
+  },
+  "nativeCandidate": {
+    "path": "build/completion-final/n039-manual-tabs-253/candidate-native.jsonl",
+    "sha256": "28797f2193330d688aa3586de368429e9d6d4191f47333b4c62efdd73b7456a6",
+    "passed": 22
+  },
+  "tableCellControls": {
+    "path": "build/completion-final/n039-manual-tabs-253/cell-controls-native.jsonl",
+    "sha256": "5cd74018520ca53c8156e38e1edcfcb50c9641d27f2a42c8745f9ec3b44aeb4d",
+    "passed": 18
+  },
+  "integratedReport": {
+    "path": "build/n039-manual-tabs-253-integrated.tap",
+    "sha256": "efa00923914736f796b99064e3b32b312a542aa1f35fa537049bd468deb8b2c1",
+    "passed": 15,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

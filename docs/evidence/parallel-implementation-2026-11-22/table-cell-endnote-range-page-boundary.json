@@ -1,0 +1,81 @@
+{
+  "engineWasmSha256": "5cee81ffe88671836696f61e20437ce046ca834e5b0a325920bcb8644a78a6ad",
+  "applicationSourceSha256": "40417adb7763eb18aeb0f01f2dd06fe572366d46b72ab5c510f17b3fb6e77a2d",
+  "enginePatchCount": 234,
+  "results": [
+    {
+      "name": "hwp cell endnote physical page edges",
+      "format": "hwp",
+      "rectPages": [
+        2,
+        3
+      ],
+      "exactBoxes": [
+        {
+          "left": 531.678,
+          "top": 2556.4,
+          "width": 40.5289,
+          "height": 9.38894
+        },
+        {
+          "left": 268.965,
+          "top": 2770.02,
+          "width": 54.4663,
+          "height": 9.38894
+        }
+      ],
+      "forward": true,
+      "reverse": true,
+      "crossOwnerBlocked": true,
+      "threePagesEndpointsOnly": true,
+      "clippedPhysicalPage": 2,
+      "actualPageAtClippedPoint": 3,
+      "clippedBookmarkBoxes": 0,
+      "clippedLogicalSelectionRetained": true,
+      "clippedBookmarkMarks": {
+        "anchor": 0,
+        "focus": 1
+      },
+      "dirty": false,
+      "bytesUnchanged": true
+    },
+    {
+      "name": "hwpx cell endnote physical page edges",
+      "format": "hwpx",
+      "rectPages": [
+        2,
+        3
+      ],
+      "exactBoxes": [
+        {
+          "left": 531.678,
+          "top": 2556.4,
+          "width": 40.5289,
+          "height": 9.38894
+        },
+        {
+          "left": 268.965,
+          "top": 2770.02,
+          "width": 54.4663,
+          "height": 9.38894
+        }
+      ],
+      "forward": true,
+      "reverse": true,
+      "crossOwnerBlocked": true,
+      "threePagesEndpointsOnly": true,
+      "clippedPhysicalPage": 2,
+      "actualPageAtClippedPoint": 3,
+      "clippedBookmarkBoxes": 0,
+      "clippedLogicalSelectionRetained": true,
+      "clippedBookmarkMarks": {
+        "anchor": 0,
+        "focus": 1
+      },
+      "dirty": false,
+      "bytesUnchanged": true
+    }
+  ],
+  "failures": [],
+  "externalRequests": []
+}

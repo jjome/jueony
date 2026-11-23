@@ -1,0 +1,146 @@
+{
+  "provenance": {
+    "wasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "engineJsSha256": "540b30305e0cd34893b4ac0842a25afe673d24bd0daadfc4fe3ebe2d42a55ffa",
+    "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+    "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+    "evaluationScriptSha256": "6d7e5bf4d648c4c9cb9f5f75fe02fc5450d65592da7e621150bfb83657426624",
+    "evaluate-rag-embeddings.mjs": "66e40c4b67d56ca8298e6e3a3eac762ea1e32b4a841c755a5a6b95a161dba9e6",
+    "evaluate-rag-embeddings.py": "98109d316003bbd090833a6f3c1fa53c395991aa4d6e330d1caf14510721482b"
+  },
+  "summary": {
+    "bm25": {
+      "sourceHitAt1": 1,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 1,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 2.441159090909082
+    },
+    "embedding": {
+      "sourceHitAt1": 0.6111111111111112,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.7962962962962963,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 4,
+      "queriesWithIneligibleChunks": 7,
+      "meanSearchMilliseconds": 5.687177281784401
+    },
+    "hybrid": {
+      "sourceHitAt1": 0.9444444444444444,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 8.140445463602594
+    },
+    "evidenceHybrid": {
+      "sourceHitAt1": 0.9444444444444444,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 8.326881827239028
+    }
+  },
+  "contractChecks": {
+    "passed": 69,
+    "failed": 0
+  },
+  "selection": "All methods start with the same selected chunks. Fusion uses reciprocal ranks (constant 60) and requires at least one BM25 hit. Evidence-filtered fusion also removes passages that fail the product scope and evidence checks. Embedding-only has no abstention threshold.",
+  "corpusReportSha256": "cebf9030c1ecdf33e30c701b86a9fb33a8a6f1cf7ba8fcd750042cd5cfd993a2",
+  "scopeReportSha256": "fec1c5d59b79e06ed3c6f7d8b11dfc1c3efb9c17e708b64d7db6a0d9e5fc4401",
+  "scopeAudit": [
+    {
+      "id": "current-edition-hwp",
+      "legacyHybrid": {
+        "old": true,
+        "current": true
+      },
+      "evidenceFilteredHybrid": {
+        "old": false,
+        "current": true
+      }
+    },
+    {
+      "id": "current-edition-missing-hwp",
+      "legacyHybrid": {
+        "old": false,
+        "current": false
+      },
+      "evidenceFilteredHybrid": {
+        "old": false,
+        "current": false
+      }
+    },
+    {
+      "id": "same-file-appendices-hwp",
+      "legacyHybrid": {
+        "requestedAppendix": true,
+        "otherAppendix": true
+      },
+      "evidenceFilteredHybrid": {
+        "requestedAppendix": true,
+        "otherAppendix": true
+      }
+    },
+    {
+      "id": "current-edition-hwpx",
+      "legacyHybrid": {
+        "old": true,
+        "current": true
+      },
+      "evidenceFilteredHybrid": {
+        "old": false,
+        "current": true
+      }
+    },
+    {
+      "id": "current-edition-missing-hwpx",
+      "legacyHybrid": {
+        "old": false,
+        "current": false
+      },
+      "evidenceFilteredHybrid": {
+        "old": false,
+        "current": false
+      }
+    },
+    {
+      "id": "same-file-appendices-hwpx",
+      "legacyHybrid": {
+        "requestedAppendix": true,
+        "otherAppendix": true
+      },
+      "evidenceFilteredHybrid": {
+        "requestedAppendix": true,
+        "otherAppendix": true
+      }
+    },
+    {
+      "id": "same-name-first-chat",
+      "legacyHybrid": {
+        "allowedAmount": true,
+        "otherChatAmount": false
+      },
+      "evidenceFilteredHybrid": {
+        "allowedAmount": true,
+        "otherChatAmount": false
+      }
+    },
+    {
+      "id": "same-name-second-chat",
+      "legacyHybrid": {
+        "allowedAmount": true,
+        "otherChatAmount": true
+      },
+      "evidenceFilteredHybrid": {
+        "allowedAmount": true,
+        "otherChatAmount": true
+      }
+    }
+  ]
+}

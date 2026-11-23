@@ -1,0 +1,16 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "scope": "Portable PowerShell launcher bundle and runtime imports for the official r33 application",
+  "applicationSourceSha256": "a3966ec3264b86d6fb9f78d3fd9fdacf6ae77325becfe4a6cae26e183a2975c7",
+  "frontendManifestSha256": "6c8f2f162a37abbf28ba3bc615400153c5f35654a7d7b05a748978bb4c95a772",
+  "bundleManifestSha256": "c70762f68545e806b9609e0a9522a9430bf0ba5e9b4db35d98d1095d02d9a410",
+  "contractSha256": {
+    "appendix-amount-question.mjs": "243a79d11de7292eb08f981e1fa958b516599c56bdede34c2cd5db8d86972330",
+    "repeated-title-first-row-request.mjs": "9d0711ecbf8ecbe498568e095d1ca5acfcc92b1cb054048484aa0bab3942851"
+  },
+  "startupReportSha256": "ee90f5eb13397fc882322dd5c0249b28a0ec2b54386a57efd267a04df14a06f9",
+  "bundledNodeVersion": "24.22.3",
+  "verified": "The standalone builder packages both canonical contracts. The provider and both contracts import in the copied runtime. The packaged server answers its loopback health endpoint, serves the exact r33 frontend manifest and exits.",
+  "limit": "Script-launcher bundle with in-memory connection storage. No institution endpoint, model, or signed MSI operation is exercised."
+}

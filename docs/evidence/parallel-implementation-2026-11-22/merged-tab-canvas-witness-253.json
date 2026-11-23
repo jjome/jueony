@@ -1,0 +1,18 @@
+{
+  "checklist": ["N004"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "baselineR29ChromeSha256": "92361ec2b84bacb58d4080c82c9d4da12b809bad40d6758ea2be6f25ea6a5e87",
+  "candidateChromeSha256": "a8fcc8aa0bbda0c0dbbdad83c9a0c2ea26e50e5d42ac45e24c9abdb8a366f4f2",
+  "candidateChromeCasesPassed": 10,
+  "officialR30ChromeSha256": "845599e76295ac85a9a3cd9e675f43f771740e47226cf9bbafda5a0170310029",
+  "officialR30ChromeCasesPassed": 10,
+  "integratedFocusedTests": {"pass": 13, "fail": 0, "sha256": "68fb7a7d5fc0ce45548e6bb8019c42cbbfdd255b0c87e68412bf43c9e947cdef"},
+  "verified": [
+    "Canvas publication is read only for the original live document, a witnessed merged owner and the exact paragraph-source fingerprint",
+    "The editable sibling can change without moving the protected tab paragraph or other cells. Actual undo, redo, save and reopen are checked",
+    "Numbered and basic controls produce matching saved bytes, and the unrelated merged row remains protected"
+  ],
+  "limit": "Actual Chrome editor with synthetic files and mock generation. The separate tab-free supplementary-character case still rejects the mismatched copy."
+}

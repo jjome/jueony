@@ -1,0 +1,36 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "90e64b1dcba019fb6946de0d0afedfbafc4f2f5540bc039d715e3837242c9c75",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "3c6c33ed44bcd97d9fe45ae7078cb066bab7ed734a3fb3e3f84a93468042e7a4"
+  },
+  "editor": {
+    "tests": 2421,
+    "pass": 2420,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "c6cb9d116c03098682797bce54ca113dc19cf45f492da8e46bcf8e6c831420ac",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "47d22d3c475e503ef025066e48133faf65a1a59e8921f5c7e2e6fdae9a9a61ef"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r8-regression.json",
+    "repeated-title-style-gallery-field-lock-253.json",
+    "root-textbox-wrap-position-253.json"
+  ]
+}

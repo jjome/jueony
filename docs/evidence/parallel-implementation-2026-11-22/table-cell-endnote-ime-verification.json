@@ -1,0 +1,4619 @@
+{
+  "buildMode": "local-debug-verification",
+  "realWindowsCompositionEndObserved": false,
+  "browserInputInspection": [
+    {
+      "type": "keydown",
+      "trusted": true,
+      "key": "Alt",
+      "composing": false,
+      "value": ""
+    },
+    {
+      "type": "keydown",
+      "trusted": true,
+      "key": "g",
+      "composing": false,
+      "value": ""
+    },
+    {
+      "type": "beforeinput",
+      "trusted": true,
+      "data": "g",
+      "composing": false,
+      "inputType": "insertText",
+      "value": ""
+    },
+    {
+      "type": "input",
+      "trusted": true,
+      "data": "g",
+      "composing": false,
+      "inputType": "insertText",
+      "value": "g"
+    }
+  ],
+  "results": [
+    {
+      "engineWasmSha256": "c2551133fb77f47cbd2deb2b126134d1e2cc17164b2ba7bb83ca133bf741f43a",
+      "customSourceSha256": "e7124cb5ad7b352955914b4e6b60436de2d655c59396fed6eb95c0dc35b19e78",
+      "finish": "input",
+      "results": [
+        {
+          "name": "hwpx 한글 finish through input",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "first": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "second": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "observed": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  Neste새dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "13cb83d2a668a014e4b7e8444ab53a49a7e61e5392afd7663b5e5a4211e37cad",
+              "caret": {
+                "pageIndex": 1,
+                "x": 173.3,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "d36d7a391e7db09463978546988b3d1340e0621f703383a4e21066f2001c1138",
+            "recoverySha256": "d36d7a391e7db09463978546988b3d1340e0621f703383a4e21066f2001c1138"
+          }
+        },
+        {
+          "name": "hwp 한글 finish through input",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89"
+          },
+          "first": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": null
+          },
+          "second": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": null
+          },
+          "observed": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              }
+            ],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89"
+          },
+          "next": {
+            "target": "  Neste새dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "79cd383b71e50518ec48a6f0634496ad05a83a8b5782298562b0ed670e8b73ec",
+              "caret": {
+                "pageIndex": 1,
+                "x": 173.3,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "e87ea1d998805a3d83fd282129fe785a9bfbeaebff6c6a7211b058f192dc9a47",
+            "recoverySha256": "e87ea1d998805a3d83fd282129fe785a9bfbeaebff6c6a7211b058f192dc9a47"
+          }
+        },
+        {
+          "name": "hwpx cancel by Escape",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          }
+        },
+        {
+          "name": "hwpx cancel by body",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "secti새on"
+              ]
+            ],
+            "changes": 0,
+            "dirty": true,
+            "undo": true,
+            "recoveryError": "PreservationError: 저장 후 문서 보존 검사에 실패했습니다 (whole-document-published-layout/pages/1/text/runs/3/y: 저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/text/runs/3/y). 원본 파일은 쓰지 않습니다.). 원본과 기존 복구본은 유지됩니다.",
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "731737de9ec436cd6ae6cedf878806a0e18493b944e75b07276571fe9bf9533e"
+          }
+        },
+        {
+          "name": "hwpx cancel by sibling",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "6a1f27e189e95c68e9e747a05abe436581ad55fa5169aa818b0e038521727cbc",
+              "caret": {
+                "pageIndex": 1,
+                "x": 168.9,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "6a1f27e189e95c68e9e747a05abe436581ad55fa5169aa818b0e038521727cbc",
+              "caret": {
+                "pageIndex": 1,
+                "x": 168.9,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  NestedBeta",
+            "sibling": "  Nested새Alpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "b03f4046cf20a83053d98a1d7a618146069170bb5555a4a784e8c807dd760b5f",
+              "caret": {
+                "pageIndex": 1,
+                "x": 180.5,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "e14c91a53af4aaea48d436a6378bfb6de11bdd2a9ab615c4844b36613fb468d7",
+            "recoverySha256": "e14c91a53af4aaea48d436a6378bfb6de11bdd2a9ab615c4844b36613fb468d7"
+          }
+        },
+        {
+          "name": "hwpx cancel by replace",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "newDoc": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table",
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "dc143ddb0df2556dafc792af0ef2237c7ad7ce5af10f1ab656638ef70d4e90c3",
+            "recoverySha256": "dc143ddb0df2556dafc792af0ef2237c7ad7ce5af10f1ab656638ef70d4e90c3"
+          }
+        },
+        {
+          "name": "hwpx body-only input recovery control",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "secti새on"
+              ]
+            ],
+            "changes": 0,
+            "dirty": true,
+            "undo": true,
+            "recoveryError": "PreservationError: 저장 후 문서 보존 검사에 실패했습니다 (whole-document-published-layout/pages/1/text/runs/3/y: 저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/text/runs/3/y). 원본 파일은 쓰지 않습니다.). 원본과 기존 복구본은 유지됩니다.",
+            "trace": [
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "731737de9ec436cd6ae6cedf878806a0e18493b944e75b07276571fe9bf9533e"
+          }
+        }
+      ],
+      "failures": [],
+      "externalRequests": []
+    },
+    {
+      "engineWasmSha256": "c2551133fb77f47cbd2deb2b126134d1e2cc17164b2ba7bb83ca133bf741f43a",
+      "customSourceSha256": "e7124cb5ad7b352955914b4e6b60436de2d655c59396fed6eb95c0dc35b19e78",
+      "finish": "modeled-trusted",
+      "results": [
+        {
+          "name": "hwpx 한글 finish through modeled-trusted",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "first": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "second": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  Neste한글dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "af60eff7ce11d5a02364d5ba7eca48a12f68369ef7c9cd82449c4f59c96d5456",
+              "caret": {
+                "pageIndex": 1,
+                "x": 184.9,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              }
+            ],
+            "sha256": "3c8142574714946ac2fc890bf861b211b0d87af5efab4a9c4c548391e773aebc",
+            "recoverySha256": "3c8142574714946ac2fc890bf861b211b0d87af5efab4a9c4c548391e773aebc"
+          },
+          "duplicate": {
+            "target": "  Neste한글dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "af60eff7ce11d5a02364d5ba7eca48a12f68369ef7c9cd82449c4f59c96d5456",
+              "caret": {
+                "pageIndex": 1,
+                "x": 184.9,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "3c8142574714946ac2fc890bf861b211b0d87af5efab4a9c4c548391e773aebc",
+            "recoverySha256": "3c8142574714946ac2fc890bf861b211b0d87af5efab4a9c4c548391e773aebc"
+          },
+          "next": {
+            "target": "  Neste한글새dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 10
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "c8d05e428d94d3d237c9a35ca892d49b3c69f087df51797607ac00fb5149db42",
+              "caret": {
+                "pageIndex": 1,
+                "x": 196.6,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 2,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "c10e5d05f80042acf416afc3417a37dcf3c04fdd35551b5a5366cdb19fa598e5",
+            "recoverySha256": "c10e5d05f80042acf416afc3417a37dcf3c04fdd35551b5a5366cdb19fa598e5"
+          }
+        },
+        {
+          "name": "hwp 한글 finish through modeled-trusted",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89"
+          },
+          "first": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": null
+          },
+          "second": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "f56f849861c9b215bae08804c20560e5d703301e829ca1ebbcdfa7f354d81dde",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "31fdc4edc2cac42ca8719df03995bbe3e0816ea4c24ecde993392ed3bdda0f89",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  Neste한글dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "ab17d39eea6d5d7e0acb468362bf624fba0951b7cc6e991f13d78a6b7a694935",
+              "caret": {
+                "pageIndex": 1,
+                "x": 184.9,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              }
+            ],
+            "sha256": "40f5c278e6a42affb4c00768cbe486e3b18789d49c9b228713749e144f039c99",
+            "recoverySha256": "40f5c278e6a42affb4c00768cbe486e3b18789d49c9b228713749e144f039c99"
+          },
+          "duplicate": {
+            "target": "  Neste한글dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "ab17d39eea6d5d7e0acb468362bf624fba0951b7cc6e991f13d78a6b7a694935",
+              "caret": {
+                "pageIndex": 1,
+                "x": 184.9,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "40f5c278e6a42affb4c00768cbe486e3b18789d49c9b228713749e144f039c99",
+            "recoverySha256": "40f5c278e6a42affb4c00768cbe486e3b18789d49c9b228713749e144f039c99"
+          },
+          "next": {
+            "target": "  Neste한글새dBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 10
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "cfe1ecefe47a88eef521603ad4b7df369af57459f6ca48a76861f03570627778",
+              "caret": {
+                "pageIndex": 1,
+                "x": 196.6,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 2,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "ㅎ",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "ㅎ",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "위조",
+                "trusted": false
+              },
+              {
+                "type": "compositionupdate",
+                "data": "한글",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "한글",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "한글",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "00ee2156f3e5e2ecc18f466bb5cc110a773fc2b3a1cd1748fb7d9483d675a660",
+            "recoverySha256": "00ee2156f3e5e2ecc18f466bb5cc110a773fc2b3a1cd1748fb7d9483d675a660"
+          }
+        },
+        {
+          "name": "hwpx cancel by Escape",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          }
+        },
+        {
+          "name": "hwpx cancel by body",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "secti새on"
+              ]
+            ],
+            "changes": 0,
+            "dirty": true,
+            "undo": true,
+            "recoveryError": "PreservationError: 저장 후 문서 보존 검사에 실패했습니다 (whole-document-published-layout/pages/1/text/runs/3/y: 저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/text/runs/3/y). 원본 파일은 쓰지 않습니다.). 원본과 기존 복구본은 유지됩니다.",
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "731737de9ec436cd6ae6cedf878806a0e18493b944e75b07276571fe9bf9533e"
+          }
+        },
+        {
+          "name": "hwpx cancel by sibling",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "moved": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "6a1f27e189e95c68e9e747a05abe436581ad55fa5169aa818b0e038521727cbc",
+              "caret": {
+                "pageIndex": 1,
+                "x": 168.9,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": null
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 8
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "6a1f27e189e95c68e9e747a05abe436581ad55fa5169aa818b0e038521727cbc",
+              "caret": {
+                "pageIndex": 1,
+                "x": 168.9,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "next": {
+            "target": "  NestedBeta",
+            "sibling": "  Nested새Alpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 9
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "b03f4046cf20a83053d98a1d7a618146069170bb5555a4a784e8c807dd760b5f",
+              "caret": {
+                "pageIndex": 1,
+                "x": 180.5,
+                "y": 204.8,
+                "height": 12
+              }
+            },
+            "changes": 1,
+            "dirty": true,
+            "undo": true,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              },
+              {
+                "type": "beforeinput",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "새",
+                "inputType": "insertText",
+                "isComposing": false,
+                "trusted": true
+              }
+            ],
+            "sha256": "e14c91a53af4aaea48d436a6378bfb6de11bdd2a9ab615c4844b36613fb468d7",
+            "recoverySha256": "e14c91a53af4aaea48d436a6378bfb6de11bdd2a9ab615c4844b36613fb468d7"
+          }
+        },
+        {
+          "name": "hwpx cancel by replace",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table"
+              ],
+              [
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "484674417d55ace8ec61b31cf683e8985ad74fff035e6910e01fdeba5e4fef5d",
+              "caret": {
+                "pageIndex": 1,
+                "x": 161.7,
+                "y": 220.5,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4",
+            "recoverySha256": "96088d926b31b47903ddc656fa202aa63afa454a8660c93352d879073db08df4"
+          },
+          "newDoc": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table",
+                "section"
+              ]
+            ],
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "dc143ddb0df2556dafc792af0ef2237c7ad7ce5af10f1ab656638ef70d4e90c3",
+            "recoverySha256": "dc143ddb0df2556dafc792af0ef2237c7ad7ce5af10f1ab656638ef70d4e90c3"
+          }
+        },
+        {
+          "name": "hwp unsupported table rejects modeled-trusted end",
+          "before": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table",
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "3296ebe20d0c1c02094544dc7a7c702aa386a0c1afa589653077a6f14b25c2f6",
+              "caret": {
+                "pageIndex": 0,
+                "x": 161.7,
+                "y": 362.9,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [],
+            "sha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540",
+            "recoverySha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540"
+          },
+          "after": {
+            "target": "  NestedBeta",
+            "sibling": "  NestedAlpha",
+            "root": "{\"ok\":true,\"paraCount\":1,\"totalTextLen\":11,\"number\":1,\"texts\":[\"  BodyAlpha\"]}",
+            "body": [
+              [
+                "anchor",
+                "",
+                "separate table",
+                "",
+                "table",
+                "section"
+              ]
+            ],
+            "reader": {
+              "kind": "cell-endnote-read",
+              "owner": {
+                "section": 0,
+                "parent": 1,
+                "control": 0,
+                "path": [
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 0,
+                    "cellParaIndex": 1
+                  },
+                  {
+                    "controlIndex": 0,
+                    "cellIndex": 1,
+                    "cellParaIndex": 0
+                  }
+                ]
+              },
+              "focus": {
+                "paragraph": 0,
+                "offset": 7
+              },
+              "direction": "none",
+              "text": "",
+              "storyFingerprint": "3296ebe20d0c1c02094544dc7a7c702aa386a0c1afa589653077a6f14b25c2f6",
+              "caret": {
+                "pageIndex": 0,
+                "x": 161.7,
+                "y": 362.9,
+                "height": 12
+              }
+            },
+            "changes": 0,
+            "dirty": false,
+            "undo": false,
+            "trace": [
+              {
+                "type": "compositionstart",
+                "data": "",
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionupdate",
+                "data": "기각",
+                "trusted": true
+              },
+              {
+                "type": "beforeinput",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "input",
+                "data": "기각",
+                "inputType": "insertCompositionText",
+                "isComposing": true,
+                "trusted": true
+              },
+              {
+                "type": "compositionend",
+                "data": "기각",
+                "trusted": false
+              }
+            ],
+            "sha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540",
+            "recoverySha256": "5b408f2e21a46d0e2098d0fcc24b0f4de3c934d6be03dfb975b9f48b9a375540"
+          },
+          "toast": "HWP의 저장 배치를 검증하지 못해 셀 미주 변경을 적용하지 않았습니다."
+        }
+      ],
+      "failures": [],
+      "externalRequests": []
+    }
+  ]
+}

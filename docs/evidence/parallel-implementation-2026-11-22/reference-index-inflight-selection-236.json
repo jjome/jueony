@@ -1,0 +1,35 @@
+{
+  "checklist": [
+    "N035"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "app": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+    "engine": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "offline": true
+  },
+  "reportSha256": "28c3c28b3b13e6c4bfe1528fa1100cbfbfcc5bd53092277ab2e8d2ee99c0d8a7",
+  "scope": "Windows local File System Access folders and SQLite; selection revoke or folder unlink in the app",
+  "checks": [
+    "Revocation during Windows file read cancels the old payload; the next selection alone is indexed",
+    "Previously committed late response cannot revive the unlinked folder or enter the next model request",
+    "New browser and launcher kept only the reapproved replacement in the same scope"
+  ],
+  "lateReadReturned": true,
+  "lateCommittedResponseReturned": true,
+  "afterFolderReplacementRoutes": [
+    "/api/reference-index/clear",
+    "/api/reference-index/search"
+  ],
+  "indexRequests": 11,
+  "controlledProviderRequests": 6,
+  "replacementRowsAfterRestart": 1,
+  "bothProcessesRestarted": true,
+  "sourceHashes": {
+    "first-approved/first.txt": "7640d5b9caeb1380d0f725feeb654b4b7713c8e7454a8a7dba79ab01f74743c7",
+    "second-approved/second.txt": "c77999c52b6cc0bef5a42bb51694ecc1fe5e397886c7ab68a417ddbc8116b349",
+    "replacement-approved/third.txt": "012e8664e83861d77723d72c42ac8d52dca086e0bbc6e0460c67625f3fba3d8d"
+  },
+  "errors": [],
+  "externalRequests": []
+}

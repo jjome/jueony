@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "d19a683dc912a8c0c08eb879ce2d0862cb02b52243fc5ecf0dcd2cff661d6522",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "0f6d9de61f5be46a61948d55a73e9945af7c120ef44f9de0c7b8e9ed3df635fd"
+  },
+  "editor": {
+    "tests": 2461,
+    "pass": 2460,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "5a8b03bdf2be8bffc459a1af11ef7da88a85aaa9fa911048f48b5428f0d8797a",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "2fba406d2abae84d92b1ac0a392f62597938dd3c0f0b77655e8dc10f10914b2c"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r23-regression.json", "reference-budget-style-history-and-view-journal-253.json"]
+}

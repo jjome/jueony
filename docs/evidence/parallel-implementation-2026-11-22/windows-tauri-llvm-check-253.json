@@ -1,0 +1,42 @@
+{
+  "checklist": ["N043", "R15"],
+  "date": "2026-11-23",
+  "scope": "Windows Tauri host compilation and executable linking using local GNU Rust and LLVM LLD with the restored 253 r30 frontend",
+  "frontendApplicationSha256": "2c0bfaa24de2c71366aa7e163154c21f9f0402598831981853ac2c878fd253c9",
+  "frontendBuildEvidenceSha256": "0655a0c9feb5d6d1b5e4d21390c77deb56226b71b78430ff1032c9d9afccd5cf",
+  "rustToolchain": "1.93.1-x86_64-pc-windows-gnu",
+  "formerDirectBuildScriptDebugSha256": "8e67dca4dd0386f7dfe89d40ab6c747c1391eb5047093ab89e98ccd4fdcbddac",
+  "localLinkerDriverSourceSha256": "df2b463d5eb6d07492c8205b409b7ae104f816d8d8492dd9f4f5029e343f9194",
+  "checkReportSha256": "8ce2bfc4b283a6bd39561e3c893ff3d0d3228c92ab945d48c44852f99edd9ce3",
+  "check": {"command": "cargo check --manifest-path apps/editor/src-tauri/Cargo.toml --offline --locked --jobs 4", "exit": 0, "warnings": 1, "warning": "WindowStore::begin is unused"},
+  "build": {
+    "command": "cargo build --manifest-path apps/editor/src-tauri/Cargo.toml --offline --locked --jobs 4",
+    "exit": 0,
+    "profile": "dev",
+    "durationSeconds": 173,
+    "reportSha256": "4c8ece964724a46cd7d3b5180cae6a83d775808060b7624ccb1fc273856f7a7b",
+    "executable": {
+      "name": "jueony-editor.exe",
+      "bytes": 262145536,
+      "sha256": "c970c6f0ae6b9ebd1778c3bcf6d2a6b1973f2bd66c3fe2bcead3864a9090c2e9",
+      "format": "PE x86-64",
+      "linkerVersion": "14.0",
+      "peReportSha256": "402114854958aa0d6fc0cffb6101e06ee05640c6aa9096a9dbeefa76f39a0849"
+    },
+    "webViewLoader": {
+      "name": "WebView2Loader.dll",
+      "bytes": 160880,
+      "sha256": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5"
+    }
+  },
+  "hostTests": {
+    "command": "cargo test --manifest-path apps/editor/src-tauri/Cargo.toml --offline --locked --jobs 4",
+    "exit": 0,
+    "passed": 35,
+    "failed": 0,
+    "reportSha256": "15b3bc365ca73c51b206cea427207c70b89bb0ee1bd5e0c36bafe8a62e9c74bb",
+    "coverage": ["document windows", "file bindings", "recent documents", "Windows file storage and save readback"]
+  },
+  "verified": "Standalone EXE and DLL probes ran. The complete app host, including the structured save-readback IPC implementation, passed cargo check. Cargo built a Windows x86-64 executable against the r30 frontend, supplied its imported WebView2 loader beside it, and ran all 35 host unit tests.",
+  "limit": "The linked executable is a development build. Launch of this executable, installed WebView2 runtime behavior, and signed deployment remain separate verifications."
+}

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "corpusId": "n041-synthetic-engine-corpus-v1",
+  "corpusId": "n041-synthetic-engine-corpus-v2",
   "generatedSynthetic": true,
   "cases": [
     {
@@ -42,6 +42,14 @@
       "formats": ["hwp", "hwpx"],
       "requiredEvidence": ["text", "controls", "fields"],
       "expected": {"minimumPages": 1, "minimumTables": 0, "minimumPictures": 0, "minimumFields": 1, "fontFamily": "함초롬바탕"}
+    },
+    {
+      "id": "C06",
+      "label": "두 쪽에 나뉜 본문·표·그림·누름틀",
+      "builder": "combined",
+      "formats": ["hwp", "hwpx"],
+      "requiredEvidence": ["text", "section/0/page", "controls", "cells", "objects", "image-resources", "fields"],
+      "expected": {"minimumPages": 2, "minimumTables": 1, "minimumPictures": 1, "minimumFields": 1, "fontFamily": "함초롬바탕"}
     }
   ]
 }

@@ -1,0 +1,39 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "8b7d917e6cf7eefc55efe98facc05bbcde3e8e8516e475e9e76ccb75b49e1bf8",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "3372e3a964575ac419c235c91bb7296a8c2f788d86b735f0b864902a14c49f39"
+  },
+  "editor": {
+    "tests": 2467,
+    "pass": 2466,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "939c96a3d3fffc2efb6ea2a92ea38a139406d2257c25a0fab9165f3b1c9e92b3",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 156,
+    "pass": 156,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "9e60c1a2619cd698f707a7f2332060130fe18d264f37acbb4278079a511c95dc"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": [
+    "default-build-253-r25-regression.json",
+    "oauth-connection-owner-253.json",
+    "character-only-style-package-253.json",
+    "institution-style-slot-definition-253.json",
+    "repeated-title-first-body-insert-253.json"
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "checklist": ["N007"],
+  "date": "2026-11-23",
+  "scope": "One 2-row by 1-column merged title cell that ends before the insertion boundary",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "r31BaselineSha256": "07cd2aa12d5c5bb87c03a4660b3effbce609edf82d85a4d0d997cf293bbbb866",
+  "candidateReportSha256": "aaa8e57f833c279ab4daa4b9bb5b9312fb44b4446944ebd3af423fa85d35993f",
+  "candidate": {
+    "earlierVerticalMergeSuccesses": 4,
+    "existingHorizontalMergeSuccesses": 4,
+    "insertionBoundaryCrossingRejections": 4,
+    "protectedCaptionOrThreePageRejections": 6
+  },
+  "integratedFocusedReportSha256": "e57f94a2fd59ae34a5849c07c870714c063238ab688ad668fbbf914f2d58ea23",
+  "integratedFocusedTestsPassed": 59,
+  "officialR32LocalModel": {
+    "applicationSourceSha256": "9212940176c0ee5a10eced420cec3c0c271e47bf2912024124e848198bf5b371",
+    "reportSha256": "2f443d6e84c3e5db07ba7e9618282cf18cd3aa466bd6a5f2cbe76c38411fab5b",
+    "chromeCasesPassed": 8,
+    "earlierVerticalMergeSuccesses": 4,
+    "insertionBoundaryCrossingRejections": 4,
+    "modelCalls": 8,
+    "externalRequests": 0,
+    "pageErrors": 0
+  },
+  "verified": "An earlier vertical merge keeps its original frame on each page, cell text and style. One- and two-page HWP and HWPX retain the page count and pass revert, replay and save-reopen. A merge crossing the insertion edge does not reach the model.",
+  "limit": "Uses synthetic documents. The candidate used mocked generation and official Chrome used local Qwen. Wider or multiple vertical merges and layouts of three or more pages are outside the verified support."
+}

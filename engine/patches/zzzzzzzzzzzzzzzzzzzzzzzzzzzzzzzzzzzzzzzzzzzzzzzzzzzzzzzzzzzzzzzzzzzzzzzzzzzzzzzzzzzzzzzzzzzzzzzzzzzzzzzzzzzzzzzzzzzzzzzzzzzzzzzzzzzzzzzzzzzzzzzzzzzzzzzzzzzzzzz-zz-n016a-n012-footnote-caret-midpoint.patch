@@ -1,0 +1,29 @@
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -5460,19 +5460,12 @@ impl DocumentCore {
+         }
+ 
+         fn find_char_at_x(positions: &[f64], local_x: f64) -> usize {
+-            for (i, &px) in positions.iter().enumerate() {
+-                if i == 0 {
+-                    if local_x < px / 2.0 {
+-                        return 0;
+-                    }
+-                } else {
+-                    let mid = (positions[i - 1] + px) / 2.0;
+-                    if local_x < mid {
+-                        return i;
+-                    }
+-                }
+-            }
+-            positions.len()
++            // N scalars have N + 1 caret edges. The left half of a glyph
++            // belongs to the preceding edge, and the last edge is index N.
++            positions
++                .windows(2)
++                .position(|pair| local_x < (pair[0] + pair[1]) / 2.0)
++                .unwrap_or_else(|| positions.len().saturating_sub(1))
+         }
+ 
+         fn format_fn_hit(run: &FnRunInfo, char_offset: usize, page_num: u32) -> String {

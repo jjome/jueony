@@ -1,0 +1,13 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "results": [
+    "trusted Ctrl+Tab and Ctrl+Shift+Tab cycle document tabs, wrap and preserve each body cursor without editing",
+    "trusted table Ctrl+Tab inserts a literal tab and table hanging/modal contexts keep the current document tab"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "deb4474f173a489d7fa6d78fd830490a54188983868317902754cbd353f07567",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+}

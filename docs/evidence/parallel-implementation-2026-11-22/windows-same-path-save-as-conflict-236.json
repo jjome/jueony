@@ -1,0 +1,46 @@
+{
+  "task": "N043",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+  "baselineAppSourceSha256": "eda3f2f842400b8698e41eb91dff2c8f36e03d0991806615cfb430457bdf2e6e",
+  "rawBaselineSha256": "da64e996482a73c345c4a1b88fa9d3c371de2178d2ef25bfff5a3cf9f5cbce71",
+  "rawFixedBrowserSha256": "1bb303f62c8a813840c78b3e86e2a941edc511b4e242f62442f7516dca86afcb",
+  "rawSaveRegressionSha256": "ed1fb757c7c910b0e2834a18a1782f3309a5039543ace69ae542300fdca25fa9",
+  "rawWindowsRustLogSha256": "56eb82f50d159906aaa3d4251267bf85985ff8666646151b38c41444da259a74",
+  "browserFixture": "Chrome workbench and actual Windows files; test supplied the Save As picker return value",
+  "cases": [
+    {
+      "format": "hwp",
+      "externalReplacementSha256": "1b79288e5de06a3d9ff5bd49b7307cd0e8f90763ac91a66162cb8441e9786c77",
+      "baselineOverwroteReplacement": true,
+      "verifiedSamePathRefused": true,
+      "externalReplacementAndDirtyEditsPreserved": true,
+      "savedSameNameInOtherFolder": {
+        "sha256": "756f4a0bb3255a38b69054211996ad6e49cb51db356ab42751dae5f4dd7b7be0",
+        "bold": true,
+        "format": "hwp"
+      },
+      "normalSaveAsAfterBindingAndFollowupCtrlS": true
+    },
+    {
+      "format": "hwpx",
+      "externalReplacementSha256": "3d8765c45b5d98fa2ed02d9139b88574177be24648536b0a2c45587d48ec4eba",
+      "baselineOverwroteReplacement": true,
+      "verifiedSamePathRefused": true,
+      "externalReplacementAndDirtyEditsPreserved": true,
+      "savedSameNameInOtherFolder": {
+        "sha256": "fd69f2961bbe418ae30a806898b3f6f9a5bd47e66388bf11b63175e1be60fb0a",
+        "bold": true,
+        "format": "hwpx"
+      },
+      "normalSaveAsAfterBindingAndFollowupCtrlS": true
+    }
+  ],
+  "windowsRustTestsPassed": 12,
+  "existingSaveRecoveryBrowserCasesPassed": 29,
+  "focusedTestsPassed": 38,
+  "additionalSaveGuardTestsPassed": 25,
+  "typescriptDiagnostics": 0,
+  "pageErrors": [],
+  "externalRequests": []
+}

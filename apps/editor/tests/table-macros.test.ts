@@ -5,9 +5,157 @@ import test from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {createAutomationFacade} from '../src/modules/automation/public/index.ts';
 import type {EditOp,Snapshot} from '../src/modules/document/public/index.ts';
+import {readAgentTableHeaderSources} from '../src/adapters/rhwp/agent-table-header.ts';
+import {readAgentTablePaginationSources} from '../src/adapters/rhwp/agent-table-pagination.ts';
 import {readStructure} from '../src/adapters/rhwp/structure.ts';
 import {executeDocumentOperations} from '../src/adapters/rhwp/execute.ts';
 import {verifyPreservedExport} from '../src/adapters/rhwp/preservation.ts';
+
+function insertMatchingTables(doc:any){
+ doc.createBlankDocument();doc.insertText(0,0,0,'원본 본문');
+ for(const index of [0,1]){
+  doc.splitParagraph(0,index,doc.getParagraphLength(0,index));
+  const table=JSON.parse(doc.createTable(0,index+1,0,2,2));
+  assert.equal(table.ok,true);
+  for(let cell=0;cell<4;cell++)doc.insertTextInCell(0,table.paraIdx,table.controlIdx,cell,0,0,`반복 작업 ${cell}`);
+ }
+}
+
+test('a recorded table pagination change rebinds an exact native table and preserves saving and undo in both formats',{
+ skip:!process.env.JUEONY_ENGINE_PACKAGE&&'requires the restored Jueony engine',
+},async()=>{
+ const pkg=resolve(process.env.JUEONY_ENGINE_PACKAGE!);
+ const engine=await import(pathToFileURL(resolve(pkg,'rhwp.js')).href);
+ await engine.default({module_or_path:await readFile(resolve(pkg,'rhwp_bg.wasm'))});
+ const seed=engine.HwpDocument.createEmpty(),automation=createAutomationFacade();
+ try{
+  insertMatchingTables(seed);
+  for(const format of ['hwp','hwpx'] as const){
+   const encode=(doc:any)=>format==='hwp'?doc.exportHwp():doc.exportHwpx();
+   const doc=new engine.HwpDocument(encode(seed));
+   try{
+    const snapshot=(current=doc):Snapshot=>{
+     const structure=readStructure(current);
+     return {name:`표 쪽 나눔.${format}`,revision:'test',nodes:[],limitations:[],structure,
+      tablePaginationSources:readAgentTablePaginationSources(current,structure.tables)};
+    };
+    const before=snapshot(),[source,target]=before.structure!.tables;
+    const {tablePaginationSources}=before;
+    assert.notEqual(tablePaginationSources![source.id].fingerprint,tablePaginationSources![target.id].fingerprint);
+    assert.equal(tablePaginationSources![source.id].templateFingerprint,tablePaginationSources![target.id].templateFingerprint);
+    const operation={kind:'set_table_pagination',target:source.id,mode:'row'} as const;
+    const template=JSON.parse(JSON.stringify(automation.capture({message:'표 쪽 나눔',sourceIds:[],operations:[operation]},before)));
+    assert.equal(template.version,3);assert.equal(template.tableRefs[source.id].kind,'verified');
+    assert.deepEqual(automation.variables(template),[]);
+    assert.match(automation.describe(template),/대상 표의 쪽 나눔 · 행 단위/u);
+    assert.deepEqual(automation.tables(template,before)[0].candidates.map(item=>item.id),[source.id,target.id]);
+    assert.throws(()=>automation.prepare(template,before,{}),/직접 선택/u);
+    const at=[target.section,target.paragraph,target.control,0] as const;
+    for(const change of [
+     (copy:any)=>copy.insertTextInCell(...at,0,0,'다른 문구'),
+     (copy:any)=>copy.setCellProperties(...at,'{"cellProtect":true}'),
+     (copy:any)=>copy.setCellProperties(...at,'{"fillType":"solid","fillColor":"#ffeeaa"}'),
+    ]){
+     const other=new engine.HwpDocument(encode(doc));
+     try{
+      change(other);
+      assert.throws(()=>automation.prepare(template,snapshot(other),{},{},{[source.id]:target.id}),/원문.*격자/u);
+     }finally{other.free();}
+    }
+    const proposal=automation.prepare(template,before,{},{},{[source.id]:target.id});
+    assert.deepEqual(proposal.operations,[{...operation,target:target.id}]);
+    const original=encode(doc),undo=doc.saveSnapshot();
+    try{
+     executeDocumentOperations(doc,before,proposal.operations);
+     assert.throws(()=>automation.prepare(template,snapshot(),{},{},{[source.id]:target.id}),/원문.*격자/u);
+     const artifact=format==='hwp'?doc.exportHwpWithReport():doc.exportHwpxWithReport();
+     try{
+      const bytes=artifact.takeBytes();
+      verifyPreservedExport(doc,bytes,format,artifact.contentLoss(),input=>new engine.HwpDocument(input));
+      const saved=new engine.HwpDocument(bytes);
+      try{
+       assert.deepEqual(readStructure(saved).tables,[source,{...target,pagination:{mode:'row',repeatHeader:false}}]);
+      }finally{saved.free();}
+     }finally{artifact.free();}
+     doc.restoreSnapshot(undo);assert.deepEqual(encode(doc),original);
+    }finally{doc.discardSnapshot(undo);}
+   }finally{doc.free();}
+  }
+ }finally{seed.free();}
+});
+
+test('a recorded title-row change verifies the destination header state and saves one atomic replay in both formats',{
+ skip:!process.env.JUEONY_ENGINE_PACKAGE&&'requires the restored Jueony engine',
+},async()=>{
+ const pkg=resolve(process.env.JUEONY_ENGINE_PACKAGE!);
+ const {default:init,HwpDocument}=await import(pathToFileURL(resolve(pkg,'rhwp.js')).href);
+ await init({module_or_path:await readFile(resolve(pkg,'rhwp_bg.wasm'))});
+ const seed=HwpDocument.createEmpty(),automation=createAutomationFacade();
+ try{
+  insertMatchingTables(seed);
+  for(const format of ['hwp','hwpx'] as const){
+   const encode=(doc:any)=>format==='hwp'?doc.exportHwp():doc.exportHwpx();
+   const doc=new HwpDocument(encode(seed));
+   try{
+    const snapshot=(current=doc):Snapshot=>{
+     const structure=readStructure(current);
+     return {name:`표 제목 행.${format}`,revision:'test',nodes:[],limitations:[],structure,
+      tablePaginationSources:readAgentTablePaginationSources(current,structure.tables),
+      tableHeaderSources:readAgentTableHeaderSources(current,structure.tables)};
+    };
+    const before=snapshot(),[source,target]=before.structure!.tables;
+    const header=before.tableHeaderSources![source.id];
+    assert.match(header.templateFingerprint!,/^[a-f0-9]{64}$/u);
+    assert.equal(header.templateFingerprint,before.tablePaginationSources![source.id].templateFingerprint);
+    assert.equal(header.templateFingerprint,before.tableHeaderSources![target.id].templateFingerprint);
+    assert.notEqual(header.fingerprint,before.tableHeaderSources![target.id].fingerprint);
+    const operation={kind:'set_table_header',target:source.id,headerRows:1,repeatHeader:true,paginationMode:'row'} as const;
+    const template=JSON.parse(JSON.stringify(automation.capture({message:'표 제목 행',sourceIds:[],operations:[operation]},before)));
+    assert.equal(template.version,3);assert.equal(template.tableRefs[source.id].kind,'verified');
+    assert.deepEqual(automation.variables(template),[]);
+    assert.match(automation.describe(template),/제목 행 1행 · 쪽마다 제목 반복 켜기 · 쪽 나눔 행 단위/u);
+    assert.deepEqual(automation.tables(template,before)[0].candidates.map(item=>item.id),[source.id,target.id]);
+    assert.throws(()=>automation.prepare(template,before,{}),/직접 선택/u);
+
+    const at=[target.section,target.paragraph,target.control] as const;
+    for(const change of [
+     (copy:any)=>copy.setCellProperties(...at,0,'{"isHeader":true}'),
+     (copy:any)=>{for(const cell of [0,1])copy.setCellProperties(...at,cell,'{"isHeader":true}');},
+     (copy:any)=>copy.setTableProperties(...at,'{"pageBreak":1}'),
+     (copy:any)=>copy.setCellProperties(...at,0,'{"cellProtect":true}'),
+    ]){
+     const other=new HwpDocument(encode(doc));
+     try{
+      change(other);
+      const changed=snapshot(other);
+      assert.deepEqual(automation.tables(template,changed)[0].candidates.map(item=>item.id),[source.id]);
+      assert.throws(()=>automation.prepare(template,changed,{},{},{[source.id]:target.id}),/원문.*격자/u);
+     }finally{other.free();}
+    }
+    const proposal=automation.prepare(template,before,{},{},{[source.id]:target.id});
+    assert.deepEqual(proposal.operations,[{...operation,target:target.id}]);
+    const original=encode(doc),undo=doc.saveSnapshot();
+    try{
+     executeDocumentOperations(doc,before,proposal.operations);
+     assert.throws(()=>automation.prepare(template,snapshot(),{},{},{[source.id]:target.id}),/원문.*격자/u);
+     const artifact=format==='hwp'?doc.exportHwpWithReport():doc.exportHwpxWithReport();
+     try{
+      const bytes=artifact.takeBytes();
+      verifyPreservedExport(doc,bytes,format,artifact.contentLoss(),input=>new HwpDocument(input));
+      const saved=new HwpDocument(bytes);
+      try{
+       const expected={...target,headerRows:1,pagination:{mode:'row',repeatHeader:true},
+        cells:target.cells.map(cell=>({...cell,properties:{...cell.properties,isHeader:cell.row===0}}))};
+       assert.deepEqual(readStructure(saved).tables,[source,expected]);
+       assert.equal(saved.getTextRange(0,0,0,saved.getParagraphLength(0,0)),'원본 본문');
+      }finally{saved.free();}
+     }finally{artifact.free();}
+     doc.restoreSnapshot(undo);assert.deepEqual(encode(doc),original);
+    }finally{doc.discardSnapshot(undo);}
+   }finally{doc.free();}
+  }
+ }finally{seed.free();}
+});
 
 test('recorded native table commands validate explicit targets, play in one batch and survive HWP and HWPX save and undo',{
  skip:!process.env.JUEONY_ENGINE_PACKAGE&&'requires the restored Jueony engine',

@@ -1,0 +1,65 @@
+{
+  "build": {
+    "customSourceSha256": "c5e0a26e2c4fed7d78d76850d4131578675650bcffef8ff4d5b1c666216f070c",
+    "engineWasmSha256": "d01aa9249c4e458e4c682112bab5d40ff8f3c71c91703e17f77f2a3883e07532"
+  },
+  "model": "table-policy-review-fixture",
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "pagination",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 쪽 나눔 나누지 않음 → 행 단위 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "66aa4df5aa50be8f961d0ed479e35d091ac1911a7db3266c9e48002670d364ca",
+      "savedSha256": "ec18159a5fa3e80b2df1942a853c1284efc13ee2da4d801aabef329c1686a06f"
+    },
+    {
+      "format": "hwp",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 제목 행 0행 → 1행, 쪽 나눔 나누지 않음 → 행 단위, 쪽마다 제목 반복 꺼짐 → 켜짐 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "66aa4df5aa50be8f961d0ed479e35d091ac1911a7db3266c9e48002670d364ca",
+      "savedSha256": "b4b8cbb906136e3d4aa5506ed4742a25a05c9a8465c470e9ea99560c97a52c68"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "pagination",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 쪽 나눔 나누지 않음 → 행 단위 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "92d3954ce4c21c3d3499edb3ee4f3b9507cc76b51afe765c8980063bb49eb324",
+      "savedSha256": "8a2cfe4e95e06a3921fd6e866a7389117e5a59bc35ff7d66991e5eeb996bb222"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 제목 행 0행 → 1행, 쪽 나눔 나누지 않음 → 행 단위, 쪽마다 제목 반복 꺼짐 → 켜짐 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "92d3954ce4c21c3d3499edb3ee4f3b9507cc76b51afe765c8980063bb49eb324",
+      "savedSha256": "6e522175c1ed1a36850c63d2aafdc2e8f13fbbff7e5fe8b68c1a56bd905dd172"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "browser": "Chrome/158.0.8127.37",
+  "modelCalls": 8
+}

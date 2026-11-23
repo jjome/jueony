@@ -1,0 +1,73 @@
+{
+  "checklist": [
+    "N013"
+  ],
+  "date": "2026-11-23",
+  "status": "passed",
+  "browser": "Chrome/158.0.8127.37",
+  "appSha256": "7dda47c87ddd897d9d601c2d3e38f90a8c7d2b9352280b079ee26d9ca8cfb507",
+  "wasmSha256": "76c4bb8b1bf86a2c76b4e31c1457aed162ea7daa2ecf7e77c9fc77ed225c26a3",
+  "beforeFix": {
+    "behavior": "The HWPX save normalized the storage owner and the preview rejected its own verified copy.",
+    "rawReport": "build/completion-final/n013-stored-time-251-r3/result-5777.json",
+    "sha256": "b989edc10fe606447193021aa05995d4787f13e278237298f95b018cc56ee2d5"
+  },
+  "rawReport": {
+    "path": "build/completion-final/n013-stored-time-251-r3/result-5778.json",
+    "sha256": "f7442b686a44d46d6846d4952286559e09c95b23708836290bde9be790f43073"
+  },
+  "scope": {
+    "livePreviewRevalidated": true,
+    "storedDateSemanticsRequiredInSavedCopy": true,
+    "freshProofUsedOnlyInSavedCopy": true,
+    "staleLiveProofRejectionTested": true
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "kind": "absent",
+      "sourceSha256": "9c0d5345f622cd8d92b78b9a2cefaae1cdf2dc77e9c6d3da40dc71bee13e768b",
+      "savedSha256": "23b860336ad2b8a529792914ecf84039ad1667c8890bb2db969b3f2410e8d321",
+      "warningRequired": true,
+      "cancelPreserved": true,
+      "created": "absent",
+      "modified": "absent",
+      "readbackVerified": true
+    },
+    {
+      "format": "hwp",
+      "kind": "initialized",
+      "sourceSha256": "7891c2c619e2d7a3f85b943fabce441566faa2b7fb705a71ad2dbbb3a07af6da",
+      "savedSha256": "ef1d4ef770ddbc453121a9aa46bd22d2711a33833012e77c158f4fe6d02655d7",
+      "warningRequired": false,
+      "cancelPreserved": true,
+      "created": "value",
+      "modified": "value",
+      "readbackVerified": true
+    },
+    {
+      "format": "hwpx",
+      "kind": "absent",
+      "sourceSha256": "17876ab024e05cbe26e5df5b55fe5091a5248b889ff76c933b8ab130a253262b",
+      "savedSha256": "771eb7f00b60830bd97bb17fff99e1cb59632a8dd5857d5eae9976ed61cb71c3",
+      "warningRequired": true,
+      "cancelPreserved": true,
+      "created": "absent",
+      "modified": "absent",
+      "readbackVerified": true
+    },
+    {
+      "format": "hwpx",
+      "kind": "initialized",
+      "sourceSha256": "85aa7bb23eb728b40cd5a82c67b923e6148d6e5a823cdde412ed9c0c89bc2c80",
+      "savedSha256": "29a9488a83fdaed5c23ee8a504e2081af25ff06e8b6cd510c78e12fb16e62757",
+      "warningRequired": false,
+      "cancelPreserved": true,
+      "created": "value",
+      "modified": "value",
+      "readbackVerified": true
+    }
+  ],
+  "externalBrowserRequests": 0,
+  "browserErrors": 0
+}

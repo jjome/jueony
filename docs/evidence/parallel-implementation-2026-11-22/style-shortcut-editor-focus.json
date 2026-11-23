@@ -1,0 +1,160 @@
+{
+  "baseline": {
+    "appSource": "814f422333c8dd97275d1fdc5efefdde71d04dc306112d67ae3c7d9efe85e810",
+    "wasm": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "case": "baseline",
+    "results": [
+      {
+        "format": "hwp",
+        "defaultStyle": "바탕글",
+        "toolbarResult": {
+          "style": "검토 전용 번호키",
+          "focused": "BUTTON",
+          "focusText": "스타일 번호키",
+          "hint": ""
+        },
+        "toolbarEvents": [],
+        "toolbarPreserved": false,
+        "retainedSlots": [
+          {
+            "slot": 0,
+            "styleId": 0,
+            "styleName": "바탕글",
+            "styleType": 0,
+            "source": "document"
+          },
+          {
+            "slot": 1,
+            "styleId": 22,
+            "styleName": "검토 전용 번호키",
+            "styleType": 0,
+            "source": "document"
+          }
+        ],
+        "bodyStoredStyle": "검토 전용 번호키",
+        "reopened": true
+      },
+      {
+        "format": "hwpx",
+        "defaultStyle": "바탕글",
+        "toolbarResult": {
+          "style": "검토 전용 번호키",
+          "focused": "BUTTON",
+          "focusText": "스타일 번호키",
+          "hint": ""
+        },
+        "toolbarEvents": [],
+        "toolbarPreserved": false,
+        "retainedSlots": [
+          {
+            "slot": 0,
+            "styleId": 0,
+            "styleName": "바탕글",
+            "styleType": 0,
+            "source": "document"
+          },
+          {
+            "slot": 1,
+            "styleId": 22,
+            "styleName": "검토 전용 번호키",
+            "styleType": 0,
+            "source": "document"
+          }
+        ],
+        "bodyStoredStyle": "검토 전용 번호키",
+        "reopened": true
+      }
+    ],
+    "external": [],
+    "errors": [],
+    "reportSha256": "751089bd7b309a52b1b50f5df353882f870193c155598f78e9ca25c2f39ef389"
+  },
+  "fixed": {
+    "appSource": "65040cc002beaeac5f124a59d569551a7c5fc171467e4ea5cc0ea6f5f0dbeea3",
+    "wasm": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "case": "fixed",
+    "results": [
+      {
+        "format": "hwp",
+        "defaultStyle": "바탕글",
+        "toolbarResult": {
+          "style": "바탕글",
+          "focused": "BUTTON",
+          "focusText": "스타일 번호키",
+          "hint": ""
+        },
+        "toolbarEvents": [
+          {
+            "trusted": true,
+            "tag": "BUTTON"
+          },
+          {
+            "trusted": true,
+            "tag": "BUTTON"
+          }
+        ],
+        "toolbarPreserved": true,
+        "retainedSlots": [
+          {
+            "slot": 0,
+            "styleId": 0,
+            "styleName": "바탕글",
+            "styleType": 0,
+            "source": "document"
+          },
+          {
+            "slot": 1,
+            "styleId": 22,
+            "styleName": "검토 전용 번호키",
+            "styleType": 0,
+            "source": "document"
+          }
+        ],
+        "bodyStoredStyle": "검토 전용 번호키",
+        "reopened": true
+      },
+      {
+        "format": "hwpx",
+        "defaultStyle": "바탕글",
+        "toolbarResult": {
+          "style": "바탕글",
+          "focused": "BUTTON",
+          "focusText": "스타일 번호키",
+          "hint": ""
+        },
+        "toolbarEvents": [
+          {
+            "trusted": true,
+            "tag": "BUTTON"
+          },
+          {
+            "trusted": true,
+            "tag": "BUTTON"
+          }
+        ],
+        "toolbarPreserved": true,
+        "retainedSlots": [
+          {
+            "slot": 0,
+            "styleId": 0,
+            "styleName": "바탕글",
+            "styleType": 0,
+            "source": "document"
+          },
+          {
+            "slot": 1,
+            "styleId": 22,
+            "styleName": "검토 전용 번호키",
+            "styleType": 0,
+            "source": "document"
+          }
+        ],
+        "bodyStoredStyle": "검토 전용 번호키",
+        "reopened": true
+      }
+    ],
+    "external": [],
+    "errors": [],
+    "reportSha256": "7778326d8acef2f90e90321c203b6aea2b6c94ddfd7cb77e67d9b480bf36851b"
+  }
+}

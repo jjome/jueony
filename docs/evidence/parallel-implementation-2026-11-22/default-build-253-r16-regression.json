@@ -1,0 +1,36 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "aad4345172b021ea741611912e13fb3287c1a475e35c4e6cd8270b9bcc0b270c",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "acda6eacf1aa8507a846f176d6a9038142413c36df8ba5d98f69106e421cb620"
+  },
+  "editor": {
+    "tests": 2430,
+    "pass": 2429,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "e0065195e97182fb4c606252f335ca53ca3e625e12061b7bb29126b7293e8ff2",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "73383b874cd244898307b68701f7a447d7e66a369edfb712f49e61c81c938012"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r15-regression.json",
+    "preference-rollback-and-protected-spacing-253.json",
+    "table-formula-menu-routing-253.json"
+  ]
+}

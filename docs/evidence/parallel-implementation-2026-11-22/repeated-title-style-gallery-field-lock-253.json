@@ -1,0 +1,66 @@
+{
+  "date": "2026-11-23",
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "N007": {
+    "scope": "Delete the first body row of a two-page unmerged table with repeated titles, with no caption, after validating its stored two-page title placement.",
+    "formats": ["hwp", "hwpx"],
+    "baseline": "The operation was rejected before review even though the native edit preserved both repeated titles.",
+    "verified": "15 to 14 rows, six repeated title cells preserve visible marks and formatting on both pages, one undo and redo, and saved reopen.",
+    "nativeReport": {
+      "path": "build/completion-final/n007-plain-repeat-first-body-253/native-baseline.json",
+      "sha256": "97a2d614b97977e1c5e0f54d47d0cb881354f6633c7c0ea5287b0ebfcac7440d"
+    },
+    "chrome253r9": {
+      "applicationSourceSha256": "45a600064c93791ebf8cffb40010ad80870034a0d82a4a7077111521aa3413c9",
+      "browser": "Chrome/158.0.8127.37",
+      "firstBodyApprovalAndCancellationPassed": 2,
+      "laterBodyRejectedBeforeMockProvider": 2,
+      "mockProviderRequests": 4,
+      "browserErrors": 0,
+      "externalRequests": 0,
+      "report": {
+        "path": "build/completion-final/n007-unmerged-first-body-253-r9-chrome/result.json",
+        "sha256": "4c0a164d8e70e8ba498d69b27246f24d202f0a7e2a91dbee96bc080686843b6f"
+      }
+    }
+  },
+  "N013": {
+    "scope": "A simulated storage readback that sees a different valid profile or deletion after the initial write.",
+    "baseline": "The fallback rollback overwrote the newer profile or restored a profile deleted by another window.",
+    "verified": "Only the original attempted write occurs and the concurrent replacement or deletion survives. Existing unchanged-store and readback normalization tests still pass.",
+    "baselineReport": {
+      "path": "build/n013-portable-profile-concurrent-write-baseline.tap",
+      "sha256": "6910e10703e184362d87cdc7742c9eba24e16e50b562fc229557db9d4888889f",
+      "failedScenarios": 2
+    }
+  },
+  "N016": {
+    "scope": "Restore a saved full click-here selection in a normal or nested table where the owning table becomes locked.",
+    "formats": ["hwp", "hwpx"],
+    "verified": "Four locked restores are declined, preserving position and saved bytes. Four unlocked bookmarks remain compatible.",
+    "beforeReport": {
+      "path": "build/completion-final/n016-full-clickhere-lock-253/baseline.json",
+      "sha256": "5c7064398f941a9d1a2c0ed34eca110dd4966c125b7ae41f92e5fc44f216dab9"
+    },
+    "afterReport": {
+      "path": "build/completion-final/n016-full-clickhere-lock-253/candidate.json",
+      "sha256": "a36e6f2199d6ec1741979e0f03fa0331d3d375bdb2041b27b9fbf1e12a4d8ede"
+    }
+  },
+  "editor": {
+    "path": "build/n007-n013-n016-253-integrated.tap",
+    "sha256": "c39c068a4f7d6768fee61a13251ed0fda6250c3eab33516d6c2d266dad3bb9c1",
+    "passed": 61,
+    "failed": 0
+  },
+  "launcherSimulatedModel": {
+    "path": "build/n007-local-repeat-proposal-253-integrated.tap",
+    "sha256": "581c3e5647f50b0d9024613bcd908ee3aefc122dace3dcda18f2ebd4cee273b1",
+    "passed": 6,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 1,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

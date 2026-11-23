@@ -1,0 +1,35 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "application": "246 r3",
+  "build": {
+    "customSourceSha256": "91b8e9c845ad563ad28b351bedf3091583a73a6e4fa7191429162c956a8d4cea",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "engineSourceId": "9322d61ad8a21e8d",
+    "patches": 246
+  },
+  "editor": {
+    "tests": 2306,
+    "pass": 2305,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "11a4331dd6bea69d4973b49d10e8b714b08f2913b87c444cdef3fc914469cf9d",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 134,
+    "pass": 134,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "25acc897767b7838898060266785426c61e7f6324ed8897687269824db301aa6"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 641,
+  "boundaryDiagnostics": 0,
+  "relatedEvidence": "nested-caption-paper-layout-chrome-246.json",
+  "independentHancomVerification": "pending"
+}

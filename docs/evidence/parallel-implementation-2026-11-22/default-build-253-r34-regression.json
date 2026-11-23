@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "f36b1c779e78d70ec5921b21f4f6c09f794c91c339db135811633e32d8d9ca59",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "429d23820f132958abc4922a55b057b7c6aab78a2550fc1431ceb03d871db775"
+  },
+  "editor": {
+    "tests": 2498,
+    "pass": 2497,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "57ca35f64723a057bc0572811e9ed42208ef1bf3376763beff229bf8f309fb9c",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 159,
+    "pass": 159,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "4afd6024cbd22c92e5911a46cbee4a8e229f3b388d404effe8a771a7eb9a97d0"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 659,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["unobserved-document-tool-answer-253.json", "disjoint-repeated-title-grid-253.json", "bottom-caption-attachment-repeat-253.json", "native-recent-bound-source-conflict-253.json"]
+}

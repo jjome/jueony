@@ -1,0 +1,293 @@
+{
+  "checklist": [
+    "G125"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "scenario": "The manual Review menu checks a nested table’s single-line right caption against the actual paper edge",
+  "fixtures": "Synthetic HWP and HWPX with the same caption in page, partly clipped, and fully off page. The in-page control starts at x757.1 CSS px for Chrome font metrics.",
+  "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+  "baseline": {
+    "customSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+    "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+    "reportSha256": "f356ead318d241b3393d5ab2a2a34713e1af89d39b0467a1edfe349ed01cee77",
+    "casesPassed": 6
+  },
+  "isolatedCandidate": {
+    "customSourceSha256": "e3045ba93d3b0f77ee99c0afd4d4c99108529744d6cd4712c2ec618583e44d33",
+    "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+    "reportSha256": "1702ce58c36d9533483233d9a4a2d2cc2d8ef28a28f9df7f9be1a2874e2eaacb",
+    "casesPassed": 6
+  },
+  "comparisonReportSha256": "f83a5a788c7218b816995d70416157799510ff608d3863563716526fd9d2766d",
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "visible-clipped",
+      "sourceSha256": "532296a8f71c36d7c061185096b600c11ffd44880ea967891576d5b1eb82730b",
+      "run": {
+        "left": 783.7,
+        "right": 815,
+        "y": 176.8,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 1,
+      "limitation": false,
+      "moved": {
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 0,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 65534,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "text": "검😀",
+        "renderedCaret": {
+          "pageIndex": 0,
+          "x": 783.7,
+          "y": 176.8,
+          "height": 13.3
+        }
+      },
+      "recoveryDelta": {
+        "changed": [
+          "DocInfo"
+        ],
+        "onlyDocumentCaret": true,
+        "before": {
+          "list": 0,
+          "paragraph": 0,
+          "offset": 16
+        },
+        "after": {
+          "list": 0,
+          "paragraph": 1,
+          "offset": 8
+        }
+      },
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "scenario": "in-page",
+      "sourceSha256": "4619ee9f6347209ce7346dcfaef3002e77079d052602909da1a23bc2b397b26c",
+      "run": {
+        "left": 757.1,
+        "right": 788.4,
+        "y": 176.8,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 0,
+      "limitation": false,
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "scenario": "off-page",
+      "sourceSha256": "6fe5a85a58c14f012d0b4ac51ba21fe34c814f5c42995c5e291a3d8d24aee29e",
+      "run": {
+        "left": 797.1,
+        "right": 828.4,
+        "y": 176.8,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 0,
+      "limitation": true,
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "scenario": "visible-clipped",
+      "sourceSha256": "3b68bf1fe9904674e7c4212831c1813ae0c6f2ae1fc2c43025a157802a99e7a9",
+      "run": {
+        "left": 783.7,
+        "right": 815,
+        "y": 180.6,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 1,
+      "limitation": false,
+      "moved": {
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 1,
+          "charOffset": 0,
+          "parentParaIndex": 1,
+          "controlIndex": 0,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 0,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 65534,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "text": "검😀",
+        "renderedCaret": {
+          "pageIndex": 0,
+          "x": 783.7,
+          "y": 180.6,
+          "height": 13.3
+        }
+      },
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "scenario": "in-page",
+      "sourceSha256": "c15420a0ca482346016c3e9b1d74aa77924525079a9ea57be0fa98617b820ca3",
+      "run": {
+        "left": 757.1,
+        "right": 788.4,
+        "y": 180.6,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 0,
+      "limitation": false,
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "scenario": "off-page",
+      "sourceSha256": "7680452e6abf3c7ce4f25360c09bbebac7944e1277e2b2d7fd8fe9a3093e308a",
+      "run": {
+        "left": 797.1,
+        "right": 828.4,
+        "y": 180.6,
+        "paperWidth": 793.7
+      },
+      "baselineLinkCount": 0,
+      "candidateLinkCount": 0,
+      "limitation": true,
+      "fileUnchanged": true,
+      "documentStateUnchanged": true
+    }
+  ],
+  "preservation": {
+    "originalFileBytesUnchanged": true,
+    "liveDocumentStructureTextRevisionAndDirtyStateUnchanged": true,
+    "readOnlyInspectionRecoveryBytesUnchanged": true,
+    "hwpNavigationRecovery": "The only changed logical stream was DocInfo. Outside the 12-byte caret range in the document-properties record, the decompressed stream and all other logical streams were byte-identical.",
+    "hwpxNavigationRecovery": "The full recovery serialization remained byte-identical."
+  },
+  "official246R2Chrome": {
+    "customSourceSha256": "e3045ba93d3b0f77ee99c0afd4d4c99108529744d6cd4712c2ec618583e44d33",
+    "engineWasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "servedShellSha256": "8f4610ee4484ffd0f7a5e7bce8611469f165ba0d8ed9e38a5658c76ef22210b3",
+    "buildEvidenceSha256": "8e3aa08b129ae450a8bdb21591406a420c13c80659051341f971886097473a0a",
+    "reportSha256": "95784ed0844f154f37dd52d6fb14f6a1ccc6ef8f244f03c8913291519bd4ced8",
+    "casesPassed": 6,
+    "sameManualCasesAsIsolatedCandidate": true
+  },
+  "actualQwen": {
+    "isolated246R2": {
+      "build": {
+        "app": "e3045ba93d3b0f77ee99c0afd4d4c99108529744d6cd4712c2ec618583e44d33",
+        "wasm": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245"
+      },
+      "model": "qwen35-review",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "dfe96c0572cfd9421c16969f28350ce88d119852e42999787a45cd7c6df12ee2",
+      "actualModelCalls": 4,
+      "cases": [
+        {
+          "format": "hwp",
+          "answer": "1쪽 · 중첩 표 캡션의 글줄이 종이 경계를 벗어납니다.",
+          "calls": 2,
+          "originalSha256": "532296a8f71c36d7c061185096b600c11ffd44880ea967891576d5b1eb82730b",
+          "recoverySha256": "da8216ff684722aab1fedb822032ac3bdd880e679c79e8a8da1ab86861c5fdab",
+          "noDocumentChanges": true
+        },
+        {
+          "format": "hwpx",
+          "answer": "1쪽 · 중첩 표 캡션의 글줄이 종이 경계를 벗어납니다.",
+          "calls": 2,
+          "originalSha256": "3b68bf1fe9904674e7c4212831c1813ae0c6f2ae1fc2c43025a157802a99e7a9",
+          "recoverySha256": "8ad9fdf6c482d8e5e9484f83d462582667b0feeb9575ee3402fc5d1b548509a6",
+          "noDocumentChanges": true
+        }
+      ]
+    },
+    "official246R2GeneralQuery": {
+      "reportSha256": "cac1eb20c1bbe4c084e8b63b9ae20eb582e95d0693a7163666fa4e652a0ee609",
+      "hwpLabelVerified": true,
+      "hwpxFirstTool": "read_paragraph",
+      "exactLayoutAnswerVerifiedForHwpx": false
+    },
+    "official246R3LayoutOnly": {
+      "build": {
+        "app": "91b8e9c845ad563ad28b351bedf3091583a73a6e4fa7191429162c956a8d4cea",
+        "wasm": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245"
+      },
+      "model": "qwen35-review",
+      "browser": "Chrome/158.0.8127.37",
+      "rawReportSha256": {
+        "hwp": "b3cf3f9ec5b5020f202810fb947cef59c2be872923c0818df8179fd1deea2087",
+        "hwpx": "c95737b04d57156dd82311b6e85e29238394f9a1167cacab66ed431f4c52ec52"
+      },
+      "actualModelCalls": 4,
+      "cases": [
+        {
+          "format": "hwp",
+          "answer": "1쪽 · 중첩 표 캡션의 글줄이 종이 경계를 벗어납니다.",
+          "calls": 2,
+          "originalSha256": "532296a8f71c36d7c061185096b600c11ffd44880ea967891576d5b1eb82730b",
+          "recoverySha256": "da8216ff684722aab1fedb822032ac3bdd880e679c79e8a8da1ab86861c5fdab",
+          "noDocumentChanges": true
+        },
+        {
+          "format": "hwpx",
+          "answer": "1쪽 · 중첩 표 캡션의 글줄이 종이 경계를 벗어납니다.",
+          "calls": 2,
+          "originalSha256": "3b68bf1fe9904674e7c4212831c1813ae0c6f2ae1fc2c43025a157802a99e7a9",
+          "recoverySha256": "8ad9fdf6c482d8e5e9484f83d462582667b0feeb9575ee3402fc5d1b548509a6",
+          "noDocumentChanges": true
+        }
+      ],
+      "onlyAdvertisedTool": "inspect_layout",
+      "bodyParagraphsSent": 0
+    },
+    "official246R3InitialSharedProfile": {
+      "reportSha256": "e8c6a1bd2b007d2a1353bd23d715791d79d4b7a3ce01a5bdeada7d6f0709d727",
+      "hwpLabelVerified": true,
+      "hwpxProviderCallsObserved": 0,
+      "independentProfilesUsedForFinalVerification": true
+    },
+    "focusedTests": {
+      "passed": 39,
+      "failed": 0,
+      "tapSha256": "47da5ed7d7f79f1f99b425e838ddd145409b0623faecd624d5aeeaf873f7e34b"
+    }
+  }
+}

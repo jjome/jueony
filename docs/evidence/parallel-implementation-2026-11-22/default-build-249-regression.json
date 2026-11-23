@@ -1,0 +1,37 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "952ade17f4ab4c1f67165e15f13f5cf968f9b6ce22cbae05c1459e304054c13d",
+    "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+    "patches": 249,
+    "manifestSha256": "e47df868cbe56b2844db2647e98e85be4dc2506296ff5ac14d2dae621d17c3fe"
+  },
+  "editor": {
+    "tests": 2314,
+    "pass": 2313,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "c4fc1ec7c03580e318b632970a104161f07bcd866ca72eba67fed883a6c64afb",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 137,
+    "pass": 137,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "ec558400834fc197e00e6d105a48dd6cd2b735142e467870f720f6f6484d5878"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 643,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "adjacent-body-selection-macro-qwen-249.json",
+    "qwen-institution-four-paragraph-stories-249.json"
+  ]
+}

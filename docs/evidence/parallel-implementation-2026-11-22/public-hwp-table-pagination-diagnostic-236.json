@@ -1,0 +1,173 @@
+{
+  "task": "N041",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawGeometryReportSha256": "bf63ce039a7593e2fe25704ba5f3966fa5d1315d2ca9ad81faafd9f728ff9879",
+  "source": "https://www.mcst.go.kr/site/s_notice/notice/bidView.jsp?pSeq=18649",
+  "cellWidthPx": 10.8,
+  "sourceCellOriginallyEmpty": true,
+  "chromeAndNodePortablePathReproduced": true,
+  "sourceAndRecoveryBytesPreserved": true,
+  "guardLeftActive": true,
+  "separateSameWidthEdit": {
+    "runs": [
+      "가",
+      "나"
+    ],
+    "widthPx": [
+      8,
+      8
+    ],
+    "pages": 15,
+    "chromeEditUndo": true,
+    "nativeVerifiedOutputFormats": [
+      "hwp",
+      "hwpx"
+    ]
+  },
+  "samples": [
+    {
+      "label": "hangul-1",
+      "before": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      },
+      "after": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      },
+      "reopened": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      }
+    },
+    {
+      "label": "hangul-2",
+      "before": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      },
+      "after": {
+        "pages": 15,
+        "lineCount": 2,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 705.2
+          }
+        ]
+      },
+      "reopened": {
+        "pages": 15,
+        "lineCount": 2,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 705.2
+          }
+        ]
+      }
+    },
+    {
+      "label": "hangul-3",
+      "before": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      },
+      "after": {
+        "pages": 16,
+        "lineCount": 3,
+        "physical": [
+          {
+            "page": 4,
+            "y": 115.2,
+            "heightPx": 713.2
+          }
+        ]
+      },
+      "reopened": {
+        "pages": 15,
+        "lineCount": 3,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 713.2
+          }
+        ]
+      }
+    },
+    {
+      "label": "previous-browser",
+      "before": {
+        "pages": 15,
+        "lineCount": 1,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 697.2
+          }
+        ]
+      },
+      "after": {
+        "pages": 16,
+        "lineCount": 7,
+        "physical": [
+          {
+            "page": 4,
+            "y": 115.2,
+            "heightPx": 745.2
+          }
+        ]
+      },
+      "reopened": {
+        "pages": 15,
+        "lineCount": 7,
+        "physical": [
+          {
+            "page": 3,
+            "y": 299.7,
+            "heightPx": 745.2
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "scenario": "Second of two ordinary body tables on one HWPX page",
+  "build": {
+    "source": "910778e19ad83d76c96bb699acbf7172cae4a35542e776b5ecd3837b5d830906",
+    "engine": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "patches": 242,
+    "launcher": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "compatible": "81386c8f32404faa076841d22202c99981fe0392ebf06996a61497c448a003e7",
+    "tableRoute": "227c2069c711a227005870759b42b036695bd7f20ee3f73f974cf8f281805f51"
+  },
+  "basis": {
+    "source": "910778e19ad83d76c96bb699acbf7172cae4a35542e776b5ecd3837b5d830906",
+    "engine": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "patches": 242,
+    "launcher": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "compatible": "b24b9b88c9bfcb36f3b69528839f6b713699046c635b696905049205a8a743f8",
+    "tableRoute": "7a281269a0fe997a8de064d08d10dea99095669754d4a16e6b1c50082bbd3726"
+  },
+  "basisReportSha256": "4d639d3ab2a12f893d9796606953fdd6ab3f482f236476b9ab49dca12f69526e",
+  "reportSha256": "13f09f382f4b03b6ec696897bb80e462246d61724770479986b5b0be233097fa",
+  "before": {
+    "promptTokens": 45327,
+    "status": 400,
+    "bodyOrNeighborExposed": true,
+    "documentUnchanged": true
+  },
+  "after": {
+    "promptTokens": [
+      204,
+      204
+    ],
+    "bodyOrNeighborExposed": false,
+    "networkRequestsOutsideLocalTest": 0,
+    "cases": [
+      {
+        "format": "hwpx",
+        "sourceSha256": "c9cf34095f6d5f9c0f7a5097f4b5f1e3b89b92a019e520f907076f24c2573c2c",
+        "savedSha256": "d552181ba06496ab64d3c7c65fe033881f4ced840d43a0d9331ab8f0f4da3eb0",
+        "transcript": {
+          "text": "참고자료를 읽은 요청의 변경 확인\n내 요청\n첨부 자료를 근거로 두 번째 표의 2행 2열 셀을 2행 3열로 나눠 주세요.\n현재 문서\nplain.hwpx\n모델에 제공한 자료\ncell-split-scope.txt\n1구역 4문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기\n사전 검증한 문서 구조 변경\n1구역 4문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열\n취소\n확인한 변경 적용",
+          "heading": "1구역 4문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기",
+          "structures": [
+            "1구역 4문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열"
+          ]
+        },
+        "sourceUnchanged": true,
+        "onlyRequestedCellChanged": true,
+        "otherTableUnchanged": true,
+        "reviewedBeforeMutation": true,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "mode": "protected",
+        "noReview": true,
+        "noModelCalls": true,
+        "unchanged": true
+      }
+    ]
+  }
+}

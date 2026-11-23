@@ -1,0 +1,283 @@
+{
+  "checklist": [
+    "N016"
+  ],
+  "date": "2026-11-23",
+  "scope": "Two independently addressed ordinary root endnotes in adjacent body paragraphs on the same rendered page.",
+  "eligibility": "Each has at most two plain paragraphs, visible endpoints on one page, distinct endnote numbers and distinct native locators.",
+  "baselineAndCandidateApplicationSourceSha256": "e2f5d5e2baa9ef5c67d555c95a2a15f7c6b6ebc38ac71ff1c2223fe1479e9d21",
+  "patch": {
+    "path": "build/n016-adjacent-root-endnote-246-draft.patch",
+    "sha256": "69e80ab6a6e6545f5dbf9c02227a2285ca12430f67ac8c467642a02a99ace201"
+  },
+  "official246": {
+    "wasm": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "engine": "9322d61ad8a21e8d",
+    "native": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-246/baseline-final/proof.json",
+      "sha256": "a1222008452c6de772ebb84ae723e227cbe4da60e314b89008dc365b9fb4c731"
+    },
+    "browser": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-246/browser-baseline-final/result.json",
+      "sha256": "acd0560662a12cb248740fe86406882f5ec397528cb5b0ed5faa7f9929657d40"
+    }
+  },
+  "isolatedCandidate": {
+    "wasm": "e3bffe2240f5afcd9b0aa19b6b75727c310137d389415cf4880e11609b34462b",
+    "engine": "n016-draft-69e80ab6a6e6545f",
+    "native": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-246/candidate-final/proof.json",
+      "sha256": "21ad71c3e1479340bf039fd6693b6d1bec14946cf2098c03c4d9c4d282eb8d5e"
+    },
+    "browser": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-246/browser-final/result.json",
+      "sha256": "f5be4c0739ce595895b0c7448acf54180cb49805b91fc2b3cdf489bde9c83ec2"
+    }
+  },
+  "detailedCandidateProof": {
+    "path": "build/completion-final/n016-adjacent-root-endnote-246/summary.json",
+    "sha256": "abf9a681efb76ae08337ea042282601f22bf583ea265c4d2e8339bc34b77d3b2"
+  },
+  "formats": [
+    {
+      "format": "hwp",
+      "sourceSha256": "7109d46724d8242ab0c978e8cc7e51309faea91e4756b52d248b11f1988714ea",
+      "owners": [
+        {
+          "owner": [
+            0,
+            0,
+            2
+          ],
+          "number": 1,
+          "locator": {
+            "ok": true,
+            "kind": "endnote",
+            "pageNum": 0,
+            "footnoteIndex": 0,
+            "fnParaIndex": 0,
+            "charOffset": 2,
+            "virtualParaIndex": 3
+          }
+        },
+        {
+          "owner": [
+            0,
+            1,
+            0
+          ],
+          "number": 2,
+          "locator": {
+            "ok": true,
+            "kind": "endnote",
+            "pageNum": 0,
+            "footnoteIndex": 2,
+            "fnParaIndex": 0,
+            "charOffset": 2,
+            "virtualParaIndex": 5
+          }
+        }
+      ],
+      "originalIsolatedEndnoteEvidenceSha256": "3ba6cce1607476132fa1a96f0185ed84f132d0ad2950d383eaa21f69f956546b",
+      "official246MissingCaptures": 6,
+      "isolatedCandidateRestorations": 6,
+      "isolatedCandidateRestarts": [
+        {
+          "selection": "reverse-cross-paragraph",
+          "restart": {
+            "label": "hwp-adjacent-root-0",
+            "previousPid": 40924,
+            "restartedPid": 39436
+          },
+          "sourceFileSha256": "2c034e8297df56131e265bd9249b5e24f4a2329e166429c49c0fe6745a149ff4",
+          "unchangedAfterRestart": true,
+          "staleNeighborRejected": true
+        },
+        {
+          "selection": "second-paragraph-caret",
+          "restart": {
+            "label": "hwp-adjacent-root-1",
+            "previousPid": 39436,
+            "restartedPid": 19572
+          },
+          "sourceFileSha256": "2c034e8297df56131e265bd9249b5e24f4a2329e166429c49c0fe6745a149ff4",
+          "unchangedAfterRestart": true,
+          "staleNeighborRejected": true
+        }
+      ],
+      "neighboringSecondParagraphClippedAndOnAnotherPageRejected": true
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "86d33fb7dd67e8329f1a62b60bd0640deda5244764d7a5ece77e39dc781ea601",
+      "owners": [
+        {
+          "owner": [
+            0,
+            0,
+            2
+          ],
+          "number": 1,
+          "locator": {
+            "ok": true,
+            "kind": "endnote",
+            "pageNum": 0,
+            "footnoteIndex": 0,
+            "fnParaIndex": 0,
+            "charOffset": 2,
+            "virtualParaIndex": 3
+          }
+        },
+        {
+          "owner": [
+            0,
+            1,
+            0
+          ],
+          "number": 2,
+          "locator": {
+            "ok": true,
+            "kind": "endnote",
+            "pageNum": 0,
+            "footnoteIndex": 2,
+            "fnParaIndex": 0,
+            "charOffset": 2,
+            "virtualParaIndex": 5
+          }
+        }
+      ],
+      "originalIsolatedEndnoteEvidenceSha256": "a77d31c6cc400ab1c74bce9db3a4ea5a5a6d0cd56d0b9dc7caea7d5f166b4429",
+      "official246MissingCaptures": 6,
+      "isolatedCandidateRestorations": 6,
+      "isolatedCandidateRestarts": [
+        {
+          "selection": "reverse-cross-paragraph",
+          "restart": {
+            "label": "hwpx-adjacent-root-0",
+            "previousPid": 19572,
+            "restartedPid": 32980
+          },
+          "sourceFileSha256": "b5c5baa86a7cebc2af425eba61415e2c02e93e4917572c2b9994346d98298864",
+          "unchangedAfterRestart": true,
+          "staleNeighborRejected": true
+        },
+        {
+          "selection": "second-paragraph-caret",
+          "restart": {
+            "label": "hwpx-adjacent-root-1",
+            "previousPid": 32980,
+            "restartedPid": 37196
+          },
+          "sourceFileSha256": "b5c5baa86a7cebc2af425eba61415e2c02e93e4917572c2b9994346d98298864",
+          "unchangedAfterRestart": true,
+          "staleNeighborRejected": true
+        }
+      ],
+      "neighboringSecondParagraphClippedAndOnAnotherPageRejected": true
+    }
+  ],
+  "official247": {
+    "status": "passed",
+    "sourceId": "0b269c05dfbc72bf",
+    "applicationSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "nativePatch": {
+      "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-n016-adjacent-root-endnote-session.patch",
+      "sha256": "69e80ab6a6e6545f5dbf9c02227a2285ca12430f67ac8c467642a02a99ace201"
+    },
+    "fixtureProvenance": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-246/pinned-native-fixtures/proof.json",
+      "sha256": "5d651abc85512f531838009004d7af28efe876aa3f20612f02f07dea6ce1ce97"
+    },
+    "native": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-247/native-pinned/proof.json",
+      "sha256": "9e2f91c0ca9dc0bd1d7e6cd02717af8d8aa324de737f6bbf40c2800695294dc0"
+    },
+    "browser": {
+      "path": "build/completion-final/n016-adjacent-root-endnote-247/browser/result.json",
+      "sha256": "50bb5d9bb4c167494685fc4ec3775357cb221bb4138314dba9e54f8931a09e14"
+    },
+    "formats": [
+      {
+        "format": "hwp",
+        "fixtureSha256": "7109d46724d8242ab0c978e8cc7e51309faea91e4756b52d248b11f1988714ea",
+        "firstReexportSha256": "7109d46724d8242ab0c978e8cc7e51309faea91e4756b52d248b11f1988714ea",
+        "verifiedNativeRestorations": 6,
+        "standaloneEvidenceSha256": "3ba6cce1607476132fa1a96f0185ed84f132d0ad2950d383eaa21f69f956546b",
+        "adjacentGeometryRejected": true,
+        "rejectedComplexNeighbors": [
+          "footnote",
+          "duplicate-host",
+          "triple",
+          "three-paragraph"
+        ],
+        "restartCases": [
+          {
+            "selection": "reverse-cross-paragraph",
+            "restart": {
+              "label": "hwp-adjacent-root-0",
+              "previousPid": 47172,
+              "restartedPid": 40944
+            },
+            "sourceFileSha256": "2c034e8297df56131e265bd9249b5e24f4a2329e166429c49c0fe6745a149ff4",
+            "unchangedAfterRestart": true,
+            "staleNeighborRejected": true
+          },
+          {
+            "selection": "second-paragraph-caret",
+            "restart": {
+              "label": "hwp-adjacent-root-1",
+              "previousPid": 40944,
+              "restartedPid": 45416
+            },
+            "sourceFileSha256": "2c034e8297df56131e265bd9249b5e24f4a2329e166429c49c0fe6745a149ff4",
+            "unchangedAfterRestart": true,
+            "staleNeighborRejected": true
+          }
+        ]
+      },
+      {
+        "format": "hwpx",
+        "fixtureSha256": "86d33fb7dd67e8329f1a62b60bd0640deda5244764d7a5ece77e39dc781ea601",
+        "firstReexportSha256": "b5c5baa86a7cebc2af425eba61415e2c02e93e4917572c2b9994346d98298864",
+        "verifiedNativeRestorations": 6,
+        "standaloneEvidenceSha256": "a77d31c6cc400ab1c74bce9db3a4ea5a5a6d0cd56d0b9dc7caea7d5f166b4429",
+        "adjacentGeometryRejected": true,
+        "rejectedComplexNeighbors": [
+          "footnote",
+          "duplicate-host",
+          "triple",
+          "three-paragraph"
+        ],
+        "restartCases": [
+          {
+            "selection": "reverse-cross-paragraph",
+            "restart": {
+              "label": "hwpx-adjacent-root-0",
+              "previousPid": 45416,
+              "restartedPid": 26988
+            },
+            "sourceFileSha256": "b5c5baa86a7cebc2af425eba61415e2c02e93e4917572c2b9994346d98298864",
+            "unchangedAfterRestart": true,
+            "staleNeighborRejected": true
+          },
+          {
+            "selection": "second-paragraph-caret",
+            "restart": {
+              "label": "hwpx-adjacent-root-1",
+              "previousPid": 26988,
+              "restartedPid": 13268
+            },
+            "sourceFileSha256": "b5c5baa86a7cebc2af425eba61415e2c02e93e4917572c2b9994346d98298864",
+            "unchangedAfterRestart": true,
+            "staleNeighborRejected": true
+          }
+        ]
+      }
+    ]
+  },
+  "limitations": [
+    "Browser note entry and selection are seeded by the test extension. Real Chrome process exit, workspace IndexedDB/OPFS replay, and file preservation are verified.",
+    "Eligibility does not expand ordinary footnotes, table-cell or nested endnotes, multiple neighboring endnotes, or clipped/cross-page neighboring stories."
+  ]
+}

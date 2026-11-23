@@ -1,0 +1,42 @@
+{
+  "checklist": [
+    "N031"
+  ],
+  "date": "2026-11-23",
+  "rawReportSha256": "50fa0662c17a8fe3665e47f22fd29c84b791a179c2e76fe97547cf76a9ab4cf2",
+  "scope": "Windows Chrome with an actual loopback Qwen response held at the relay until the user cancels",
+  "model": "qwen35-review",
+  "applicationSourceSha256": "79487d950901c68dc6bdd83aeb26f62367c64e08e9c19ef9cf9830e09cc85eb5",
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "requests": [
+    {
+      "index": 0,
+      "providerStatus": 200,
+      "realCompletion": true,
+      "closedBeforeRelease": true
+    },
+    {
+      "index": 1,
+      "providerStatus": 200,
+      "realCompletion": true
+    },
+    {
+      "index": 2,
+      "providerStatus": 200,
+      "realCompletion": true
+    }
+  ],
+  "outside": [],
+  "errors": [],
+  "browser": "Chrome/158.0.8127.37",
+  "canceled": {
+    "realProviderCompleted": true,
+    "lateCompletionDiscarded": true,
+    "documentSha256": "f1f7d5ab92b8cbc9491523a5f44dcb3af90aebaa2f451ec8def9ef3c1f09d509"
+  },
+  "recovered": {
+    "answer": "12,500천원",
+    "nextRunSucceeded": true,
+    "unchanged": true
+  }
+}

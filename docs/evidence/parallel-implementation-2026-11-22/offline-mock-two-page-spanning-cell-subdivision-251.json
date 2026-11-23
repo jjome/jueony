@@ -1,0 +1,354 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "scope": "Horizontally divide one ordinary unprotected cell, whose literal hard-break lines occupy exactly two published pages, into one row and three columns. The independent native scratch copy must retain both table fragments, each original line, neighboring cells, and body layout before review and after same-format export and re-open.",
+  "data": "Synthetic HWP and HWPX fixtures with two-page, three-page, protected, and naturally reflowing variants.",
+  "status": "official-mock-confirmed",
+  "candidatePatch": {
+    "path": "build/n005-two-page-spanning-subdivision-candidate-251-r3/n005-two-page-spanning-subdivision.patch",
+    "sha256": "cbbc79afe1c124c3ce6fca78985d33b83cde2900b1e181bbfca1b63207d2785f"
+  },
+  "incrementalChecks251R3": {
+    "focused": {
+      "passed": 22,
+      "rawLog": {
+        "path": "build/n005-two-page-spanning-subdivision-candidate-251-r3/focused.log",
+        "sha256": "9629167297e55cef09fcb0bb54758bf5d53d61fd4934c5882cde3c93b4df6116"
+      }
+    },
+    "frozenRegression": {
+      "passed": 77,
+      "rawLog": {
+        "path": "build/n005-two-page-spanning-subdivision-candidate-251-r3/frozen-regression.log",
+        "sha256": "abe64f1fb8ac818b5718c4e365c44eeb1c286b158f8bd0db37f8bbed587926c7"
+      }
+    },
+    "caseOverlap": "The frozen regression includes the focused checks.",
+    "studioTypeCheck": {
+      "passed": true,
+      "rawLog": {
+        "path": "build/n005-two-page-spanning-subdivision-candidate-251-r3/studio-typecheck.log",
+        "sha256": "2095d5302e465922147e220c0389f7a923ea0c1509a23097f04b3c220798aef8"
+      }
+    },
+    "fixtureManifest": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/native-fixtures.json",
+      "sha256": "d650e26a9f460b85066e9113a707a71d168c511bed06f133fb39ae9855a04e56"
+    }
+  },
+  "mockChrome251R3": {
+    "status": "passed",
+    "build": {
+      "source": "4416a406b08991bece234615ff13cdeec49b94b17099cc96ac54b938c15b9dd7",
+      "baseSource": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+      "baseManifest": "1f9de4b9b7ad135ef4ff3845b286928a3ef702a93835d270ed13fff674966dd9",
+      "engine": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+      "patches": 251,
+      "patchSetSha256": "338c63d0373b070601fb4562c0b25dff28aefcc1a41b6989a38b84e7e77724b4",
+      "patch": "cbbc79afe1c124c3ce6fca78985d33b83cde2900b1e181bbfca1b63207d2785f",
+      "manifest": "c0b15a8d7629fb6d2739a527664e9862ccfd738a357dc6dc59a99d2d5029da29",
+      "stage": "3777ea6ad507910c37b92d18933f4e24bb2694ece1dd0174f53a2edac4f5b3c3",
+      "providers": {
+        "apps/launcher/providers/local-table-pagination.mjs": "c6b5a902b73ab4a01881238c61b9409d51f402b817550c1a2e26f72bb9df0997",
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+        "apps/launcher/providers/generation-contract.mjs": "cad47d15eb11aa52d51f97e465515e91fb60f93f6fd6035bc2b29c77c3725648"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "rawReport": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser-r2/result.json",
+      "sha256": "5875cc7bd0a7d006e2fe63234ea468b784cc1c3e3b619ba416742fdfebc22cf8"
+    },
+    "harness": {
+      "path": "build/n005-two-page-spanning-subdivision-mock-browser-251-r3.mjs",
+      "sha256": "5f6fe9f5173d4362cf36bd84271f6fd9a745f0052c345241a18987e6500908dd"
+    },
+    "publicRendererUsed": true,
+    "checks": 14,
+    "positiveAndCanceledScenarios": 2,
+    "blockedBeforeProvider": 8,
+    "wrongCellResponsesRejected": 2,
+    "nativeReflowRejectedBeforeReview": 2,
+    "providerMode": "offline-fixed-responses",
+    "correctMockReplies": 6,
+    "incorrectMockReplies": 2,
+    "actualModelRequests": 0,
+    "outsideBrowserRequests": 0,
+    "browserErrors": 0,
+    "loopbackOnly": "The standalone harness has no upstream model route. Its provider binds to loopback and emits fixed responses, and Chrome blocks non-test requests.",
+    "observedMockWire": {
+      "schema": "explicit_cell_subdivision",
+      "includes": [
+        "instruction",
+        "target",
+        "split",
+        "sources"
+      ],
+      "sha256": [
+        "3c0d964c22703565aa65c7b2e6857fd8a2c168a2e44780c05773ade0fd0c91dd"
+      ],
+      "omitsDocumentTextAndLayoutProof": true
+    },
+    "ownedBrowserAndLauncherStopped": true,
+    "formats": [
+      {
+        "format": "hwp",
+        "checks": 7,
+        "positive": {
+          "target": "s0p1t0",
+          "source": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/fixtures/plain.hwp",
+            "sha256": "8c2de6f14e378e8c3a0e5e8ff331758f0dddb1f270636519aa72dce3788352a9"
+          },
+          "saved": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser-r2/saved-hwp.hwp",
+            "sha256": "60e5b2b7afc0b8cf7598757898cc10db3096a9ec24780e0442c1cdcc87d5bdee"
+          },
+          "reviewScreenshot": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser-r2/review-hwp.png",
+            "sha256": "5b1afb41755d8039a1b941b878722374522ec14604404b756555e7b73e07c55e"
+          },
+          "canceledWithoutChanges": true,
+          "oneUndoAndRedo": true,
+          "savedAndReopened": true,
+          "originalTargetLinesOnBothPagesUnchanged": true,
+          "bothTableFramesAndSurroundingBodyUnchanged": true,
+          "otherCellsAndTheirLineRunsUnchanged": true,
+          "splitCellsAndFormattingVerified": true
+        },
+        "negatives": [
+          {
+            "case": "protected",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "wrong-address",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "wrong-model-target",
+            "mockProviderCalls": 1,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+          },
+          {
+            "case": "vertical",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "three-pages",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "native-reflow",
+            "mockProviderCalls": 1,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "분할할 표의 두 쪽과 주변 본문 배치를 확인하지 못했습니다."
+          }
+        ]
+      },
+      {
+        "format": "hwpx",
+        "checks": 7,
+        "positive": {
+          "target": "s0p1t0",
+          "source": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/fixtures/plain.hwpx",
+            "sha256": "31d1a77a002daeb3e6d7a31e597bcd27b1cb90078ee43baa222da3b066e6ed47"
+          },
+          "saved": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser-r2/saved-hwpx.hwpx",
+            "sha256": "a661163535401e313949b3f95c0326dbd7a6dc87a8ecaf1c3f2d0d7f3fc94a2d"
+          },
+          "reviewScreenshot": {
+            "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser-r2/review-hwpx.png",
+            "sha256": "ee964ca3f86056285422a4e88c054bf50bdb16c7f0d2f1500573f4200a5d711d"
+          },
+          "canceledWithoutChanges": true,
+          "oneUndoAndRedo": true,
+          "savedAndReopened": true,
+          "originalTargetLinesOnBothPagesUnchanged": true,
+          "bothTableFramesAndSurroundingBodyUnchanged": true,
+          "otherCellsAndTheirLineRunsUnchanged": true,
+          "splitCellsAndFormattingVerified": true
+        },
+        "negatives": [
+          {
+            "case": "protected",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "wrong-address",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "wrong-model-target",
+            "mockProviderCalls": 1,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "모델이 요청한 셀 위치, 분할 개수 또는 참고자료와 다른 변경을 제안했습니다."
+          },
+          {
+            "case": "vertical",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "three-pages",
+            "mockProviderCalls": 0,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "보호되지 않은 한 쪽 평면 표에서 지정한 셀과 새 행·열 수를 확인하지 못했습니다."
+          },
+          {
+            "case": "native-reflow",
+            "mockProviderCalls": 1,
+            "rejectedBeforeReview": true,
+            "sourceAndLiveEditingStateUnchanged": true,
+            "reason": "분할할 표의 두 쪽과 주변 본문 배치를 확인하지 못했습니다."
+          }
+        ]
+      }
+    ]
+  },
+  "setupRetries": {
+    "attempts": [
+      {
+        "stage": "before-chrome",
+        "outcome": "The sandboxed launcher health check did not connect.",
+        "mockProviderCalls": 0,
+        "actualModelRequests": 0,
+        "rawReport": {
+          "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock/result.json",
+          "sha256": "60b8c253d59f00d1fa7c1700c085993c2215f29812cd99e16d2142c269aed6cc"
+        }
+      },
+      {
+        "stage": "before-chrome",
+        "outcome": "A second sandboxed launcher health check timed out with no launcher stderr.",
+        "mockProviderCalls": 0,
+        "actualModelRequests": 0,
+        "rawReport": {
+          "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/offline-mock-launch-diagnostic/result.json",
+          "sha256": "601b9b40ba5232d75acb21eb2f2d367d2b3ea071f9c4408071ff77ecc43bc001"
+        }
+      },
+      {
+        "stage": "first-chrome-navigation",
+        "outcome": "The restrictive resolver rule also blocked numeric loopback, giving ERR_NAME_NOT_RESOLVED.",
+        "mockProviderCalls": 0,
+        "actualModelRequests": 0,
+        "rawReport": {
+          "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-251-r3/candidate-offline-mock-browser/result.json",
+          "sha256": "0700978638c403c433db286341b5520b50261c0b6a82da33ff7abe484ed03819"
+        }
+      }
+    ],
+    "loopbackDiagnostic": {
+      "path": "build/n005-two-page-spanning-subdivision-candidate-251-r3/sandbox-loopback-diagnostic.log",
+      "sha256": "5cd5d1c84021340373bdd0bc5f5646effd00f99f9846f9e599af055a3f01a0f3"
+    },
+    "resolution": "Granted access only for the fixed-response run and exempted 127.0.0.1 from the restrictive Chrome resolver rule. Retained external-browser-request interception and the loopback-only provider."
+  },
+  "official252Scratch": {
+    "status": "passed",
+    "scope": "Isolated application and local native/launcher regression against the frozen official 252 build inputs.",
+    "patchCheck": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-252-check/patch-check.json",
+      "sha256": "b55abc68b9a3302d86afd96ac7489eb2c69f6939555c95777c348e019ce3c722"
+    },
+    "verification": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-candidate-252-check/verification.json",
+      "sha256": "3ea21f77a915d817934befac4f28a5c2066b826c87e99fd6f113accea2689175"
+    },
+    "baseAppSha256": "7dda47c87ddd897d9d601c2d3e38f90a8c7d2b9352280b079ee26d9ca8cfb507",
+    "patchedScratchAppSha256": "da1ad1d452872278729b409c8d0f59bed3e5ff0df892192c0ca3bb7baacae9c6",
+    "engineWasmSha256": "76c4bb8b1bf86a2c76b4e31c1457aed162ea7daa2ecf7e77c9fc77ed225c26a3",
+    "enginePatchCount": 252,
+    "studioTypeCheckPassed": true,
+    "testsPassed": 77,
+    "trackableProductSourcesModified": false,
+    "officialBuildModified": false,
+    "chromeRuns": 0,
+    "actualModelRequests": 0
+  },
+  "official253Mock": {
+    "status": "passed",
+    "officialBuildUnchanged": true,
+    "build": {
+      "source": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+      "officialStage": "3560ac66246f9b753e781adbe681c12eec3fed14f364160fe31c44aa6ce73109",
+      "engine": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+      "patches": 253,
+      "patchSetSha256": "f17b43d227ec2fa2e6db2f917763370daf342505f30475729f401d6de2dde549",
+      "patch": "cbbc79afe1c124c3ce6fca78985d33b83cde2900b1e181bbfca1b63207d2785f",
+      "manifest": "b2371ef899e66c85b03e78175402b574e6f5e6f05bb8a6fb8fdf90b68b59d7f5",
+      "stage": "a94f5a300b393c5e550a17bebb523c6a5b250f687f6cc5433545240eb01e143c",
+      "providers": {
+        "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+        "apps/launcher/providers/local-table-pagination.mjs": "c6b5a902b73ab4a01881238c61b9409d51f402b817550c1a2e26f72bb9df0997",
+        "apps/launcher/providers/openai-compatible.mjs": "665a32fbb27b31d27728d74f3d19d1ae9ef206eb68b14b3c0f3d2f93677290c2",
+        "apps/launcher/providers/generation-contract.mjs": "dff97adcb50aba92b9027686afda55b85005deb08bfac72058c50a609e19a780"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "checks": 14,
+    "correctMockReplies": 6,
+    "incorrectMockReplies": 2,
+    "blockedBeforeProvider": 8,
+    "actualModelRequests": 0,
+    "outsideBrowserRequests": 0,
+    "browserErrors": 0,
+    "ownedBrowserAndLauncherStopped": true,
+    "rawReport": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-official-253/official-offline-mock/result.json",
+      "sha256": "0d18f10947c23f68123b1a2c07a9d26c260d95fe3021e39b462bef2bc986b5cb"
+    },
+    "frozenStage": {
+      "path": "build/completion-final/n005-two-page-spanning-subdivision-official-253/stage.json",
+      "sha256": "a94f5a300b393c5e550a17bebb523c6a5b250f687f6cc5433545240eb01e143c"
+    },
+    "harness": {
+      "path": "build/n005-two-page-spanning-subdivision-mock-browser-official-253.mjs",
+      "sha256": "360f29a20cdd5b7a0c3e14f9e9b52fbc772e6d6b881df6e07cf2a1270f8db3fe"
+    },
+    "unchangedFixtureManifest": true,
+    "identicalSavedBytesToIsolated251R3": true,
+    "frozenEnginePatchSetSha256": "f17b43d227ec2fa2e6db2f917763370daf342505f30475729f401d6de2dde549",
+    "scope": "The exact official default app and launcher were frozen and tested using the same synthetic inputs and offline fixed replies."
+  },
+  "actualLocalQwen": {
+    "status": "not-run-awaiting-user-approval",
+    "actualModelRequests": 0,
+    "preparedHarness": {
+      "path": "build/n005-two-page-spanning-subdivision-browser-251-r3.mjs",
+      "sha256": "4883f9a291211361b7b9980409473ccdceedd24f779596d57ffa42572261a23b"
+    },
+    "executionGate": "The automated approval review rejected startup before any actual model or associated Chrome run. The fixed-response Chrome evidence is a separate test."
+  }
+}

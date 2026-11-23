@@ -1,0 +1,58 @@
+TAP version 13
+# Subtest: hwp fixture retains nested owner, protected cell and narrower final page
+ok 1 - hwp fixture retains nested owner, protected cell and narrower final page
+  ---
+  duration_ms: 306.6343
+  type: 'test'
+  ...
+# Subtest: hwp section end edits the exact cell owner
+ok 2 - hwp section end edits the exact cell owner
+  ---
+  duration_ms: 297.0861
+  type: 'test'
+  ...
+# Subtest: hwp document end edits the exact cell owner
+ok 3 - hwp document end edits the exact cell owner
+  ---
+  duration_ms: 209.8533
+  type: 'test'
+  ...
+# Subtest: hwp protected cell rejects mutation without a document change
+ok 4 - hwp protected cell rejects mutation without a document change
+  ---
+  duration_ms: 33.2159
+  type: 'test'
+  ...
+# Subtest: hwpx fixture retains nested owner, protected cell and narrower final page
+ok 5 - hwpx fixture retains nested owner, protected cell and narrower final page
+  ---
+  duration_ms: 58.7662
+  type: 'test'
+  ...
+# Subtest: hwpx section end edits the exact cell owner
+ok 6 - hwpx section end edits the exact cell owner
+  ---
+  duration_ms: 230.4853
+  type: 'test'
+  ...
+# Subtest: hwpx document end edits the exact cell owner
+ok 7 - hwpx document end edits the exact cell owner
+  ---
+  duration_ms: 216.2314
+  type: 'test'
+  ...
+# Subtest: hwpx protected cell rejects mutation without a document change
+ok 8 - hwpx protected cell rejects mutation without a document change
+  ---
+  duration_ms: 33.9774
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1852.1661

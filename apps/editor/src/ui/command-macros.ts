@@ -25,6 +25,7 @@ export function renderCommandMacros(list:HTMLElement,macros:readonly CommandMacr
 
 export function showCommandMacroParameters(automation:ReturnType<typeof createAutomationFacade>,template:CommandTemplate,name:string,base:Snapshot) {
   const sections=automation.sections(template),tables=automation.tables(template,base),shapes=automation.shapes(template,base);
+  const textBoxStyle=template.version===5?template.operations[0].storedStyle:undefined;
   const sectionList=element('macro-sections'),tableList=element('macro-tables');
   const shapeList=element('macro-shapes'),variableList=element('macro-variables');
   element('macro-parameters-title').textContent=name;
@@ -62,12 +63,14 @@ export function showCommandMacroParameters(automation:ReturnType<typeof createAu
   }
   if(shapes){
     const label=document.createElement('label');
-    label.textContent='대상 도형';
+    label.textContent=textBoxStyle?'대상 글상자':'대상 도형';
     const select=document.createElement('select');
     select.required=true;
-    select.add(new Option(shapes.length?'색을 바꿀 도형을 직접 선택해 주세요':'기록한 속성과 일치하는 도형이 없습니다',''));
-    for(const {id,section,paragraph,control} of shapes){
-      select.add(new Option(`${section+1}구역 · ${paragraph+1}문단 · ${control+1}번 도형`,id));
+    select.add(new Option(textBoxStyle
+      ?shapes.length?'글자 스타일을 적용할 글상자를 직접 선택해 주세요':'기록한 원문과 서식이 일치하는 다른 글상자가 없습니다'
+      :shapes.length?'색을 바꿀 도형을 직접 선택해 주세요':'기록한 속성과 일치하는 도형이 없습니다',''));
+    for(const {id,section,paragraph,control,textBox} of shapes){
+      select.add(new Option(`${section+1}구역 · ${paragraph+1}문단 · ${control+1}번 ${textBox?'글상자':'도형'}`,id));
     }
     label.append(select);
     shapeList.append(label);
@@ -83,7 +86,13 @@ export function showCommandMacroParameters(automation:ReturnType<typeof createAu
     label.append(input);
     variableList.append(label);
   }
-  const scopeNote=shapes?'선택한 도형의 원본 속성을 대조합니다.':tables.length?'선택한 표의 원문·서식·격자를 대조합니다.'
+  const storedStyleName=base.structure?.styles?.find(style=>style.id===textBoxStyle?.styleId)?.name;
+  const scopeNote=template.version===9?'기록과 같은 위치에서 원문·배치가 일치하고 캡션이 없는 표에 추가합니다.'
+    :template.version===8?'기록과 같은 위치에 원문·배치가 일치하는 표의 위쪽 캡션만 지웁니다.'
+    :template.version===7?`선택한 표의 ${template.table.direction==='Top'?'위쪽':'아래쪽'} 캡션 원문·글자 서식·배치를 대조합니다.`
+    :template.version===6?'선택한 표의 누름틀 값, 경계 글자와 초기 서식을 대조합니다.'
+    :textBoxStyle?`${storedStyleName?`저장 글자 스타일 ${storedStyleName}\n`:''}선택한 글상자의 원문과 초기 서식, 저장 글자 스타일 정의를 대조합니다.`
+    :shapes?'선택한 도형의 원본 속성을 대조합니다.':tables.length?'선택한 표의 원문·서식·격자를 대조합니다.'
     :sections.length?'선택한 구역에 적용하며 본문은 해당 구역에서 원문을 대조합니다.':'현재 문서에서 원문이 일치하는 문단에 적용합니다.';
   const note=template.operations[0].kind==='create_document'?'새 문서를 만듭니다.':scopeNote;
   element('macro-preview').textContent=automation.describe(template)+'\n\n'+note+

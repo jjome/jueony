@@ -1,0 +1,290 @@
+{
+  "checklist": [
+    "N039"
+  ],
+  "date": "2026-11-23",
+  "status": "official-verification-passed",
+  "scenario": "Record a trusted plain Ctrl+V of exactly two lines over interior offsets in two adjacent ordinary body paragraphs, reload the macro, and replay it manually or through a model proposal.",
+  "scope": {
+    "document": "One section and one page, with an ordinary control-free pair and matching uniform character, paragraph, and stored style definitions.",
+    "preservation": "Compare caret-neutral storage bytes from a native clipboard simulation and the local replay on private copies. Verify the same bytes after the actual paste. A mismatch cancels macro recording only. Ordinary unrecorded paste skips the copy proof.",
+    "ai": "The model exchanges fixed aliases, zero ranges, and two literal text markers. The editor alone maps an exact echo to the original ranges and text after verifying the current revision. A malformed request carrying the new masked revision is rejected before a provider call."
+  },
+  "baseline248": {
+    "build": {
+      "customSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+      "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+      "enginePatchCount": 248,
+      "manifest": {
+        "path": "build/completion-final/n039-contiguous-body-paste-official-248/dist/build-evidence.json",
+        "sha256": "fedb96a49ccc8ff60face2f0e249b3ad52f7aaeb14900254f1a831878db55b36"
+      }
+    },
+    "rawReport": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/chrome-baseline/result.json",
+      "sha256": "4a49335ffe72a94c61a1c48e009af3008f6a30907287da9f685ee50ad91bed72"
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "outcome": "Trusted clipboard paste and one Undo worked in HWP and HWPX. Recording was rejected in both, so these cases sent no model requests.",
+    "cases": [
+      {
+        "format": "hwp",
+        "fixture": "same-default",
+        "reverse": true,
+        "sourceSha256": "8ebf4bc0af6d8ec9457d71e83e7e2a5b87e96b7a6dead8f0466d551aa1739ac2",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "59fc135e6614cae995445282bf64956149657f9978b6278221ebe05a5f61c208",
+        "recordingRejected": true,
+        "notice": "구역 마지막 일반 본문 문단 끝에서는 선택 없이 두 줄을 기록할 수 있습니다. 문서 마지막 일반 본문 문단 끝에서는 세 줄도 기록할 수 있습니다. 바로 앞 문단에서는 두 줄의 일반 텍스트만 따로 기록할 수 있습니다.",
+        "undoKeptOriginal": true
+      },
+      {
+        "format": "hwpx",
+        "fixture": "same-default",
+        "reverse": false,
+        "sourceSha256": "f9913c1e4ae396e1b14316e8d3d2ce9dcce7c6d5e784f587a9449e2c097b6e76",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "1c24783406600109d49eccec3b86916b825d3c60e01984096cbb0d374c093fe4",
+        "recordingRejected": true,
+        "notice": "구역 마지막 일반 본문 문단 끝에서는 선택 없이 두 줄을 기록할 수 있습니다. 문서 마지막 일반 본문 문단 끝에서는 세 줄도 기록할 수 있습니다. 바로 앞 문단에서는 두 줄의 일반 텍스트만 따로 기록할 수 있습니다.",
+        "undoKeptOriginal": true
+      }
+    ]
+  },
+  "preliminaryCandidate248": {
+    "appSha256": "6a78f026c528b594df34c0746ff199af0db0be53d15d4417f62f86f5ab362d0a",
+    "rawReport": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/chrome-candidate/result.json",
+      "sha256": "aac3dcd50bc138d4dfd5b19c05583dff5f9685de73581b0bcba6943dc59a4926"
+    },
+    "status": "superseded",
+    "note": "This run preceded the expanded stored-style fingerprint and dedicated model-input revision."
+  },
+  "healthDiagnostic": {
+    "status": "sandbox-loopback-denied",
+    "stoppedBeforeChrome": true,
+    "modelRequests": 0,
+    "failedAppSha256": "792a440109a74fc50f373fb2121372e7501383e105c96647ac6aebd6f39044f1",
+    "failedStartReport": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/chrome-candidate-final/result.json",
+      "sha256": "3b007c670336df144c6cd9b8f9c20e0f3d3b6b7a75c4b214f780e5040f1d3a86"
+    },
+    "localOnlyReproduction": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/chrome-candidate-final/loopback-diagnostic.json",
+      "sha256": "71f6b8a0355f02ce058b14a11534ef5875ab5f506e10cfd4045a5e95fbd47e29"
+    },
+    "observation": "In the default tool sandbox, a Node server bound to 127.0.0.1 but its own same-process client received EACCES on TCP connect. The final candidate run used loopback permission and separate output."
+  },
+  "finalIsolatedCandidate248": {
+    "build": {
+      "customSourceSha256": "b90578d6a01b9bef0dd689e85f0c59e473cbe934a4a00cff3375b74a4b5505c1",
+      "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+      "enginePatchCount": 248,
+      "manifest": {
+        "path": "build/completion-final/n039-two-body-selection-macro-248/app/apps/editor/evidence/dist-n039-adjacent-macro-r3/build-evidence.json",
+        "sha256": "15b7c438e49234e252ed8a7551f5c579e6fc8292826368c4ac603285a548b1ee"
+      }
+    },
+    "patch": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/n039-adjacent-selection-macro-candidate.patch",
+      "sha256": "4fa68fe990c6ace390bba21315d03516f08251e186d4778f365b279183ae1bcd"
+    },
+    "summary": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/final-design-proof.json",
+      "sha256": "993f4a48d11bafdf6032c75a2b769c76f8568e7d7f57d19cf5029874dde83e08"
+    },
+    "rawReport": {
+      "path": "build/completion-final/n039-two-body-selection-macro-248/chrome-candidate-final-r3/result.json",
+      "sha256": "2ad6b7b7200b9dd5a56ed688d93d13193c6d94696cca4d7cab8256c884f6904a"
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "trustedPlainTextEvent": true,
+    "otherNetworkRequests": 0,
+    "cases": [
+      {
+        "format": "hwp",
+        "fixture": "same-default",
+        "reverse": true,
+        "sourceSha256": "8ebf4bc0af6d8ec9457d71e83e7e2a5b87e96b7a6dead8f0466d551aa1739ac2",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "59fc135e6614cae995445282bf64956149657f9978b6278221ebe05a5f61c208",
+        "recorded": true,
+        "replayedExactBytes": true,
+        "oneUndoOriginal": true,
+        "maskedAiAppliedExactBytes": true,
+        "aiUndoRedo": true,
+        "savedAndReopened": true,
+        "savedSha256": "59fc135e6614cae995445282bf64956149657f9978b6278221ebe05a5f61c208"
+      },
+      {
+        "format": "hwpx",
+        "fixture": "same-default",
+        "reverse": false,
+        "sourceSha256": "f9913c1e4ae396e1b14316e8d3d2ce9dcce7c6d5e784f587a9449e2c097b6e76",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "1c24783406600109d49eccec3b86916b825d3c60e01984096cbb0d374c093fe4",
+        "recorded": true,
+        "replayedExactBytes": true,
+        "oneUndoOriginal": true,
+        "maskedAiAppliedExactBytes": true,
+        "aiUndoRedo": true,
+        "savedAndReopened": true,
+        "savedSha256": "1c24783406600109d49eccec3b86916b825d3c60e01984096cbb0d374c093fe4"
+      },
+      {
+        "format": "hwpx",
+        "fixture": "same-nondefault",
+        "reverse": false,
+        "sourceSha256": "8d0f0c8d9b620bc3fafaa99fc9720ead500efce71637127127d4986704ba5592",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "fe5e08d2123f6c721daf4542f14f9f161bb9a4a77b93d2d78cd8453bbc426bc8",
+        "recordingRejected": true,
+        "notice": "선택한 두 본문 문단의 원문·서식과 붙여넣기 저장 결과를 그대로 확인하지 못했습니다.",
+        "undoKeptOriginal": true
+      }
+    ],
+    "qwen": [
+      {
+        "model": "qwen35-review",
+        "promptTokens": 348,
+        "status": 200,
+        "maskedWireSha256": "a6b82718acff0b64756348a76655cb71974a406b2c8cf7cfeefa7624646917ad"
+      },
+      {
+        "model": "qwen35-review",
+        "promptTokens": 348,
+        "status": 200,
+        "maskedWireSha256": "a6b82718acff0b64756348a76655cb71974a406b2c8cf7cfeefa7624646917ad"
+      }
+    ],
+    "focused": {
+      "savedByteNativeCases": 10,
+      "nativeProof": {
+        "path": "build/completion-final/n039-two-body-selection-macro-248/candidate-native-proof.json",
+        "sha256": "400c23dfb03cee2b18e3bd5bbce86996c9bfdda042de131c97213ddf9e901b0b"
+      },
+      "equalIdStyleCollisionCases": 3,
+      "styleProof": {
+        "path": "build/completion-final/n039-two-body-selection-macro-248/candidate-style-collision-proof.json",
+        "sha256": "fb315875a2dfb8d47d8cc3ed396cde5b52b2c97ba95b362754c40b61db6d6e50"
+      },
+      "aliasEchoAndRevisionCases": 6,
+      "aliasProof": {
+        "path": "build/completion-final/n039-two-body-selection-macro-248/candidate-masked-proof.json",
+        "sha256": "ee659e1baf5ac0bb7a411e11525f32f687db4c33718d4e079aa9b1e3e1065b4c"
+      },
+      "launcherTestsPassed": 48,
+      "preNetworkMutationsRejected": 5,
+      "launcherScope": "Both mocked local and HTTPS adapters use the same exact echo prompt for a valid request. Five address, range, or text substitutions made zero provider requests. Live model verification was local Qwen."
+    }
+  },
+  "official249": {
+    "status": "passed",
+    "runner": "build/verify-n039-adjacent-macro-official-249.mjs",
+    "report": {
+      "path": "build/completion-final/n039-adjacent-selection-macro-official-249/result.json",
+      "sha256": "17d49c306b8de7fa4ca9c5ba9ddb4f186011a2b9107e2099605b9e8b6da9271c"
+    },
+    "build": {
+      "customSourceSha256": "952ade17f4ab4c1f67165e15f13f5cf968f9b6ce22cbae05c1459e304054c13d",
+      "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+      "enginePatchCount": 249,
+      "engineSourceId": "32875d6170422448",
+      "stage": {
+        "path": "build/completion-final/default-249/stage.json",
+        "sha256": "7f4fd2e53b76ea0aafa362abbe65c70d8033e3fc87bcfcd81bd8861577066e3d"
+      },
+      "manifest": {
+        "path": "build/completion-final/n039-adjacent-selection-macro-official-249/dist/build-evidence.json",
+        "sha256": "e47df868cbe56b2844db2647e98e85be4dc2506296ff5ac14d2dae621d17c3fe"
+      },
+      "packageManifest": {
+        "path": "build/rhwp-engine/source-32875d6170422448/pkg/jueony-engine-build.json",
+        "sha256": "9b571707524d6daf4eb31c9f5961b87bfcc28584acbf5caa066681799841da14"
+      },
+      "shipped": {
+        "wasm": {
+          "path": "build/completion-final/n039-adjacent-selection-macro-official-249/dist/assets/rhwp_bg-ChUVLnAy.wasm",
+          "sha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471"
+        },
+        "editor": {
+          "path": "build/completion-final/n039-adjacent-selection-macro-official-249/dist/assets/editor-DuTdiGtW.js",
+          "sha256": "465c1edf6073a1ae96ab0efc92e39f3edbba834e98bc11bf02310e2f0cca9a79"
+        },
+        "shell": {
+          "path": "build/completion-final/n039-adjacent-selection-macro-official-249/dist/assets/index-BvqUnlfM.js",
+          "sha256": "9b774567204a18d5c32be58c69d3fbfcf0c61a0d727ac57e6ea30f4abf7c01ea"
+        }
+      },
+      "frozenTreeSha256": {
+        "dist": "36a9e56f19aef804c3a99ba734aa21f2017e5f99c02a787b15a29b96de0a625e",
+        "launcher": "653903f412406f1988411229e976a41fb74a0529bdc5bb944f3bf682902a2f35",
+        "editorSource": "9fa2788bd0cf3cc611d502417c2566e182d71a20519ee536fd4a2f326fd686f8"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "rawReport": {
+      "path": "build/completion-final/n039-adjacent-selection-macro-official-249/chrome/result.json",
+      "sha256": "a14ce716f0939e3ea7615af001cd59bb9f5c22e40299ae74fd1c9e4210f64f43"
+    },
+    "trustedPlainTextEvent": true,
+    "otherNetworkRequests": 0,
+    "cases": [
+      {
+        "format": "hwp",
+        "fixture": "same-default",
+        "reverse": true,
+        "sourceSha256": "8ebf4bc0af6d8ec9457d71e83e7e2a5b87e96b7a6dead8f0466d551aa1739ac2",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "59fc135e6614cae995445282bf64956149657f9978b6278221ebe05a5f61c208",
+        "recorded": true,
+        "replayedExactBytes": true,
+        "oneUndoOriginal": true,
+        "maskedAiAppliedExactBytes": true,
+        "aiUndoRedo": true,
+        "savedAndReopened": true,
+        "savedSha256": "59fc135e6614cae995445282bf64956149657f9978b6278221ebe05a5f61c208"
+      },
+      {
+        "format": "hwpx",
+        "fixture": "same-default",
+        "reverse": false,
+        "sourceSha256": "f9913c1e4ae396e1b14316e8d3d2ce9dcce7c6d5e784f587a9449e2c097b6e76",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "1c24783406600109d49eccec3b86916b825d3c60e01984096cbb0d374c093fe4",
+        "recorded": true,
+        "replayedExactBytes": true,
+        "oneUndoOriginal": true,
+        "maskedAiAppliedExactBytes": true,
+        "aiUndoRedo": true,
+        "savedAndReopened": true,
+        "savedSha256": "1c24783406600109d49eccec3b86916b825d3c60e01984096cbb0d374c093fe4"
+      },
+      {
+        "format": "hwpx",
+        "fixture": "same-nondefault",
+        "reverse": false,
+        "sourceSha256": "8d0f0c8d9b620bc3fafaa99fc9720ead500efce71637127127d4986704ba5592",
+        "rawPasteKept": true,
+        "pasteNeutralSha256": "fe5e08d2123f6c721daf4542f14f9f161bb9a4a77b93d2d78cd8453bbc426bc8",
+        "recordingRejected": true,
+        "notice": "선택한 두 본문 문단의 원문·서식과 붙여넣기 저장 결과를 그대로 확인하지 못했습니다.",
+        "undoKeptOriginal": true
+      }
+    ],
+    "qwen": [
+      {
+        "model": "qwen35-review",
+        "promptTokens": 348,
+        "status": 200,
+        "maskedWireSha256": "a6b82718acff0b64756348a76655cb71974a406b2c8cf7cfeefa7624646917ad"
+      },
+      {
+        "model": "qwen35-review",
+        "promptTokens": 348,
+        "status": 200,
+        "maskedWireSha256": "a6b82718acff0b64756348a76655cb71974a406b2c8cf7cfeefa7624646917ad"
+      }
+    ]
+  }
+}

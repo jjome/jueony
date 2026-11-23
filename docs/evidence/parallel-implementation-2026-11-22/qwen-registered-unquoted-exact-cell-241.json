@@ -1,0 +1,209 @@
+{
+  "checklist": [
+    "N037"
+  ],
+  "date": "2026-11-23",
+  "model": "qwen35-review",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "applicationSourceSha256": "df69ffade0a26749d9ef52339f2680ced25b71ea63f5d4067af27e05ef1cb3c1",
+  "previousReportSha256": "9ad123e19ff41d67a8736c028c73acea223eb4f4cdd137be2e7d9a9f93965e13",
+  "reportSha256": "f5c26acba503ecb5f566c651dba326ee45b11ad1a6b1b6d9fbc1cd7e7a8bf509",
+  "actualModelCalls": 15,
+  "cases": [
+    {
+      "id": "hwp-absent",
+      "disposition": "no-answer",
+      "citations": [],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwpx": {
+          "before": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "after": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "hwpx-absent",
+      "disposition": "no-answer",
+      "citations": [],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.hwpx": {
+          "before": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "after": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwp": {
+          "before": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "after": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "xlsx-absent",
+      "disposition": "no-answer",
+      "citations": [],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.xlsx": {
+          "before": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "after": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "unchanged": true
+        },
+        "사업-기준-이전.xlsx": {
+          "before": "a9628791fbcdd7f3457bbfc68553df6df36c62a424aeba8fb9650e585abcc2e2",
+          "after": "a9628791fbcdd7f3457bbfc68553df6df36c62a424aeba8fb9650e585abcc2e2",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "hwp-positive",
+      "disposition": "exact-amount",
+      "citations": [
+        "qualified-reference-fixtures/사업-기준.hwp · 28자 · 모델이 참조 표시\n한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다."
+      ],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwpx": {
+          "before": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "after": "cead21793605a3206ca77cf0e5e6ef2b9c11df7c13b84192c6d35d1a878ead50",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "hwpx-positive",
+      "disposition": "exact-amount",
+      "citations": [
+        "qualified-reference-fixtures/사업-기준.hwpx · 28자 · 모델이 참조 표시\n한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다."
+      ],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.hwpx": {
+          "before": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "after": "4308cc156ed77eeea6db055cc675ebb4ba03f9f97894eade8878e41e70c17a3b",
+          "unchanged": true
+        },
+        "사업-기준-이전.hwp": {
+          "before": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "after": "2ffe3c463720fe7c3d008864dfb9c85dc8854dc322fa4732ded27951bd94cd1d",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "xlsx-qualified-positive",
+      "disposition": "exact-amount",
+      "citations": [
+        "qualified-reference-fixtures/사업-기준.xlsx · 22자 · 모델이 참조 표시\nExcel의 표시 가능한 시트와 셀 주소, 저장된 값만 추출했습니다. 숫자 서식·차트·매크로·수식 계산은 제외됩니다."
+      ],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.xlsx": {
+          "before": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "after": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "unchanged": true
+        },
+        "사업-기준-이전.xlsx": {
+          "before": "a9628791fbcdd7f3457bbfc68553df6df36c62a424aeba8fb9650e585abcc2e2",
+          "after": "a9628791fbcdd7f3457bbfc68553df6df36c62a424aeba8fb9650e585abcc2e2",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "hwp-duplicate",
+      "disposition": "ambiguous",
+      "citations": [],
+      "readOnlyExactCellWire": true,
+      "originalFiles": {
+        "사업-기준.hwp": {
+          "before": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "after": "64d799d637b1f58a1d7fac2387bad43efe70d7905f1e40025287519ece49975a",
+          "unchanged": true
+        },
+        "duplicate/사업-기준.hwp": {
+          "before": "d8d202683b813482381a951a8dea02d3f1aa303c875dac9b8c59c04fe281fab9",
+          "after": "d8d202683b813482381a951a8dea02d3f1aa303c875dac9b8c59c04fe281fab9",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    },
+    {
+      "id": "xlsx-positive",
+      "disposition": "exact-amount",
+      "citations": [
+        "qualified-reference-fixtures/사업-기준.xlsx · 22자 · 모델이 참조 표시\nExcel의 표시 가능한 시트와 셀 주소, 저장된 값만 추출했습니다. 숫자 서식·차트·매크로·수식 계산은 제외됩니다."
+      ],
+      "readOnlyExactCellWire": false,
+      "originalFiles": {
+        "사업-기준.xlsx": {
+          "before": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "after": "c48dc122e7410436ce05762fd715d137ba28b4d8c3a9e6e7debf7f0c0b836001",
+          "unchanged": true
+        },
+        "편집 중인 사업-기준.hwpx": {
+          "before": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "after": "76175dbe4c3668bede364f056c2adef2c98c7d1f9b12b884fd591b7bd26a18bd",
+          "unchanged": true
+        }
+      },
+      "documentUnchanged": true
+    }
+  ]
+}

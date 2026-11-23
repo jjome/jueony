@@ -1,0 +1,25 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "results": [
+    "hwp body endnote reverse cross-paragraph selection survives restart and rejects a changed note",
+    "hwpx body endnote reverse cross-paragraph selection survives restart and rejects a changed note",
+    "hwp body ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwp body ClickHere partial backward selection survives restart and refuses a changed value",
+    "hwp cell ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwp cell ClickHere partial backward selection survives restart and refuses a changed value",
+    "hwp nested ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwp nested ClickHere partial backward selection survives restart and refuses a changed value",
+    "hwpx body ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwpx body ClickHere partial backward selection survives restart and refuses a changed value",
+    "hwpx cell ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwpx cell ClickHere partial backward selection survives restart and refuses a changed value",
+    "hwpx nested ClickHere partial forward selection survives restart and refuses a changed value",
+    "hwpx nested ClickHere partial backward selection survives restart and refuses a changed value"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "01569c5e0b76cda974b6658c0f7cfe222416d55184858009a145113ab4be6f3a",
+  "engineWasmSha256": "f7817af405a9d0cfb77ea2dab8858c28a4778af2d6ddd7d65edafd7e68ba5b35"
+}

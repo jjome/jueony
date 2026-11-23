@@ -69,3 +69,7 @@ HCX-005 자유문 JSON의 구문 오류와 글자 수 오산을 실호출에서 
 구버전 서버가 실행 중이면 열린 문서를 먼저 저장하고 해당 Jueony 서버만 종료한 뒤 다시 실행한다. 새 시작 스크립트는 암호화 저장 API가 없는 서버를 재사용하지 않는다. 모든 Node/브라우저 프로세스를 일괄 종료하지 않는다.
 
 일반 클라우드 AI에는 인터넷 연결이 필요하다. 공공용/기관망은 별도 endpoint·키·모델·허용 정책을 확인해야 하며 이번 일반 계정 성공으로 기관 배포가 검증된 것은 아니다. [공공용 안내](https://api-gov.ncloud-docs.com/docs/clovastudio-overview). GPT·Claude·Gemini 전용 adapter는 [구현 명세](13-llm-provider-adapters.md) 단계다.
+
+기관 오프라인 빌드의 연결 화면은 API 주소와 모델을 빈칸으로 제공한다. 화면에는 기관이 승인한 HTTPS API 주소를 `/v3/chat-completions`까지 입력한다. 승인된 모델 ID와 해당 서비스 앱의 키는 각 입력칸에 적는다. 기존 연결의 HyperCLOVA 모델을 바꾸면 승인된 새 모델의 키를 다시 입력한다.
+
+배포자는 실행기의 `JUEONY_INSTITUTION_ALLOWED_ENDPOINTS`에 승인된 HTTPS origin과 호출 경로를 지정한다. 예를 들어 서비스 앱의 HCX-007만 승인하려면 기관 origin에 `/serviceapp/v3/chat-completions/HCX-007` 경로를 등록한다. 실행기는 화면에 입력한 주소와 모델 ID로 실제 호출 경로를 구성해 승인 여부를 검사한다. 기관판 구현은 합성 응답으로 검증했으며 실제 기관망의 접속과 계정 권한은 승인 환경에서 확인해야 한다. [기관 모델 경로 검증](evidence/parallel-implementation-2026-11-22/institution-hyperclova-model-route-253.json)

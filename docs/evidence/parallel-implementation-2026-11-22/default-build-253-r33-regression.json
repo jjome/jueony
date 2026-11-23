@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "a3966ec3264b86d6fb9f78d3fd9fdacf6ae77325becfe4a6cae26e183a2975c7",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "6c8f2f162a37abbf28ba3bc615400153c5f35654a7d7b05a748978bb4c95a772"
+  },
+  "editor": {
+    "tests": 2484,
+    "pass": 2483,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "6df1d5a6b4e093095a9ee7535a8d26e623d5e82b3ea873a2ac5e4b7f3fc3418d",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 159,
+    "pass": 159,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "f73186ede7f283d1d32bba72925e9600dba526eb9302f59650e67987e18c0a1e"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 658,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r32-regression.json", "character-style-import-target-paragraph-border-253.json", "missing-effective-appendix-amount-local-answer-253.json", "standalone-launcher-contracts-253-r33.json"]
+}

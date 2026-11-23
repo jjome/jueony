@@ -1,0 +1,153 @@
+diff --git a/src/document_core/commands/footnote_ops.rs b/src/document_core/commands/footnote_ops.rs
+index a5cc989f..c5c64d99 100644
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -539,6 +539,120 @@ impl DocumentCore {
+         self.finish_note_content_edit(section_idx, render_section);
+     }
+ 
++
++    fn stored_style_body_footnote_source(
++        &self,
++        section: usize,
++        parent: usize,
++        control: usize,
++        page: u32,
++        index: usize,
++    ) -> Result<(&crate::model::footnote::Footnote, &Paragraph, usize), HwpError> {
++        let unavailable = || HwpError::RenderError("선택한 본문 각주의 저장 글자 스타일 범위를 확인할 수 없습니다.".into());
++        if self.document.header.encrypted || self.document.header.distribution
++            || self.document.provenance.hwp3_lineage
++            || !matches!(self.source_format, crate::parser::FileFormat::Hwp | crate::parser::FileFormat::Hwpx)
++            || page >= self.page_count()
++        {
++            return Err(unavailable());
++        }
++        let location: serde_json::Value = serde_json::from_str(&self.get_page_footnote_info_native(page, index)?)
++            .map_err(|_| unavailable())?;
++        if location["sourceType"] != "body" || location["sectionIdx"] != section
++            || location["paraIdx"] != parent || location["controlIdx"] != control
++        {
++            return Err(unavailable());
++        }
++
++        let Some(Control::Footnote(note)) = self.document.sections.get(section)
++            .and_then(|section| section.paragraphs.get(parent))
++            .and_then(|paragraph| paragraph.controls.get(control)) else {
++            return Err(unavailable());
++        };
++        let [paragraph] = note.paragraphs.as_slice() else { return Err(unavailable()); };
++        let length = paragraph.text.chars().count();
++        let leading_spaces = paragraph.text.chars()
++            .take_while(|ch| matches!(ch, ' ' | '\u{00a0}' | '\u{2007}')).count();
++        let plain_marker = matches!(paragraph.controls.as_slice(), [Control::AutoNumber(marker)]
++            if marker.number_type == crate::model::control::AutoNumberType::Footnote)
++            && paragraph.control_text_positions() == [0] && leading_spaces > 0;
++        if note.list_header_property != 0 || !plain_marker || length <= leading_spaces
++            || length > 4000 || paragraph.char_offsets.len() != length
++            || paragraph.text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}')
++            || paragraph.ctrl_data_records.iter().any(Option::is_some)
++            || !paragraph.field_ranges.is_empty() || !paragraph.orphan_field_ends.is_empty()
++            || !paragraph.range_tags.is_empty() || !paragraph.title_marks.is_empty()
++            || !paragraph.markpen_marks.is_empty() || !paragraph.tab_extended.is_empty()
++            || paragraph.numbering_restart.is_some() || ![0, 10, 12].contains(&paragraph.raw_header_extra.len())
++            || (paragraph.raw_header_extra.len() == 12 && paragraph.raw_header_extra[10..].iter().any(|&byte| byte != 0))
++            || self.document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id)).is_none()
++            || paragraph.char_shapes.is_empty()
++            || paragraph.char_shapes.iter().any(|run| self.document.doc_info.char_shapes.get(run.char_shape_id as usize).is_none())
++        {
++            return Err(unavailable());
++        }
++        Ok((note, paragraph, leading_spaces))
++    }
++
++    pub(crate) fn stored_style_body_footnote_state(
++        &self, section: usize, parent: usize, control: usize, page: u32, index: usize,
++    ) -> Result<serde_json::Value, HwpError> {
++        let (note, paragraph, first_offset) = self.stored_style_body_footnote_source(section, parent, control, page, index)?;
++        let info = &self.document.doc_info;
++        let ids: std::collections::BTreeSet<_> = paragraph.char_shapes.iter().map(|run| run.char_shape_id).collect();
++        let shapes: Vec<_> = ids.iter().map(|id| (*id, &info.char_shapes[*id as usize])).collect();
++        let evidence = serde_json::json!([section, parent, control, page, index, note, info.para_shapes[paragraph.para_shape_id as usize], shapes]);
++        let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++        let links: Vec<_> = (0..paragraph.text.chars().count()).map(|offset| paragraph.char_shape_id_at(offset)).collect();
++        Ok(serde_json::json!({"text": paragraph.text, "firstOffset": first_offset, "shapeIds": links, "token": token}))
++    }
++
++    pub(crate) fn apply_stored_style_body_footnote(
++        &mut self, section: usize, parent: usize, control: usize, page: u32, index: usize, json: &str,
++    ) -> Result<serde_json::Value, HwpError> {
++        #[derive(serde::Deserialize)]
++        #[serde(rename_all = "camelCase", deny_unknown_fields)]
++        struct Request { style_id: u8, char_shape_id: u16, start: usize, end: usize, token: String }
++
++        let invalid = || HwpError::RenderError("본문 각주 글자 선택 또는 저장 스타일이 바뀌었습니다.".into());
++        let request: Request = serde_json::from_str(json).map_err(|_| invalid())?;
++        let state = self.stored_style_body_footnote_state(section, parent, control, page, index)?;
++        let (_, original, first_offset) = self.stored_style_body_footnote_source(section, parent, control, page, index)?;
++        let length = original.text.chars().count();
++        let info = &self.document.doc_info;
++        let style = info.styles.get(usize::from(request.style_id)).ok_or_else(invalid)?;
++        let shape = u32::from(request.char_shape_id);
++        if state["token"] != request.token || request.start < first_offset
++            || request.start >= request.end || request.end > length
++            || style.style_type != 1 || style.char_shape_id != request.char_shape_id
++            || info.char_shapes.get(shape as usize).is_none()
++            || info.styles.iter().filter(|style| style.char_shape_id == request.char_shape_id).count() != 1
++        {
++            return Err(invalid());
++        }
++        if (request.start..request.end).all(|offset| original.char_shape_id_at(offset) == Some(shape)) {
++            return Ok(serde_json::json!({"ok": true, "changed": false}));
++        }
++
++        let mut staged = original.clone();
++        staged.try_map_char_shape_range(request.start, request.end, |_| Ok::<_, HwpError>(shape))?;
++        for offset in 0..length {
++            let expected = if (request.start..request.end).contains(&offset) {
++                Some(shape)
++            } else {
++                original.char_shape_id_at(offset)
++            };
++            if staged.char_shape_id_at(offset) != expected { return Err(invalid()); }
++        }
++        let Control::Footnote(target) = &mut self.document.sections[section].paragraphs[parent].controls[control]
++            else { return Err(invalid()); };
++        target.paragraphs[0] = staged;
++        self.reflow_footnote_paragraph(section, parent, control, 0);
++        self.finish_root_note_content_edit(section, parent, control);
++        self.event_log.push(DocumentEvent::CharFormatChanged { section, para: parent, start: request.start, end: request.end });
++        Ok(serde_json::json!({"ok": true, "changed": true}))
++    }
++
+     fn table_cell_endnote_mut(
+         &mut self,
+         section: usize,
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+index 7aa34576..21605fce 100644
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -1292,6 +1292,23 @@ impl HwpDocument {
+         self.core.institution_hf_paragraphs(section,header,apply).map_err(|e|e.into())
+     }
+ 
++
++    #[wasm_bindgen(js_name = getStoredStyleBodyFootnote)]
++    pub fn get_stored_style_body_footnote(
++        &self, section: usize, parent: usize, control: usize, page: u32, index: usize,
++    ) -> Result<String, JsValue> {
++        self.core.stored_style_body_footnote_state(section, parent, control, page, index)
++            .map(|result| result.to_string()).map_err(|error| error.into())
++    }
++
++    #[wasm_bindgen(js_name = applyStoredStyleBodyFootnote)]
++    pub fn apply_stored_style_body_footnote(
++        &mut self, section: usize, parent: usize, control: usize, page: u32, index: usize, request: &str,
++    ) -> Result<String, JsValue> {
++        self.core.apply_stored_style_body_footnote(section, parent, control, page, index, request)
++            .map(|result| result.to_string()).map_err(|error| error.into())
++    }
++
+     #[wasm_bindgen(js_name = getStoredStyleHeaderFooter)]
+     pub fn get_stored_style_header_footer(&self,section:usize,header:bool,apply:u8)->Result<String,JsValue>{
+         self.core.stored_style_hf_state(section,header,apply).map_err(|e|e.into())

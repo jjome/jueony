@@ -1,0 +1,56 @@
+{
+  "checklist": [
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "browser": "Edg/157.0.4341.60",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "applicationSourceSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+  "studioPatchSha256": "7ca94daf64c8cb5be3f1b42223afdf3146fa63e74987ba118622f699eae0f35d",
+  "baselineRawReportSha256": "0d8a6cc1c9351a33a5ec9f966a9d8a9e0997184744ffdeea98c517404e994e01",
+  "candidateRawReportSha256": "0af432f7b0cf734057aa43b291e342d0ca9ef7cbdfb1d104a8cdf2b1f301b2fb",
+  "chromeRegressionReportSha256": "afb8ec80c92c3be998241d9f14453714bf417094ee1597ad233a6c376dea95ac",
+  "chromeRegressionCases": 29,
+  "chromeBrowserAlertsPreserved": 17,
+  "cases": [
+    {
+      "format": "hwp",
+      "windowsError": 5,
+      "sourceSha256": "fd68d40f81dced53e6ce66e148f488fe9d400071355b133b80f7e510ad015d81",
+      "savedSha256": "89601c3e254bab75719579fb72d9d227ed09ef652d62c3c804cd3fc36b8fdad0",
+      "readableWhileLocked": true,
+      "sourceUnchangedWhileLocked": true,
+      "sameWindowTabAndBinding": true,
+      "checkpointChangedAfterFurtherEdits": true,
+      "savedAndReopened": true,
+      "otherFileUnchanged": true,
+      "existingHtmlStatusReportedError": true,
+      "noNativeDialogPermissionError": true
+    },
+    {
+      "format": "hwpx",
+      "windowsError": 5,
+      "sourceSha256": "387dc0c331bf988a472eec219064614b2f818feef905de883dccb240d68d37ce",
+      "savedSha256": "1e1845be210a6225107b65e88fea77deefc4d6075ad3cd8a6c29ed6b7f46ca87",
+      "readableWhileLocked": true,
+      "sourceUnchangedWhileLocked": true,
+      "sameWindowTabAndBinding": true,
+      "checkpointChangedAfterFurtherEdits": true,
+      "savedAndReopened": true,
+      "otherFileUnchanged": true,
+      "existingHtmlStatusReportedError": true,
+      "noNativeDialogPermissionError": true
+    }
+  ],
+  "default242Recheck": {
+    "applicationSourceSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+    "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+    "rawReportSha256": "9d3dd8150cfe3dfb872632e45369c8bf696dc53950f5118a5c98c2d52b18560c",
+    "checkedFormats": [
+      "hwp",
+      "hwpx"
+    ],
+    "pageErrors": 0
+  }
+}

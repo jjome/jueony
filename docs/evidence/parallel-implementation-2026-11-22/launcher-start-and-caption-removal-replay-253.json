@@ -1,0 +1,65 @@
+{
+  "date": "2026-11-23",
+  "status": "integrated-focused-tests-passed",
+  "R03": {
+    "scope": "Same Windows desktop session and port, using the normal ServeOnly entry point and actual Windows synchronization. Health responses, listeners and server child process calls are simulated.",
+    "simultaneousStartCallsBefore": 2,
+    "simultaneousStartCallsAfter": 1,
+    "callerSuccessesAfter": 2,
+    "launcherUtf8BomPreserved": true,
+    "koreanErrorsPreserved": true,
+    "checksPerRuntime": 6,
+    "baseline": {
+      "path": "build/completion-final/r03-launcher-start-concurrency/baseline-bom-winps51.json",
+      "sha256": "c055ac9eca7b79bd49f460624a6260465a5382039329ce131bafa43c72f5aaa6"
+    },
+    "windowsPowerShell51": {
+      "path": "build/r03-launcher-253-integrated-winps51.json",
+      "sha256": "cc4fd8e0e569fc2886afb722e613f0336b1f097826632a21d47a9120e0b27ca3"
+    },
+    "powerShell7": {
+      "path": "build/r03-launcher-253-integrated-pwsh7.json",
+      "sha256": "04ef618eeb2b587ae55e566bb9d5bf96dc95e25d7fae2a1c46d75c0c7c793eb2"
+    }
+  },
+  "N038": {
+    "formats": ["hwp", "hwpx"],
+    "engineSourceId": "8205045129c13fc7",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patchCount": 253,
+    "savedTemplateVersion": 8,
+    "scope": "Replay of one verified one-line Top caption deletion at the recorded nested-table position. The current native plan and original caption must match and the user must explicitly select the table.",
+    "checks": ["save and reopen", "approval, one undo and replay", "wrong owner, protected owner, collision and changed source after review preserve original bytes", "the native fingerprint stays out of model context"],
+    "isolatedBefore": {
+      "path": "build/completion-final/n038-top-removal-macro-253/baseline.json",
+      "sha256": "ea688232e2cd9d5cc26a4503d18b88e684b89deb50175c3039cfe4d1beab1a01"
+    },
+    "isolatedNativeAfter": {
+      "path": "build/completion-final/n038-top-removal-macro-253/candidate.json",
+      "sha256": "f233f900f724e4604b3870cead1a2baf7a70c7b23fc34bfaa2c0bc60e91cead4"
+    },
+    "integrated": {
+      "path": "build/n038-top-removal-macro-253-integrated-final.tap",
+      "sha256": "8fa087b8df38fd6d3ca864b5400b108b63e5f1435b557dfcd7bbd6ab4e9ae5c6",
+      "passed": 56,
+      "failed": 0
+    },
+    "chrome253r6": {
+      "browser": "Chrome/158.0.8127.37",
+      "applicationSourceSha256": "cbd7d9dc175f8b025d7e712c653a0002e797b10562751b95714b7ac9cc9dcdf6",
+      "formatsPassed": ["hwp", "hwpx"],
+      "mockProviderCallsToRecord": 2,
+      "providerCallsToReplay": 0,
+      "savedMacrosRetainedAfterReload": true,
+      "externalRequests": 0,
+      "browserErrors": 0,
+      "report": {
+        "path": "build/completion-final/n038-top-removal-macro-253-r6-browser/result.json",
+        "sha256": "a69696df710b2d617a8a24c6aa063ec19afd21c2d5758281e249f649adb65284"
+      }
+    }
+  },
+  "targetedBrowserRuns": 1,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

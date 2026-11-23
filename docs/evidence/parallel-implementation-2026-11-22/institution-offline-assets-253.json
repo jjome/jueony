@@ -1,0 +1,134 @@
+{
+  "checklist": [
+    "N045"
+  ],
+  "date": "2026-11-23",
+  "scope": "Build and audit an isolated institution-offline profile from official 253 app and engine inputs. Validate local fixture and runtime provenance before any GUI launch.",
+  "build": {
+    "profile": "institution-offline",
+    "baseOfficialAppSourceSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+    "officialBuildManifestSha256": "b2371ef899e66c85b03e78175402b574e6f5e6f05bb8a6fb8fdf90b68b59d7f5",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "enginePatchCount": 253,
+    "isolatedInstitutionBundleManifest": {
+      "path": "build/completion-final/n045-institution-assets-253/bundle/build-evidence.json",
+      "sha256": "f1fbe3fa9b193b9ead45be74b8cebdda8fea55af99181545912cbca802de3220"
+    },
+    "officialDefaultDistUnchanged": true,
+    "frozenInputs": {
+      "path": "build/completion-final/n045-institution-assets-253/runtime-proof-inputs.json",
+      "sha256": "b590ab8dda9e74542c3de574e6f31b2c26dae14ecc9037ef2845ee5e99681080"
+    }
+  },
+  "staticAudit": {
+    "status": "PASS_OFFLINE_BUNDLE",
+    "filesScanned": 304,
+    "externalNetworkLiterals": 0,
+    "disabledExternalFontLiterals": 256,
+    "endpointPolicy": {
+      "configuredEntries": 0,
+      "defaultExternalRequestAllowed": false
+    },
+    "staticAssetsComparedWith248R2": {
+      "fonts": {
+        "sha256": "204873a2ff940da7599a4dc17a368e9bfa29a074e3f623358ef8205747d53bc3",
+        "unchangedFrom248R2": true
+      },
+      "licenses": {
+        "sha256": "d0336f371492648e0dd33e9489abc70d640d234767f0ac389c7c656a50a42ef4",
+        "unchangedFrom248R2": true
+      },
+      "pdfjs": {
+        "sha256": "087cbffe780b7035a7ea5211815b2ea20f83eecb3146b2cb485fc8b9059152cb",
+        "unchangedFrom248R2": true
+      },
+      "ocr": {
+        "sha256": "6681ced1a368a898f2b727411772d86b8831e9573081bfd033659c505c1f5d97",
+        "unchangedFrom248R2": true
+      },
+      "images": {
+        "sha256": "5ef3ea02cfa7dc189ed082472d08fafdc6b0d41146d37f6962d12de15366525b",
+        "unchangedFrom248R2": true
+      },
+      "icons": {
+        "sha256": "8f121b3ed81837259d5df71c31a687fc7dfa38f7e19d1ca6bf03693b30259092",
+        "unchangedFrom248R2": true
+      },
+      "samples": {
+        "sha256": "9722f9761c463649dec4cf33e7c667dec04a95e3f3689e346eb311c4997a53b6",
+        "unchangedFrom248R2": true
+      }
+    },
+    "rawAudit": {
+      "path": "build/completion-final/n045-institution-assets-253/audit.json",
+      "sha256": "b38a202546faa85f3de0928dbbd91ab22d25a33b15e5e1eaa8c49a07cf351593"
+    },
+    "summary": {
+      "path": "build/completion-final/n045-institution-assets-253/audit-summary.json",
+      "sha256": "bb3edf54e148213553b686deb3d60297c10fa00b73fff369496c29a45575e805"
+    },
+    "policySha256": "718235e508f8559f0377909c08d3bd217b5371b70920fda130a5254a1653a114",
+    "localContractTests": {
+      "passed": 7,
+      "rawLog": {
+        "path": "build/completion-final/n045-institution-assets-253/current-offline-contract.log",
+        "sha256": "b76efa4d732be0b748dd1d82361c8cf60fcd1b413e26fcfa7b6f6e8975ec625b"
+      }
+    }
+  },
+  "preflight": {
+    "status": "passed-without-GUI",
+    "fixturesOpenedBy253NativeEngine": {
+      "fixed": {
+        "sha256": "ce3baa72da536635f523e6aa13a07a0dc3cf39618b9d6439f6868d1d7ee6f4e5",
+        "storedTableCell": "12,500"
+      },
+      "hwp": {
+        "sha256": "0fafd9934d3fa2aea748fcc6cca33f18f175971c053367ad31f04a0d4fa41c01",
+        "expectedPages": 2,
+        "fonts": [
+          "D2Coding",
+          "고운바탕"
+        ]
+      },
+      "hwpx": {
+        "sha256": "a39aff1d0e8b9c018f1ec233a17cee6f1d529ba2026f50326d72ae2491a6d9bf",
+        "expectedPages": 2,
+        "fonts": [
+          "D2Coding",
+          "고운바탕"
+        ]
+      }
+    },
+    "fixedWebView2": {
+      "version": "158.0.4370.33",
+      "architecture": "x64",
+      "verificationHostSha256": "b71d47badf04745d1219c20de2695d121938337b7aecbd1876f8d282f7aa1bbe",
+      "runtimeExecutableSha256": "b9845539affbb9c8346bf56fcc28f57fcc5a9e8f7ddc67b20fad6ebcc663418e",
+      "cabSha256": "835da387df67797f710881f553bb6934d98f24d08e370456f48d38ed4e072b62",
+      "manifestSha256": "db133f571d0a100fda33949aa7a5e94291cd705e0ae91ea9f856e207f2111fc3",
+      "licenseSha256": "3d89d50462c54d1e2c9970069bb5dfcb39bc33090af39562dab5b91bb910a98d",
+      "noticeSha256": "830a0329762dce033e7d5a2c728109a4a1db11c863ad62ddfbba1abcf5807538",
+      "rawLog": {
+        "path": "build/completion-final/n045-institution-assets-253/fixed-webview-preflight.log",
+        "sha256": "45429f3b409ff274dc478eec17c37b44debe7859838d7804d1b898683a09dd47"
+      }
+    },
+    "chrome": {
+      "buildAndFontFixtureProvenanceChecked": true,
+      "rawLog": {
+        "path": "build/completion-final/n045-institution-assets-253/chrome-preflight.log",
+        "sha256": "ee07e5ccb7b4c7768db67617f939b2fdf3c19c66bc4838f467cb79cac30f7f44"
+      }
+    }
+  },
+  "runtime": {
+    "status": "not-run-awaiting-user-approval",
+    "guiRuns": 0,
+    "fixedWebView2Runs": 0,
+    "chromeRuns": 0,
+    "actualModelRequests": 0,
+    "approvalReviewRejectedBeforeWebView2Startup": true,
+    "scope": "The approval review required a user signal before starting the GUI. The separate Chrome verifier was held after this decision. This evidence contains no 253 observed network or rendered-page runtime claims."
+  }
+}

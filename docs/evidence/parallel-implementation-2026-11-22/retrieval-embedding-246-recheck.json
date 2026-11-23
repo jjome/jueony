@@ -1,0 +1,143 @@
+{
+  "checklist": [
+    "N036"
+  ],
+  "date": "2026-11-23",
+  "provenance": {
+    "wasmSha256": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "engineJsSha256": "d8bc80d1f0d3dd3ed74f4f4dfa314903c0277a2f1c1aedc5a8d53f77b075558d",
+    "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+    "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+    "evaluationScriptSha256": "8c619da3d3e1cebfd0ea998dbc75b55f20012ee3882c3fe504bd95083505f039",
+    "evaluate-rag-embeddings.mjs": "66e40c4b67d56ca8298e6e3a3eac762ea1e32b4a841c755a5a6b95a161dba9e6",
+    "evaluate-rag-embeddings.py": "98109d316003bbd090833a6f3c1fa53c395991aa4d6e330d1caf14510721482b"
+  },
+  "syntheticQueries": {
+    "answerable": 18,
+    "unanswerable": 4
+  },
+  "evaluationHarness": {
+    "beforeReportSha256": "cbe6ecf723295f69809659ce41a1d782008789071fc5fd8e46c7860d3826e483",
+    "afterReportSha256": "9af040ed41973fda145d67f9cc8b70c5c72a30cc9f0055091ca78b57292c735b",
+    "change": "Await async temporary attachment registration before reading or evaluating evidence.",
+    "contracts": {
+      "passed": 69,
+      "failed": 0
+    }
+  },
+  "model": {
+    "model": "intfloat/multilingual-e5-small",
+    "revision": "6a0d452a575215f80b8f66276dd4ee5d504942c6",
+    "license": "MIT",
+    "assets": {
+      "model_qint8_avx512_vnni.onnx": {
+        "sha256": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+        "bytes": 118346824
+      },
+      "tokenizer.json": {
+        "sha256": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+        "bytes": 17082730
+      }
+    },
+    "runtime": {
+      "onnxruntime": "1.23.2",
+      "tokenizers": "0.22.1",
+      "numpy": "2.5.5",
+      "provider": "CPUExecutionProvider",
+      "threads": 2
+    },
+    "dimensions": 384,
+    "embeddedPassages": 26,
+    "assetVerificationMilliseconds": 129.3186999973841,
+    "loadMilliseconds": 1184.9831000436097,
+    "indexMilliseconds": 3083.326300024055,
+    "peakWorkingSetBytes": 657428480
+  },
+  "methods": {
+    "bm25": {
+      "sourceHitAt1": 1,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 1,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 2.1635318181818404
+    },
+    "embedding": {
+      "sourceHitAt1": 0.6111111111111112,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.7962962962962963,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 4,
+      "queriesWithIneligibleChunks": 7,
+      "meanSearchMilliseconds": 5.5996272739403965
+    },
+    "hybrid": {
+      "sourceHitAt1": 0.9444444444444444,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 7.775300001213188
+    },
+    "evidenceHybrid": {
+      "sourceHitAt1": 0.9444444444444444,
+      "sourceHitAt8": 1,
+      "meanReciprocalRank": 0.9722222222222222,
+      "answerSpanRecall": 1,
+      "unanswerableFalsePositiveQueries": 0,
+      "queriesWithIneligibleChunks": 0,
+      "meanSearchMilliseconds": 7.943977273940349
+    }
+  },
+  "editorSearch": "BM25",
+  "adoptionGateNote": "Both lexical and BM25 currently answer no unanswerable case. The existing strict improvement requirement on this metric does not pass.",
+  "boundary": "Synthetic fixture text and local verified model artifacts only. No provider calls or institutional hardware testing.",
+  "official247": {
+    "reportSha256": "4097685b2d061534ce8b24318b0afc20192abbd48e6c74f92565b021f3d7018e",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "contracts": {
+      "passed": 69,
+      "failed": 0
+    },
+    "methods": {
+      "bm25": {
+        "sourceHitAt1": 1,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 1,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 0,
+        "queriesWithIneligibleChunks": 0,
+        "meanSearchMilliseconds": 2.995754545454567
+      },
+      "embedding": {
+        "sourceHitAt1": 0.6111111111111112,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 0.7962962962962963,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 4,
+        "queriesWithIneligibleChunks": 7,
+        "meanSearchMilliseconds": 8.153818182604896
+      },
+      "hybrid": {
+        "sourceHitAt1": 0.9444444444444444,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 0.9722222222222222,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 0,
+        "queriesWithIneligibleChunks": 0,
+        "meanSearchMilliseconds": 11.19180454624117
+      },
+      "evidenceHybrid": {
+        "sourceHitAt1": 0.9444444444444444,
+        "sourceHitAt8": 1,
+        "meanReciprocalRank": 0.9722222222222222,
+        "answerSpanRecall": 1,
+        "unanswerableFalsePositiveQueries": 0,
+        "queriesWithIneligibleChunks": 0,
+        "meanSearchMilliseconds": 11.421972728059513
+      }
+    }
+  }
+}

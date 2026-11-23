@@ -1,5 +1,7 @@
 # 단계별 구현 계획과 첫 검증 과제
 
+2026-11-23부터 새 편집기의 구현 순서와 완료 기준은 Rust 네이티브 작업 계획을 따른다. 아래 계획과 결과는 기존 환경의 재현 및 기능 이관에 사용한다. [Rust 네이티브 작업 계획](149-native-rust-work-plan.md) · [기능별 이관 작업표](native-rust-migration.csv)
+
 ## 현재 구현 계획 · 2026-11-21
 
 현재 순서는 [이음오피스 활용·구현 착수 계획](144-ieumoffice-reuse-plan.md#implementation-start)과 [후속 개발 작업 계획](24-next-development-plan.md)을 따른다. **실행 환경·기존 회귀 복원 → 행정 문서 검사 → 자료 검색 → 도구 결과 기반 Agent → 배치 진단** 순서다. 고정 소스의 필요한 모듈과 테스트를 선별해 기존 공개 계약·adapter에 연결한다.

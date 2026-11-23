@@ -1,0 +1,37 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "17b6261da210b410c512364452089ad7001a4d010b0a6febce551a0bad5b2b5d",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "5b3c0f56fa613cf6742b4ce4d64acefc32a58e8797b377b7a0dbe0f469f79b82"
+  },
+  "editor": {
+    "tests": 2408,
+    "pass": 2407,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "a6e03f3a1d1111244adc143e6c969ec188d150804868b5f85a2c8e26c9bc6377",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 149,
+    "pass": 149,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "0854ea3b37c28cb9173fa2709f07d0d3b0ec975aaff17a7b8ee3035570fa1dc1"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r6-regression.json",
+    "keyboard-exit-cancel-focus-253.json",
+    "windowed-mixed-body-range-253.json",
+    "attachment-approval-and-unavailable-answer-253.json"
+  ]
+}

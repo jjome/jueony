@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N023"],
+  "status": "integrated-focused-tests-passed",
+  "scope": "Visual-viewport CSS coordinates with the anchor wholly above or below the scrolled view, and a viewport smaller than its normal popup margin.",
+  "baseline": "An off-screen anchor could yield an available height greater than the viewport. On a very small viewport, the regular margin could place the origin outside the visible area.",
+  "checks": ["the off-screen anchor is clamped before measuring room above and below", "the margin fits the width and height of a positive viewport", "existing zoom coordinate and popup flip cases still pass"],
+  "baselineReport": {
+    "path": "build/n023-offscreen-anchor-baseline.tap",
+    "sha256": "ed40ef77b9da62b42a2b6b14d8e9902a678c1baa0e0eda1f16f3490427018c71",
+    "failed": 2
+  },
+  "integratedReport": {
+    "path": "build/n023-offscreen-anchor-253-integrated.tap",
+    "sha256": "7b1184ed20b45952e6b4838cd66dabc0965f495a349b5d3e00d561f39616e150",
+    "passed": 13,
+    "failed": 0
+  },
+  "chromeFixture": {
+    "browser": "Chrome/158.0.8127.37",
+    "casesPassed": 8,
+    "baselineOffscreenTopPx": 254,
+    "correctedOffscreenTopPx": 52,
+    "menuHeightPx": 420,
+    "externalRequests": 0,
+    "before": {
+      "path": "build/n023-offscreen-viewport-r12-browser-baseline.json",
+      "sha256": "41e4fca608634b7532d2f8d1d528152cb5bec4502299ff06fd03fe6739369da6"
+    },
+    "after": {
+      "path": "build/n023-offscreen-viewport-253-browser-final.json",
+      "sha256": "b70b273355d15a27ab13a1c8955304a125c5783d6f5771ce06210da46f3f927c"
+    }
+  },
+  "recordedTargetedBrowserRuns": 2,
+  "targetedPhysicalDisplayRuns": 0
+}

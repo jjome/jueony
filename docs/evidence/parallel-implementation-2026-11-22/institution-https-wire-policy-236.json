@@ -1,0 +1,27 @@
+{
+  "task": "N045",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+  "fixedWebView2": "158.0.4370.33",
+  "rawAllowedAndDeniedPathsReportSha256": "bd827346e936df66ba5dbee395f91d07a8497fe169630e94a029878e28a02075",
+  "rawDiscoveryBeforeSha256": "9cce67b0a3648d517a3215d61f4f47756aa508252e05af5bfab8f29334d6b47b",
+  "rawDiscoveryAfterSha256": "3e4b68d3d7c4261fdf1cc35dda82be66d3495ed0d6f3c92fd690794cf346eb85",
+  "source": "Isolated local HTTPS and an ephemeral process-trusted test CA",
+  "tlsVersion": "TLSv1.3",
+  "approvedPathConnectionTest": true,
+  "approvedPathDocumentToolTest": true,
+  "deniedSameHostPathEgress": 0,
+  "deniedDifferentHostEgress": 0,
+  "discoveryAllowedRequestsBeforeAndAfter": [
+    1,
+    1
+  ],
+  "discoveryUnapprovedRequestsBeforeAndAfter": [
+    1,
+    0
+  ],
+  "defaultApprovedDiscoveryFallbackPreserved": true,
+  "webViewExternalRequests": 0,
+  "errors": [],
+  "launcherTestsPassed": 112
+}

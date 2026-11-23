@@ -1,0 +1,45 @@
+{
+  "applicationSourceSha256": "c5e0a26e2c4fed7d78d76850d4131578675650bcffef8ff4d5b1c666216f070c",
+  "engineWasmSha256": "d01aa9249c4e458e4c682112bab5d40ff8f3c71c91703e17f77f2a3883e07532",
+  "enginePatchCount": 232,
+  "editor": {
+    "tests": 2191,
+    "pass": 2190,
+    "fail": 0,
+    "skipped": 1,
+    "cancelled": 0,
+    "logSha256": "b80ae10ed2bfb01977f0d7e276748837758f9dca873876fb3d4d6870f47ab745"
+  },
+  "launcher": {
+    "tests": 96,
+    "pass": 96,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "641dca508841d6777c9295fe1d11285b7d441a0380a3b32be35455a34f02fdd0"
+  },
+  "editorUnpatchedEngineGuard": {
+    "tests": 1,
+    "pass": 1,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "e90f3225e88d22f51ab3ffb71d2274e10d0c7ccbb00a97897d7acd94c126efbb"
+  },
+  "focusedEditor": {
+    "tests": 51,
+    "pass": 51,
+    "fail": 0,
+    "skipped": 0,
+    "cancelled": 0,
+    "logSha256": "46d4a2a64850c58ad48b9ccd22b03663f8d1c67b80a03a58fbdd44c3b01c754c"
+  },
+  "typeCheckPassed": true,
+  "moduleCount": 11,
+  "moduleDiagnostics": [],
+  "selectionRestarts": 4,
+  "hwpxCellEndnoteEditAndReopen": [
+    "endnote-section-end.hwpx",
+    "endnote-document-end.hwpx"
+  ]
+}

@@ -1,0 +1,13 @@
+✔ iframe adapter rejects incompatible version and incomplete capability surface (1.8087ms)
+✔ closing a tab cancels a frame connection whose initialization promise never settles (103.5178ms)
+✔ frame connection binds the current document after a navigation replaces its pending API (217.9646ms)
+✔ a Studio initialization failure is reported even before publishing the document API (0.8671ms)
+✔ same-bundle client requires additive stable document instance without removing prior identity contract (1.6417ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 803.3745

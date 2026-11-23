@@ -1,0 +1,18 @@
+{
+  "checklist": ["N032", "N037"],
+  "date": "2026-11-23",
+  "scope": "Final answers to read-only document and reference lookups without an observed tool result",
+  "baselineReportSha256": "244b0940013434668344e0f3e471474678470c77c0557f867938cdf5fb29a61d",
+  "baselineFalseAnswers": 6,
+  "integratedFocusedReportSha256": "bd14a337c147b3eaf510b18ab56dd47bc27e8eb9e5060064a3c45a7c387eeff2",
+  "integratedFocusedTestsPassed": 60,
+  "r33BaselineChrome": {
+    "reportSha256": "e5e6ce3e20e80adf26be2d5439fbd4c2d8c72ea5651e8af67c18c6b5f42968c5",
+    "checks": 10,
+    "unsupportedAnswersShown": 6,
+    "observedAnswerControls": 4,
+    "externalModelCalls": 0
+  },
+  "verified": "Reports no confirmed answer when the model completes a read-only lookup without reading content, after an invalid paragraph address, an empty search, an unavailable layout or an outline-only response. A successful blank paragraph observation, a body result and exact named-cell and layout handling keep their existing behavior. No retry, preflight or mutation is needed for the local response.",
+  "limit": "These regression cases use synthetic content and scripted model replies. The scope is the presence of observed lookup evidence. The interpretation of observed content needs its own assessment."
+}

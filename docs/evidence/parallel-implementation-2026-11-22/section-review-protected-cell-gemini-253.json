@@ -1,0 +1,40 @@
+{
+  "checklist": ["N022", "N024", "N029"],
+  "date": "2026-11-23",
+  "engine": {
+    "patches": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "sectionChangeReview": {
+    "formats": ["hwp", "hwpx"],
+    "defaultTabPt": {"before": 40, "submitted": 27.003, "reopened": 27.005},
+    "hwpxLineNumbers": {
+      "restart": ["page", "section"],
+      "startNumber": [4, 9],
+      "countBy": [1, 3],
+      "displayedDistanceMm": [4.999, 6.001]
+    },
+    "baseline": {"pass": 17, "fail": 2, "reportSha256": "37ae3569aaae3663888a054f2516849b3350a0c87fd7a106b183a9a055f70e31"},
+    "integrated": {"pass": 28, "fail": 0, "reportSha256": "74e15aed6a8e24ec630c4f3dbee8322b76c6ad36d64f60779be5b911c01fec06"},
+    "verified": ["Source snapshot and body text remain intact", "Approval detail uses the saved structural values when present", "Enabling and disabling numbers do not show inactive settings as previous displayed values"]
+  },
+  "mixedProtectedSpacing": {
+    "formats": ["hwp", "hwpx"],
+    "baselineProtectedAndOrdinaryMutations": 6,
+    "integratedMixedSelectionsBlockedWithBytesAndHistoryPreserved": 6,
+    "ordinarySelectionExcludingProtectedCell": "One-point changes, one undo and redo, save and reopen in both formats",
+    "baselineReportSha256": "0f9a36eb22cd757b0561e300714b476519badbdaf813a4117a93d17f91fd9a5d",
+    "integratedReportSha256": "103a2f562ee04d771ec1005ea3d7d7bd2634d49f9dd8006ea0c0df4b6e60c290",
+    "limit": "The Node test covers paragraph margin shortcuts on root-table blocks. Paragraph alignment and bold still changed protected cells in a mixed-selection comparator. Independent Hancom behavior was not measured."
+  },
+  "geminiConnectionCompletion": {
+    "runtime": "Actual launcher callback, model service and editor panel with synthetic transport, storage and DOM",
+    "baselineFalseCancellationOutcomes": 2,
+    "integratedOutcomes": ["Reports save success", "Reports save failure and preserves the previous connection", "Pending remains cancellable", "Cancelled, expired and superseded callbacks do not persist a late response"],
+    "baselineReportSha256": "c749bc23216c5826e644d0ca2292a6271a735c8df032efa1c5cb4f917a9ffc0c",
+    "integratedReportSha256": "8c74014fd83743fc351b7ebd1e99e3eeb227c13366614c17d419d013d4ce693a",
+    "modelServiceTestsPassed": 7,
+    "actualNetworkRequests": 0,
+    "limit": "Live provider account and grant revocation remain outside this verification."
+  }
+}

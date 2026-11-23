@@ -1,0 +1,138 @@
+{
+  "task": "N034",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "eda3f2f842400b8698e41eb91dff2c8f36e03d0991806615cfb430457bdf2e6e",
+  "baselineAppSourceSha256": "102d56c09af55f3fd2b97c2de016990a2e1ee2f92cbc5969cc64010473fc33bd",
+  "rawReportSha256": "fb471452fb8488481a095d9526abb7ecedbaf0d1a61ae98707d8db20d3ef0f0d",
+  "rawBaselineSha256": "4aaeee453865ed1b9a9d5b565900212851e6b3693c1875b1d9339832757909cc",
+  "fixture": "Chrome file picker; delayed the first citation file read; used the real second link before releasing it",
+  "cases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "73e553f862912c3b5c2d1600715bbf8541f5831d29a2f629f07ec40fca93539c",
+      "verifiedSequentialAddresses": [
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 5,
+          "offset": 0
+        },
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 3,
+            "cellParagraph": 0,
+            "row": 1,
+            "column": 1
+          }
+        }
+      ],
+      "baselineLateAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 5,
+        "offset": 0
+      },
+      "verifiedLateAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 2,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 3,
+          "cellParagraph": 0,
+          "row": 1,
+          "column": 1
+        }
+      },
+      "tabsBeforeAndAfter": [
+        3,
+        2
+      ]
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "c2e7fcb822e7207471f40856c993eccb711f2f247bb8be4123b7caf87a7f3d03",
+      "verifiedSequentialAddresses": [
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 5,
+          "offset": 0
+        },
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 2,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 3,
+            "cellParagraph": 0,
+            "row": 1,
+            "column": 1
+          }
+        }
+      ],
+      "baselineLateAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 5,
+        "offset": 0
+      },
+      "verifiedLateAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 2,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 3,
+          "cellParagraph": 0,
+          "row": 1,
+          "column": 1
+        }
+      },
+      "tabsBeforeAndAfter": [
+        3,
+        2
+      ]
+    }
+  ],
+  "workingDocumentPreserved": true,
+  "originalFilesPreserved": true,
+  "focusedTestsPassed": 23,
+  "pageErrors": [],
+  "externalRequests": []
+}

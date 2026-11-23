@@ -1,0 +1,31 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N043"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "The production Studio save command, snapshot writer, and Windows native file adapter with synthetic document bytes and simulated native IPC.",
+  "baseline": "The write was acknowledged and the synthetic file had changed, but a failed readback was reported as cancelled.",
+  "checks": ["the UI reports that the write was acknowledged and the stored contents could not be confirmed", "the tab retains its edits and previous file baseline", "the subsequent stale-source retry issues no additional write", "normal HWP and HWPX save controls complete and reopen"],
+  "baselineReport": {
+    "path": "build/completion-final/n043-committed-readback-uncertain/native-readback-baseline.json",
+    "sha256": "564c449ae13bba7f7dcaf5ec920cf27b3ad3da97ba953fe5d45fa631fc025b9b"
+  },
+  "candidateReport": {
+    "path": "build/completion-final/n043-committed-readback-uncertain/native-readback-candidate.json",
+    "sha256": "db92656455ba5b33a12274d52ee47bd748ef0ac9f643e5abb8e6926deaf7ac0f"
+  },
+  "integratedReport": {
+    "path": "build/n043-committed-readback-253-confirmed.tap",
+    "sha256": "b2a78a5c4f2559351f9ce4e6fe9b05634523688d17e11f1be347ac0e56e891d7",
+    "passed": 43,
+    "failed": 0
+  },
+  "previousExpectationReport": {
+    "path": "build/fifteenth-editor-253-r13-chrome-full.tap",
+    "sha256": "8df52f067362a1f311afa15e0c9530044b64b3abd856ec4384da3f9840ebebb0",
+    "failedOldMessageExpectations": 2
+  },
+  "actualWindowsPickerRuns": 0,
+  "targetedExternalRequests": 0
+}

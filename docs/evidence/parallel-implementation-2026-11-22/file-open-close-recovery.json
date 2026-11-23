@@ -1,0 +1,40 @@
+{
+  "results": [
+    "dirty close cancellation preserves tab, dirty, undo, exact recovery, checkpoint and source",
+    "sync-throw: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "transaction-abort: failed discard retains full state; edit undo redo save and final last-tab discard recover",
+    "password Save As removes a previous plaintext checkpoint with automatic recovery disabled",
+    "concurrent file picks reuse one tab and a failed open removes only its provisional tab",
+    "desktop close bridge preserves dirty encrypted files and closes a saved encrypted file without plaintext recovery",
+    "no page/console errors or external requests"
+  ],
+  "observations": [
+    {
+      "mode": "sync-throw",
+      "failurePreservedExactState": true,
+      "undoRedo": true,
+      "saveRecovered": true,
+      "deletedCheckpointId": "b4839eb8-5db8-4829-89a4-d8d8b19cc3c9",
+      "lastTabReplaced": true,
+      "originalBeforeFailureSha256": "dbdb7bbc349a5576abc7c63f905714661bb43b8d826184be1dd36f5a4211f50d",
+      "savedSha256": "8976a585693dba1236069135f086aab26f493076804d4544f011114619e9c379"
+    },
+    {
+      "mode": "transaction-abort",
+      "failurePreservedExactState": true,
+      "undoRedo": true,
+      "saveRecovered": true,
+      "deletedCheckpointId": "c50edea8-e16d-4fa4-89e8-0e006eba076f",
+      "lastTabReplaced": true,
+      "originalBeforeFailureSha256": "dbdb7bbc349a5576abc7c63f905714661bb43b8d826184be1dd36f5a4211f50d",
+      "savedSha256": "8976a585693dba1236069135f086aab26f493076804d4544f011114619e9c379"
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "externalRequests": [],
+  "verifierSha256": "c3afb45cc5974100aa775c2cc7c74f0275e71d5c4020a2cfef71057f050e0c93",
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "f99cff9ed3a0c682d8493feb19708eb25366636a7b8ffc068a2ff1fb56d2d3ed"
+}

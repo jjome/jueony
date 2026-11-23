@@ -1,0 +1,26 @@
+{
+  "checklist": ["N011"],
+  "date": "2026-11-23",
+  "scope": "Character-only style package import into a document with advanced paragraph decoration on its default style",
+  "sourceFormats": ["hwp", "hwpx"],
+  "receivingFormats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "baselineReportSha256": "b862baf6809daed71763db56abd3a3855089a6f7f6fbbf352b433374bb0e9bd9",
+  "candidateReportSha256": "9e7716ec31bf0caddc27afe8da77d8e618f18852f348184d047f60a861d6aa5c",
+  "baselineRejections": 4,
+  "candidateCrossFormatImports": 4,
+  "candidateFocusedTestsPassed": 24,
+  "integratedFocusedTestsPassed": 19,
+  "integratedReportSha256": "310df459c2e514b38bef1ed462c421d555ca45923ab4b8c4b7af1f432614884d",
+  "officialR33Chrome": {
+    "applicationSourceSha256": "a3966ec3264b86d6fb9f78d3fd9fdacf6ae77325becfe4a6cae26e183a2975c7",
+    "reportSha256": "0a4bf4910ff45b4fab865ab7c956462b85d46d1ee3aaeeb752c79787a31145b4",
+    "trustedMenuImportCases": 4,
+    "mixedPackageRejections": 4,
+    "browserErrors": 0,
+    "externalRequests": 0,
+    "modelCalls": 0
+  },
+  "verified": "A standalone character package imports without adopting the receiving default paragraph shape. The default dotted paragraph border, all existing paragraph, tab and border resources, document content and screen layout are preserved. Undo, redo, applying the character style to the intended range, and save-reopen pass in all four format combinations.",
+  "limit": "Tests use synthetic documents. Packages containing a paragraph style still require the receiving paragraph resources to pass the existing portability check."
+}

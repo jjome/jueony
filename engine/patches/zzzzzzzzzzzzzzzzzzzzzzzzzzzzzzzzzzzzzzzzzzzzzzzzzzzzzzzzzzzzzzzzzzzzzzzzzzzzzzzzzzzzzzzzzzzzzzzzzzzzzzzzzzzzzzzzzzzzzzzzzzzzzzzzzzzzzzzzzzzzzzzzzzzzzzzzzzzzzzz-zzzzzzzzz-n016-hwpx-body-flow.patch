@@ -1,0 +1,90 @@
+diff --git a/src/document_core/commands/text_editing.rs b/src/document_core/commands/text_editing.rs
+index cf276d4f..f6528185 100644
+--- a/src/document_core/commands/text_editing.rs
++++ b/src/document_core/commands/text_editing.rs
+@@ -1730,8 +1730,34 @@ impl DocumentCore {
+         )))
+     }
+ 
++    /// A rendered endnote flow in HWP5-origin XML uses the ordinary compositor
++    /// when the body cache is absent. The compositor already measures changes
++    /// to font, wrapping, or column width. Publishing implementation rows here
++    /// would alter the live body-to-endnote boundary without surviving export.
++    pub(in crate::document_core) fn keeps_uncached_hwpx_body(&self, section_idx: usize, para_idx: usize) -> bool {
++        let paragraph = &self.document.sections[section_idx].paragraphs[para_idx];
++        paragraph.line_segs.is_empty()
++            && !paragraph.text.is_empty()
++            && self.pagination.get(section_idx).is_some_and(|section| !section.endnote_paragraphs.is_empty())
++            && {
++                let profile = self.document.layout_profile();
++                profile.hwpx_container() && profile.hwp5_origin_hwpx()
++            }
++            && paragraph.field_ranges.is_empty()
++            && paragraph.range_tags.is_empty()
++            && paragraph.orphan_field_ends.is_empty()
++            && !paragraph.text.contains('\t')
++            && paragraph.hwpx_axis_shift == 0
++            && paragraph.controls.iter().all(|control| matches!(
++                control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Endnote(_)
++            ))
++    }
++
+     /// 지정된 문단의 line_segs를 컬럼 너비 기반으로 재계산한다.
+     pub(crate) fn reflow_paragraph(&mut self, section_idx: usize, para_idx: usize) {
++        if self.keeps_uncached_hwpx_body(section_idx, para_idx) {
++            return;
++        }
+         let default_tab_styles = self.styles.for_section(section_idx);
+         let section = &self.document.sections[section_idx];
+         let page_def = &section.section_def.page_def;
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+index 54970c4d..58d8d07c 100644
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -1066,7 +1066,7 @@ impl DocumentCore {
+ 
+         // 텍스트 폭/높이에 영향을 주는 글자 모양 변경 시 LineSeg 재계산.
+         // 장평/자간은 글꼴 크기처럼 줄나눔과 페이지네이션을 바꾼다.
+-        if char_shape_mods_affect_text_flow(&mods) {
++        if char_shape_mods_affect_text_flow(&mods) && !self.keeps_uncached_hwpx_body(sec_idx, para_idx) {
+             let styles = self.resolve_render_styles_for_section(sec_idx);
+             let section = &self.document.sections[sec_idx];
+             let page_def = &section.section_def.page_def;
+@@ -1152,9 +1152,12 @@ impl DocumentCore {
+         };
+ 
+         {
++            let publish_rows = !self.keeps_uncached_hwpx_body(sec_idx, para_idx);
+             let para = &mut self.document.sections[sec_idx].paragraphs[para_idx];
+             para.apply_char_shape_range(start_offset, end_offset, char_shape_id);
+-            reflow_line_segs(para, available_box, &styles, self.dpi);
++            if publish_rows {
++                reflow_line_segs(para, available_box, &styles, self.dpi);
++            }
+         }
+ 
+         self.document.sections[sec_idx].raw_stream = None;
+@@ -1603,7 +1606,7 @@ impl DocumentCore {
+         // 줄바꿈에 영향을 주는 변경 시 LineSeg 재계산 (compose는 LineSeg 값을 그대로
+         // 사용하므로). 줄간격뿐 아니라 여백/들여쓰기/줄나눔 단위도 사용 가능 폭·토큰
+         // 경계를 바꾼다 — [#4324] para_shape_mods_affect_text_flow(:16 부근) 참고.
+-        if para_shape_mods_affect_text_flow(&mods) {
++        if para_shape_mods_affect_text_flow(&mods) && !self.keeps_uncached_hwpx_body(sec_idx, para_idx) {
+             let styles = self.resolve_render_styles_for_section(sec_idx);
+             let section = &self.document.sections[sec_idx];
+             let page_def = &section.section_def.page_def;
+@@ -1694,10 +1697,13 @@ impl DocumentCore {
+         {
+             let old_id = self.document.sections[sec_idx].paragraphs[para_idx].para_shape_id;
+             let (old_indent, new_indent) = self.para_shape_indents(old_id, para_shape_id);
++            let publish_rows = !self.keeps_uncached_hwpx_body(sec_idx, para_idx);
+             let para = &mut self.document.sections[sec_idx].paragraphs[para_idx];
+             para.para_shape_id = para_shape_id;
+             restamp_indentation(&mut para.line_segs, old_indent, new_indent);
+-            reflow_line_segs(para, available_box, &styles, self.dpi);
++            if publish_rows {
++                reflow_line_segs(para, available_box, &styles, self.dpi);
++            }
+         }
+ 
+         self.document.sections[sec_idx].raw_stream = None;

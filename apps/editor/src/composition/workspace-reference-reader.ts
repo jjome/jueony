@@ -1,4 +1,4 @@
-import {readReferences, type Reference} from '../adapters/files/references.ts';
+import {readScopedReferences, type ExtractionCacheUpdate, type Reference} from '../adapters/files/references.ts';
 import type {TemporaryReference} from '../adapters/files/temporary-references.ts';
 import type {DocumentFrameClient} from '../adapters/iframe/document-client.ts';
 import type {Folder} from '../adapters/storage/legacy-records.ts';
@@ -19,9 +19,10 @@ type WorkspaceReferenceInput = {
   temporary?: TemporaryReference[];
   pdfOcr?: boolean;
   skipUnavailable?: true;
+  request?: string;
 };
 
-export function readWorkspaceReferences(input: WorkspaceReferenceInput,signal: AbortSignal,cache?:Parameters<typeof readReferences>[8]) {
+export function readWorkspaceReferences(input: WorkspaceReferenceInput,signal: AbortSignal,cache?:ExtractionCacheUpdate) {
   const {scope,selected,folders,reader,openDocuments,temporary,pdfOcr}=input;
   const live=openDocuments?async (handle: FileSystemFileHandle)=>{
     for(const document of openDocuments()){
@@ -36,6 +37,6 @@ export function readWorkspaceReferences(input: WorkspaceReferenceInput,signal: A
       return {revision:snapshot.revision,text:snapshot.plainText??snapshot.nodes.map(node=>node.text).join('\n')};
     }
   }:undefined;
-  return readReferences(selected,folders,scope.workspaceId,bytes=>reader.readReferenceDetails?.(bytes)??reader.readReference(bytes),
-    signal,live,temporary?{chatId:scope.chatId,items:temporary}:undefined,pdfOcr,cache,input.skipUnavailable);
+  return readScopedReferences(scope,{selected,folders,live,temporary,skipUnavailable:input.skipUnavailable},
+    bytes=>reader.readReferenceDetails?.(bytes)??reader.readReference(bytes),signal,{pdfOcr,cache,request:input.request});
 }

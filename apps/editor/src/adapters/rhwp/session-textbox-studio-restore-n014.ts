@@ -1,12 +1,16 @@
-import {validateTextBoxBookmark} from '../../modules/preferences/public/index.ts';
+import {validateCellTextBoxBookmark,validateTextBoxBookmark} from '../../modules/preferences/public/index.ts';
 import type {TextBoxBookmark} from '../../modules/preferences/public/index.ts';
 import {auditTextBoxOwnerCapabilityN014} from './session-textbox-owner-capability-n014.ts';
+import {resolveCellTextBoxBookmark} from './session-cell-textbox.ts';
+import {readRootTextBoxWrappedLineStart,sameTextBoxVisualCaret} from './session-textbox.ts';
 
 type Position={sectionIndex:number;paragraphIndex:number;charOffset:number;parentParaIndex?:number;controlIndex?:number;cellIndex?:number;cellParaIndex?:number;cellPath?:{controlIndex:number;cellIndex:number;cellParaIndex:number}[];isTextBox?:boolean};
 
 export type StudioTextBoxCursorPortN014={
  getPosition():Position;
  moveTo(position:Position):void;
+ moveToLineStart?():void;
+ getRect?():{pageIndex:number;x:number;y:number;height:number}|null;
  setAnchor():void;
  clearSelection():void;
  getSelection():{anchor:Position;focus:Position}|null;
@@ -22,7 +26,7 @@ export type StudioTextBoxCursorPortN014={
 
 export type StudioTextBoxRestoreInputN014={
  cursor:StudioTextBoxCursorPortN014;
- wasm:{borrowDocumentHandle?():unknown};
+ wasm:{requiresPasswordForSave?:boolean;borrowDocumentHandle?():unknown};
 };
 
 const callback={restoreSessionTextBox:()=>true};
@@ -36,8 +40,8 @@ function same(left:Position|undefined,right:Position):boolean{
   ||left.parentParaIndex!==right.parentParaIndex||left.controlIndex!==right.controlIndex||left.cellIndex!==right.cellIndex
   ||left.cellParaIndex!==right.cellParaIndex||left.isTextBox!==true)return false;
  const a=left.cellPath,b=right.cellPath;
- return Array.isArray(a)&&Array.isArray(b)&&a.length===1&&b.length===1&&a[0].controlIndex===b[0].controlIndex
-  &&a[0].cellIndex===b[0].cellIndex&&a[0].cellParaIndex===b[0].cellParaIndex;
+ return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((entry,index)=>
+  entry.controlIndex===b[index].controlIndex&&entry.cellIndex===b[index].cellIndex&&entry.cellParaIndex===b[index].cellParaIndex);
 }
 function capability(input:StudioTextBoxRestoreInputN014,target:Position){
  const document=(input.wasm.borrowDocumentHandle?.()??input.wasm) as any;
@@ -49,26 +53,63 @@ function resetModes(cursor:StudioTextBoxCursorPortN014){
  cursor.exitHeaderFooterMode();cursor.exitFootnoteMode();cursor.clearSelection();cursor.exitCellSelectionMode();cursor.exitBlockSelectionMode();
  cursor.exitTableObjectSelection();cursor.exitPictureObjectSelection();
 }
-function rollback(cursor:StudioTextBoxCursorPortN014,position:Position,selection:{anchor:Position;focus:Position}|null){
+function rollback(input:StudioTextBoxRestoreInputN014,position:Position,selection:{anchor:Position;focus:Position}|null,
+ wrappedStart:ReturnType<typeof readRootTextBoxWrappedLineStart>){
+ const {cursor,wasm}=input;
  try{
   resetModes(cursor);
   if(selection){cursor.moveTo(selection.anchor);cursor.setAnchor();cursor.moveTo(selection.focus);}
   else cursor.moveTo(position);
   cursor.resetPreferredX();
+  if(!wrappedStart||!same(cursor.getPosition(),position)
+   ||!sameTextBoxVisualCaret(readRootTextBoxWrappedLineStart(wasm,position),wrappedStart))return;
+  try{
+   cursor.moveToLineStart?.();
+   if(same(cursor.getPosition(),position)&&sameTextBoxVisualCaret(cursor.getRect?.(),wrappedStart))return;
+  }catch{/* Keep the logical rollback if the old visual layout cannot be reapplied. */}
+  cursor.moveTo(position);cursor.resetPreferredX();
  }catch{/* Restoration failed closed; never report a successful text-box restore. */}
+}
+
+function restoreVerifiedSelection(
+ input:StudioTextBoxRestoreInputN014,focus:Position,anchor:Position|undefined,verify:()=>boolean,adjustFocus?:()=>void,
+):boolean{
+ const {cursor,wasm}=input;
+ const original=cursor.getPosition(),originalSelection=cursor.getSelection();
+ const originalWrap=cursor.moveToLineStart&&cursor.getRect?readRootTextBoxWrappedLineStart(wasm,original):undefined;
+ const originalVisual=originalWrap&&sameTextBoxVisualCaret(cursor.getRect?.(),originalWrap)?originalWrap:undefined;
+ try{
+  resetModes(cursor);
+  if(anchor){cursor.moveTo(anchor);cursor.setAnchor();}
+  cursor.moveTo(focus);cursor.resetPreferredX();
+  adjustFocus?.();
+  if(!same(cursor.getPosition(),focus))throw new Error('focus-readback');
+  const selection=cursor.getSelection();
+  if(anchor){if(!selection||!same(selection.anchor,anchor)||!same(selection.focus,focus))throw new Error('selection-readback');}
+  else if(selection||cursor.hasSelection())throw new Error('unexpected-selection');
+  if(!verify())throw new Error('owner-readback');
+  return true;
+ }catch{
+  rollback(input,original,originalSelection,originalVisual);return false;
+ }
 }
 
 /**
  * Studio-side cursor mutation for a previously validated TextBoxBookmark.
  *
- * The public callback is deliberately root-only.  Both endpoints must resolve
- * to the same exact owner/story and addressable geometry before any cursor
- * state is changed.  The live selection and owner evidence are read back after
- * the move; ambiguity never becomes a successful restore.
+ * Both endpoints must resolve to the same owner and addressable geometry.
+ * The live selection and owner evidence are checked again after the move.
  */
 export function restoreStudioTextBoxCursorN014(input:StudioTextBoxRestoreInputN014|undefined,value:unknown):boolean{
+ if(!input)return false;
+ const cellBookmark=validateCellTextBoxBookmark(value);
+ if(cellBookmark){
+  const target=resolveCellTextBoxBookmark(input.wasm,cellBookmark);
+  return !!target&&restoreVerifiedSelection(input,target.focus,target.anchor,
+   ()=>!!resolveCellTextBoxBookmark(input.wasm,cellBookmark));
+ }
  const saved=validateTextBoxBookmark(value);
- if(!input||!saved)return false;
+ if(!saved)return false;
  const focus=point(saved,saved.caret),anchor=saved.anchor?point(saved,saved.anchor):undefined;
  let focusCapability:ReturnType<typeof capability>,anchorCapability:ReturnType<typeof capability>;
  try{
@@ -77,20 +118,13 @@ export function restoreStudioTextBoxCursorN014(input:StudioTextBoxRestoreInputN0
   if(focusCapability.address.section!==anchorCapability.address.section||focusCapability.address.parentParagraph!==anchorCapability.address.parentParagraph
    ||focusCapability.address.path[0]?.controlIndex!==anchorCapability.address.path[0]?.controlIndex)return false;
  }catch{return false;}
- const cursor=input.cursor,original=cursor.getPosition(),originalSelection=cursor.getSelection();
- try{
-  resetModes(cursor);
-  if(anchor){cursor.moveTo(anchor);cursor.setAnchor();}
-  cursor.moveTo(focus);cursor.resetPreferredX();
-  if(!same(cursor.getPosition(),focus))throw new Error('focus-readback');
-  const selection=cursor.getSelection();
-  if(anchor){if(!selection||!same(selection.anchor,anchor)||!same(selection.focus,focus))throw new Error('selection-readback');}
-  else if(selection||cursor.hasSelection())throw new Error('unexpected-selection');
+ const wrappedStart=saved.focusAffinity?readRootTextBoxWrappedLineStart(input.wasm,focus):undefined;
+ if(saved.focusAffinity&&(!wrappedStart||!input.cursor.moveToLineStart||!input.cursor.getRect))return false;
+ return restoreVerifiedSelection(input,focus,anchor,()=>{
   const currentFocus=capability(input,focus),currentAnchor=anchor?capability(input,anchor):currentFocus;
-  if(!currentFocus||!currentAnchor||currentFocus.evidenceFingerprint!==focusCapability.evidenceFingerprint
-   ||currentAnchor.evidenceFingerprint!==anchorCapability.evidenceFingerprint)throw new Error('owner-readback');
-  return true;
- }catch{
-  rollback(cursor,original,originalSelection);return false;
- }
+  return !!currentFocus&&!!currentAnchor&&currentFocus.evidenceFingerprint===focusCapability?.evidenceFingerprint
+   &&currentAnchor.evidenceFingerprint===anchorCapability?.evidenceFingerprint
+   &&(!wrappedStart||sameTextBoxVisualCaret(input.cursor.getRect!(),wrappedStart)
+    &&sameTextBoxVisualCaret(readRootTextBoxWrappedLineStart(input.wasm,focus),wrappedStart));
+ },wrappedStart?()=>input.cursor.moveToLineStart!():undefined);
 }

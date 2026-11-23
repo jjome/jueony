@@ -1,0 +1,28 @@
+{
+  "checklist": ["N007"],
+  "date": "2026-11-23",
+  "scope": "Insertion before the last repeated title with noncrossing merged title cells in a complete grid",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "r33NativeBaselineReportSha256": "8a82ff3e86eff26baafb85bd7f6f5ff255c3447f3d6cabf46067e0c46f669a1c",
+  "candidateReportSha256": "712fc3dbbdb62178bf1bbeac94746253540b0c2cb95187d4b757d493e66e7273",
+  "candidate": {
+    "topologies": 6,
+    "successfulEdits": 24,
+    "rejectedBeforeProvider": 24,
+    "pageGrowthRejectedBeforeApproval": 4
+  },
+  "integratedFocusedTestsPassed": 61,
+  "integratedFocusedReportSha256": "541a358b0155c71410bfaaab6d0309177205c5a78dc153010b963e9ab8c4e014",
+  "officialR34Chrome": {
+    "applicationSourceSha256": "f36b1c779e78d70ec5921b21f4f6c09f794c91c339db135811633e32d8d9ca59",
+    "reportSha256": "d308fc6748b9b87d022a3f17e5c1ea68a1af0005c2af609f8ac7d6fcf8fc3a87",
+    "successfulEdits": 4,
+    "crossingRejectionsBeforeProvider": 4,
+    "actualLocalQwenCalls": 8,
+    "errors": 0,
+    "externalRequests": 0
+  },
+  "verified": "Requires complete rectangular coverage and independently witnessed row and column sizes. Existing merged title text, style and page-by-page position before the insertion stay intact. The editing paths verify cancellation, saved bytes on reopen and exact undo and redo.",
+  "limit": "Uses one- and two-page synthetic documents. The isolated candidate used mocked generation and the official Chrome run used local Qwen. Merges crossing the insertion line, merged body cells, protected content and three-page layouts remain outside this insertion operation."
+}

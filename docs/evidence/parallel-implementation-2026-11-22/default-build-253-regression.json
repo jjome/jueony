@@ -1,0 +1,43 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "fbe1c85871eaf53d4899480ff92540e1c978cadbce41feb7ec9dd01d62531dcb",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "b2371ef899e66c85b03e78175402b574e6f5e6f05bb8a6fb8fdf90b68b59d7f5"
+  },
+  "editor": {
+    "tests": 2373,
+    "pass": 2372,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "2633c1d89b268914af639607a23a5c651ac0c63c4511ccd93aad2d13ed5c5961",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 146,
+    "pass": 146,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "ac021ea83365fa7c514d281be560cf509a8cf67134121af83fbd0737c070bf33"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 648,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "qwen-nested-top-caption-attachment-251.json",
+    "qwen-trailing-root-subdivision-251.json",
+    "table-cell-endnote-stored-character-style-251.json",
+    "nested-top-caption-removal-251.json",
+    "style-gallery-stored-date-roundtrip-252.json",
+    "offline-mock-two-page-spanning-cell-subdivision-251.json",
+    "hwp-table-cell-endnote-style-paint-253.json",
+    "institution-offline-assets-253.json"
+  ]
+}

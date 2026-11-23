@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N033"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "scope": "Synthetic HWP/HWPX with a verified project title containing 이전, processed through native attachment extraction, lexical and SQLite BM25 ranking, workspace context, and launcher provider message construction.",
+  "baseline": "The word 이전 within the verified project title bypassed explicit edition selection and allowed an obsolete 20,000 won value into a current request.",
+  "checks": {"missingEvidenceSentNoSources": 8, "pastEditionOnly": 4, "currentEditionOnly": 4, "explicitComparisonPreservedBoth": 4},
+  "baselineReport": {
+    "path": "build/completion-final/n033-project-transfer-253/baseline.json",
+    "sha256": "8de364103a59ca7d093f7dd3a548074f71e6fe676b601d5a0565a064c6427477"
+  },
+  "candidateReport": {
+    "path": "build/completion-final/n033-project-transfer-253/candidate.json",
+    "sha256": "589b92c573f8b3535457b5af8fdea8f80336b7ef9b74f13ebce34848a952902f"
+  },
+  "integratedReport": {
+    "path": "build/n033-project-transfer-253-integrated.tap",
+    "sha256": "f306fa1c3de1054a7b9295d4ccfa59d46696066135cdda3acd608d6d37f7e10e",
+    "passed": 61,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

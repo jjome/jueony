@@ -1,0 +1,36 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "8c77673415050c703a8615ad028a103131ea46c893e76cf416b9f33c20628f11",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "28b41b4e471b25ae5db39403456682e05b457616fe470b7b62da1a0668e2ca07"
+  },
+  "editor": {
+    "tests": 2429,
+    "pass": 2428,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "4629e0f2b7a7abca7335995d69380fd4122aee9bdc84371c81367afa2c4d3198",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 150,
+    "pass": 150,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "7a68d284d1cce486cb1ca061848e3b1bd4707fa78cd17232cf6ca94ca6867a0f"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 653,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "default-build-253-r13-regression.json",
+    "layout-query-and-review-archive-race-253.json",
+    "manual-replay-preserved-body-tabs-253.json"
+  ]
+}

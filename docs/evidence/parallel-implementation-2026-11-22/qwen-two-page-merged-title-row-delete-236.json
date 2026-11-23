@@ -1,0 +1,106 @@
+{
+  "task": "N007",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "0aca927f695a361e39c4983313ab891a6ab7f58153689547e4facf7f2019cee7",
+  "rawBrowserReportSha256": "2bbc2abf02ca5be7a049e27574a66f96832b5ff00c6cca2f93b85c6f9a4a5352",
+  "provider": "Actual local Qwen",
+  "modelCalls": 6,
+  "focusedTestsPassed": 37,
+  "typescriptDiagnostics": 0,
+  "externalRequests": [],
+  "errors": [],
+  "accepted": [
+    {
+      "format": "hwp",
+      "sourceSha256": "f9747cf286c789858aa0845524cef982e2123e4cf5af2f29c582491a231db504",
+      "savedSha256": "d43e89781928b6d9679609e94abca4005047f9f8a9906978d6edd78cba07a516",
+      "parentPages": [
+        2,
+        2
+      ],
+      "repeatedTitleFragmentsBeforeAndAfter": [
+        2,
+        2
+      ],
+      "mergedTitleBeforeAndAfter": [
+        2,
+        1
+      ],
+      "titleStoredHeightBeforeAndAfter": [
+        8700,
+        4200
+      ],
+      "oneUndoAndRedo": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "6dc7add0a31d9ceb0ee2aaf9aa64437587e687dc12c0f44c8b515ccd39b87752",
+      "savedSha256": "7944d1f4e94ccde614863f1e10732e5b3b8fbcad4f7401b899bd7564949a8531",
+      "parentPages": [
+        2,
+        2
+      ],
+      "repeatedTitleFragmentsBeforeAndAfter": [
+        2,
+        2
+      ],
+      "mergedTitleBeforeAndAfter": [
+        2,
+        1
+      ],
+      "titleStoredHeightBeforeAndAfter": [
+        8700,
+        4200
+      ],
+      "oneUndoAndRedo": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true
+    }
+  ],
+  "refused": [
+    {
+      "format": "hwp",
+      "rows": 17,
+      "mode": "wrap",
+      "beforePages": 2,
+      "modelCalls": 1,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwp",
+      "rows": 19,
+      "mode": "too-many-pages",
+      "beforePages": 3,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 17,
+      "mode": "wrap",
+      "beforePages": 2,
+      "modelCalls": 1,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    },
+    {
+      "format": "hwpx",
+      "rows": 19,
+      "mode": "too-many-pages",
+      "beforePages": 3,
+      "modelCalls": 0,
+      "refusedBeforeReview": true,
+      "volatileAndDiskUnchanged": true
+    }
+  ],
+  "wrappedCaseNativeEvidence": {
+    "lastBodyRow": 15,
+    "rowNumbering": "zero-based",
+    "originalHeightPx": 120,
+    "publishedHeightAfterDeletePx": 93.8
+  }
+}

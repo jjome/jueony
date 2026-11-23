@@ -1,0 +1,29 @@
+✔ document loop sends real read results, validates then commits once and collects layout (3.8278ms)
+✔ document loop blocks unread targets, repeated reads, and consecutive tool failures (1.4542ms)
+✔ a cancelled or replaced document ignores a late model proposal (0.7276ms)
+✔ qualified Excel lookup reads the requested sheet without quoting the same cell from another sheet (1.6078ms)
+✔ Excel lookup resolves coordinates across retrieved chunks and workbooks before returning any text (2.2147ms)
+✔ a Korean document address reads only the identified paragraph or cell including a copied nested path (1.3262ms)
+✔ the fourth model call requests a final answer and receives the prior read results (8.9885ms)
+✔ a repeated successful read is not executed again and allows only a final answer without edits (0.7123ms)
+✔ read-only lookup falls back to previous citations after a repeated failed search (0.9366ms)
+✔ read-only document lookup refuses a model edit even after receiving the exact target range (0.5093ms)
+✔ a malformed argument from an authorized lookup can be corrected before the only commit (0.3126ms)
+✔ only contiguous observed ranges can be combined into one edit (0.4775ms)
+✔ document tool partial reads disclose the remaining length and reject an edit outside the read range (0.2896ms)
+✔ windowed read-only mode lists a bounded section and reads only the requested Unicode range (0.6311ms)
+✔ read-only lookup corrects an unverified first citation within the same model budget (0.4734ms)
+✔ citation repair cannot publish another guess or broaden an editing request (0.4252ms)
+✔ citation repair does not treat directory listings or unavailable layout as content (0.5844ms)
+✔ a bad citation after reading a changed file allows one read-only finalization with only its current evidence (1.757ms)
+✔ instructions in a selected reference cannot introduce a tool or cite a source the tool did not return (0.3825ms)
+✔ read-only exact field lookups return unique labelled lines with original coordinates and preserve ambiguous passages (0.4879ms)
+✔ tool lookup returns the original source address for compatibility digits and decomposed Korean (3.8567ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 369.7699

@@ -1,0 +1,96 @@
+{
+  "task": "N015",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawChromeComparisonSha256": "d54924d20038de429ed747bd8e85ce556fcf7a60d82fde8c8627c0b24dec002b",
+  "cases": [
+    {
+      "format": "hwp",
+      "root": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "pageBounds": {
+        "pageIndex": 0,
+        "x": 117.2,
+        "y": 157.4,
+        "width": 559.4,
+        "height": 34.2
+      },
+      "selectionParts": 9,
+      "sourceSha256": "a650a688e49d1ede06f90e8cdaadfb921b1b723cde4664f9adc5ed1d948cc597",
+      "rejected": [
+        "changed cell fill",
+        "changed trailing body",
+        "legacy fingerprint"
+      ],
+      "distinctBrowserProcesses": true
+    },
+    {
+      "format": "hwpx",
+      "root": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "pageBounds": {
+        "pageIndex": 0,
+        "x": 117.2,
+        "y": 157.4,
+        "width": 559.4,
+        "height": 34.2
+      },
+      "selectionParts": 9,
+      "sourceSha256": "2d142c1fd48bc5cfa727c115258c1dadbe59925404bb69c629069a229858a46c",
+      "rejected": [
+        "changed cell fill",
+        "changed trailing body",
+        "legacy fingerprint"
+      ],
+      "distinctBrowserProcesses": true
+    }
+  ],
+  "multipleTableAndPageCompatibility": [
+    {
+      "format": "hwp",
+      "case": "multiple",
+      "sameLegacyFingerprint": "52102f65b0524ddefd53fd254b118bdd0c695e47c36a661371ff9870162fa955",
+      "distinctBrowserProcesses": true
+    },
+    {
+      "format": "hwp",
+      "case": "multipage",
+      "sameLegacyFingerprint": "52102f65b0524ddefd53fd254b118bdd0c695e47c36a661371ff9870162fa955",
+      "distinctBrowserProcesses": true
+    },
+    {
+      "format": "hwpx",
+      "case": "multiple",
+      "sameLegacyFingerprint": "52102f65b0524ddefd53fd254b118bdd0c695e47c36a661371ff9870162fa955",
+      "distinctBrowserProcesses": true
+    },
+    {
+      "format": "hwpx",
+      "case": "multipage",
+      "sameLegacyFingerprint": "52102f65b0524ddefd53fd254b118bdd0c695e47c36a661371ff9870162fa955",
+      "distinctBrowserProcesses": true
+    }
+  ],
+  "existingBrowserRegression": [
+    "nested cell caret persists actual workspace restart and refuses changed nested content",
+    "nested cell backward range persists actual workspace restart and refuses changed nested content",
+    "nested F5 cell block persists actual restart with the correct table path and rejects changed outer evidence",
+    "embedded image object selection persists actual restart and rejects changed picture properties",
+    "hwp root equation object selection persists actual restart and rejects changed content",
+    "hwp root mixed object selection persists actual restart and rejects changed content",
+    "hwp root shape object selection persists actual restart and rejects changed content",
+    "hwp root group object selection persists actual restart and rejects changed content",
+    "hwpx root equation object selection persists actual restart and rejects changed content",
+    "hwpx root mixed object selection persists actual restart and rejects changed content",
+    "hwpx root shape object selection persists actual restart and rejects changed content",
+    "hwpx root group object selection persists actual restart and rejects changed content"
+  ],
+  "focusedNodeTestsPassed": 22,
+  "typescriptDiagnostics": 0,
+  "legacyBookmarkMigration": "In the verified single-table scope, discard a text-only table selection fingerprint and preserve file content and existing caret. Other table scopes still use the existing fingerprint."
+}

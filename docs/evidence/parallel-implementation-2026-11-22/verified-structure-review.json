@@ -1,0 +1,115 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "caption-preview-fixture",
+  "modelCalls": 16,
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "mixed",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “접수 설명” → “검😀 내용”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "9762c4fcc446a71f2ddb7ad801a91dada5a8450717230e3dffb397a37eb91d4b",
+      "savedSha256": "9dea0db6e08f96deec3ac60ceb588ef4774601ce3e36a5438aee8eda5b9b6bd9"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "mixed",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 1번째 문단 · 문구 “접수 설명” → “검😀 내용”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "21da4825fb9e54e18e8b6095be6efbb28d0b579ec5c05066403be646c5cb3865",
+      "savedSha256": "570418a563d5a0a36b2957d9c950d8ba988ceb56ccdf567665cab10e5f1ee319"
+    },
+    {
+      "format": "hwp",
+      "scenario": "reflow",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 2번째 문단 · 문구 (빈 문단) → “새 둘째 캡션”, 글줄 수 1줄 → 2줄"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "9c4f29695c636f3aca5a6166e6afc023706844a80fd26e94d2ef3ef08b9a7faa",
+      "savedSha256": "549a0db5e7342e5095037338bc156e2b63337cda49c5ff491dede83f8682e491"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "reflow",
+      "structureLines": [
+        "1구역 2문단 1번 표의 1번째 셀의 중첩 표 (1번) · 1쪽 표 위 캡션 2번째 문단 · 문구 (빈 문단) → “새 둘째 캡션”, 글줄 수 1줄 → 2줄"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "siblingAndRunsPreserved": true,
+      "sourceSha256": "8d0adb31e19df7777fedf5ea5d364bfbc48bb987d6e0b652af9eec11bd40c0d4",
+      "savedSha256": "af364c1ae81f42c13d301f5834a769753d7a9fa9b384ddb7cb89221f79fb5ffe"
+    },
+    {
+      "format": "hwp",
+      "scenario": "shape",
+      "structureLines": [
+        "1구역 1문단 도형 (개체 3번) · 채우기 #ffffff → #3478ab"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "neighborAndBodyPreserved": true,
+      "sourceSha256": "a334f879eb38985dd9e90bd7c881abfe5d7c31a193c7768db17eacf90498bbb2",
+      "savedSha256": "a2ed755e1fd68b2ff45f929b33eb124512307f3be4678f3ad63d733b8c91db84"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "shape",
+      "structureLines": [
+        "1구역 1문단 도형 (개체 3번) · 채우기 #ffffff → #3478ab"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "neighborAndBodyPreserved": true,
+      "sourceSha256": "5430b5d98ba8b5d148b21fbff53a169a9266b87b62cd5fee8f1b1b9085715a9d",
+      "savedSha256": "226070d42e7aeae302c940aba7db569c569b235d4949e6940cb1e5397216c1ce"
+    },
+    {
+      "format": "hwp",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 · 머리말 (양쪽 기본) · 문구 “접수 😀 전” → “수정 😀 후”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "footerAndBodyPreserved": true,
+      "sourceSha256": "ceb6318c068507bb22b25e5426e543389475cedc004c0beeebf5dfbbfd1bd01c",
+      "savedSha256": "241fbddd848b1c10096f5622c81665323126226e22b5f0c44d24cde9191da13f"
+    },
+    {
+      "format": "hwpx",
+      "scenario": "header",
+      "structureLines": [
+        "1구역 · 머리말 (양쪽 기본) · 문구 “접수 😀 전” → “수정 😀 후”"
+      ],
+      "unchangedBeforeReview": true,
+      "cancelUnchanged": true,
+      "savedAndReopened": true,
+      "footerAndBodyPreserved": true,
+      "sourceSha256": "d40c85ac5a252f99bef31f728ec87b7078b8d8841c43f8802a24d2fd1eecc8cf",
+      "savedSha256": "4a39ba3009f72f6d8d1ce2ba77242f28a72d3fc4606f181521914b9444750586"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "5f8c681b9b07b941a8f080617df4a1e6523d41665751ccb3b6ef9b8a83f53828",
+  "engineWasmSha256": "bc1956f483f200d064a493bea63528b7f97b6d1c540559e356f8812744675aec"
+}

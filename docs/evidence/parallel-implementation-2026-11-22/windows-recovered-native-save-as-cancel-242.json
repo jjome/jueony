@@ -1,0 +1,46 @@
+{
+  "checklist": [
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "app": "242 r2 Windows WebView2 review host",
+  "scenario": "Restart with a dirty checkpoint and no native file binding, cancel native Save As, save to a new path, resave and reopen",
+  "cases": [
+    {
+      "format": "hwp",
+      "reportSha256": "8a36ac7c4a280f8305afec77dbdcceb1667d6ec6bed8b93e022a8de787dc46c6",
+      "browser": "Edg/157.0.4341.60",
+      "build": {
+        "appSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+        "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+        "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1"
+      },
+      "originalSha256": "b1ff10f70bd6d9cf7b6cba5e5a94c9f056bbc6bf048f3586a8eaec7ccdc3bded",
+      "initialCopySha256": "6f35bafc80da87b0061ff289f860521f71c0bbbb2e66671ca8378c359abc78f3",
+      "resavedCopySha256": "6eb65aaab0ec88e0e2f76f5f0102d0f70f627dcb38308d18488cd31b8d2d213f",
+      "sameOriginalFileId": true,
+      "newCopyFileId": true,
+      "preservedCancelledCheckpointSeal": true,
+      "resavedNativeBindingUnchanged": true,
+      "sameFormatReopen": true
+    },
+    {
+      "format": "hwpx",
+      "reportSha256": "2b98b8ab823b2af056add131d22a5d23b366f7a23281e54424e87ce56ead762c",
+      "browser": "Edg/157.0.4341.60",
+      "build": {
+        "appSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+        "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+        "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1"
+      },
+      "originalSha256": "19385a2d90803e2e04cc469b3b76ef4ef4fc49191be71608f9215597bbde1c5e",
+      "initialCopySha256": "e3b19fd54a9344657b8f95fbbe7a6ef1b1d3192bf125ff1c2007114409d5beac",
+      "resavedCopySha256": "d3d0e6addfd121db851af82ccd99d8ba3c6f6be564c5dabd37d35b5c494ba71c",
+      "sameOriginalFileId": true,
+      "newCopyFileId": true,
+      "preservedCancelledCheckpointSeal": true,
+      "resavedNativeBindingUnchanged": true,
+      "sameFormatReopen": true
+    }
+  ]
+}

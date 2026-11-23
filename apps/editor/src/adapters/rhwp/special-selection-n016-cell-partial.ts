@@ -79,7 +79,7 @@ type Field = Readonly<{
   location: Readonly<{
     sectionIndex: number;
     paraIndex: number;
-    path: readonly [Readonly<{type: 'cell'; controlIndex: number; cellIndex: number; paraIndex: number}>];
+    path: readonly Readonly<{type: 'cell'; controlIndex: number; cellIndex: number; paraIndex: number}>[];
   }>;
   startCharIdx: number;
   endCharIdx: number;
@@ -92,7 +92,7 @@ type Field = Readonly<{
 type Owner = Readonly<{
   listId: number;
   isCell: true;
-  hostListId: 0;
+  hostListId: number;
   sectionIndex: number;
   hostPara: number;
   controlIndex: number;
@@ -199,20 +199,18 @@ function sameOwner(left: CellPartialPositionN016, right: CellPartialPositionN016
 function field(value: unknown): Field | undefined {
   if (!record(value) || value.fieldType !== 'clickhere' || value.cellField !== false || !record(value.location)) return;
   const rawPath = value.location.path;
-  if (!Array.isArray(rawPath) || rawPath.length !== 1 || !record(rawPath[0]) || rawPath[0].type !== 'cell') return;
+  if (!Array.isArray(rawPath) || rawPath.length < 1 || rawPath.length > 8 || !rawPath.every(step =>
+    record(step) && step.type === 'cell' && index(step.controlIndex) && index(step.cellIndex) && index(step.paraIndex))) return;
   if (
     !positive(value.fieldId)
     || !index(value.location.sectionIndex)
     || !index(value.location.paraIndex)
-    || !index(rawPath[0].controlIndex)
-    || !index(rawPath[0].cellIndex)
-    || !index(rawPath[0].paraIndex)
     || !index(value.startCharIdx)
     || !index(value.endCharIdx)
     || value.endCharIdx <= value.startCharIdx
     || !positive(value.listId)
     || !index(value.paraInList)
-    || value.paraInList !== rawPath[0].paraIndex
+    || value.paraInList !== rawPath.at(-1).paraIndex
     || typeof value.editableInForm !== 'boolean'
     || typeof value.value !== 'string'
   ) return;
@@ -220,7 +218,7 @@ function field(value: unknown): Field | undefined {
 }
 
 function owner(value: unknown): Owner | undefined {
-  if (!record(value) || value.isCell !== true || value.hostListId !== 0) return;
+  if (!record(value) || value.isCell !== true || !index(value.hostListId)) return;
   if (
     !positive(value.listId)
     || !index(value.sectionIndex)
@@ -288,7 +286,7 @@ function liveSelection(cursor: CellPartialCursorPortN016): {
   return {focus, anchor};
 }
 
-function flatParagraph(document: CellPartialDocumentPortN016, section: number, paragraph: number): number | undefined {
+function flatParagraph(document: Pick<CellPartialDocumentPortN016, 'getSectionCount' | 'getParagraphCount'>, section: number, paragraph: number): number | undefined {
   const sectionCount = document.getSectionCount();
   if (!index(sectionCount) || section >= sectionCount) return;
   let flat = paragraph;
@@ -302,9 +300,30 @@ function flatParagraph(document: CellPartialDocumentPortN016, section: number, p
   return index(count) && paragraph < count ? flat : undefined;
 }
 
-function evidence(
-  document: CellPartialDocumentPortN016,
-  targetPosition: Omit<CellPartialPositionN016, 'charOffset'>,
+export function readUnlockedClickHereTableControlsN016(
+  document: Pick<CellPartialDocumentPortN016, 'getSectionCount' | 'getParagraphCount'> & Partial<Pick<CellPartialDocumentPortN016, 'getControls'>>,
+  section: number,
+  parentParagraph: number,
+  path: readonly CellPartialPathEntryN016[],
+  owners: readonly Pick<Owner, 'hostListId' | 'controlIndex'>[],
+): Record<string, unknown>[] | undefined {
+  const flat = flatParagraph(document, section, parentParagraph);
+  const rawControls = parse(document.getControls?.());
+  if (flat === undefined || !Array.isArray(rawControls) || rawControls.length > MAX_ENTRIES || owners.length !== path.length) return;
+  const controls: Record<string, unknown>[] = [];
+  for (const [depth, owner] of owners.entries()) {
+    const paragraph = path[depth - 1]?.cellParaIndex ?? flat;
+    const matches = rawControls.filter(item => record(item) && item.list === owner.hostListId && item.para === paragraph
+      && item.controlIndex === owner.controlIndex && item.ctrlId === 'tbl');
+    if (matches.length !== 1 || !record(matches[0].props) || matches[0].props.Lock !== 0) return;
+    controls.push(matches[0]);
+  }
+  return controls;
+}
+
+export function readCellPartialClickHereEvidence(
+  document: Omit<CellPartialDocumentPortN016, 'identity' | 'revision'>,
+  targetPosition: {sectionIndex: number; parentParaIndex: number; cellPath: readonly CellPartialPathEntryN016[]},
   selectionStart: number,
   selectionEnd: number,
   expectedFieldId?: number,
@@ -319,7 +338,9 @@ function evidence(
   geometryFingerprint: string;
   selectionFingerprint: string;
 }> | undefined {
-  const pathJson = JSON.stringify(targetPosition.cellPath);
+  const {sectionIndex, parentParaIndex, cellPath} = targetPosition;
+  if (cellPath.length < 1 || cellPath.length > 8) return;
+  const pathJson = JSON.stringify(cellPath);
   const length = document.getCellParagraphLengthByPath(targetPosition.sectionIndex, targetPosition.parentParaIndex, pathJson);
   if (!index(length, MAX_SCALARS) || selectionEnd > length) return;
   const text = document.getTextInCellByPath(targetPosition.sectionIndex, targetPosition.parentParaIndex, pathJson, 0, length);
@@ -331,11 +352,10 @@ function evidence(
     && item.location.sectionIndex === targetPosition.sectionIndex
     && item.location.paraIndex === targetPosition.parentParaIndex
     && Array.isArray(item.location.path)
-    && item.location.path.length === 1
-    && record(item.location.path[0])
-    && item.location.path[0].controlIndex === targetPosition.controlIndex
-    && item.location.path[0].cellIndex === targetPosition.cellIndex
-    && item.location.path[0].paraIndex === targetPosition.cellParaIndex;
+    && item.location.path.length === cellPath.length
+    && item.location.path.every((step, depth) => record(step)
+      && step.controlIndex === cellPath[depth].controlIndex && step.cellIndex === cellPath[depth].cellIndex
+      && step.paraIndex === cellPath[depth].cellParaIndex);
   if (rawFields.some((item, offset) => sameParagraph(item) && !parsedFields[offset])) return;
   const fields = parsedFields.filter((item): item is Field => Boolean(item) && sameParagraph(item));
   const candidates = fields.filter(item =>
@@ -345,30 +365,38 @@ function evidence(
     && (expectedFieldId === undefined || item.fieldId === expectedFieldId));
   if (candidates.length !== 1) return;
   const target = candidates[0];
+  if (rawFields.filter(item => record(item) && item.fieldId === target.fieldId).length !== 1) return;
+  if (cellPath.length > 1 && rawFields.some((item, offset) => record(item) && item.listId === target.listId
+    && item.paraInList === target.paraInList && (!parsedFields[offset] || !sameParagraph(item)))) return;
   const overlaps = fields.filter(item =>
     Math.max(item.startCharIdx, target.startCharIdx) < Math.min(item.endCharIdx, target.endCharIdx));
   if (overlaps.length !== 1 || overlaps[0].fieldId !== target.fieldId) return;
 
   const model = parse(document.getCursorModel());
   if (!record(model) || !Array.isArray(model.lists) || model.lists.length > MAX_ENTRIES) return;
-  const owners = model.lists.map(owner).filter((item): item is Owner => Boolean(item));
-  const matchedOwners = owners.filter(item => item.listId === target.listId);
-  if (matchedOwners.length !== 1) return;
-  const matchedOwner = matchedOwners[0];
-  if (
-    matchedOwner.sectionIndex !== targetPosition.sectionIndex
-    || matchedOwner.hostPara !== targetPosition.parentParaIndex
-    || matchedOwner.controlIndex !== targetPosition.controlIndex
-    || matchedOwner.cellIndex !== targetPosition.cellIndex
-    || targetPosition.cellParaIndex >= matchedOwner.paraCount
-  ) return;
-
-  const flat = flatParagraph(document, targetPosition.sectionIndex, targetPosition.parentParaIndex);
-  const rawControls = parse(document.getControls());
-  if (flat === undefined || !Array.isArray(rawControls) || rawControls.length > MAX_ENTRIES) return;
-  const controls = rawControls.filter(item => record(item)
-    && item.list === 0 && item.para === flat && item.controlIndex === targetPosition.controlIndex && item.ctrlId === 'tbl');
-  if (controls.length !== 1 || !record(controls[0].props) || controls[0].props.Lock !== 0) return;
+  const rawOwners = new Map<number, unknown[]>();
+  for (const item of model.lists) {
+    if (!record(item) || !positive(item.listId)) continue;
+    const existing = rawOwners.get(item.listId);
+    if (existing) existing.push(item);
+    else rawOwners.set(item.listId, [item]);
+  }
+  const owners: Owner[] = [];
+  let listId = target.listId;
+  for (let depth = cellPath.length - 1; depth >= 0; depth -= 1) {
+    const step = cellPath[depth];
+    const parent = cellPath[depth - 1];
+    const records = rawOwners.get(listId);
+    const current = records?.length === 1 ? owner(records[0]) : undefined;
+    if (!current || current.sectionIndex !== sectionIndex || current.hostPara !== (parent?.cellParaIndex ?? parentParaIndex)
+      || (current.hostListId === 0) !== (depth === 0) || current.controlIndex !== step.controlIndex
+      || current.cellIndex !== step.cellIndex || step.cellParaIndex >= current.paraCount) return;
+    owners.unshift(current);
+    listId = current.hostListId;
+  }
+  const controls = readUnlockedClickHereTableControlsN016(document, sectionIndex, parentParaIndex, cellPath, owners);
+  if (!controls) return;
+  const chain = owners.map((owner, depth) => ({owner, control: controls[depth]}));
 
   const fullValue = Array.from(text).slice(target.startCharIdx, target.endCharIdx).join('');
   const partialValue = Array.from(text).slice(selectionStart, selectionEnd).join('');
@@ -390,7 +418,7 @@ function evidence(
     targetPosition.sectionIndex, targetPosition.parentParaIndex, pathJson, selectionEnd));
   if (!startRect || !endRect) return;
 
-  const ownerFingerprint = hash({owner: matchedOwner, control: controls[0], path: targetPosition.cellPath});
+  const ownerFingerprint = hash(cellPath.length === 1 ? {...chain[0], path: cellPath} : {chain, path: cellPath});
   const fieldFingerprint = hash({target, value, fieldStartInfo, fieldEndInfo});
   const paragraphFingerprint = hash({ownerFingerprint, length, text});
   const geometryFingerprint = hash({startRect, endRect});
@@ -530,7 +558,7 @@ export function captureCellPartialClickHereSelectionN016(
     const selectionStart = Math.min(selected.focus.charOffset, selected.anchor.charOffset);
     const selectionEnd = Math.max(selected.focus.charOffset, selected.anchor.charOffset);
     if (selectionStart === selectionEnd) return;
-    const proof = evidence(document, selected.focus, selectionStart, selectionEnd);
+    const proof = readCellPartialClickHereEvidence(document, selected.focus, selectionStart, selectionEnd);
     const after = seal(document);
     if (!proof || !after || after.identity !== before.identity || after.revision !== before.revision) return;
     const sealed = stable({
@@ -581,7 +609,7 @@ export function restoreCellPartialClickHereSelectionN016(
       cellPath: saved.path,
       isTextBox: false as const,
     };
-    const proof = evidence(document, base, saved.selectionStart, saved.selectionEnd, saved.fieldId);
+    const proof = readCellPartialClickHereEvidence(document, base, saved.selectionStart, saved.selectionEnd, saved.fieldId);
     if (
       !before
       || before.identity !== saved.documentIdentity
@@ -608,7 +636,7 @@ export function restoreCellPartialClickHereSelectionN016(
       throw new Error('selection-readback');
     }
     const after = seal(document);
-    const afterProof = evidence(document, base, saved.selectionStart, saved.selectionEnd, saved.fieldId);
+    const afterProof = readCellPartialClickHereEvidence(document, base, saved.selectionStart, saved.selectionEnd, saved.fieldId);
     if (
       !after
       || after.identity !== before.identity

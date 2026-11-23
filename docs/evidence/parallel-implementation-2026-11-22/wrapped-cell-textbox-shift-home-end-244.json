@@ -1,0 +1,203 @@
+{
+  "checklist": [
+    "N021"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "ff24348b56a8889bbdb3d032383c2b5287ace00acfdd1f45921ed0349f93dfd2",
+    "engineWasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+    "patchCount": 244,
+    "buildEvidenceSha256": "f0da9efef2ba5b673aa398f963ecbac1afdbcdfd81f2fcc3a7797461afa276b9"
+  },
+  "browser": "Windows Chrome",
+  "baselineReportSha256": "dcbf38d612563488ffd8a2cd4a979b449fa98d40a4427785b4fbfe6e83d15e6a",
+  "baselineCorrectResultCount": 4,
+  "reportSha256": "31ac6a596b967aad4b1413485fb3a7ee1cacf0b2a15523791fa337876e24ea96",
+  "correctResultCount": 20,
+  "cases": [
+    {
+      "kind": "wrapped",
+      "format": "hwp",
+      "steps": [
+        {
+          "Home": {
+            "expected": 0,
+            "actual": 0,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 1
+          },
+          "End": {
+            "expected": 4,
+            "actual": 4,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 1
+          }
+        },
+        {
+          "Home": {
+            "expected": 4,
+            "actual": 4,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 5
+          },
+          "End": {
+            "expected": 18,
+            "actual": 18,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 5
+          }
+        },
+        {
+          "Home": {
+            "expected": 18,
+            "actual": 18,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 19
+          },
+          "End": {
+            "expected": 26,
+            "actual": 26,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 19
+          }
+        }
+      ]
+    },
+    {
+      "kind": "wrapped",
+      "format": "hwpx",
+      "steps": [
+        {
+          "Home": {
+            "expected": 0,
+            "actual": 0,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 1
+          },
+          "End": {
+            "expected": 4,
+            "actual": 4,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 1
+          }
+        },
+        {
+          "Home": {
+            "expected": 4,
+            "actual": 4,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 5
+          },
+          "End": {
+            "expected": 18,
+            "actual": 18,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 5
+          }
+        },
+        {
+          "Home": {
+            "expected": 18,
+            "actual": 18,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 19
+          },
+          "End": {
+            "expected": 26,
+            "actual": 26,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": 19
+          }
+        }
+      ]
+    },
+    {
+      "kind": "wrapped-clipped",
+      "format": "hwp",
+      "steps": [
+        {
+          "Home": {
+            "expected": 1,
+            "actual": 1,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          },
+          "End": {
+            "expected": 1,
+            "actual": 1,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          }
+        },
+        {
+          "Home": {
+            "expected": 5,
+            "actual": 5,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          },
+          "End": {
+            "expected": 5,
+            "actual": 5,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          }
+        }
+      ]
+    },
+    {
+      "kind": "wrapped-clipped",
+      "format": "hwpx",
+      "steps": [
+        {
+          "Home": {
+            "expected": 1,
+            "actual": 1,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          },
+          "End": {
+            "expected": 1,
+            "actual": 1,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          }
+        },
+        {
+          "Home": {
+            "expected": 5,
+            "actual": 5,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          },
+          "End": {
+            "expected": 5,
+            "actual": 5,
+            "correct": true,
+            "stayedOnLine": true,
+            "anchor": null
+          }
+        }
+      ]
+    }
+  ]
+}

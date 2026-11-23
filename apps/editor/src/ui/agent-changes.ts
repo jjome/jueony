@@ -1,16 +1,110 @@
-import type { AgentPageBackground, NestedTable, Receipt, Structure, Table } from '../modules/document/public/types.ts';
+import type { AgentPageBackground, Cell, NestedTable, Receipt, Structure, Table } from '../modules/document/public/types.ts';
+import {tablePaginationLabels,type VerifiedStructurePreview} from '../modules/document/public/index.ts';
 
 type DisplayTable = (Table | NestedTable) & {label:string; datum:string};
-type StructureChangeInput=Pick<Receipt,'beforeStructure'|'afterStructure'|'shapeFill'|'storedCharacterStyle'|'metadata'|'sectionSplit'|'sectionRemoval'> &
-  Partial<Pick<Receipt,'before'|'after'>>;
+export type ReviewedCellText={target:string;row:number;column:number};
+type StructureChangeInput=Pick<Receipt,'beforeStructure'|'afterStructure'|'shapeFill'|'nestedCaption'|'storedCharacterStyle'|'metadata'|'sectionSplit'|'sectionRemoval'> &
+  Partial<Pick<Receipt,'before'|'after'>> & {nestedCaptionPreview?:VerifiedStructurePreview['nestedCaption'];nestedCaptionAttachmentPreview?:VerifiedStructurePreview['nestedCaptionAttachment'];nestedCaptionRemovalPreview?:VerifiedStructurePreview['nestedCaptionRemoval'];reviewedCellTexts?:readonly ReviewedCellText[]};
 const cached = new WeakMap<Receipt,readonly string[]>();
 const equal = (left:unknown,right:unknown) => JSON.stringify(left)===JSON.stringify(right);
 const dimension = (table:Pick<Table,'rows'|'columns'>) => `${table.rows}행 × ${table.columns}열`;
 const cellAddress = (cell:{row:number;column:number}) => `${cell.row+1}행 ${cell.column+1}열`;
+
+type PageHideParagraph=Structure['paragraphs'][number];
+const pageHideFields=[
+  ['hideHeader','머리말'],['hideFooter','꼬리말'],['hideMasterPage','바탕쪽'],
+  ['hideBorder','쪽 테두리'],['hideFill','쪽 배경'],['hidePageNum','쪽 번호'],
+] as const;
+
+function pageHideSettings(value:PageHideParagraph['pageHide']) {
+  if(value?.ok!==true)return;
+  if(value.exists===false&&pageHideFields.every(([key])=>value[key]===undefined))return pageHideFields.map(()=>false);
+  if(value.exists!==true)return;
+  const flags=pageHideFields.map(([key])=>value[key]);
+  if(flags.every(flag=>typeof flag==='boolean'))return flags;
+}
+
+export function describePageHideChange(before:PageHideParagraph|undefined,after:PageHideParagraph|undefined) {
+  if(!before||!after||before.id!==after.id)return;
+  const page=before.pageIndex;
+  if(page===undefined||!Number.isSafeInteger(page)||page<0||after.pageIndex!==page)return;
+  const previous=pageHideSettings(before.pageHide),current=pageHideSettings(after.pageHide);
+  if(!previous||!current)return;
+  const state=(hidden:boolean)=>hidden?'켜짐':'꺼짐';
+  const changes=pageHideFields.flatMap(([,label],index)=>previous[index]!==current[index]
+    ?[`${label} 감추기 ${state(previous[index])} → ${state(current[index])}`]:[]);
+  return {page:page+1,changes};
+}
+
+function describeTablePolicyChanges(before:DisplayTable,after:DisplayTable):string[] {
+  const changes:string[]=[];
+  if('headerRows' in before&&'headerRows' in after&&before.headerRows!==after.headerRows){
+    changes.push(typeof before.headerRows==='number'&&typeof after.headerRows==='number'
+      ?`제목 행 ${before.headerRows}행 → ${after.headerRows}행`:'제목 행');
+  }
+  if('pagination' in before&&'pagination' in after&&!equal(before.pagination,after.pagination)){
+    const previous=before.pagination,current=after.pagination;
+    if(!previous||!current){
+      changes.push('쪽 나눔·제목 반복');
+      return changes;
+    }
+    if(previous.mode!==current.mode)changes.push(`쪽 나눔 ${tablePaginationLabels[previous.mode]} → ${tablePaginationLabels[current.mode]}`);
+    if(previous.repeatHeader!==current.repeatHeader){
+      changes.push(typeof previous.repeatHeader==='boolean'&&typeof current.repeatHeader==='boolean'
+        ?`쪽마다 제목 반복 ${previous.repeatHeader?'켜짐':'꺼짐'} → ${current.repeatHeader?'켜짐':'꺼짐'}`:'쪽마다 제목 반복');
+    }
+  }
+  return changes;
+}
+
+function cellObjects(cell: Cell | NestedTable['cells'][number]) {
+  const formula = 'axisFormula' in cell ? cell.axisFormula : undefined;
+  const image = 'axisPicture' in cell ? cell.axisPicture : undefined;
+  // Use only displayed, measured facts. Native IDs, paint hashes and glyph
+  // resources can change when a file is reopened without a visible change.
+  const pictures = image && (image.pictures ?? [image]);
+  const placements = Array.isArray(pictures) && pictures.every(p => p && Number.isFinite(p.left) && Number.isFinite(p.top)) ? pictures.map(picture => ({
+    left:Math.round(picture.left * 10) / 10, top:Math.round(picture.top * 10) / 10,
+  })) : undefined;
+  return {formula:formula && typeof formula.expression === 'string' && typeof formula.resultFormat === 'string'
+    ? [formula.expression, formula.resultFormat] : undefined, placements};
+}
+
+function changedCellObjects(before: Cell | NestedTable['cells'][number], after: Cell | NestedTable['cells'][number]): string[] {
+  const a = cellObjects(before), b = cellObjects(after), changes: string[] = [];
+  if (a.formula && b.formula) {
+    if (a.formula[0] !== b.formula[0]) {
+      const [from,to] = changedTextExcerpts(a.formula[0],b.formula[0],80);
+      changes.push(`계산식 “${from}” → “${to}”`);
+    }
+    if (a.formula[1] !== b.formula[1]) changes.push(`계산 결과 형식 ${a.formula[1]} → ${b.formula[1]}`);
+  } else if (a.formula || b.formula) changes.push(a.formula ? '변경 전 사본에서만 계산식 확인' : '변경 후 사본에서만 계산식 확인');
+  if (a.placements && b.placements) {
+    if (a.placements.length !== b.placements.length) changes.push(`확인된 그림 ${a.placements.length}개 → ${b.placements.length}개`);
+    else a.placements.forEach((from, i) => {
+      const to = b.placements![i];
+      if (from.left !== to.left || from.top !== to.top) changes.push(`그림 ${i+1}의 셀 안 위치 (가로, 세로) (${from.left}, ${from.top}) → (${to.left}, ${to.top}) px`);
+    });
+  } else if (a.placements || b.placements) changes.push(a.placements ? '변경 전 사본에서만 그림 배치 확인' : '변경 후 사본에서만 그림 배치 확인');
+  return changes;
+}
 function textExcerpt(text:string,empty:string):string {
   if(!text)return empty;
   const characters=Array.from(text.replace(/\r?\n/gu,'↵'));
   return `“${characters.slice(0,48).join('')}${characters.length>48?'…':''}”`;
+}
+/** Keep the first actual edit in view, even past a long common prefix.
+ * All offsets and clipping boundaries count Unicode code points. */
+export function changedTextExcerpts(before:string, after:string, limit:number): [string,string] {
+  const left = Array.from(before), right = Array.from(after);
+  let first = 0;
+  while (first < left.length && first < right.length && left[first] === right[first]) first++;
+  const extract = (chars: string[]) => {
+    if (chars.length <= limit) return chars.join('');
+    const start = Math.min(Math.max(0,first-Math.floor(limit/3)), chars.length-limit);
+    return (start?'…':'') + chars.slice(start,start+limit).join('') + (start+limit<chars.length?'…':'');
+  };
+  return [extract(left),extract(right)];
 }
 export function describeTableLocation(table:Pick<NestedTable,'section'|'paragraph'|'control'>&Partial<Pick<NestedTable,'ancestors'>>){
   const owner=table.ancestors?` ${table.ancestors.map(step=>`${step.controlIndex+1}번 표의 ${step.cellIndex+1}번째 셀`).join(' → ')}의 중첩 표`:' 표';
@@ -24,7 +118,7 @@ function tables(structure:Structure):DisplayTable[] {
   return [...structure.tables,...(structure.nestedTables ?? [])].map(table=>{
     const fields=table.cells.map(cell=>[cell.row,cell.column,cell.rowSpan,cell.columnSpan,cell.text,
       'properties' in cell ? cell.properties : undefined,'characters' in cell ? cell.characters : undefined,
-      'paragraphProperties' in cell ? cell.paragraphProperties : undefined]);
+      'paragraphProperties' in cell ? cell.paragraphProperties : undefined, cellObjects(cell)]);
     const label=describeTableLocation(table);
     return {...table,label,datum:JSON.stringify(['ancestors' in table,dimension(table),fields,'pagination' in table?table.pagination:null,'headerRows' in table?table.headerRows:null])};
   });
@@ -93,6 +187,67 @@ function describeBackgroundChanges(before:Structure['sections'][number],after:St
 
 const pageKinds={both:'양쪽 기본',even:'짝수 쪽',odd:'홀수 쪽'} as const;
 type Section=Structure['sections'][number];
+const storedMm=new Intl.NumberFormat('ko-KR',{maximumFractionDigits:3});
+export const lineNumberRestartLabels={page:'쪽마다 새 번호',section:'구역마다 새 번호',continuous:'이어 매기기'} as const;
+
+function describeColumnChanges(before:Section,after:Section):string[]{
+  if(!before.columns||!after.columns)return [];
+  const types:Readonly<Record<number,string>>={0:'일반',1:'배분',2:'평행'};
+  const typeLabel=(value:unknown)=>typeof value==='number'?types[value]:undefined;
+  const countLabel=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0?`${value}단`:undefined;
+  const widthLabel=(value:unknown)=>typeof value==='boolean'?(value?'같음':'다름'):undefined;
+  const gapLabel=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)?`${storedMm.format(value*25.4/7200)} mm`:undefined;
+  const {columns:old}=before,{columns:next}=after;
+  const details=[
+    ['단 수',countLabel(old.columnCount),countLabel(next.columnCount)],
+    ['단 종류',typeLabel(old.columnType),typeLabel(next.columnType)],
+    ['단 너비',widthLabel(old.sameWidth),widthLabel(next.sameWidth)],
+    ['저장된 단 간격',gapLabel(old.spacing),gapLabel(next.spacing)],
+  ].flatMap(([label,from,to])=>from&&to&&from!==to?[`${label} ${from} → ${to}`]:[]);
+  return details.length?[`다단 · ${details.join(', ')}`]:[];
+}
+
+function describeSectionTabChanges(before:Section,after:Section):string[]{
+  const from=before.defaultTabSpacingPt,to=after.defaultTabSpacingPt;
+  return from!==undefined&&to!==undefined&&from!==to?[`기본 탭 ${from} → ${to} pt`]:[];
+}
+
+function describeLineNumberChanges(before:Section,after:Section):string[]{
+  const old=before.lineNumbers,next=after.lineNumbers;
+  if(!old||!next)return [];
+  const details:string[]=[];
+  if(old.enabled!==next.enabled)details.push(next.enabled?'꺼짐 → 켜짐':'켜짐 → 꺼짐');
+  if(next.enabled){
+    const fields=[
+      ['매기기',old.restart&&lineNumberRestartLabels[old.restart],next.restart&&lineNumberRestartLabels[next.restart]],
+      ['표시 간격',`${old.countBy}줄`,`${next.countBy}줄`],
+      ['시작 번호',String(old.startNumber),String(next.startNumber)],
+      ['본문과의 간격',`${storedMm.format(old.distanceMm)} mm`,`${storedMm.format(next.distanceMm)} mm`],
+    ];
+    for(const [label,from,to] of fields){
+      if(!to)continue;
+      if(!old.enabled)details.push(`${label} ${to}`);
+      else if(from&&from!==to)details.push(`${label} ${from} → ${to}`);
+    }
+  }
+  return details.length?[`줄 번호 · ${details.join(', ')}`]:[];
+}
+
+function describeHeaderFooterChanges(before:Section,after:Section):string[]{
+  return (after.headerFooters??[]).flatMap(next=>{
+    const old=before.headerFooters?.find(item=>item.story===next.story&&item.pageKind===next.pageKind);
+    if(!old||old.exists===null||next.exists===null)return [];
+    const label=`${next.story==='header'?'머리말':'꼬리말'} (${pageKinds[next.pageKind]})`;
+    if(old.exists!==next.exists){
+      const story=next.exists?next:old;
+      const text=story.textTruncated?'':` · ${textExcerpt(story.text,'(빈 문구)')}`;
+      return [`${label} ${next.exists?'추가':'삭제'}${text}`];
+    }
+    if(!old.exists||old.textTruncated||next.textTruncated||old.text===next.text)return [];
+    const [from,to]=changedTextExcerpts(old.text.replace(/\r?\n/gu,'↵'),next.text.replace(/\r?\n/gu,'↵'),48);
+    return [`${label} · 문구 ${from?'“'+from+'”':'(빈 문구)'} → ${to?'“'+to+'”':'(빈 문구)'}`];
+  });
+}
 
 function describeBorderInclusionChanges(before:Section,after:Section){
   const previous=before.pageBorderInclusion?.entries,next=after.pageBorderInclusion?.entries;
@@ -124,7 +279,10 @@ function describeStoredMasterChanges(before:Section,after:Section){
     }
     const fields=[['xMm','가로 위치','mm'],['yMm','세로 위치','mm'],['fontSizePt','글자 크기','pt']] as const;
     const details=fields.flatMap(([key,name,unit])=>old[key]===page[key]?[]:[`${name} ${mm.format(old[key])} → ${mm.format(page[key])} ${unit}`]);
-    if(old.text!==page.text)details.unshift(`문구 ${excerpt(old.text)} → ${excerpt(page.text)}`);
+    if(old.text!==page.text){
+      const [from,to]=changedTextExcerpts(old.text.replace(/\r?\n/gu,'↵'),page.text.replace(/\r?\n/gu,'↵'),48);
+      details.unshift(`문구 ${from?'“'+from+'”':'(빈 문구)'} → ${to?'“'+to+'”':'(빈 문구)'}`);
+    }
     if(old.color!==page.color)details.push(`글자색 ${old.color} → ${page.color}`);
     if(old.bold!==page.bold)details.push(`진하게 ${old.bold?'켜짐':'꺼짐'} → ${page.bold?'켜짐':'꺼짐'}`);
     if(details.length)changes.push(`${label} · ${details.join(', ')}`);
@@ -142,6 +300,43 @@ export function describeStructureChanges(receipt:StructureChangeInput):string[] 
   if(receipt.shapeFill){
     const {before,after}=receipt.shapeFill;
     changes.push(`${describeShapeFillLocation(receipt.shapeFill)} ${before} → ${after}`);
+  }
+  if(receipt.nestedCaption){
+    const {target,paragraph,before:original,after:replacement}=receipt.nestedCaption;
+    const table=before?.nestedTables?.find(item=>item.id===target);
+    if(table){
+      const [from,to]=changedTextExcerpts(original,replacement,90);
+      changes.push(`${describeTableLocation(table)} · 캡션 ${paragraph+1}번째 문단 · ${from||'(빈 문단)'} → ${to}`);
+    }
+  }
+  if(receipt.nestedCaptionAttachmentPreview){
+    const preview=receipt.nestedCaptionAttachmentPreview;
+    const table=after?.nestedTables?.find(item=>item.id===preview.target);
+    if(table)changes.push(`${describeTableLocation(table)} · ${preview.page+1}쪽 표 ${preview.direction==='Top'?'위':'아래'} ${preview.lineCount}줄 · 캡션 없음 → “${preview.text}”`);
+  }
+  if(receipt.nestedCaptionRemovalPreview){
+    const preview=receipt.nestedCaptionRemovalPreview;
+    const table=after?.nestedTables?.find(item=>item.id===preview.target);
+    if(table)changes.push(`${describeTableLocation(table)} · ${preview.page+1}쪽 위쪽 캡션 “${preview.text}” 삭제 · 표가 ${Math.abs(preview.shiftPx).toFixed(1)}px 위로 이동`);
+  }
+  if(receipt.nestedCaptionPreview){
+    const {before:original,after:replacement}=receipt.nestedCaptionPreview;
+    const table=after?.nestedTables?.find(item=>item.id===replacement.target);
+    if(table&&original.target===replacement.target&&original.paragraph===replacement.paragraph){
+      const directions={Top:'표 위',Bottom:'표 아래',Left:'표 왼쪽',Right:'표 오른쪽'} as const;
+      const location=(value:typeof original)=>`${value.page+1}쪽 ${directions[value.direction]}`;
+      const fromLocation=location(original),toLocation=location(replacement);
+      const details:string[]=[];
+      if(original.text!==replacement.text){
+        const [from,to]=changedTextExcerpts(original.text,replacement.text,90);
+        details.push(`문구 ${from?'“'+from+'”':'(빈 문단)'} → ${to?'“'+to+'”':'(빈 문단)'}`);
+      }
+      if(original.lineCount!==replacement.lineCount)details.push(`글줄 수 ${original.lineCount}줄 → ${replacement.lineCount}줄`);
+      if(details.length||fromLocation!==toLocation){
+        const position=fromLocation===toLocation?toLocation:`${fromLocation} → ${toLocation}`;
+        changes.push(`${describeTableLocation(table)} · ${position} 캡션 ${replacement.paragraph+1}번째 문단${details.length?' · '+details.join(', '):''}`);
+      }
+    }
   }
   if(receipt.storedCharacterStyle){
     const {section,paragraph,start,count,name}=receipt.storedCharacterStyle;
@@ -170,14 +365,17 @@ export function describeStructureChanges(receipt:StructureChangeInput):string[] 
     const replacement=after.sections[index+(created!==undefined&&index>=created?1:0)-(removed!==undefined&&index>removed?1:0)];
     if(!replacement)continue;
     const page=describePageChanges(old.page,replacement.page);
+    const columns=describeColumnChanges(old,replacement);
+    const tabs=describeSectionTabChanges(old,replacement),numbering=describeLineNumberChanges(old,replacement);
     const background=describeBackgroundChanges(old,replacement);
     const border=describeBorderInclusionChanges(old,replacement),master=describeStoredMasterChanges(old,replacement);
-    const detailBySetting={'용지·여백':page,'쪽 배경':background,'쪽 테두리 머리말·꼬리말 포함':border,'저장된 바탕쪽':master};
+    const headers=describeHeaderFooterChanges(old,replacement);
+    const detailBySetting={'용지·여백':page,'다단':columns,'기본 탭':tabs,'줄 번호':numbering,'쪽 배경':background,'쪽 테두리 머리말·꼬리말 포함':border,'저장된 바탕쪽':master,'머리말·꼬리말':headers};
     const changed=changedSectionSettings(old,replacement).filter(label=>!detailBySetting[label as keyof typeof detailBySetting]?.length);
     if(changed.length)changes.push(`${replacement.index+1}구역 · ${changed.join(', ')} 변경`);
     if(page.length)changes.push(`${replacement.index+1}구역 · ${page.join(', ')}`);
     if(background.length)changes.push(`${replacement.index+1}구역 · ${background.join(', ')}`);
-    for(const item of [...border,...master])changes.push(`${replacement.index+1}구역 · ${item}`);
+    for(const item of [...columns,...tabs,...numbering,...border,...master,...headers])changes.push(`${replacement.index+1}구역 · ${item}`);
   }
   const originals=tables(before);
   const remaining=new Map(tables(after).map(table=>[table.id,table]));
@@ -234,28 +432,50 @@ export function describeStructureChanges(receipt:StructureChangeInput):string[] 
     });
     const positions=texts.slice(0,4).map(({before})=>cellAddress(before));
     const details=texts.length?[`내용 ${texts.length}셀 · ${positions.join(', ')}`]:[];
+    const objects=old.cells.flatMap(cell=>{
+      const next=byAddress.get(`${cell.row}/${cell.column}`);
+      return next?changedCellObjects(cell,next).map(change=>`${replacement.label} · ${cellAddress(next)} ${change}`):[];
+    });
+    if(objects.length)details.push(`계산식·그림 ${objects.length}건`);
+    const geometry:string[]=[];
     for(const [axis,label] of [['width','저장 너비'],['height','저장 높이']] as const){
-      const count=old.cells.filter(cell=>{
+      let count=0;
+      for(const cell of old.cells){
         const next=byAddress.get(`${cell.row}/${cell.column}`);
-        if(!next||!('properties' in cell)||!('properties' in next))return false;
-        return typeof cell.properties[axis]==='number'&&typeof next.properties[axis]==='number'&&cell.properties[axis]!==next.properties[axis];
-      }).length;
+        if(!next||!('properties' in cell)||!('properties' in next))continue;
+        const from=cell.properties[axis],to=next.properties[axis];
+        if(typeof from!=='number'||typeof to!=='number'||from===to)continue;
+        if(count<4)geometry.push(`${replacement.label} · ${cellAddress(next)} ${label} ${mm.format(from*25.4/7200)} → ${mm.format(to*25.4/7200)} mm`);
+        count++;
+      }
       if(count)details.push(`${label} ${count}셀`);
     }
-    if('headerRows' in old&&'headerRows' in replacement&&old.headerRows!==replacement.headerRows)details.push('제목 행');
-    if('pagination' in old&&'pagination' in replacement&&!equal(old.pagination,replacement.pagination))details.push('쪽 나눔·제목 반복');
+    details.push(...describeTablePolicyChanges(old,replacement));
     const spans=old.cells.filter(cell=>{
       const next=byAddress.get(`${cell.row}/${cell.column}`);
       return !next||next.rowSpan!==cell.rowSpan||next.columnSpan!==cell.columnSpan;
     }).length;
     if(spans)details.push(`셀 합치기·나누기 ${spans}셀`);
     changes.push(`${replacement.label} (${dimension(replacement)}) · ${details.join(', ')||'셀 서식'} 변경`);
-    for(const {before,after} of texts.slice(0,4))changes.push(`${replacement.label} · ${cellAddress(after)} ${textExcerpt(before.text,'(빈 셀)')} → ${textExcerpt(after.text,'(빈 셀)')}`);
+    const unreviewedTexts=texts.filter(({after})=>!receipt.reviewedCellTexts?.some(cell=>
+      cell.target===replacement.id&&cell.row===after.row&&cell.column===after.column));
+    for(const {before,after} of unreviewedTexts.slice(0,4)){
+      const [from,to]=changedTextExcerpts(before.text.replace(/\r?\n/gu,'↵'),after.text.replace(/\r?\n/gu,'↵'),48);
+      changes.push(`${replacement.label} · ${cellAddress(after)} ${from?'“'+from+'”':'(빈 셀)'} → ${to?'“'+to+'”':'(빈 셀)'}`);
+    }
+    changes.push(...objects,...geometry);
   }
   for(const table of remaining.values())changes.push(`${table.label} 추가 (${dimension(table)})`);
   if(!equal(before.unsupportedControls,after.unsupportedControls))changes.push('문서에서 읽을 수 있는 개체 종류 목록 변경');
   if(receipt.before!==undefined&&receipt.before===receipt.after&&created===undefined&&removed===undefined){
     const old=new Map(before.paragraphs.map(item=>[item.id,item]));
+    if(before.sections.length===after.sections.length&&before.paragraphs.length===after.paragraphs.length&&
+       before.paragraphs.every((paragraph,index)=>paragraph.id===after.paragraphs[index].id)){
+      for(const paragraph of after.paragraphs){
+        const detail=describePageHideChange(old.get(paragraph.id),paragraph);
+        if(detail)for(const change of detail.changes)changes.push(`${detail.page}쪽 · ${change}`);
+      }
+    }
     const formats=after.paragraphs.filter(item=>{
       const previous=old.get(item.id);
       return previous&&(!equal(previous.characters,item.characters)||!equal(previous.paragraph,item.paragraph)||!equal(previous.style,item.style));
@@ -273,13 +493,15 @@ export function showBodyChangeExcerpt(element: HTMLElement, receipt: Receipt): v
   let start=0, oldEnd=before.length, newEnd=after.length;
   while(start<oldEnd && start<newEnd && before[start]===after[start]) start++;
   while(oldEnd>start && newEnd>start && before[oldEnd-1]===after[newEnd-1]) {oldEnd--;newEnd--;}
-  const create=(kind:'del'|'ins',lines:string[],end:number)=>{
+  const [left,right]=changedTextExcerpts(before.slice(start,Math.min(start+6,oldEnd)).join('\n'),
+    after.slice(start,Math.min(start+6,newEnd)).join('\n'),700);
+  const create=(kind:'del'|'ins',text:string,end:number)=>{
     if(end===start)return;
     const value=document.createElement(kind);
     value.style.cssText='display:block;white-space:pre-wrap;overflow-wrap:anywhere';
-    value.textContent=lines.slice(start,Math.min(start+6,end)).join('\n').slice(0,700)+(end-start>6?'\n…':'');
+    value.textContent=text+(end-start>6?'\n…':'');
     element.append(value);
   };
   const summary=document.createElement('p');summary.textContent=`본문 ${start+1}행부터 바뀐 부분`;
-  element.append(summary);create('del',before,oldEnd);create('ins',after,newEnd);element.hidden=false;
+  element.append(summary);create('del',left,oldEnd);create('ins',right,newEnd);element.hidden=false;
 }

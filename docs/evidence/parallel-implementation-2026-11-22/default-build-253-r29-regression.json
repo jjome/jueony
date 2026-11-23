@@ -1,0 +1,37 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "4d79e1918a4592dd7a31f622059cd96f8b8bd4151561549c8545b40d83897896",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "e70de367ad3551addce7c79686bd01bce523fbf073cff13de03231ec9a3a2e6c"
+  },
+  "editor": {
+    "tests": 2473,
+    "pass": 2472,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "8e5396f9feaf5e281630e0e114302b63a185d3a9616d48113a69ca305ae36037",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 157,
+    "pass": 157,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "bd2a2be82a043b788820f64e237fbd4273b64c0fd1448b0f2ca9c391ef58cc33"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 656,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": [
+    "default-build-253-r27-regression.json",
+    "merged-paragraph-numbering-and-soft-break-253.json",
+    "first-repeated-title-row-agent-253.json"
+  ]
+}

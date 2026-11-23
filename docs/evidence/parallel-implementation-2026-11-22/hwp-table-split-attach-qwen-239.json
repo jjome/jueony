@@ -1,0 +1,418 @@
+{
+  "checklist": [
+    "N008"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "source": "67c9022a6e6b0012fd193bf752afbc9889aa757a1437f03ff2ebc53d9f0e8a18",
+    "engine": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+    "patches": 239
+  },
+  "enginePatchSha256": "6d6f1b7be2bbc56fce76a46eba4c298f32dc2fd5fb6bcc643fe430a67720c5bb",
+  "baselineWasmSha256": "8747eaeeb6176e0e485910b0503859b9198bc3761eca080e177a9282c3c8cfd2",
+  "evidenceSha256": {
+    "baseline": "0463724badefb99fd76c9251261750d79a282d89bef5e6b1ff25a13159829ee1",
+    "native": "12091c5f67081edfbd376eed389287bd27bc522bebfe32def1112c0fdb3132e0",
+    "chrome": "4ba6b3c8322f1157e5549fb7732f3daf98b29d4d950764c535a0c4bcc332bb51",
+    "realModel": "bc458a6c2520cde46ab5e70ed217e9d6af6748cfcd801791f4efcae5c20722b5"
+  },
+  "change": "Invalidate serialized line-partition evidence only for the newly introduced empty separator of native HWP5.",
+  "portableGeometry": "Compare the live and reopened document under the same portable font measurements. Restores the original canvas mode.",
+  "nativeCases": 10,
+  "manualChromeCases": [
+    {
+      "format": "hwp",
+      "mode": "flat",
+      "sourceSha256": "9bf1b1e072ceaae6b9fe652096da8f8b8b88cd70fdd3b725e6ffea8e6c852f45",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 252.9,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ],
+      "splitSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "a3afb6786e4917a1065c1e8cc07f3958c0fa726f015e1ab329dd253cbb33d412"
+      },
+      "splitReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 252.9,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ],
+      "attachSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "950400f1024d61d277fa50d9111839ffd0d22392eb1abe91657482e17a247fa1"
+      },
+      "attachReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "mode": "flat",
+      "sourceSha256": "e1f6a6d43e663674364a8e9e69e0a4a9ac1d060744536f8a02936a5b91a7218a",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ],
+      "splitSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "9815bdbc986b9a22846df948cbbb01ecb6998dcde15f0ed3bcc02f4f5faed601"
+      },
+      "splitReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ],
+      "attachSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "62b5fd6d502bee451b57b0966d85b424684227ca31ff50af3a3a121a86a87555"
+      },
+      "attachReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ]
+    },
+    {
+      "format": "hwp",
+      "mode": "merged-safe",
+      "sourceSha256": "e7b49389a244c8fa5e2427977b383764cfe3fa2d034df3aec7d4df56057bba67",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 160
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 346.3,
+          "w": 266.7,
+          "h": 120
+        }
+      ],
+      "splitSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "0410a26bb0dcd9157e589b9df88588df82f95da986052921f51d0005e837d793"
+      },
+      "splitReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 160
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 346.3,
+          "w": 266.7,
+          "h": 120
+        }
+      ],
+      "attachSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "a788d1f00fbd93bc609b21bada4b191adaa327331ec29dbd730367004dbcf8f4"
+      },
+      "attachReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "mode": "merged-safe",
+      "sourceSha256": "6422a1204d0a913494e01f5d6be93e731acba819d82e206c6c35dca449f026d9",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 160
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 120
+        }
+      ],
+      "splitSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "d4f5f0c3779feea6f8c0d22ef49ec7b5f8c4fbe95fb1a303fde7e6919e38f6c5"
+      },
+      "splitReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 160
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 120
+        }
+      ],
+      "attachSave": {
+        "status": "파일에 저장했습니다.",
+        "sha": "5b3705682b4aade602de3d41bfdcb742040151ff3f29e06b9cc6ae674ce1aab0"
+      },
+      "attachReopened": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ]
+    },
+    {
+      "format": "hwp",
+      "mode": "merged-cross",
+      "sourceSha256": "e7b49389a244c8fa5e2427977b383764cfe3fa2d034df3aec7d4df56057bba67",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 280
+        }
+      ]
+    },
+    {
+      "format": "hwp",
+      "mode": "gap",
+      "sourceSha256": "285229c122b68c3454d60e17b4888e31c235a8ed1281486fab669dba15a59657",
+      "before": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ],
+      "afterCommand": [
+        {
+          "paraIdx": 1,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 266.7,
+          "h": 66.7
+        },
+        {
+          "paraIdx": 3,
+          "x": 117.2,
+          "y": 200,
+          "w": 266.7,
+          "h": 213.3
+        }
+      ]
+    }
+  ],
+  "model": "qwen35-review",
+  "modelRequests": 4,
+  "modelCases": [
+    {
+      "format": "hwp",
+      "sourceSha256": "9bf1b1e072ceaae6b9fe652096da8f8b8b88cd70fdd3b725e6ffea8e6c852f45",
+      "splitSha256": "a3afb6786e4917a1065c1e8cc07f3958c0fa726f015e1ab329dd253cbb33d412",
+      "attachedSha256": "950400f1024d61d277fa50d9111839ffd0d22392eb1abe91657482e17a247fa1",
+      "originalUnchanged": true,
+      "reopened": true,
+      "split": [
+        [
+          {
+            "paraIdx": 1,
+            "x": 117.2,
+            "y": 157.4,
+            "w": 266.7,
+            "h": 66.7
+          },
+          {
+            "paraIdx": 3,
+            "x": 117.2,
+            "y": 252.9,
+            "w": 266.7,
+            "h": 213.3
+          }
+        ]
+      ],
+      "attached": [
+        [
+          {
+            "paraIdx": 1,
+            "x": 117.2,
+            "y": 157.4,
+            "w": 266.7,
+            "h": 280
+          }
+        ]
+      ]
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "e1f6a6d43e663674364a8e9e69e0a4a9ac1d060744536f8a02936a5b91a7218a",
+      "splitSha256": "9815bdbc986b9a22846df948cbbb01ecb6998dcde15f0ed3bcc02f4f5faed601",
+      "attachedSha256": "62b5fd6d502bee451b57b0966d85b424684227ca31ff50af3a3a121a86a87555",
+      "originalUnchanged": true,
+      "reopened": true,
+      "split": [
+        [
+          {
+            "paraIdx": 1,
+            "x": 117.2,
+            "y": 157.4,
+            "w": 266.7,
+            "h": 66.7
+          },
+          {
+            "paraIdx": 3,
+            "x": 117.2,
+            "y": 200,
+            "w": 266.7,
+            "h": 213.3
+          }
+        ]
+      ],
+      "attached": [
+        [
+          {
+            "paraIdx": 1,
+            "x": 117.2,
+            "y": 157.4,
+            "w": 266.7,
+            "h": 280
+          }
+        ]
+      ]
+    }
+  ],
+  "remaining": [
+    "agent support for merged or nested tables",
+    "independent Hancom comparison"
+  ]
+}

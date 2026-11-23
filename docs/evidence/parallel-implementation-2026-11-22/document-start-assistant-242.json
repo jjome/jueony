@@ -1,0 +1,60 @@
+{
+  "checklist": [
+    "B004"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "applicationSourceSha256": "d47aeac187c7604b9e248c2f40a3f6a52e006463b3bba94b4eda8a178d919366",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "rawReportSha256": "5bc2dfd6f0a1c33c72635c08d8130d92ef5b713561ba0d32b53800fa3b2f3f2b",
+  "cases": [
+    {
+      "unsavedOriginalFormat": "hwp",
+      "originalSha256": "5e259d1a6278d19625a4ecbf9f09bebe8f694835cde7ff7841a47eb50ef7604b",
+      "canceledUnchanged": true,
+      "staleActiveTabRejected": true,
+      "identicalFileOpenedWithExistingTab": true,
+      "created": [
+        {
+          "kind": "blank",
+          "format": "hwp",
+          "separateOwner": true,
+          "savedAndReopened": true,
+          "savedSha256": "5edb467b22f461a597ae2366f4ef18b28f5bd1eba1cce3e9b565034f9910a749"
+        },
+        {
+          "kind": "template",
+          "format": "hwpx",
+          "separateOwner": true,
+          "savedAndReopened": true,
+          "savedSha256": "1ad60d708da709eae6523f37145dd4ff6ee48c3d85ed9c9056aa12bcbb5b80aa"
+        }
+      ]
+    },
+    {
+      "unsavedOriginalFormat": "hwpx",
+      "originalSha256": "472a2ca176b62cd8a35eb1caf23b76d1e968273d94445605385eb8e0e260863a",
+      "canceledUnchanged": true,
+      "staleActiveTabRejected": true,
+      "identicalFileOpenedWithExistingTab": true,
+      "created": [
+        {
+          "kind": "blank",
+          "format": "hwp",
+          "separateOwner": true,
+          "savedAndReopened": true,
+          "savedSha256": "11ed80f83c59ebee9de7d06de95cfdf84dc5c8ee39c18c632520817ce9c5453b"
+        },
+        {
+          "kind": "template",
+          "format": "hwpx",
+          "separateOwner": true,
+          "savedAndReopened": true,
+          "savedSha256": "1ad60d708da709eae6523f37145dd4ff6ee48c3d85ed9c9056aa12bcbb5b80aa"
+        }
+      ]
+    }
+  ],
+  "existingWindowsRecentTests": 22,
+  "existingWindowsRecentTestReportSha256": "44955b3a51ee5da60601c52281756afdde09a39b80c7f6b4250204abf70b87e9"
+}

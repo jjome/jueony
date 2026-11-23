@@ -1,0 +1,37 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "cbd7d9dc175f8b025d7e712c653a0002e797b10562751b95714b7ac9cc9dcdf6",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "ab6b6739047923131c8d05c9e2ad226bd00aa4fcfe58bbf5661654ae1f460080"
+  },
+  "editor": {
+    "tests": 2402,
+    "pass": 2401,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "1064daaa655366d072457c2bef34028f74a005c63258c6443982c20e85a749cb",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 149,
+    "pass": 149,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "558c04398baa288eaa259e72baec2fae1c70d8a45a3fcbf971d3dda1bf95cd95"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 651,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "style-import-and-agent-review-253.json",
+    "root-table-right-caption-layout-253.json",
+    "observed-reference-index-refresh-253.json",
+    "launcher-start-and-caption-removal-replay-253.json"
+  ]
+}

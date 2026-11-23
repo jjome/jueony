@@ -1,0 +1,67 @@
+{
+  "task": "N038",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "appSourceSha256": "b48ff57b4d271e75f1faefa7e56331762b16412c0872fcbc93b41fa1d269daab",
+  "rawChromeReportSha256": "658bd680c59f6d5c7e0dcba5cfc279d2bf32fc90d51bd999504b32646aecafea",
+  "provider": "Actual local Qwen for the first reviewed request",
+  "modelCallsPerFormat": 1,
+  "modelCallsDuringReplay": 0,
+  "cases": [
+    {
+      "format": "hwp",
+      "firstOperation": {
+        "kind": "apply_textbox_character_style",
+        "target": "s0p1o0",
+        "originalFingerprint": "f30e7ea86a6864d82e70acfe9d76d8db09946579fc3fb09984e42eb1c23760c1",
+        "storedStyle": {
+          "styleId": 22,
+          "start": 1,
+          "count": 2,
+          "originalText": "😀나"
+        }
+      },
+      "replayTarget": "s0p1o3",
+      "explicitChoiceRequired": true,
+      "excludedOriginalAndMismatchedTextOrInitialShape": true,
+      "cancelledBeforeWrite": true,
+      "receiptUndoByteExact": true,
+      "noAdditionalGenerateRequests": true,
+      "noAdditionalQwenCalls": true,
+      "styleAndOtherBoxesPreserved": true,
+      "diskUnchangedBeforeSave": true,
+      "savedAndReopened": true,
+      "sourceSha256": "6b3c533b312a7d53fcfdbfb60f49a546df7c72a0b2c38d9c807b7d97a0851555",
+      "savedSha256": "8cc45988b8eefb7aa828cfa3c840575ff81fb9fedf936c0b8ae73714a8cf868a"
+    },
+    {
+      "format": "hwpx",
+      "firstOperation": {
+        "kind": "apply_textbox_character_style",
+        "target": "s0p1o0",
+        "originalFingerprint": "f30e7ea86a6864d82e70acfe9d76d8db09946579fc3fb09984e42eb1c23760c1",
+        "storedStyle": {
+          "styleId": 22,
+          "start": 1,
+          "count": 2,
+          "originalText": "😀나"
+        }
+      },
+      "replayTarget": "s0p1o3",
+      "explicitChoiceRequired": true,
+      "excludedOriginalAndMismatchedTextOrInitialShape": true,
+      "cancelledBeforeWrite": true,
+      "receiptUndoByteExact": true,
+      "noAdditionalGenerateRequests": true,
+      "noAdditionalQwenCalls": true,
+      "styleAndOtherBoxesPreserved": true,
+      "diskUnchangedBeforeSave": true,
+      "savedAndReopened": true,
+      "sourceSha256": "fb2dcc9a20c69f697c2c6994c33aee7a0bf9243c89ba96b90f4b944b4e631ee5",
+      "savedSha256": "f51ed9fab847c2486cae8aea13398b31f78a810ae9ecb84fb4c423a82d2fb2fe"
+    }
+  ],
+  "focusedTestsPassed": 16,
+  "typescriptDiagnostics": 0,
+  "pageErrors": [],
+  "externalRequests": []
+}

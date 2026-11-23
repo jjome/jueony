@@ -1,0 +1,143 @@
+{
+  "checklist": [
+    "N029"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "appSourceSha256": "26b46562f0429eb808f520173b1e6673df243daf278f52ab913e72a0e9a76b05",
+    "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+    "engineJsSha256": "540b30305e0cd34893b4ac0842a25afe673d24bd0daadfc4fe3ebe2d42a55ffa",
+    "patchCount": 236,
+    "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "localGenerationContractSha256": "4664157cca52fe6df40cee14bd9e69f5e098948efc5c6c45d20ac52663f7f42b",
+    "isolatedDomainPatchSha256": "de96b8c73bc81482c607e19dd4ddcef41999fcde693ac7b09f6d5b09f793cdff"
+  },
+  "rawResultSha256": "f278c2edfc2b69e3cae06df254583193d0c593c39baa68cf3902c68413310c17",
+  "focusedResultSha256": "780baa3075eb497d5c718c740e8be0b2b56cb868ffe4e5ab7f8644abd1f86190",
+  "model": "qwen35-review",
+  "realRequests": 8,
+  "cases": [
+    {
+      "format": "hwp",
+      "scenario": "grow",
+      "delta": 3,
+      "sourceSha256": "7225244c3b091ba025280d5b07ca1c5519e4a39b905ad2b14ded75e99757bc04",
+      "savedSha256": "d5404daf41e3045c5956f7d091bd1654a7fcc82e3e79cb994b91820d838bcae7",
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "reviewDisplay": [
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "9번째 글자부터 3자 → 6자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n검토📝 완료",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        },
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "9번째 글자부터 3자 → 6자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n검토📝 완료",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        }
+      ]
+    },
+    {
+      "format": "hwp",
+      "scenario": "shrink",
+      "delta": -2,
+      "sourceSha256": "945b9ac404654633b32575cbf320a2ccbeebdb443983744e6d68e643076bf4ae",
+      "savedSha256": "a97e1b190cdb5b3cb18159b0f618720360d90e9e245e8ff2843fa809ed7539e8",
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "reviewDisplay": [
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "6번째 글자부터 3자 → 1자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n📝",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        },
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "6번째 글자부터 3자 → 1자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n📝",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "scenario": "grow",
+      "delta": 3,
+      "sourceSha256": "2db9d365516255dde5c938af77a32a2063c626edace91ff434c3696280bdd770",
+      "savedSha256": "500ff81b2cb74f1d7999026f33115d5afc945fba1679b80fc88fa83dfe3a0cb2",
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "reviewDisplay": [
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "9번째 글자부터 3자 → 6자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n검토📝 완료",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        },
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "9번째 글자부터 3자 → 6자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n검토📝 완료",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "scenario": "shrink",
+      "delta": -2,
+      "sourceSha256": "c1a9a449ec8eee8288d08946febd8bbd6694c394db5ba4fed622c4a6ad01ba23",
+      "savedSha256": "34d71d88e32d2310a0ddbe497f3fed46ace93974ffbcaba6a0f35eeed0e86f44",
+      "cancelledWithoutMutation": true,
+      "oneUndoAndRedoByteExact": true,
+      "savedAndReopened": true,
+      "workspaceOriginalUnchanged": true,
+      "reviewDisplay": [
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "6번째 글자부터 3자 → 1자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n📝",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        },
+        {
+          "heading": "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) · 1행 2열 · 셀의 1번째 문단 · 두 누름틀 사이 문구",
+          "operation": "6번째 글자부터 3자 → 1자\n앞 경계 “e” · 뒤 경계 “t” · 누름틀 2개와 기존 글자 서식 유지\n\n변경 전\n초안😀\n\n변경 후\n📝",
+          "structure": [
+            "1구역 2문단 1번 표의 2번째 셀의 중첩 표 (1번) (3행 × 2열) · 내용 1셀 · 1행 2열 변경"
+          ],
+          "structureVisible": true
+        }
+      ]
+    }
+  ],
+  "baselineScreenshotSha256": "1a70563b12abdabbe3c8c0d2acdf6dbd99401bdf199be3850541dc62940c1367",
+  "baseline": "The N004 approval rendered the entire paragraph in both states and repeated the full cell including the following paragraph.",
+  "errors": [],
+  "externalRequests": [],
+  "focusedTests": 15,
+  "typeErrors": 0
+}

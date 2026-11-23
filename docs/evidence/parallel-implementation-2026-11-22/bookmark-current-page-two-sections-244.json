@@ -1,0 +1,291 @@
+{
+  "checklist": [
+    "B093"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "customSourceSha256": "b6b510e55c99d59e3d3fafb4c05bd4ecc14b4a170a918b4e62cb26a3f6df279e",
+  "wasmSha256": "9810d68ae8c2f5e082729fd1e913c8cb75302c752804e59a432d6b3dc2b57a07",
+  "summaryReportSha256": "1b1d168a1eb3f020d89a5d486ccf1590cef47c0427ecbae5265b41268f0b5c14",
+  "twoSectionReportSha256": "4c0bf49adbc1be004d2a0e50256f1e79622d32af34cc01f780f9827983e4fee3",
+  "singleSectionReportSha256": "037940fe02fcbaa9a1b4c0b102df6b096e0a66cd0ecacf0775fcaa29bb81a716",
+  "naturallyNumbered": [
+    {
+      "file": "continuous-forward.hwp",
+      "sourceSha256": "a0581fd66a631b400109e740ad4a0490c735dffda8e806aaf9aece7ccb27f507",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "460e5ca673b128c8b5db26a512637539354c037cf9bc55a3d86bbff8d1d65f10",
+        "display": "2",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 1
+      }
+    },
+    {
+      "file": "continuous-forward.hwpx",
+      "sourceSha256": "2740a908a72866a23d87ca4d63d47865bb91f5c5b160e4c3091ed323cf802a14",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "b53138e78fb534c961b97ba338716a9ebfabd0bbf70010cf16692198722d37ae",
+        "display": "2",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 1
+      }
+    },
+    {
+      "file": "continuous-reverse.hwp",
+      "sourceSha256": "92df13296e08b3dac29974c4292fb62d787c2ce594db1b5465840b2bb860dac9",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 0,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "1",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "ba0ca255194f66593535d31e6365c961a51daa56bec335669f0b164a61419fa8",
+        "display": "1",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 0
+      }
+    },
+    {
+      "file": "continuous-reverse.hwpx",
+      "sourceSha256": "36501b4082972d48b440c15f50accf3a30d40d9ac2ff544d90166ac2300a1b9e",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 0,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "1",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "4d1ab8e8a916427f0f7937805509b40c0467362182a8ba420e7be0783eb0c90e",
+        "display": "1",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 0
+      }
+    },
+    {
+      "file": "continuous-third-page.hwp",
+      "sourceSha256": "f9bbb371496b9f24d15e5ac9bd7ad2b1898f34bfd1800ee11831820f8125dae0",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 2,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "3",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "1824bc1e1fab1ac65914bff16cfcb0cb0347e0467e693cfd44ce169f0aba3116",
+        "display": "3",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 2
+      }
+    },
+    {
+      "file": "continuous-third-page.hwpx",
+      "sourceSha256": "7f1cf4f5408108f7d84afdcee75d56318b3fe43bd008f5064b6618a489066849",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 2,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "3",
+      "autoButtonEnabled": true,
+      "cancelOrRejectionUnchanged": true,
+      "undoDirty": true,
+      "saved": {
+        "sha256": "22de9e673c2e9284a9b0722a4c2709b53abf7f66000bca7fed516605ec74a190",
+        "display": "3",
+        "oneUndoRedo": true,
+        "reopened": true,
+        "bookmarkedPage": 2
+      }
+    }
+  ],
+  "unsupportedNumbering": [
+    {
+      "file": "section-restart.hwp",
+      "sourceSha256": "54114f0458951c0196c00e9a7c7786eee262c4d45523838cd4dfd5404f37f03b",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "section-restart.hwpx",
+      "sourceSha256": "20f0f608291979f840682df24482d49801de2cbef8c6532821839c97a4a06933",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "natural-lookalike-restart.hwp",
+      "sourceSha256": "70b38a508efcc1b3b6d63d9e42e874cbce55f6983b994f8b6f5a14e4c569725d",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "natural-lookalike-restart.hwpx",
+      "sourceSha256": "ea7a5c59732ae011da6904db393eb856ba26e9d067f76c4aefc9f62d71ea43e7",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "odd-start.hwp",
+      "sourceSha256": "d34f2d010e142e286a9aed87c4ae6b45ff3a31e62b72811aab80f5ba98baf95b",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "odd-start.hwpx",
+      "sourceSha256": "706c3011bf0b2c28ab3d0cc4a92a1f2fc436b2710ca665794ec8bc4209d0de4f",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "autoButtonEnabled": false,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "number-control.hwp",
+      "sourceSha256": "1cb1264c22dcec4d8065b80c3bb2ade79d6c320ef3e3cc763334d27f3f48ba37",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "unsupportedControlRejected": true,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "number-control.hwpx",
+      "sourceSha256": "af796b794a0272d3957319a6552fb80299108006f9ac3fcc501c9b72cebbb0e5",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "unsupportedControlRejected": true,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "hidden-number.hwp",
+      "sourceSha256": "4e143964f97e6e90707510d3979109665436ad2d052ce5ca0a92dd5ce9b9dee4",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "unsupportedControlRejected": true,
+      "cancelOrRejectionUnchanged": true
+    },
+    {
+      "file": "hidden-number.hwpx",
+      "sourceSha256": "78197a1df999cb8e02f5615b485625542109e11bd9e01fdbbac8641b622f0547",
+      "bookmark": {
+        "name": "업무_위치",
+        "sec": 1,
+        "para": 1,
+        "ctrlIdx": 0,
+        "charPos": 1
+      },
+      "currentPage": "2",
+      "unsupportedControlRejected": true,
+      "cancelOrRejectionUnchanged": true
+    }
+  ],
+  "existingSingleSectionCases": 6,
+  "undoReturnsOriginalBytes": true,
+  "undoRetainsDirtyIndicator": true
+}

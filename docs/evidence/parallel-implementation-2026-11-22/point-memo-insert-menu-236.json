@@ -1,0 +1,49 @@
+{
+  "task": "N019",
+  "appSourceSha256": "6088c3d5ea2f528640d7ea4c8db97070977d1ea465312542bd322f08f38ccefc",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "results": [
+    {
+      "format": "hwp",
+      "originalSha256": "9bba98ca3fa243c10dd06a5599965dd0beafaea5a7a1c9dfdd4977127125f751",
+      "savedSha256": "ad2c479a51e9908b0ca0baff594362e4c69b774a1d1a0f9757fbd8b209419bb5",
+      "afterCancelAndMovedCursorUnchanged": true,
+      "rangeSelectionRefused": true,
+      "originalBodyAndMemoPreserved": true,
+      "point": {
+        "sectionIndex": 0,
+        "paraIndex": 0
+      },
+      "offset": 3,
+      "oneUndoAndRedoByteExact": true,
+      "savedReopenedAndListed": true
+    },
+    {
+      "format": "hwpx",
+      "originalSha256": "f813f2e96d0479c42d364e547e04ad913aa13aa836b41d64201d0b2478800cec",
+      "savedSha256": "e1b65637f1fee91923c3757d95570ffcca467d197eb1d5e9ab4e57473f1873a8",
+      "afterCancelAndMovedCursorUnchanged": true,
+      "rangeSelectionRefused": true,
+      "originalBodyAndMemoPreserved": true,
+      "point": {
+        "sectionIndex": 0,
+        "paraIndex": 0
+      },
+      "offset": 3,
+      "oneUndoAndRedoByteExact": true,
+      "savedReopenedAndListed": true
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "rawChromeReportSha256": "bb5076e6a227141ce6354d36fe45c0e01185613406c78d9607727d840f870f1d",
+  "verifiedMenus": [
+    "입력 → 메모 넣기",
+    "검토 → 문서 메모"
+  ],
+  "saveFormats": [
+    "hwp",
+    "hwpx"
+  ],
+  "test": "apps/editor/scripts/verify-point-memo.mjs"
+}

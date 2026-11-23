@@ -1,0 +1,31 @@
+{
+  "checklist": ["N004", "N005"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "officialR29FocusedTests": {"pass": 22, "fail": 0, "reportSha256": "80d1bb235dd99333464706366fee596e95af90a68fbd311f85c4440f764862f9"},
+  "formats": ["hwp", "hwpx"],
+  "numberedSibling": {
+    "baselineSha256": "b4a2f1549f8445e877025ce877e1d5e732e977597fec79fecd9f9a87b8cf08ea",
+    "nativeCandidateSha256": "d36137fa50c41788363c127cc94286175db70704b856859993a422b12cf8f3e8",
+    "r28ChromeRejectedSha256": "7f7024e87d1c966f1f95ce3db3e5449c591e25b043d41f2abed77df206d9f707",
+    "canvasCandidateChromeSha256": "0216cafda9020fc18cd2763303e4c73e87b59154d3617c5de7cdba6e06640bb5",
+    "canvasCandidateChromeCases": 6,
+    "officialR29ChromeSha256": "b61a17514f90a50ebf37fb77b3168a7a65696b40b5d5827cc55945273c23d31c",
+    "verified": "One ordinary numbered paragraph remains read-only while a sibling in the same merged cell is edited. The digit and original text runs, stored definition, adjacent cells, mixed character shapes and exact undo and redo survive.",
+    "limit": "The fixture covers a single page, one first list paragraph with decimal marker 1., and a plain sibling in the same merged cell. A different cell's sibling is rejected and reflow of either numbered run rolls back the edit. The previously added tab-paragraph sibling has a separate Canvas mismatch under investigation."
+  },
+  "softBreakDistribution": {
+    "summarySha256": "0faeeb6e0a354867713ae59690401385051055e170477eaf09fa2a8123590ed1",
+    "baselineSha256": "daea599fe79ccf6b1a93554c9261889f0f30bae0b7b984d970abb07b895a8424",
+    "nativeCandidateFocusedPass": 70,
+    "nativeCandidateAgentCases": 6,
+    "r28ChromeRejectedSha256": "b514cd5a61030cea74aee9bcb6f84ed1f4ffede795b3df32c7c16306fcba14dc",
+    "preflightOnlyChromeRejectedSha256": "70f458ccdc6c47ef62e7267e9fbd791de67ee1afc44453448f5c2fd149f87733",
+    "canvasCandidateChromeSha256": "d040418a9411724c6cb4988f806953bfb24841162b6a0f058a90239059eada26",
+    "canvasCandidateChromeCases": 4,
+    "officialR29ChromeSha256": "aefda57dc9e3932dc436759d36ba9588dc604df1188e5e5256e8a8fdb8ca3a54",
+    "canvasSummarySha256": "d7fc62b0f29c616987a52f5fa1fc08dff0642dcee4f384128f18f312ec915320",
+    "verified": "A one-page 2×2 merged cell with two stored ordinary paragraphs separates at the stored paragraph boundary while retaining the soft break in the first paragraph. Word layout, native styles, neighbors, protection and undo and redo are checked with synthetic input.",
+    "limit": "The native work uses synthetic documents and in-memory model replies. The two-page 1×3 real-model scenario is a separate open verification."
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "checklist": [
+    "N043",
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 247 Windows WebView2, actual Windows Open and Save As dialogs in an isolated window per synthetic local NTFS HWP or HWPX fixture",
+  "build": {
+    "appSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "shellSha256": "b58ee35854d50cc70a67cef04e89277e532dd8a6ad5ad11ba2ec1f81a7337b7c",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "sourceEvidenceSha256": "88472f035f7b314a9b371f002f8e863e6c2ec7468d275dc8ce4cb1f1806df7f9"
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "2631529de6905280b159ee2acf38bbbf143d288ef0a36d8fa84589f4a3d3e8da",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "originalFileId": "2e561f2b561ef377:e95d2100000009000000000000000000",
+      "originalSha256": "dc6c273cb07c6236239b40c7cfc7cb2360ea893fc0e1d0b1cf1cb6759dd16aee",
+      "originalLinkCount": 1,
+      "attributesBefore": 32,
+      "attributesWhileSaving": 33,
+      "attributesRestored": 32,
+      "attributeChangedOnlyAfterTrustedEdit": true,
+      "regularSaveDeniedByWindowsWriteBroker": true,
+      "normalSaveNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n액세스가 거부되었습니다. (os error 5)×",
+      "nativeError": "액세스가 거부되었습니다. (os error 5)",
+      "originalBytesIdAndDirtyBufferPreserved": true,
+      "originalStayedReadOnlyThroughSaveAs": true,
+      "separateWritableCopyFileId": "2e561f2b561ef377:43612100000003000000000000000000",
+      "separateWritableCopySha256": "714aa97ab7ff2f88ed534f189d35346d57ed89dc439c7d7fb95e058c6d6c99f3",
+      "sameTabCleanAfterSaveAs": true,
+      "separateCopyReopenedInOriginalFormat": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "34c47aafc5917e063834cd94e33df7c4d54f240467cb80f6a5ecf28555bc7529",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "originalFileId": "2e561f2b561ef377:e35c210000000a000000000000000000",
+      "originalSha256": "cdbe941d4756faa0570f443b3c3406f461498cf5096a82af804ec99b6d8e02f3",
+      "originalLinkCount": 1,
+      "attributesBefore": 32,
+      "attributesWhileSaving": 33,
+      "attributesRestored": 32,
+      "attributeChangedOnlyAfterTrustedEdit": true,
+      "regularSaveDeniedByWindowsWriteBroker": true,
+      "normalSaveNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n액세스가 거부되었습니다. (os error 5)×",
+      "nativeError": "액세스가 거부되었습니다. (os error 5)",
+      "originalBytesIdAndDirtyBufferPreserved": true,
+      "originalStayedReadOnlyThroughSaveAs": true,
+      "separateWritableCopyFileId": "2e561f2b561ef377:ee5d2100000003000000000000000000",
+      "separateWritableCopySha256": "8a2deb912d3b3ebe4d64c27b2a1251489c33e14da21e1c8c47282536083bec72",
+      "sameTabCleanAfterSaveAs": true,
+      "separateCopyReopenedInOriginalFormat": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "limits": [
+    "An external fixture host set only the Windows file ReadOnly attribute after the normal document was opened and edited. The original attribute mask was restored after verification",
+    "The editor displayed the Windows access-denied reason while retaining the dirty document. The recovery attempt was a different explicitly selected writable path",
+    "ACL changes, file share locks, document-password protection and live user files were outside this scenario"
+  ]
+}

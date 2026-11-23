@@ -11,8 +11,10 @@ export type OfficeCitation = {name:string;value:string;address:Exclude<SourceAdd
 type CitationTab = {
   workspaceId:string;
   initialized:boolean;
+  closed?:boolean;
   api:{
     fileHandle():FileSystemFileHandle|null;
+    revision():string;
     open(bytes:Uint8Array,name:string):Promise<void>;
     readOpenReference?():LiveReference;
     jumpToReference?(address:HwpReferenceAddress,revision:string):void;
@@ -41,14 +43,16 @@ function jumpToCitation(tab:CitationTab,proof:LiveReference,address:HwpReference
 }
 
 export function createCitationNavigation<Tab extends CitationTab>(options:CitationNavigationOptions<Tab>) {
-  return async (scope:RetrievalScope,source:CitationSource,address:SourceAddress):Promise<void>=>{
+  async function openCitation(scope:RetrievalScope,source:CitationSource,address:SourceAddress,isLatest:()=>boolean):Promise<void> {
     function assertScope(){
-      if(!options.isCurrent(scope))throw new Error('이 자료를 인용한 채팅에서 문서 작업을 마친 뒤 다시 열어 주세요.');
+      if(!isLatest()||!options.isCurrent(scope))throw new Error('이 자료를 인용한 채팅에서 문서 작업을 마친 뒤 다시 열어 주세요.');
     }
     const resolve=()=>options.resolveOrigin(source.originSourceId??source.id,scope);
     assertScope();
     const origin=await resolve();
+    assertScope();
     async function assertCurrentOrigin(){
+      assertScope();
       const current=await resolve();
       const same='file' in origin?'file' in current&&current.file===origin.file:
         'handle' in current&&await origin.handle.isSameEntry(current.handle);
@@ -68,12 +72,13 @@ export function createCitationNavigation<Tab extends CitationTab>(options:Citati
     if(source.sourceVersion){
       if('handle' in origin){
         for(const tab of options.tabs()){
-          if(!tab.initialized||tab.workspaceId!==scope.workspaceId)continue;
-          const handle=tab.api?.fileHandle();
-          if(!handle||!await origin.handle.isSameEntry(handle))continue;
-          const proof=tab.api?.readOpenReference?.();
+          if(tab.closed||!tab.initialized||tab.workspaceId!==scope.workspaceId)continue;
+          const api=tab.api,handle=api?.fileHandle();
+          if(!api||!handle||!await origin.handle.isSameEntry(handle))continue;
+          const proof=api.readOpenReference?.();
           if(!proof||proof.revision!==source.sourceVersion.revision||await fingerprint(new TextEncoder().encode(proof.text).buffer)!==source.sha256)break;
           await assertCurrentOrigin();
+          if(tab.closed||tab.api!==api||api.fileHandle()!==handle||api.revision()!==proof.revision)break;
           options.select(tab);
           jumpToCitation(tab,proof,address);
           options.status('인용한 열린 문서 위치로 이동했습니다.');
@@ -87,16 +92,27 @@ export function createCitationNavigation<Tab extends CitationTab>(options:Citati
     assertScope();
     const tab=await options.create(scope.workspaceId);
     try{
+      assertScope();
       await tab.api?.open(bytes,name);
       await assertCurrentOrigin();
       const proof=tab.api?.readOpenReference?.();
       if(!proof)throw new Error('현재 편집기에서 원본 위치를 확인할 수 없습니다.');
       jumpToCitation(tab,proof,address);
     }catch(error){
-      if(tab.initialized)await options.remove(tab);
+      // A superseded preview may already be open in an earlier tab.
+      if(isLatest()&&tab.initialized)await options.remove(tab);
       throw error;
     }
     options.status('인용한 원본의 확인용 사본을 열었습니다.');
-    await options.persist(tab).catch(options.reportError);
+    await options.persist(tab).catch(error=>{if(isLatest())options.reportError(error);});
+  }
+
+  let latest: symbol|undefined;
+  return async (scope:RetrievalScope,source:CitationSource,address:SourceAddress):Promise<void>=>{
+    const request=Symbol();
+    latest=request;
+    const isLatest=()=>latest===request;
+    try{await openCitation(scope,source,address,isLatest);}
+    catch(error){if(isLatest())throw error;}
   };
 }

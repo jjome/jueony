@@ -1,0 +1,199 @@
+{
+  "checklist": [
+    "N045"
+  ],
+  "date": "2026-11-23",
+  "scope": "Isolated institution-offline build from the official 248 r2 app source and engine; audited bundle reused in fixed WebView2 and Chrome",
+  "build": {
+    "profile": "institution-offline",
+    "official248R2AppSourceSha256": "f42ac42cefed2768ffd681973eedd5d18893b78d8eb961136b9c3ae7b4239e08",
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "engineJsSha256": "d8bc80d1f0d3dd3ed74f4f4dfa314903c0277a2f1c1aedc5a8d53f77b075558d",
+    "patches": 248,
+    "institutionOffline": true,
+    "bundleManifestSha256": "ec770222ee3919b8f8bb5103c39d9e046987cf8f6f4419dd0a489267935c8270",
+    "r12Startup": {
+      "shellSourceSha256": "cbb6809bebfe6c77cd8cda4f1f41ab4ce5cd8fe76ed30a11f2ebb43626c27f83",
+      "startupSourceSha256": "ca610d67a8ffdc055c79dd3476a043e551678b1cb966f06254e8431e32f3cae6",
+      "startupNormalizedSha256": "4052e370365a657d790d194b403838802e1e38bd40a878d934cbc50f8ac0f06c",
+      "matchesLatestVerifiedCandidate": true,
+      "loadedStateGuardComposed": true
+    },
+    "typescriptDiagnostics": 0
+  },
+  "staticAudit": {
+    "status": "PASS_OFFLINE_BUNDLE",
+    "filesScanned": 304,
+    "policySha256": "718235e508f8559f0377909c08d3bd217b5371b70920fda130a5254a1653a114",
+    "rawReportSha256": "2759f66f0333bd392388ed5576d053e6e29789680c8ada53f72b89e34154e51d",
+    "summarySha256": "08af8d8660d2958e961a304f5f511b5d54598c06fec6be86e64432f3ddd3b3d6",
+    "externalNetworkLiterals": 0,
+    "disabledExternalFontLiterals": 256,
+    "endpointPolicy": {
+      "configuredEntries": 0,
+      "defaultExternalRequestAllowed": false
+    },
+    "staticFilesIdenticalToOffline241": {
+      "fonts": 38,
+      "licenses": 11,
+      "pdfjs": 197,
+      "ocr": 6,
+      "images": 2,
+      "icons": 4,
+      "samples": 18
+    },
+    "fixedRuntime": {
+      "version": "158.0.4370.33",
+      "architecture": "x64",
+      "distributionMode": "offline",
+      "manifest": {
+        "path": "runtime/webview2/fixed-runtime.manifest.json",
+        "bytes": 755,
+        "sha256": "db133f571d0a100fda33949aa7a5e94291cd705e0ae91ea9f856e207f2111fc3"
+      },
+      "artifact": {
+        "path": "runtime/webview2/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64.cab",
+        "bytes": 437849994,
+        "sha256": "835da387df67797f710881f553bb6934d98f24d08e370456f48d38ed4e072b62"
+      },
+      "license": {
+        "path": "runtime/webview2/LICENSE.txt",
+        "bytes": 16444,
+        "sha256": "3d89d50462c54d1e2c9970069bb5dfcb39bc33090af39562dab5b91bb910a98d"
+      },
+      "notice": {
+        "path": "runtime/webview2/THIRD_PARTY_NOTICES.txt",
+        "bytes": 2004528,
+        "sha256": "830a0329762dce033e7d5a2c728109a4a1db11c863ad62ddfbba1abcf5807538"
+      }
+    }
+  },
+  "fixedWebView2": {
+    "runtimeVersion": "158.0.4370.33",
+    "rawReportSha256": "5ffbe44e631f43fdc12b4e9ad6c820b7041f46268a7957a4e82c0255d86af2c4",
+    "fixtureSha256": "ce3baa72da536635f523e6aa13a07a0dc3cf39618b9d6439f6868d1d7ee6f4e5",
+    "runtimeExecutablePath": "build/completion-n045/runtime-extracted/Microsoft.WebView2.FixedVersionRuntime.158.0.4370.33.x64/msedgewebview2.exe",
+    "runtimeExecutableSha256": "b9845539affbb9c8346bf56fcc28f57fcc5a9e8f7ddc67b20fad6ebcc663418e",
+    "runtimeProcessPathMatchedUnderVerificationHost": true,
+    "verificationHostSha256": "b71d47badf04745d1219c20de2695d121938337b7aecbd1876f8d282f7aa1bbe",
+    "servedAppSourceSha256": "f42ac42cefed2768ffd681973eedd5d18893b78d8eb961136b9c3ae7b4239e08",
+    "servedWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "editorStartup": true,
+    "storedHwpxTableValue": "12,500",
+    "fixtureBytesUnchanged": true,
+    "externalModelBlocked": true,
+    "browserOAuthDisabled": true,
+    "externalWebRequests": 0
+  },
+  "chrome": {
+    "browser": "Chrome/158.0.8127.37",
+    "rawReportSha256": "1e61957a4ca3bb9699f35cabb57e341aa01900a778c174040b25df9325f17bae",
+    "renderer": "Canvas2D",
+    "networkBoundary": "Fresh page. Chromium denies all HTTP origins except the real local launcher serving the institution build. No provider, account, or external endpoint configured.",
+    "cases": [
+      {
+        "format": "hwp",
+        "openedVia": "Workbench standard browser file chooser",
+        "originalFixtureSha256": "0fafd9934d3fa2aea748fcc6cca33f18f175971c053367ad31f04a0d4fa41c01",
+        "fixtureBytesUnchanged": true,
+        "pages": [
+          {
+            "page": 1,
+            "font": "D2Coding",
+            "cssPixels": 24,
+            "bold": true,
+            "italic": false,
+            "color": "#aa2211",
+            "paintedColorPixels": 988
+          },
+          {
+            "page": 2,
+            "font": "고운바탕",
+            "cssPixels": 21.3,
+            "bold": false,
+            "italic": true,
+            "color": "#1144aa",
+            "paintedColorPixels": 162
+          }
+        ],
+        "assets": [
+          {
+            "name": "/assets/rhwp_bg-BIwox3w1.wasm",
+            "status": 200,
+            "bytes": 17377322,
+            "sha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf"
+          },
+          {
+            "name": "/fonts/D2Coding-Regular.woff2",
+            "status": 200,
+            "bytes": 1485508,
+            "sha256": "358df12fdf9b65d0fd31554a826f97af4eeefd96a047297a28a856315fe872c1"
+          },
+          {
+            "name": "/fonts/GowunBatang-Regular.woff2",
+            "status": 200,
+            "bytes": 495092,
+            "sha256": "0c6a288aa0c12081dccde769c312f71f290b353243747dd24fb8c57f94f01d72"
+          }
+        ],
+        "outsideRequests": 0,
+        "failedRequests": 0,
+        "pageErrors": 0
+      },
+      {
+        "format": "hwpx",
+        "openedVia": "Workbench standard browser file chooser",
+        "originalFixtureSha256": "a39aff1d0e8b9c018f1ec233a17cee6f1d529ba2026f50326d72ae2491a6d9bf",
+        "fixtureBytesUnchanged": true,
+        "pages": [
+          {
+            "page": 1,
+            "font": "D2Coding",
+            "cssPixels": 24,
+            "bold": true,
+            "italic": false,
+            "color": "#aa2211",
+            "paintedColorPixels": 988
+          },
+          {
+            "page": 2,
+            "font": "고운바탕",
+            "cssPixels": 21.3,
+            "bold": false,
+            "italic": true,
+            "color": "#1144aa",
+            "paintedColorPixels": 162
+          }
+        ],
+        "assets": [
+          {
+            "name": "/assets/rhwp_bg-BIwox3w1.wasm",
+            "status": 200,
+            "bytes": 17377322,
+            "sha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf"
+          },
+          {
+            "name": "/fonts/D2Coding-Regular.woff2",
+            "status": 200,
+            "bytes": 1485508,
+            "sha256": "358df12fdf9b65d0fd31554a826f97af4eeefd96a047297a28a856315fe872c1"
+          },
+          {
+            "name": "/fonts/GowunBatang-Regular.woff2",
+            "status": 200,
+            "bytes": 495092,
+            "sha256": "0c6a288aa0c12081dccde769c312f71f290b353243747dd24fb8c57f94f01d72"
+          }
+        ],
+        "outsideRequests": 0,
+        "failedRequests": 0,
+        "pageErrors": 0
+      }
+    ]
+  },
+  "limits": [
+    "Fixed WebView2 ran in the isolated WinForms verification host, with the extracted Microsoft runtime path confirmed from its owned live browser process",
+    "Chrome and WebView2 requests were scoped to the local institutional launcher. This evidence does not cover operating-system-wide traffic",
+    "Synthetic HWP/HWPX only. No institutional credentials, actual institutional network, package signing, or final installer were tested"
+  ]
+}

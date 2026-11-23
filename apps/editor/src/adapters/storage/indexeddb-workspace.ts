@@ -4,15 +4,27 @@ import type { AppState, SavedDocument } from './legacy-records.ts';
 import { createSerializedWriter } from './serialized-writer.ts';
 import { recoveryIntegrity,sealRecoveryRecord } from './recovery-integrity.ts';
 import { assertRecoveryRecord } from '../../modules/document-files/public/index.ts';
+import { captureWorkspaceState, mergeWorkspaceState } from './workspace-state-merge.ts';
+import { sameStoredValue } from './stored-value.ts';
+import type { WorkspaceState, WorkspaceRepositoryPort } from '../../modules/workspace/public/index.ts';
+import type { HostLayout, HostLayoutRepository } from '../../modules/preferences/public/index.ts';
 
 // The legacy physical envelope remains v1. Domain modules never write separate
 // stale copies of its slices; all aggregate/document transactions share this queue.
 const writer = createSerializedWriter();
 const checkpointTokenPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const recoveryWriteFailure='로컬 저장에 실패했습니다. 기존 복구본을 보존했습니다.';
+function recoveryStorageError(error:DOMException|null):Error {
+  return new Error(error?.name==='QuotaExceededError'
+    ? '기기 저장 공간이 부족해 로컬 복구본을 저장하지 못했습니다. 기존 복구본을 보존했습니다.'
+    : recoveryWriteFailure);
+}
 type CheckpointKey={id:string;workspaceId:string};
 type CheckpointTarget=CheckpointKey&{expected:SavedDocument|undefined};
 type CheckpointUpdate={document:SavedDocument;expected:SavedDocument|undefined};
+const checkpointFields=[
+  'id','workspaceId','name','bytes','dirty','updatedAt','integrity','checkpointToken','viewUpdatedAt','view',
+] as const satisfies readonly (keyof SavedDocument)[];
 
 function recoveryConflict():Error {
   return Error('다른 창에서 복구본이 바뀌었습니다. 열린 문서와 최신 복구본을 비교해 주세요.');
@@ -22,8 +34,22 @@ function withNewCheckpoint(document:SavedDocument):SavedDocument {
   return {...sealRecoveryRecord(document),checkpointToken:crypto.randomUUID()};
 }
 
-export class WorkspaceStore {
+function mergeCheckpointFields(snapshot:SavedDocument,current:SavedDocument|undefined):SavedDocument {
+  if(!current)return snapshot;
+  // The transaction owns the documented v1 fields. Preserve additive fields
+  // from the latest record when saving or compensating a failed exit.
+  const merged={...current};
+  for(const field of [...checkpointFields,'fileConnection'] as const){
+    if(Object.hasOwn(snapshot,field))Reflect.set(merged,field,snapshot[field]);
+    else Reflect.deleteProperty(merged,field);
+  }
+  return merged;
+}
+
+export class WorkspaceStore implements WorkspaceRepositoryPort, HostLayoutRepository {
   private db!: IDBDatabase;
+  private baseline?: AppState;
+  private hadState = false;
   async open(documentWindow?: string): Promise<void> {
     if(documentWindow!==undefined&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(documentWindow))throw new Error('문서 창 저장소 식별자가 올바르지 않습니다.');
     this.db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -59,14 +85,51 @@ export class WorkspaceStore {
   async load(): Promise<AppState> {
     const raw = await this.request<unknown>('state', 'readonly', store => store.get('current'));
     const state = validateAppState(raw === undefined ? initialState() : raw);
+    this.baseline = captureWorkspaceState(state);
+    this.hadState = raw !== undefined;
     interruptRuns(state);
     return state;
   }
+  saveWorkspace({activeWorkspaceId, workspaces, chats}: WorkspaceState): Promise<void> {
+    const slice = structuredClone({activeWorkspaceId, workspaces, chats});
+    return this.commitState(base => ({...base, ...slice}));
+  }
+  saveLayout({split, agentWidth, sidebarHidden, focusMode}: HostLayout): Promise<void> {
+    return this.commitState(base => ({...base, split, agentWidth, sidebarHidden, focusMode}));
+  }
   async save(state: AppState): Promise<void> {
-    // Capture at call time, as IDB.put did before queueing. Structured clone retains
-    // browser handles/bytes and unknown additive fields; JSON serialization cannot.
-    const snapshot = structuredClone(state);
-    await this.request('state', 'readwrite', store => store.put(snapshot, 'current'));
+    const snapshot = captureWorkspaceState(state);
+    await this.commitState(() => snapshot);
+  }
+  private async commitState(propose: (base: AppState) => AppState): Promise<void> {
+    await writer.run(async () => {
+      const base = this.baseline ?? initialState();
+      const snapshot = propose(base);
+      await new Promise<void>((resolve, reject) => {
+        const tx = this.db.transaction('state', 'readwrite');
+        const store = tx.objectStore('state'), read = store.get('current');
+        let failure: unknown;
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(failure ?? new Error('로컬 저장에 실패했습니다. 브라우저 저장 공간을 확인해 주세요.'));
+        read.onsuccess = () => {
+          try {
+            if (read.result === undefined) {
+              if (this.hadState) throw new Error('다른 창에서 업무 저장소를 비웠습니다. 최신 상태를 다시 열어 주세요.');
+              store.put(validateAppState(snapshot), 'current');
+            } else {
+              store.put(mergeWorkspaceState(base, snapshot, validateAppState(read.result)), 'current');
+            }
+          } catch (error) {
+            failure = error instanceof DOMException ? undefined : error;
+            tx.abort();
+          }
+        };
+      });
+      // The caller still holds its own window's view. Adopting another window's
+      // snapshot here would turn its edits into local reversions on the next save.
+      this.baseline = snapshot;
+      this.hadState = true;
+    });
   }
   /** Give a legacy checkpoint a token in the same transaction that reads it. */
   async openDocumentCheckpoint(key:CheckpointKey):Promise<SavedDocument> {
@@ -84,7 +147,7 @@ export class WorkspaceStore {
     const captured=structuredClone(expected);
     const [change]=await this.mutateRecovery([snapshot],(key,current)=>{
       if(!sameCheckpoint(current,captured))throw recoveryConflict();
-      return {id:key.id,workspaceId:key.workspaceId,before:current,after:snapshot};
+      return {id:key.id,workspaceId:key.workspaceId,before:current,after:mergeCheckpointFields(snapshot,current)};
     });
     return change.after!;
   }
@@ -108,7 +171,7 @@ export class WorkspaceStore {
     return this.mutateRecovery(changes,(key,current)=>{
       const {expected,after}=changes.find(change=>change.id===key.id)!;
       if(!sameCheckpoint(current,expected))throw recoveryConflict();
-      return{id:key.id,workspaceId:key.workspaceId,before:current,after};
+      return{id:key.id,workspaceId:key.workspaceId,before:current,after:after&&mergeCheckpointFields(after,current)};
     });
   }
   async rollbackExitRecovery(changes:RecoveryExitChange[]):Promise<void>{
@@ -116,7 +179,7 @@ export class WorkspaceStore {
     await this.mutateRecovery(captured,(key,current)=>{
       const change=captured.find(change=>change.id===key.id)!;
       if(!sameCheckpoint(current,change.after))throw Error('새 복구본이 있어 이전 내용으로 덮어쓰지 않았습니다.');
-      return{id:key.id,workspaceId:key.workspaceId,before:current,after:change.before};
+      return{id:key.id,workspaceId:key.workspaceId,before:current,after:change.before&&mergeCheckpointFields(change.before,current)};
     });
   }
   async verifyExitRecovery(changes:RecoveryExitChange[]):Promise<void>{
@@ -131,8 +194,8 @@ export class WorkspaceStore {
       if(tx.durability!=='strict'){tx.abort();throw Error('이 브라우저에서 문서 복구 저장을 확인할 수 없습니다.');}
       const store=tx.objectStore('documents'),changes:RecoveryExitChange[]=[];let pending=keys.length,failure:unknown;
       tx.oncomplete=()=>resolve(changes);
-      tx.onabort=()=>reject(failure??new Error(recoveryWriteFailure));
-      const abort=(error:unknown)=>{failure=error instanceof DOMException?new Error(recoveryWriteFailure):error;try{tx.abort();}catch{reject(failure);}};
+      tx.onabort=()=>reject(failure??recoveryStorageError(tx.error));
+      const abort=(error:unknown)=>{failure=error instanceof DOMException?recoveryStorageError(error):error;try{tx.abort();}catch{reject(failure);}};
       try{for(const key of keys){const request=store.get(key.id);request.onsuccess=()=>{try{
         const current=request.result as SavedDocument|undefined;
         if(current&&current.workspaceId!==key.workspaceId)throw Error('다른 업무의 복구본이므로 변경하지 않았습니다.');
@@ -148,22 +211,10 @@ export class WorkspaceStore {
 export type RecoveryExitChange={id:string;workspaceId:string;before?:SavedDocument;after?:SavedDocument};
 function sameCheckpoint(current:SavedDocument|undefined,expected:SavedDocument|undefined):boolean {
  if(!current||!expected)return current===expected;
- const {fileConnection:currentFile,...currentRecord}=current;
- const {fileConnection:expectedFile,...expectedRecord}=expected;
+ const currentFile=current.fileConnection,expectedFile=expected.fileConnection;
  // Browsers return a new handle wrapper on each IDB read. The version is changed
  // on every application write and binds the opaque handle to this checkpoint.
  if(!current.checkpointToken||!checkpointTokenPattern.test(current.checkpointToken)||current.checkpointToken!==expected.checkpointToken)return false;
  if(Boolean(currentFile)!==Boolean(expectedFile)||currentFile?.fingerprint!==expectedFile?.fingerprint||currentFile?.handle?.name!==expectedFile?.handle?.name)return false;
- return sameRecoveryValue(currentRecord,expectedRecord);
-}
-
-/** Plain checkpoint data must still match if another process wrote without changing the token. */
-function sameRecoveryValue(a:unknown,b:unknown,seen=new Map<object,object>()):boolean{
- if(Object.is(a,b))return true;
- if(!a||!b||typeof a!=='object'||typeof b!=='object')return false;
- if(a instanceof Uint8Array||b instanceof Uint8Array)return a instanceof Uint8Array&&b instanceof Uint8Array&&a.length===b.length&&a.every((v,i)=>v===b[i]);
- if(seen.has(a))return seen.get(a)===b;seen.set(a,b);
- if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>sameRecoveryValue(v,b[i],seen));
- if(Object.getPrototypeOf(a)!==Object.prototype||Object.getPrototypeOf(b)!==Object.prototype)return false;
- const left=Object.keys(a).sort(),right=Object.keys(b).sort();return left.length===right.length&&left.every((key,i)=>key===right[i]&&sameRecoveryValue((a as Record<string,unknown>)[key],(b as Record<string,unknown>)[key],seen));
+ return checkpointFields.every(field=>sameStoredValue(current[field],expected[field]));
 }

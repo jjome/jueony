@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
+import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
 import {
   applyCrossReferenceB093,
   auditCrossReferenceCapabilityB093,
   captureCrossReferenceB093,
+  executeCrossReferencePlanInSnapshotB093,
   planCrossReferenceDisplayUpdateB093,
   planCrossReferenceInsertB093,
   queryCrossReferencesB093,
+  resolvedCrossReferencePageB093,
   type CrossReferenceDocumentB093,
   type CrossReferenceOwnerB093,
 } from '../src/adapters/rhwp/cross-reference-b093.ts';
@@ -144,6 +150,164 @@ function fixture(): {document: FakeDocument; owner: CrossReferenceOwnerB093; set
     setStory: value => { story = value; },
   };
 }
+
+test('B093 updates an existing native bookmark page field in HWP and HWPX without moving its marker', async () => {
+  const pkg = process.env.JUEONY_ENGINE_PACKAGE ?? fileURLToPath(new URL('../node_modules/@rhwp/core/', import.meta.url));
+  const {default: init, HwpDocument} = await import(pathToFileURL(resolve(pkg, 'rhwp.js')).href);
+  await init({module_or_path: await readFile(resolve(pkg, 'rhwp_bg.wasm'))});
+  const source = HwpDocument.createEmpty();
+  const owner = fixture().owner;
+  try {
+    source.createBlankDocument();
+    source.insertText(0, 0, 0, '책갈피 대상');
+    source.addBookmark(0, 0, 0, '업무_위치');
+    source.splitParagraph(0, 0, source.getParagraphLength(0, 0));
+    source.insertText(0, 1, 0, '서두 지표');
+    const archive = unzipSync(source.exportHwpx());
+    const section = 'Contents/section0.xml';
+    const xml = strFromU8(archive[section]);
+    const command = '?업무_위치;6;0;0;0;';
+    const field = `<hp:fieldBegin id="1901" type="CROSSREF" name="" editable="0" dirty="0" zorder="-1" fieldid="1902">
+      <hp:parameters cnt="8" name=""><hp:booleanParam name="Fiexde">1</hp:booleanParam><hp:integerParam name="Prop">0</hp:integerParam>
+      <hp:stringParam name="Command">${command}</hp:stringParam><hp:stringParam name="RefPath">?업무_위치;</hp:stringParam>
+      <hp:stringParam name="RefType">TARGET_BOOKMARK</hp:stringParam><hp:stringParam name="RefContentType">OBJECT_TYPE_PAGE</hp:stringParam>
+      <hp:booleanParam name="RefHyperLink">false</hp:booleanParam><hp:stringParam name="RefOpenType">HWPHYPERLINK_JUMP_CURRENTTAB</hp:stringParam>
+      </hp:parameters></hp:fieldBegin>`;
+    const body = `<hp:t>서두 </hp:t><hp:ctrl>${field}</hp:ctrl><hp:t>1</hp:t><hp:ctrl><hp:fieldEnd beginIDRef="1901"/></hp:ctrl><hp:t> 지표</hp:t>`;
+    assert.match(xml, /<hp:t>서두 지표<\/hp:t>/u);
+    archive[section] = strToU8(xml.replace('<hp:t>서두 지표</hp:t>', body));
+    const hwpx = new HwpDocument(zipSync(archive));
+    try {
+      const hwp = new HwpDocument(hwpx.exportHwp());
+      try {
+        for (const document of [hwp, hwpx]) {
+          const save = () => document.getSourceFormat() === 'hwp' ? document.exportHwp() : document.exportHwpx();
+          const before = captureCrossReferenceB093(document, owner);
+          const [pageField] = before.fields;
+          assert.deepEqual([pageField.command, pageField.displayText, pageField.nativeControlPosition], [command, '1', 3]);
+          const original = save();
+          assert.throws(() => planCrossReferenceDisplayUpdateB093(before, pageField.fieldId, '0'), /양의 정수/u);
+          const receipt = applyCrossReferenceB093(document, owner, planCrossReferenceDisplayUpdateB093(before, pageField.fieldId, '27'));
+          const updated = captureCrossReferenceB093(document, owner);
+          assert.deepEqual(updated.bookmarks, before.bookmarks);
+          assert.deepEqual(updated.fields, [{...pageField, displayText: '27', end: pageField.end + 1}]);
+          assert.equal(document.getTextRange(0, 1, 0, document.getParagraphLength(0, 1)), '서두 27 지표');
+          const saved = save();
+          receipt.undo();
+          assert.deepEqual(save(), original);
+          receipt.redo();
+          assert.deepEqual(save(), saved);
+          receipt.dispose();
+
+          assert.equal(resolvedCrossReferencePageB093(document, updated, updated.fields[0]), '1');
+          const refresh = planCrossReferenceDisplayUpdateB093(updated, pageField.fieldId, '1', true);
+          const originalRect = document.getCursorRect.bind(document);
+          document.getCursorRect = (...args: [number, number, number]) => {
+            if (JSON.parse(document.getFieldList())[0]?.value === '1') return '{"pageIndex":1}';
+            return originalRect(...args);
+          };
+          try {
+            assert.throws(() => applyCrossReferenceB093(document, owner, refresh), /쪽이 달라졌습니다/u);
+            assert.deepEqual(save(), saved);
+          } finally { document.getCursorRect = originalRect; }
+          const refreshed = applyCrossReferenceB093(document, owner, refresh);
+          assert.equal(captureCrossReferenceB093(document, owner).fields[0].displayText, '1');
+          refreshed.undo();
+          assert.deepEqual(save(), saved);
+          refreshed.dispose();
+        }
+      } finally { hwp.free(); }
+    } finally { hwpx.free(); }
+  } finally { source.free(); }
+});
+
+test('B093 native insertion uses one editor snapshot and stores the actual bookmark page field in both formats', async t => {
+  const pkg = process.env.JUEONY_ENGINE_PACKAGE ?? fileURLToPath(new URL('../node_modules/@rhwp/core/', import.meta.url));
+  const {default: init, HwpDocument} = await import(pathToFileURL(resolve(pkg, 'rhwp.js')).href);
+  await init({module_or_path: await readFile(resolve(pkg, 'rhwp_bg.wasm'))});
+  if (typeof HwpDocument.prototype.insertCrossReferenceB093 !== 'function') {
+    t.skip('engine without native bookmark page insertion');
+    return;
+  }
+  const owner = fixture().owner;
+  const source = HwpDocument.createEmpty();
+  try {
+    source.createBlankDocument();
+    source.insertText(0, 0, 0, '책갈피 대상');
+    source.addBookmark(0, 0, 0, '업무_위치');
+    source.splitParagraph(0, 0, source.getParagraphLength(0, 0));
+    source.insertText(0, 1, 0, '서두 지표');
+    for (const format of ['hwp', 'hwpx']) {
+      const document = new HwpDocument(format === 'hwp' ? source.exportHwp() : source.exportHwpx());
+      try {
+        const save = () => format === 'hwp' ? document.exportHwp() : document.exportHwpx();
+        const before = captureCrossReferenceB093(document, owner);
+        const original = save();
+        const target = {bookmarkName: '업무_위치', section: 0, paragraph: 1, displayText: '1', bookmarkPage: true} as const;
+        assert.throws(() => planCrossReferenceInsertB093(before, {...target, charOffset: 0}), /글자 사이/u);
+        assert.throws(() => planCrossReferenceInsertB093(before, {...target, charOffset: 3, displayText: '0'}), /표시 문자열/u);
+        const history = document.saveSnapshot();
+        const fieldId = executeCrossReferencePlanInSnapshotB093(document, owner, planCrossReferenceInsertB093(before, {...target, charOffset: 3}));
+        const after = captureCrossReferenceB093(document, owner);
+        assert.deepEqual(after.bookmarks, before.bookmarks);
+        assert.equal(after.fields.length, 1);
+        const [field] = after.fields;
+        assert.deepEqual([field.fieldId, field.command, field.displayText, field.start, field.end], [fieldId, '?업무_위치;6;0;0;0;', '1', 3, 4]);
+        assert.equal(document.getTextRange(0, 1, 0, document.getParagraphLength(0, 1)), '서두 1지표');
+        document.restoreSnapshot(history);
+        assert.deepEqual(save(), original);
+        document.discardSnapshot(history);
+      } finally { document.free(); }
+    }
+  } finally { source.free(); }
+});
+
+test('B093 refreshes a bookmark across two implicit sections and rejects an explicit section start', async () => {
+  const pkg = process.env.JUEONY_ENGINE_PACKAGE ?? fileURLToPath(new URL('../node_modules/@rhwp/core/', import.meta.url));
+  const {default: init, HwpDocument} = await import(pathToFileURL(resolve(pkg, 'rhwp.js')).href);
+  await init({module_or_path: await readFile(resolve(pkg, 'rhwp_bg.wasm'))});
+  const seed = HwpDocument.createEmpty();
+  const owner = fixture().owner;
+  try {
+    seed.createBlankDocument();
+    for (const [paragraph, text] of ['앞 구역', '상호참조 문장', '뒤 구역', '책갈피 문장'].entries()) {
+      if (paragraph) seed.splitParagraph(0, paragraph - 1, seed.getParagraphLength(0, paragraph - 1));
+      seed.insertText(0, paragraph, 0, text);
+    }
+    seed.addBookmark(0, 3, 1, '확정_위치');
+    const document = new HwpDocument(seed.exportHwpx());
+    try {
+      const [bookmark] = JSON.parse(document.getBookmarks());
+      const inserted = JSON.parse(document.insertCrossReferenceB093(0, 1, 2, bookmark.name, 0, 3, bookmark.ctrlIdx, bookmark.charPos, '1'));
+      assert.equal(inserted.ok, true);
+      document.setFieldValue(inserted.fieldId, '27');
+      document.insertSectionBreak(0, 2, 0);
+      for (const format of ['hwp', 'hwpx']) {
+        const native = new HwpDocument(format === 'hwp' ? document.exportHwp() : document.exportHwpx());
+        try {
+          const snapshot = captureCrossReferenceB093(native, owner);
+          const [field] = snapshot.fields;
+          assert.equal(field.section, 0);
+          assert.equal(snapshot.bookmarks[0].section, 1);
+          const {pageIndex, pageNumber, sectionIndex} = JSON.parse(native.getPageInfo(1));
+          assert.deepEqual([pageIndex, pageNumber, sectionIndex], [0, 2, 1]);
+          assert.equal(resolvedCrossReferencePageB093(native, snapshot, field), '2');
+
+          const refresh = planCrossReferenceDisplayUpdateB093(snapshot, field.fieldId, '2', true);
+          const receipt = applyCrossReferenceB093(native, owner, refresh);
+          assert.equal(captureCrossReferenceB093(native, owner).fields[0].displayText, '2');
+          receipt.undo();
+          receipt.dispose();
+          native.setSectionDef(1, JSON.stringify({pageNum: 2}));
+          assert.equal(JSON.parse(native.getPageInfo(1)).pageNumber, 2);
+          const explicit = captureCrossReferenceB093(native, owner);
+          assert.equal(resolvedCrossReferencePageB093(native, explicit, explicit.fields[0]), undefined);
+          assert.throws(() => applyCrossReferenceB093(native, owner, refresh), /현재 쪽을 확인할 수 없습니다/u);
+        } finally { native.free(); }
+      }
+    } finally { document.free(); }
+  } finally { seed.free(); }
+});
 
 test('B093 capability audit truthfully reports the current no-insertion engine surface', () => {
   const fixtureValue = fixture();

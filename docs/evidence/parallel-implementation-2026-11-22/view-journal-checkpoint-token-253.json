@@ -1,0 +1,25 @@
+{
+  "checklist": ["R14", "N044"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "baselineSha256": "5299478b697129da732c1888936b7112ba282df36a65e2cb87bd0db75da5834a",
+  "candidateSha256": "7871db822934a52e9fb65cda3a5bda4072123abb9723c8782afb3ee61b0dded7",
+  "integratedSha256": "bafc2f9a9131e6acb3318977c419579102ea3dc513ef066487b00e9de86e89b8",
+  "checklistFocusedTestsPassed": 39,
+  "officialR30Chrome": {
+    "reportSha256": "de2cb88e9173b0246f6291e302a32ce5b8d59c027946087aca09a9dc96721679",
+    "browser": "Chrome/158.0.8127.37",
+    "formatsPassed": 2,
+    "method": "Seeded synthetic IndexedDB and same-timestamp UUID journal entries, fired a trusted pagehide for the older view, then opened the normal Workbench startup route",
+    "restored": {"scrollPx": 300, "zoom": 1.5, "caretOffset": 3},
+    "additionalGuard": "An unmodified second primary Workbench window on the same profile was blocked by the installed Web Locks guard"
+  },
+  "verified": [
+    "Two checkpoints have identical timestamps, different UUIDs and document bytes, and identical first paragraphs where both carets are valid",
+    "An older window closing after the current window retains both UUID-scoped journal rows and restores the latest document's scroll and caret",
+    "Legacy journal rows still parse. A tokenized recovery falls back to its IndexedDB view if its UUID cannot be matched",
+    "An old document write is rejected, and the existing document bytes, workspace, chat, minimum view time, and explicit journal removal are verified"
+  ],
+  "limit": "Native matrix uses synthetic IndexedDB ports. Chrome reopens seeded recovery and journal data without relaxing startup locks. Windows window closure remains a separate verification."
+}

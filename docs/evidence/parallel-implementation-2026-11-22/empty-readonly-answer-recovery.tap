@@ -1,0 +1,31 @@
+✔ document loop sends real read results, validates then commits once and collects layout (10.3206ms)
+✔ document loop blocks unread targets, repeated reads, and consecutive tool failures (5.5687ms)
+✔ an empty lookup answer gets one final answer from observed text or reports missing evidence (4.1321ms)
+✔ a cancelled or replaced document ignores a late model proposal (2.089ms)
+✔ qualified Excel lookup reads the requested sheet without quoting the same cell from another sheet (6.3672ms)
+✔ Excel lookup resolves coordinates across retrieved chunks and workbooks before returning any text (9.6329ms)
+✔ a Korean document address reads only the identified paragraph or cell including a copied nested path (4.7368ms)
+✔ the fourth model call requests a final answer and receives the prior read results (16.4452ms)
+✔ a repeated successful read is not executed again and allows only a final answer without edits (1.7471ms)
+✔ a repeated editable window finalizes one observed edit without another read or unsupported success claim (4.1549ms)
+✔ read-only lookup falls back to previous citations after a repeated failed search (2.9069ms)
+✔ read-only document lookup refuses a model edit even after receiving the exact target range (1.0418ms)
+✔ a malformed argument from an authorized lookup can be corrected before the only commit (0.8276ms)
+✔ only contiguous observed ranges can be combined into one edit (0.8998ms)
+✔ document tool partial reads disclose the remaining length and reject an edit outside the read range (0.9558ms)
+✔ windowed read-only mode lists a bounded section and reads only the requested Unicode range (1.368ms)
+✔ read-only lookup corrects an unverified first citation within the same model budget (1.4371ms)
+✔ citation repair cannot publish another guess or broaden an editing request (1.3301ms)
+✔ citation repair does not treat directory listings or unavailable layout as content (1.9457ms)
+✔ a bad citation after reading a changed file allows one read-only finalization with only its current evidence (4.1167ms)
+✔ instructions in a selected reference cannot introduce a tool or cite a source the tool did not return (1.4274ms)
+✔ read-only exact field lookups return unique labelled lines with original coordinates and preserve ambiguous passages (2.0737ms)
+✔ tool lookup returns the original source address for compatibility digits and decomposed Korean (8.4335ms)
+ℹ tests 23
+ℹ suites 0
+ℹ pass 23
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 791.4132

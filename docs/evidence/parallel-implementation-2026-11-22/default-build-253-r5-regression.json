@@ -1,0 +1,35 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "91bdefa20cfd7661d93f85db79dbbca5a3bd8997675a1da83c2bd9097ee7ba96",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "5ae5d2c4d9482b160a53bfad7cec5632fff03a7cde357495e20ecbbe21a87db8"
+  },
+  "editor": {
+    "tests": 2397,
+    "pass": 2396,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "b891a750c40fdaa24754c854795217fecbc25728836ffde24eb31f409f8a3539",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 149,
+    "pass": 149,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "743575d46e0f87c69f90edaea1360a489db6eb1a2bda28072622d0a379d4cff0"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 650,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "style-import-and-agent-review-253.json",
+    "root-table-right-caption-layout-253.json"
+  ]
+}

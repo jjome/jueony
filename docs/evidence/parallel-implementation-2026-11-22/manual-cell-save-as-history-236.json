@@ -1,0 +1,54 @@
+{
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "cases": [
+    {
+      "format": "hwp",
+      "dirty": false,
+      "checkpointSha256": "6975103d5a075f736a08079f29a56b529c96cf9c7990ce81fbc68d45af6a6ce6",
+      "previousUndo": 1,
+      "previousRedo": 0,
+      "restoredUndo": 0,
+      "restoredRedo": 0,
+      "sourceSha256": "6b5caf3b23826db1389265dc8ddf5a90bc91a4f137ca5e0482693bd6fb741aac",
+      "targetSha256": "6975103d5a075f736a08079f29a56b529c96cf9c7990ce81fbc68d45af6a6ce6",
+      "separateChromeProcesses": true
+    },
+    {
+      "format": "hwpx",
+      "dirty": true,
+      "checkpointSha256": "015757459d76d1545612f43b28e607f867536d46a8e209e65ff77d102c5b58c6",
+      "previousUndo": 0,
+      "previousRedo": 1,
+      "restoredUndo": 0,
+      "restoredRedo": 0,
+      "sourceSha256": "5bedcee873519aa7b3960f8c9c70df59bce3ea6e91675e6d496b46fcd7048b8e",
+      "targetSha256": "6ca9a618e7ef32b328abb9b748475fc201697eff83a67caf38a14233bd9751ee",
+      "separateChromeProcesses": true
+    },
+    {
+      "format": "hwp",
+      "dirty": true,
+      "checkpointSha256": "4021436ebb42aa4738ad54cacf1fa368add4c9200311bbb756512afc48597284",
+      "previousUndo": 0,
+      "previousRedo": 1,
+      "restoredUndo": 0,
+      "restoredRedo": 0,
+      "sourceSha256": "6b5caf3b23826db1389265dc8ddf5a90bc91a4f137ca5e0482693bd6fb741aac",
+      "targetSha256": "6975103d5a075f736a08079f29a56b529c96cf9c7990ce81fbc68d45af6a6ce6",
+      "separateChromeProcesses": true
+    },
+    {
+      "format": "hwpx",
+      "dirty": false,
+      "checkpointSha256": "6ca9a618e7ef32b328abb9b748475fc201697eff83a67caf38a14233bd9751ee",
+      "previousUndo": 1,
+      "previousRedo": 0,
+      "restoredUndo": 0,
+      "restoredRedo": 0,
+      "sourceSha256": "5bedcee873519aa7b3960f8c9c70df59bce3ea6e91675e6d496b46fcd7048b8e",
+      "targetSha256": "6ca9a618e7ef32b328abb9b748475fc201697eff83a67caf38a14233bd9751ee",
+      "separateChromeProcesses": true
+    }
+  ],
+  "sourceReportSha256": "932e5c235205492dca949f173ce3a7697a4414a0891044b6064211bd4e33e939"
+}

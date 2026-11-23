@@ -1,0 +1,103 @@
+{
+  "results": [
+    "hwp: actual checkpoint checksum and edit undo/redo",
+    "hwp: view-only update retains content checksum",
+    "hwp: abrupt Chrome process crash restores dirty checkpoint and keeps original disk",
+    "hwp: recovered document UI save and clean checksum checkpoint",
+    "hwpx: actual checkpoint checksum and edit undo/redo",
+    "hwpx: view-only update retains content checksum",
+    "hwpx: abrupt Chrome process crash restores dirty checkpoint and keeps original disk",
+    "hwpx: recovered document UI save and clean checksum checkpoint",
+    "corrupted bytes, rebound metadata and future tags isolate without deleting drafts",
+    "legacy restored draft gains checksum and preserves newer additive metadata",
+    "a stale app tab cannot overwrite or discard a newer committed checkpoint"
+  ],
+  "observations": [
+    {
+      "kind": "sealed-unsaved",
+      "format": "hwp",
+      "id": "cdbdba2b-7d14-43c0-9b8f-5d176c2f0adc",
+      "sha256": "a4c5e029bac8954c5c7e87673f1bdbb08250e9e78bd6025b6c4341147f10f87f",
+      "history": {
+        "undo": true,
+        "redo": false
+      }
+    },
+    {
+      "kind": "forced-browser-process-exit",
+      "pid": 6952,
+      "code": null,
+      "signal": "SIGKILL"
+    },
+    {
+      "kind": "restored-after-crash",
+      "format": "hwp",
+      "dirty": true,
+      "diskUnchanged": true,
+      "checkpointSha256": "a4c5e029bac8954c5c7e87673f1bdbb08250e9e78bd6025b6c4341147f10f87f",
+      "history": {
+        "undo": false,
+        "redo": false
+      }
+    },
+    {
+      "kind": "sealed-unsaved",
+      "format": "hwpx",
+      "id": "cdbdba2b-7d14-43c0-9b8f-5d176c2f0adc",
+      "sha256": "7b3263d35e09f65fab63d3173e9c46daa10eadcc6c084c6b913a683b15006ff1",
+      "history": {
+        "undo": true,
+        "redo": false
+      }
+    },
+    {
+      "kind": "forced-browser-process-exit",
+      "pid": 35336,
+      "code": null,
+      "signal": "SIGKILL"
+    },
+    {
+      "kind": "restored-after-crash",
+      "format": "hwpx",
+      "dirty": true,
+      "diskUnchanged": true,
+      "checkpointSha256": "7b3263d35e09f65fab63d3173e9c46daa10eadcc6c084c6b913a683b15006ff1",
+      "history": {
+        "undo": false,
+        "redo": false
+      }
+    },
+    {
+      "kind": "isolated-damage",
+      "invalidIds": [
+        "integrity-corrupt",
+        "integrity-metadata",
+        "integrity-future"
+      ],
+      "recordsRetained": true,
+      "healthyAndLegacyOpened": true,
+      "legacyVersionAdopted": true
+    },
+    {
+      "kind": "legacy-upgraded",
+      "id": "integrity-legacy",
+      "sha256": "c79f7562d7a901319d1583c0db51c923c708b470436dee0c9bb5ad5db8765921",
+      "additiveMetadataPreserved": true,
+      "viewOnlyUpdatePreservedMetadata": true
+    },
+    {
+      "kind": "concurrent-workspace-storage",
+      "strictCommit": true,
+      "staleWriteRejected": true,
+      "staleCloseRejected": true,
+      "newestRestored": true,
+      "originalUnchanged": true
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "e050b166611821f1f0802d35c330a082190fe7bee0367adcb4fec623bb69cb58",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+}

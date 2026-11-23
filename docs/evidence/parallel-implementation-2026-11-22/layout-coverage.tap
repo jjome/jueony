@@ -1,0 +1,15 @@
+✔ visible fragments distinguish a clipped cell from a supported row continuation and locate an isolated title (27.6263ms)
+✔ paper and cell boundaries include horizontal and upper clipping (0.9879ms)
+✔ page fragments, merged cells and expanded rows keep their document cell identities (4193.4789ms)
+✔ same-numbered nested tables keep distinct ancestor paths and report only the clipped cell (1.5051ms)
+✔ missing rendered text points to the first uncovered Unicode character in native body and table sources (630.2291ms)
+✔ unreadable pages cannot turn source text on those pages into a missing-text finding (0.6967ms)
+✔ a malformed glyph or unreadable paragraph cannot manufacture an omission or hide one in its neighbor (0.8454ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5761.1702

@@ -21,10 +21,57 @@ type ReferenceDocument = {
   searchAllText?(text: string, caseSensitive: boolean, includeCells: boolean): string;
 };
 
-type Control = {ctrlId:string; list:number; para:number; controlIndex:number};
+type Control = {ctrlId:string; list:number; para:number; controlIndex:number; pos?:number; props?:{TreatAsChar?:number}};
 type ReadReference = { text: string; locations?: SourceLocation[]; limitation: string };
 
 const integer = (value: number) => Number.isSafeInteger(value) && value >= 0;
+
+type CitationCursorDocument = Pick<ReferenceDocument,'getParagraphLength'|'getControls'|'getCellParagraphLengthByPath'> & {
+  getCursorModel():string;
+  getLogicalLength(section:number,paragraph:number):number;
+  textToLogicalOffset(section:number,paragraph:number,offset:number):number;
+  logicalToTextOffset(section:number,paragraph:number,offset:number):number;
+};
+
+type CellPath = {controlIndex:number;cellIndex:number;cellParaIndex:number}[];
+type CursorList = {listId:number;hostListId:number;sectionIndex:number;hostPara:number;controlIndex:number;cellIndex:number;paraCount:number;isCell:boolean;row:number;col:number};
+
+function rootCellCitationOffset(document:CitationCursorDocument,section:number,paragraph:number,cell:HwpReferenceCell,path:CellPath,offset:number) {
+  const invalid=()=>new Error('인용한 표 셀 글자의 커서 위치를 확인할 수 없습니다.');
+  if(![section,paragraph,offset,cell.controlIndex,cell.cellIndex,cell.cellParagraph,cell.row,cell.column].every(integer)||!document.getCellParagraphLengthByPath)throw invalid();
+  const length=document.getCellParagraphLengthByPath(section,paragraph,JSON.stringify(path));
+  if(!integer(length)||offset>=length)throw invalid();
+  const {lists}=JSON.parse(document.getCursorModel()) as {lists:CursorList[]};
+  const owners=lists.filter(item=>item.isCell&&item.hostListId===0&&item.sectionIndex===section&&item.hostPara===paragraph&&item.controlIndex===cell.controlIndex&&item.cellIndex===cell.cellIndex);
+  const [owner]=owners;
+  if(owners.length!==1||!integer(owner.listId)||owner.listId===0||owner.row!==cell.row||owner.col!==cell.column||cell.cellParagraph>=owner.paraCount)throw invalid();
+  const children=lists.filter(item=>item.isCell&&item.hostListId===owner.listId&&item.sectionIndex===section&&item.hostPara===cell.cellParagraph);
+  if(!children.length)return offset;
+  const controls=(JSON.parse(document.getControls()) as Control[]).filter(item=>item.list===owner.listId&&item.para===cell.cellParagraph);
+  const [anchor]=controls;
+  // A sole control at index zero has no earlier extended-control units in `pos`.
+  if(controls.length!==1||anchor.ctrlId!=='tbl'||anchor.controlIndex!==0||anchor.pos===undefined||!integer(anchor.pos)||anchor.pos>length||
+     children.some(item=>item.controlIndex!==anchor.controlIndex)||(anchor.props?.TreatAsChar!==0&&anchor.props?.TreatAsChar!==1))throw invalid();
+  if(anchor.props.TreatAsChar===0||offset<anchor.pos)return offset;
+  if(offset!==anchor.pos)throw invalid();
+  return offset+1;
+}
+
+export function resolveHwpCitationCursor(document:CitationCursorDocument,address:HwpReferenceAddress) {
+  const {section,paragraph,offset,cell,ancestors}=address;
+  if(cell){
+    const path=[...(ancestors??[]),cell].map(({controlIndex,cellIndex,cellParagraph})=>({controlIndex,cellIndex,cellParaIndex:cellParagraph}));
+    return {section,paragraph,offset:path.length===1?rootCellCitationOffset(document,section,paragraph,cell,path,offset):offset,path};
+  }
+  const invalid=()=>new Error('인용한 본문 글자의 커서 위치를 확인할 수 없습니다.');
+  if(![section,paragraph,offset].every(integer)||offset>=document.getParagraphLength(section,paragraph))throw invalid();
+  // Extraction stores a text scalar. The caret also counts inline objects.
+  // Look past this scalar to include any inline objects at exactly its start.
+  const caret=document.textToLogicalOffset(section,paragraph,offset+1)-1;
+  if(!integer(caret)||caret<offset||caret>=document.getLogicalLength(section,paragraph)||
+     document.logicalToTextOffset(section,paragraph,caret)!==offset)throw invalid();
+  return {section,paragraph,offset:caret};
+}
 
 export function readHwpReferenceText(document: Pick<ReferenceDocument,'getTextFileUnicode'>): string {
   const value = JSON.parse(document.getTextFileUnicode());
@@ -35,7 +82,11 @@ export function readHwpReference(document: ReferenceDocument): ReadReference {
   const text = readHwpReferenceText(document);
   const result = {text,limitation:'한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다.'};
   try {
-    const locations = readVerifiedLocations(document,text);
+    const controls=JSON.parse(document.getControls()) as Control[];
+    if(controls.some(control=>control.ctrlId==='fn'||control.ctrlId==='en')) {
+      result.limitation+=' 각주·미주 내부는 근거 주소를 제공하지 않습니다.';
+    }
+    const locations = readVerifiedLocations(document,text,controls);
     if (locations?.length) return {
       ...result,locations,
       limitation: result.limitation + (locations.length === MAX_SOURCE_LOCATIONS ? ' 앞쪽 근거 위치를 최대 160개 표시합니다.' : ' 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다.'),
@@ -44,16 +95,21 @@ export function readHwpReference(document: ReferenceDocument): ReadReference {
   return {...result,limitation:result.limitation + ' 이 자료는 추출문 줄 번호로 근거를 확인할 수 있습니다.'};
 }
 
-function readVerifiedLocations(document: ReferenceDocument,text: string): SourceLocation[] | undefined {
+function readVerifiedLocations(document: ReferenceDocument,text: string,controls: Control[]): SourceLocation[] | undefined {
   if (!text.length || text.length > 120_000) return undefined;
   const fields = new Map<number,Control[]>();
-  const controls=JSON.parse(document.getControls()) as Control[];
+  // Body note anchors have no separate line in Unicode extraction. Every
+  // emitted body/table line still has to agree with the extracted source.
+  const ignored = (control: Control) => ['secd','cold'].includes(control.ctrlId)
+    || (control.list===0 && ['fn','en'].includes(control.ctrlId));
   if (controls.some(control=>control.ctrlId==='tbl'&&control.list!==0)) {
-    if (controls.some(control=>!['secd','cold','tbl'].includes(control.ctrlId))) return undefined;
+    if (controls.some(control=>control.ctrlId!=='tbl'&&!ignored(control))) return undefined;
     return readVerifiedNestedLocations(document,text);
   }
   for (const control of controls) {
-    if (['secd','cold'].includes(control.ctrlId)) continue;
+    // In a flat document a body drawing may contribute no Unicode text. If
+    // it did, the complete line-by-line reconstruction below will fail.
+    if (ignored(control) || (control.list===0 && control.ctrlId==='gso')) continue;
     if (control.list !== 0 || control.ctrlId !== 'tbl') return undefined;
     const matching = fields.get(control.para) ?? [];
     matching.push(control);

@@ -1,0 +1,26 @@
+{
+  "checklist": ["N004", "N029"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "mergedCell": {
+    "baselineReportSha256": "0564693f4c8294a73a69fcc055de790cf458ee044e9a4a0a15bbb73acccd7cd1",
+    "candidateReportSha256": "4db0bd18a6ba50be3ff7fa3c4b841c40bd108743931cc0512e8ef9223948a1d5",
+    "integratedR25ReportSha256": "827d6107f6bd18bf8f136d8e0ae5f122f1843f7123fe0718858ab931f6e97c5b",
+    "verified": "A plain editable paragraph beside one protected tab paragraph in a one-page ordinary merged cell can be edited through the Agent and saved. The original formatting, tab geometry, adjacent cells and document structure survive save, reopen, undo and redo. Moving the protected tab with a longer edit rolls back to the original bytes.",
+    "limit": "Official WASM and synthetic files with an in-process Agent provider. Multiple tabs, pages and protected structures are outside the added scope."
+  },
+  "pageHideApproval": {
+    "summarySha256": "874865d3c20c19454500685c087083b8c49cf41150d47e0f4c01dd016ea061f8",
+    "baselineChromeSha256": "f604a8f8bb8931e4656b1ad7475199f1a36a4ae080474e75d065f0756f7cd444",
+    "candidateChromeSha256": "ef0bbd6e241b0505e709782a6a63c0e6a7614f7ca8cc9598a19978515e3e93cf",
+    "integratedR25ChromeSha256": "cabed4f1e5ad81122e1bc5771a98e666d2768945c6535a93a18cb363d9ad72cc",
+    "verified": "Reference-assisted single-page hide approval shows the physically verified second page and only the changed header and footer hide settings. Cancel and original revision are preserved. Approved saves reopen with the first page and body unchanged.",
+    "limit": "Actual Chrome and official WASM with a synthetic loopback provider. The comparison requires the same read-back paragraph and physical page."
+  },
+  "focusedShared": {
+    "pass": 24,
+    "fail": 0,
+    "reportSha256": "ba9a1fc7c801aeee4cf79f8cb6407a876808c600d771d6a2a9adf06faafe02b5"
+  }
+}

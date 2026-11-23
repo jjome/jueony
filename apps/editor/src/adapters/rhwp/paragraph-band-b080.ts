@@ -167,6 +167,42 @@ function verifyControl(document: ParagraphBandDocumentB080, target: ParagraphBan
   return props;
 }
 
+export function canInsertParagraphBandB080(documentValue: unknown, targetValue: unknown): boolean {
+  try { paragraphWidth(assertDocument(documentValue), assertTarget(targetValue)); return true; }
+  catch { return false; }
+}
+
+function createBand(document: ParagraphBandDocumentB080, target: ParagraphBandTargetB080, width: number): ParagraphBandReceiptB080 {
+  const created = parsed(document.createShapeControl(JSON.stringify({
+    sectionIdx: target.sectionIndex, paraIdx: target.paragraphIndex, charOffset: target.charOffset,
+    width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080, shapeType: 'rectangle', treatAsChar: false,
+    textWrap: 'TopAndBottom',
+  })), '문단 띠 생성');
+  if (created.ok !== true || !integer(created.paraIdx) || !integer(created.controlIdx)
+    || created.paraIdx !== target.paragraphIndex) throw new Error('문서 엔진이 문단 띠를 만들지 못했습니다.');
+  const controlIndex = created.controlIdx;
+  const changed = document.setShapeProperties(target.sectionIndex, target.paragraphIndex, controlIndex, JSON.stringify({
+    width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080, treatAsChar: false,
+    vertRelTo: 'Para', vertAlign: 'Top', horzRelTo: 'Para', horzAlign: 'Left',
+    vertOffset: 0, horzOffset: 0, textWrap: 'TopAndBottom',
+    lineType: 0, borderColor: 0,
+    fillType: 'solid', fillBgColor: 0, fillPatColor: 0, fillPatType: -1, fillAlpha: 0,
+  }));
+  if (!accepted(changed)) throw new Error('문서 엔진이 문단 띠 속성을 적용하지 못했습니다.');
+  const props = verifyControl(document, target, controlIndex, width);
+  return Object.freeze({
+    sectionIndex: target.sectionIndex, paragraphIndex: target.paragraphIndex, controlIndex,
+    instanceId: props.instanceId as number, width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080,
+    revision: target.revision,
+  });
+}
+
+/** The editor's snapshot transaction owns rollback and history for this path. */
+export function applyParagraphBandInSnapshotB080(documentValue: unknown, targetValue: unknown): ParagraphBandReceiptB080 {
+  const document = assertDocument(documentValue), target = assertTarget(targetValue);
+  return createBand(document, target, paragraphWidth(document, target));
+}
+
 /** Creates one exact paragraph-band object and retains a guarded native undo receipt. */
 export function insertParagraphBandB080(documentValue: unknown, targetValue: unknown): ParagraphBandReceiptB080 {
   const document = assertDocument(documentValue), target = assertTarget(targetValue), width = paragraphWidth(document, target);
@@ -174,32 +210,11 @@ export function insertParagraphBandB080(documentValue: unknown, targetValue: unk
   if (!integer(beforeToken)) throw new Error('문단 띠를 되돌릴 문서 스냅샷을 만들지 못했습니다.');
   let afterToken: number | undefined;
   try {
-    const created = parsed(document.createShapeControl(JSON.stringify({
-      sectionIdx: target.sectionIndex, paraIdx: target.paragraphIndex, charOffset: target.charOffset,
-      width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080, shapeType: 'rectangle', treatAsChar: false,
-      textWrap: 'TopAndBottom',
-    })), '문단 띠 생성');
-    if (created.ok !== true || !integer(created.paraIdx) || !integer(created.controlIdx)
-      || created.paraIdx !== target.paragraphIndex) throw new Error('문서 엔진이 문단 띠를 만들지 못했습니다.');
-    const controlIndex = created.controlIdx;
-    const changed = document.setShapeProperties(target.sectionIndex, target.paragraphIndex, controlIndex, JSON.stringify({
-      width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080, treatAsChar: false,
-      vertRelTo: 'Para', vertAlign: 'Top', horzRelTo: 'Para', horzAlign: 'Left',
-      vertOffset: 0, horzOffset: 0, textWrap: 'TopAndBottom',
-      lineType: 0, borderColor: 0,
-      fillType: 'solid', fillBgColor: 0, fillPatColor: 0, fillPatType: -1, fillAlpha: 0,
-    }));
-    if (!accepted(changed)) throw new Error('문서 엔진이 문단 띠 속성을 적용하지 못했습니다.');
-    const props = verifyControl(document, target, controlIndex, width);
+    const receipt = createBand(document, target, width);
     const afterBytes = bytes(document);
     if (exactBytes(beforeBytes, afterBytes)) throw new Error('문단 띠 생성 뒤 문서가 바뀌지 않았습니다.');
     afterToken = document.saveSnapshot();
     if (!integer(afterToken)) throw new Error('문단 띠 적용 상태를 검증할 스냅샷을 만들지 못했습니다.');
-    const receipt = Object.freeze({
-      sectionIndex: target.sectionIndex, paragraphIndex: target.paragraphIndex, controlIndex,
-      instanceId: props.instanceId as number, width, height: PARAGRAPH_BAND_HEIGHT_HWPUNIT_B080,
-      revision: target.revision,
-    });
     receipts.set(receipt, {document, beforeToken, afterToken, beforeBytes, afterBytes, active: true});
     return receipt;
   } catch (error) {

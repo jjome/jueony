@@ -1,14 +1,17 @@
 import type {DocumentFrameClient} from '../adapters/iframe/document-client.ts';
 import {fingerprint} from '../adapters/files/fingerprints.ts';
 import {readDocumentFailure} from '../modules/document/public/index.ts';
-import {parseScriptMacroB142,serializeScriptMacroB142,SCRIPT_MACRO_B142_LIMITS,SCRIPT_MACRO_BODY_TEXT_COMMAND,type SavedAlignmentMacro,type ScriptMacroB142} from '../modules/script-macros/public/index.ts';
+import {isStoredMacroSource,parseScriptMacroB142,serializeScriptMacroB142,SCRIPT_MACRO_B142_LIMITS,SCRIPT_MACRO_BODY_TEXT_COMMAND,SCRIPT_MACRO_CELL_TEXT_COMMAND,SCRIPT_MACRO_APPEND_PARAGRAPH_COMMAND,SCRIPT_MACRO_TWO_LINE_PASTE_COMMAND,SCRIPT_MACRO_ADJACENT_SELECTION_PASTE_COMMAND,type SavedAlignmentMacro,type ScriptMacroB142} from '../modules/script-macros/public/index.ts';
 import {element as $} from './dom.ts';
 
-type Owner = {api:DocumentFrameClient|null;frame:HTMLIFrameElement};
-const includesTextEdit = (macro:ScriptMacroB142) => macro.steps.some(step=>step.commandId===SCRIPT_MACRO_BODY_TEXT_COMMAND);
+type Owner = {api:DocumentFrameClient|null};
+const textCommands=new Set<string>([SCRIPT_MACRO_BODY_TEXT_COMMAND,SCRIPT_MACRO_CELL_TEXT_COMMAND,SCRIPT_MACRO_APPEND_PARAGRAPH_COMMAND,SCRIPT_MACRO_TWO_LINE_PASTE_COMMAND,SCRIPT_MACRO_ADJACENT_SELECTION_PASTE_COMMAND]);
+const includesTextEdit = (macro:ScriptMacroB142) => macro.steps.some(step=>textCommands.has(step.commandId));
+const recordLabel=(macro:ScriptMacroB142)=>macro.steps.some(step=>step.commandId===SCRIPT_MACRO_CELL_TEXT_COMMAND)?'표 셀 편집':includesTextEdit(macro)?'본문 편집':'문단 정렬';
 
 export function installAlignmentMacros<Tab extends Owner>(options:{
   active():Tab|undefined;
+  ownsEvent(tab:Tab,event:MessageEvent):boolean;
   blocked():boolean;
   persist(tab:Tab):Promise<unknown>;
   library():{workspaceId:string;records:SavedAlignmentMacro[]};
@@ -46,9 +49,9 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    $<HTMLButtonElement>('agent-alignment-macro').disabled=Boolean(recordingAlignment)||!hasCurrentRecording||!saved?.source;
    $<HTMLButtonElement>('export-alignment-macro').disabled=!saved;
    $<HTMLButtonElement>('import-alignment-macro').disabled=Boolean(recordingAlignment)||!tab?.api?.bindImportedAlignmentMacro;
-   $('alignment-macro-status').textContent=recordingAlignment?'현재 문서에서 본문 입력과 정렬을 기록 중입니다.'
+   $('alignment-macro-status').textContent=recordingAlignment?'현재 문서에서 본문과 표 셀의 편집을 기록 중입니다.'
     :saved?(hasCurrentRecording?`기록한 ${includesTextEdit(saved.macro)?'편집':'정렬'} ${saved.macro.steps.length}개`:'문서 상태가 바뀌었습니다. 원래 상태에서 다시 가져오세요.')
-    :'일반 본문의 입력·삭제·정렬을 기록합니다. 채팅 요청에는 기록한 본문을 보내지 않습니다.';
+    :'일반 본문과 표 셀의 입력·삭제·잘라내기·한 줄 붙여넣기와 본문 정렬을 기록합니다. 구역 마지막 일반 본문 끝에서는 새 문단과 두 줄 붙여넣기도 기록합니다. 문서 마지막 일반 본문 끝에서는 세 줄도 기록합니다. 구역의 마지막 문단 바로 앞에서는 두 줄 붙여넣기만 따로 기록할 수 있습니다. 채팅에는 입력값 표식을 보냅니다.';
    renderLibrary();
   }
   function cancelAlignmentRecording(){
@@ -57,7 +60,10 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    recordingAlignmentSource=undefined;
    $('macro-manager').textContent='반복 작업';
   }
-  async function alignmentSource(api:DocumentFrameClient){
+  async function alignmentSource(api:DocumentFrameClient,savedSource?:string){
+   if(!savedSource?.startsWith('sha256:')&&api.manualMacroSourceBytes){
+    return 'caret-neutral-sha256:'+await fingerprint(new Uint8Array(api.manualMacroSourceBytes()).buffer);
+   }
    const record=api.recovery();
    if(!record||record.bytes.length>50_000_000)throw new Error('기록과 대조할 현재 문서의 저장 바이트를 확인할 수 없습니다.');
    return 'sha256:'+await fingerprint(new Uint8Array(record.bytes).buffer);
@@ -75,7 +81,7 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    recordingAlignmentSource=source;
    $('macro-manager').textContent='편집 기록 중';
    $<HTMLDialogElement>('macro-dialog').close();
-   status('일반 본문에서 입력·삭제·정렬을 실행하고 반복 작업 창에서 기록을 마치세요.');
+   status('본문이나 표 셀을 편집하고 반복 작업 창에서 기록을 마치세요.');
   });
   on('finish-alignment-macro',async()=>{
    const owner=recordingAlignment;
@@ -84,7 +90,7 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    let macro:ScriptMacroB142;
    try{macro=owner.api.finishAlignmentMacro('수동 편집');recordedAlignment.set(owner,{macro,source});}
    finally{cancelAlignmentRecording();renderAlignmentMacro();}
-   const label=includesTextEdit(macro)?'본문 편집':'문단 정렬';
+   const label=recordLabel(macro);
    if(!source||records().length>=100){status(`현재 탭에 ${label} 매크로를 기록했습니다. JSON으로 내보낼 수 있습니다.`);return;}
    const json=serializeScriptMacroB142({...macro,recordedFrom:{...macro.recordedFrom,documentIdentity:source}});
    await options.replaceRecord({id:crypto.randomUUID(),workspaceId:options.library().workspaceId,createdAt:Date.now(),json});
@@ -102,7 +108,7 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
     (saved.importedRevision!==undefined&&saved.importedRevision!==tab.api.revision()))throw new Error('기록한 원래 문서 상태에서 재생해 주세요.');
    $<HTMLDialogElement>('macro-dialog').close();
    await tab.api.replayAlignmentMacro(saved.macro);
-   status(`${includesTextEdit(saved.macro)?'본문 편집':'문단 정렬'} 매크로를 재생했습니다. 한 번에 되돌릴 수 있습니다.`);
+   status(`${recordLabel(saved.macro)} 매크로를 재생했습니다. 한 번에 되돌릴 수 있습니다.`);
    await persist(tab).catch(error);
   });
   on('export-alignment-macro',()=>{
@@ -120,7 +126,7 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    if(!tab||!api?.bindImportedAlignmentMacro||recordingAlignment||blocked())throw new Error('현재 문서 작업을 마친 뒤 편집 기록을 가져오세요.');
    const revision=api.revision(),identity=api.documentIdentity(),macro=parseScriptMacroB142(await read());
    const source=macro.recordedFrom.documentIdentity;
-   if(!/^sha256:[a-f0-9]{64}$/u.test(source)||source!==await alignmentSource(api))throw new Error('기록을 시작할 때의 문서 바이트와 일치해야 가져올 수 있습니다.');
+   if(!isStoredMacroSource(source)||source!==await alignmentSource(api,source))throw new Error('기록을 시작할 때의 원본 문서와 일치해야 가져올 수 있습니다.');
    if(active()!==tab||tab.api!==api||revision!==api.revision()||identity!==api.documentIdentity()||recordingAlignment||blocked()||
       workspaceId!==options.library().workspaceId){
     throw new Error('문서 상태가 바뀌었습니다. 편집 기록을 다시 가져오세요.');
@@ -149,7 +155,7 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
    }).catch(reason=>{$('alignment-macro-status').textContent=readDocumentFailure(reason).message;});
   });
   window.addEventListener('message',event=>{
-   if(event.origin!==location.origin||!recordingAlignment||event.source!==recordingAlignment.frame.contentWindow||
+   if(!recordingAlignment||!options.ownsEvent(recordingAlignment,event)||
       event.data?.type!=='jueony:manual-macro-invalid'||typeof event.data.message!=='string')return;
    cancelAlignmentRecording();renderAlignmentMacro();status(event.data.message);
   });
@@ -160,13 +166,14 @@ export function installAlignmentMacros<Tab extends Owner>(options:{
       const tab=active(),api=tab?.api,saved=tab&&recordedAlignment.get(tab);
       if(!tab||!api?.prepareAlignmentMacro||!saved?.source||recordingAlignment||blocked())throw new Error('현재 문서에 사용할 편집 기록을 먼저 불러오세요.');
       const identity=api.documentIdentity(),revision=api.revision();
-      if((saved.importedRevision!==undefined&&saved.importedRevision!==revision)||saved.source!==await alignmentSource(api)){
+      if((saved.importedRevision!==undefined&&saved.importedRevision!==revision)||saved.source!==await alignmentSource(api,saved.source)){
         throw new Error('편집 기록의 시작 문서와 같은 버전을 열어 주세요.');
       }
       if(active()!==tab||tab.api!==api||identity!==api.documentIdentity()||revision!==api.revision()||recordingAlignment||blocked()){
         throw new Error('편집 기록을 확인하는 동안 문서 상태가 바뀌었습니다.');
       }
-      return {revision,generation:api.prepareAlignmentMacro(saved.macro)};
+      const maskedAdjacentPaste=saved.macro.steps.length===1&&saved.macro.steps[0].commandId===SCRIPT_MACRO_ADJACENT_SELECTION_PASTE_COMMAND;
+      return {revision,generation:api.prepareAlignmentMacro(saved.macro),maskedAdjacentPaste};
     },
     cancelOnTabSwitch(next:Tab){
       if(!recordingAlignment||recordingAlignment===next)return;

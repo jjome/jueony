@@ -1,0 +1,147 @@
+{
+  "chrome": {
+    "source": {
+      "path": "docs/evidence/overlap-table-tail-2026-10-15/hwp-trailing-text.hwp",
+      "sha256": "7383444d2c63f26675148440a4d3e95d989232726b593cc427bb8d9627c5e5dd",
+      "historicalMismatch": "layout/0/controls/1/y: 242 != 178.7"
+    },
+    "build": {
+      "sha256": "495153b57ee92b16efbcacf609235e02ce462de90c11453a5ea5486937925273",
+      "customSourceSha256": "cc4f53e831d1d61b2cf08a379e93d1da630926d1c04f9f1186328c73695fd074",
+      "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+      "patchCount": 236,
+      "launcherSha256": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273"
+    },
+    "externalRequests": [],
+    "errors": [],
+    "browser": "Chrome/158.0.8127.37",
+    "directEditComparison": {
+      "semantic": {
+        "count": 2,
+        "differences": [
+          {
+            "path": "$[\"controls\"][2][\"props\"][\"Height\"]",
+            "before": 3846,
+            "after": 5748,
+            "delta": 1902
+          },
+          {
+            "path": "$[\"objects\"][0][\"properties\"][\"tableHeight\"]",
+            "before": 3846,
+            "after": 5748,
+            "delta": 1902
+          }
+        ],
+        "readIssues": {
+          "before": [],
+          "after": []
+        }
+      },
+      "geometry": {
+        "tolerance": 0.2,
+        "count": 0,
+        "differences": []
+      }
+    },
+    "result": {
+      "saveAs": "saved",
+      "cleanReopened": true,
+      "targetName": "visible-tail-saved.hwp",
+      "targetSha256": "4b6a76d143aa80a8d4d595cb2047627e826abbd5f1d16480965e9ec314e1cb35",
+      "useOfSeparateOpfsHandle": true,
+      "sourceUnchanged": true,
+      "cellPaddingBottom": {
+        "before": 1134,
+        "after": 1701
+      },
+      "declaredEditedTableHeight": {
+        "before": 3846,
+        "after": 5748,
+        "reopened": 5748
+      },
+      "pageCount": 1,
+      "browserGeometryChanges": 0,
+      "browserCanvasMetrics": {
+        "initial": false,
+        "edited": false,
+        "reopened": false
+      },
+      "portableGeometryChanges": 0,
+      "semanticChanges": 0,
+      "overlapGuard": true,
+      "followingBody": "뒤 본문 간격 보존",
+      "tables": [
+        {
+          "page": 0,
+          "paragraph": 1,
+          "control": 0,
+          "x": 117.2,
+          "y": 157.4,
+          "w": 559.4,
+          "h": 76.6
+        },
+        {
+          "page": 0,
+          "paragraph": 2,
+          "control": 0,
+          "x": 117.2,
+          "y": 241.6,
+          "w": 559.4,
+          "h": 34.2
+        }
+      ]
+    }
+  },
+  "chromeReportSha256": "ff9fb0d4cdd4a2e921e9205ae332cabe2503c07b325622a09aa985055f548ab4",
+  "oversizedHwpXRefusals": [
+    {
+      "name": "native-plain",
+      "inputSha256": "e9f713a11f7bc9fced0427e8571fb5820b7ab300cb7680116e21facacafde70a",
+      "outputSha256": "6b0862c744f4492e1a9a2cc485f0b9fe5cd2003228df4ec82e58227da3769b3b",
+      "issues": [
+        {
+          "code": "changed",
+          "path": "whole-document-published-layout/pages/1/controls/controls/0/y",
+          "message": "저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/controls/controls/0/y). 원본 파일은 쓰지 않습니다."
+        }
+      ]
+    },
+    {
+      "name": "native-password",
+      "inputSha256": "e9f713a11f7bc9fced0427e8571fb5820b7ab300cb7680116e21facacafde70a",
+      "outputSha256": "de9dd410153492493962a7d61f60683ddd1969fa5fc2035d0b6bdfa7e67094a4",
+      "issues": [
+        {
+          "code": "changed",
+          "path": "whole-document-published-layout/pages/1/controls/controls/0/y",
+          "message": "저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/controls/controls/0/y). 원본 파일은 쓰지 않습니다."
+        }
+      ]
+    },
+    {
+      "name": "xml-plain",
+      "inputSha256": "63f3d95c1e175ba9d517d2340c55a804c5d8b9fe1e6fa84aed9ed5341cec6a01",
+      "outputSha256": "998f8fccbfa68680437d57eec70e1d1b0a3f262a8c009397b696456c07ce8911",
+      "issues": [
+        {
+          "code": "changed",
+          "path": "whole-document-published-layout/pages/1/controls/controls/0/y",
+          "message": "저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/controls/controls/0/y). 원본 파일은 쓰지 않습니다."
+        }
+      ]
+    },
+    {
+      "name": "xml-password",
+      "inputSha256": "63f3d95c1e175ba9d517d2340c55a804c5d8b9fe1e6fa84aed9ed5341cec6a01",
+      "outputSha256": "61f1409cd968d79d54c856a646b429f0305eabc3c1defc29342bccb842984b35",
+      "issues": [
+        {
+          "code": "changed",
+          "path": "whole-document-published-layout/pages/1/controls/controls/0/y",
+          "message": "저장 전후 문서 전체 배치를 확인하지 못했습니다 (pages/1/controls/controls/0/y). 원본 파일은 쓰지 않습니다."
+        }
+      ]
+    }
+  ],
+  "nativeReportSha256": "206ee2fe91e4db5ac48a61415fe7eeb462ac018a6b1561bc8c70207b5187d8ba"
+}

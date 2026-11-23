@@ -1,0 +1,203 @@
+{
+  "checklist": [
+    "R14",
+    "N013"
+  ],
+  "date": "2026-11-23",
+  "status": "reproduced-and-fixed-in-isolated-native-verification",
+  "scope": "A supported v1 style gallery profile assigns two distinct number keys to one imported package style. Both assignments, their original raw stored record, and one later reassignment are preserved.",
+  "baseline253r3": {
+    "appSha256": "8a51d86fe995be074aa27ce8a0a29a258827f3ef7b0f63b00422144faea5d411",
+    "enginePatchCount": 253,
+    "engineSourceId": "8205045129c13fc7",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "manifestSha256": "e302c2cfa8675867d952969d79eeddf41f4d2a6140e6e398aa874fe405b1eaf5",
+    "sourceMatchesOfficialStage": true,
+    "affectedFormats": [
+      "hwp",
+      "hwpx"
+    ],
+    "symptom": "The production style gallery validates and saves both bindings. The v1 reader reconstructs duplicate package style IDs and rejects its own saved record, also preventing the next regular settings save.",
+    "initialWritesPerFormat": {
+      "galleryProfile": 1,
+      "shortcutSettings": 1
+    },
+    "existingRawBytesPreservedDespiteRejection": true,
+    "controls": [
+      "Two keys for different package styles read back successfully.",
+      "Two keys for the same pre-existing document style read back successfully."
+    ],
+    "rawReport": {
+      "path": "build/completion-final/r14-style-shortcut-v1-253-r3/result.json",
+      "sha256": "2a93d6af36d1f5eb76a52c1fbec1cf63bf9fb4652ec332bf676ed7bb18d359f2"
+    }
+  },
+  "isolatedFix": {
+    "mode": "Actual 253 WASM HWP/HWPX documents and synthetic v1 settings in memory, with no GUI.",
+    "change": "Reconstruct the distinct package style IDs when reading v1. Keep the two distinct slots and the on-disk v1 schema.",
+    "patch": {
+      "path": "build/completion-final/r14-style-shortcut-v1-253-r3/r14-style-shortcut-v1-shared-package-style-253-r3.patch",
+      "sha256": "435cea6d4bd15a2fc9d707e58417c0b9acac05dc43576b5a9fbaded480fb79dd"
+    },
+    "applicationSource": {
+      "path": "apps/editor/src/adapters/browser/style-shortcut-profile.ts",
+      "sha256": "35b6c0a93430d09e8f81246b321b741690081468051c7d60ff99f388473ad350"
+    },
+    "rawReport": {
+      "path": "build/completion-final/r14-style-shortcut-v1-253-r3/candidate-result.json",
+      "sha256": "8b3a1230b506465795834173d314be9758590e94bd93f2062b303a062e167a18"
+    },
+    "formats": [
+      {
+        "format": "hwp",
+        "reopenedDocumentSha256": "f3e9ea21955d0df94608c37d8f7b250fa91cf6ee73e75b6e4fc3dd837b2e337e",
+        "v1RecordSha256BeforeAndAfterRead": "f9108022a8009cbc0b87cf614e1aeb7949e2783db792e7e46ff303fe745cff2b",
+        "oldBindings": {
+          "Ctrl+1": 22,
+          "Ctrl+0": 22
+        },
+        "reassignedBindings": {
+          "Ctrl+1": 22,
+          "Ctrl+0": 0
+        },
+        "writesForRead": 0,
+        "writesForReassignment": 1
+      },
+      {
+        "format": "hwpx",
+        "reopenedDocumentSha256": "8ee1105a72eec63c15aa1f6fb4fbe5b26132b5fa30602b6c9abba062420e1180",
+        "v1RecordSha256BeforeAndAfterRead": "f9108022a8009cbc0b87cf614e1aeb7949e2783db792e7e46ff303fe745cff2b",
+        "oldBindings": {
+          "Ctrl+1": 22,
+          "Ctrl+0": 22
+        },
+        "reassignedBindings": {
+          "Ctrl+1": 22,
+          "Ctrl+0": 0
+        },
+        "writesForRead": 0,
+        "writesForReassignment": 1
+      }
+    ],
+    "guards": {
+      "duplicateNumberKeyRejected": true,
+      "duplicateStyleIdInIncomingPreviewRejected": true,
+      "damagedAndFutureVersionRecordsPreserved": true,
+      "staleProfileDocumentOrAssignmentRejectedBeforeWrite": true,
+      "writeAndReadbackErrorsRestorePreviousBytes": true,
+      "focusedTestsPassed": 25,
+      "focusedTestReport": {
+        "path": "build/completion-final/r14-style-shortcut-v1-253-r3/focused-253.tap",
+        "sha256": "33b45e7565a288f78d1979ff0e60a56c0caafec613d8e1113da6a550d550ab5d"
+      }
+    },
+    "actualUserDataReads": 0,
+    "guiRuns": 0,
+    "modelCalls": 0,
+    "externalRequests": 0
+  },
+  "official253r4": {
+    "status": "passed",
+    "provenance": {
+      "app": "e58fe6951025c3f9faf0647e59c8133e499035f79c74d0c4650cdcd5bc7c9541",
+      "wasm": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+      "engine": "8205045129c13fc7",
+      "enginePatchCount": 253,
+      "officialStage": {
+        "path": "build/completion-final/default-253-r4/stage.json",
+        "sha256": "3560ac66246f9b753e781adbe681c12eec3fed14f364160fe31c44aa6ce73109"
+      },
+      "manifest": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/dist/build-evidence.json",
+        "sha256": "14fae50135e69d6ff85bc98d82445270897eb84f41d170775e25b02ccd4b4fe5"
+      },
+      "engineManifest": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/pkg/jueony-engine-build.json",
+        "sha256": "fd4ec866539f1444c38940e50ffbd0f9f7777b97eb0dda8319036f0b30f43884"
+      },
+      "bundledWasm": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/dist/assets/rhwp_bg-BXP6Xnoy.wasm",
+        "sha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+      },
+      "editorBundle": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/dist/assets/editor-DBTpKmy-.js",
+        "sha256": "b1329436a241897cffeba243a07915314a1f742df69730e84aa281310a3baaa6"
+      },
+      "shellBundle": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/dist/assets/index-Qn9ReD2q.js",
+        "sha256": "2e927aa53b2dd65025a7a9a80ae6d1675ee9fb08fe83d1debee21e8417dfc26d"
+      },
+      "treeSha256": {
+        "dist": "7400c26990b286e12b88f512183a0b77b0c22b5b86dfaf35f8e027449f6f5e89",
+        "pkg": "1d4e2863be812ded982f056882c41e93ae02c59ae569b93b044729074e7738ea",
+        "launcher": "6d1448175e26501b42f746bd3b64d8a72f08b3468fce16a70d7c7b845b9ccfbf",
+        "shared": "ce571275ea5144c1061c212f34fc81cfa6861e66a380e527d2c810a365b2009c",
+        "fixtures": "603172ad557ff106c9622878540300f985ae2f1fa9796341d056fba3922b074d"
+      },
+      "preparedFixtures": {
+        "path": "build/completion-final/r14-style-shortcut-official-253-r4/fixtures/fixtures.json",
+        "sha256": "039c500bae76781abf059eb24fbde77a210488f33044df453932b4621708358d"
+      }
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "formats": [
+      {
+        "format": "hwp",
+        "sourceSha256": "aa01c4abdf7bc5edb78e77df4d139d7afe7bde50ec27d655ab0bf20ce4e0f4d4",
+        "initialShortcutSha256": "3f03b48cf22500479b0b0f1b246d26af19a313aa62720258c18d1d87a6ee1d82",
+        "checkpoints": [
+          "seeded legacy v1 and shut down Chrome",
+          "each legacy shortcut applied on an independently reopened synthetic body",
+          "one real format-menu save changed only Ctrl+0, with no source byte change",
+          "new Chrome process read both bindings and executed both keys without another settings write"
+        ],
+        "legacyKeys": [
+          1,
+          0
+        ],
+        "initialStyleId": 22,
+        "changedKey": 0,
+        "updatedStyleId": 0,
+        "updatedShortcutSha256": "75572d98af5c54ced3424119d807896a9b1099a8c20ea687b157b3ca48e06584",
+        "settingsWrites": 1,
+        "trustedEvents": 4,
+        "sourceUnchanged": true,
+        "profileUnchanged": true
+      },
+      {
+        "format": "hwpx",
+        "sourceSha256": "01a6f045566bef84c00cd17b3dfc1e1873aeab500d895aab31ddafb74cfb5eb1",
+        "initialShortcutSha256": "3f03b48cf22500479b0b0f1b246d26af19a313aa62720258c18d1d87a6ee1d82",
+        "checkpoints": [
+          "seeded legacy v1 and shut down Chrome",
+          "each legacy shortcut applied on an independently reopened synthetic body",
+          "one real format-menu save changed only Ctrl+0, with no source byte change",
+          "new Chrome process read both bindings and executed both keys without another settings write"
+        ],
+        "legacyKeys": [
+          1,
+          0
+        ],
+        "initialStyleId": 22,
+        "changedKey": 0,
+        "updatedStyleId": 0,
+        "updatedShortcutSha256": "75572d98af5c54ced3424119d807896a9b1099a8c20ea687b157b3ca48e06584",
+        "settingsWrites": 1,
+        "trustedEvents": 4,
+        "sourceUnchanged": true,
+        "profileUnchanged": true
+      }
+    ],
+    "modelCalls": 0,
+    "externalCalls": 0,
+    "userProfilesRead": 0,
+    "raw": {
+      "path": "build/completion-final/r14-style-shortcut-official-253-r4/chrome-253-r4-trace/result.json",
+      "sha256": "367fd0cbc450e77777cdea78f91ede1e9051dd7314408088a50a262777bdea13"
+    },
+    "summary": {
+      "path": "build/completion-final/r14-style-shortcut-official-253-r4/result.json",
+      "sha256": "cfa15368b8933b4e4273385a2ff1ada1eafdd8cf9fc84e3b0ccab6a692e5ea67"
+    }
+  }
+}

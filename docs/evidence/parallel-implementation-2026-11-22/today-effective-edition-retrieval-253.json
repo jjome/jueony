@@ -1,0 +1,31 @@
+{
+  "checklist": ["N033"],
+  "date": "2026-11-23",
+  "scope": "Explicit Korean today qualifiers for effective edition selection",
+  "formats": ["hwp", "hwpx"],
+  "search": ["lexical", "SQLite BM25"],
+  "baselineReportSha256": "1eca7d69f79e9fa4da19c643c49a318f4eb7ad41b63f5ddfab61417be20ecfc8",
+  "candidateReportSha256": "e4f9725f16ff6a13fde177d6233763826fd4e2fed8c30d33c3ac84668d8aaba2",
+  "matchedFixtureDigests": 40,
+  "caseCount": 52,
+  "correctedQueries": 16,
+  "unchangedControls": 36,
+  "candidateFocusedTestsPassed": 31,
+  "integratedRetrievalTestsPassed": 24,
+  "integratedRetrievalReportSha256": "2cb1b67a702963820920a728ac30cf1cd6749e8dd12c3f394b890430763f853a",
+  "sharedSourceNativeReportSha256": "14b5692fe37f528e2418c9edf380bb1c7482622a9b22f5519a47820c1e949b67",
+  "officialR32Chrome": {
+    "applicationSourceSha256": "9212940176c0ee5a10eced420cec3c0c271e47bf2912024124e848198bf5b371",
+    "reportSha256": "7232a2e89916352bab49386a26caf9fcfa0572ff5244f955b73c764c48ae3fc6",
+    "retrievalChecksPassed": 16,
+    "currentEditionAnswers": 12,
+    "emptyReferenceLookups": 4,
+    "requestsWithoutWorkingDocumentBody": 12,
+    "mockProviderCalls": 16,
+    "realModelCalls": 0,
+    "externalRequests": 0,
+    "remainingIssue": "The four no-evidence lookups enter general generation and include the synthetic working document body even though the selected references are empty."
+  },
+  "verified": "Leading 오늘 기준 or 오늘 기준으로 selects only the effective edition, or sends no reference when the current edition lacks the requested evidence. Existing explicit dates, comparison requests and matching literal project headings keep their previous results.",
+  "limit": "Uses synthetic documents and mocked model responses. The correction covers the two documented prefixes."
+}

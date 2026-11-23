@@ -1,0 +1,45 @@
+{
+  "applicationSourceSha256": "7d536750ae2abc53c3fb6f6772a3d68a09f12333dbdd5ca992eb69da2f5a8f5c",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c",
+  "steps": {
+    "downloadedNumberingPackage": true,
+    "imported": {
+      "paragraphStyle": 23,
+      "characterStyle": 22
+    },
+    "galleryProfile": {
+      "waiting": true,
+      "latestKept": true,
+      "imported": true,
+      "downloaded": true,
+      "slot": 0
+    },
+    "galleryShortcuts": {
+      "normalMenu": true,
+      "appliedProfile": true,
+      "reboundCtrl1": true,
+      "boundCtrl2": true,
+      "savedAndReopened": true,
+      "reloadedBindings": true,
+      "unrelatedCatalogUnchanged": true
+    },
+    "textBoxStyle": [
+      {
+        "format": "hwp",
+        "savedAndReopened": true,
+        "exactUndoRedo": true,
+        "neighborUnchanged": true,
+        "reapplyIsNoOp": true
+      },
+      {
+        "format": "hwpx",
+        "savedAndReopened": true,
+        "exactUndoRedo": true,
+        "neighborUnchanged": true,
+        "reapplyIsNoOp": true
+      }
+    ]
+  },
+  "errors": [],
+  "externalRequests": []
+}

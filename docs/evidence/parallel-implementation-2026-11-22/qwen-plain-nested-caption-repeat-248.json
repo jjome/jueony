@@ -1,0 +1,151 @@
+{
+  "checklist": [
+    "N038"
+  ],
+  "date": "2026-11-23",
+  "templateVersion": 7,
+  "scope": "Substitution with the same BMP text length in one line of an exact Top or Bottom caption.",
+  "build": {
+    "app": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+    "wasm": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "manifestSha256": "fedb96a49ccc8ff60face2f0e249b3ad52f7aaeb14900254f1a831878db55b36"
+  },
+  "initialIsolatedCandidate": {
+    "modelReturnedTheRequestedOperationInBothFormats": true,
+    "issue": "A plain replacement did not require an approval before applying.",
+    "change": "Require approval after verifying the exact before/after caption and its line count."
+  },
+  "correctedIsolated247": [
+    {
+      "format": "hwp",
+      "captionSide": "top",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "321418f35c7d702d793f276e0a04cebaed7d2094c2db32c8a1f1e1f3b0e53374",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "8030921f86e31b14a94a38972b0da4e7d9feaa02b305373b3fd17edf30a4686b",
+      "sourceFileSha256": "20b253f18c4a4eeb868d5499f4ed1cb396a3f0f388169290c24c980380520ec2",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "captionSide": "top",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "05c32f894c4191dbd4b30dc5bb3aceba3fd0be064d69c5456762952818ef63b4",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "6a3f7215275da8c0fb9c0a2578166313a130705b23756d1c331e7ac83572a0d0",
+      "sourceFileSha256": "410914e66f0d40400f266b6a36406773e485351d49d558ec623fb14a35ea6eb5",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwp",
+      "captionSide": "bottom",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "25bcb7cc61ac352a0fdb2c7bcb24f556e28c59bc9e845588c8b04c7b0124f79e",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "98c5279deab39932684b136701c83ec655ba928bf9c87a63128167ebb59deb84",
+      "sourceFileSha256": "9be915b33f2e41d57ddacdc785708b87ad17839467b942e4c4e9b1fb82797dda",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "captionSide": "bottom",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "97cc88529784b6a5d7164d4a2d1799498ab2e667c48ebec56f56e2d55989ef75",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "5867bf708f4c691a96df0ed37c255e367799a2dd8d1bfef8be52bbb3744a8d01",
+      "sourceFileSha256": "15b7fae78f0433d0024c9c8a8573ec25743fae979714190dbb97356cd8c103a0",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    }
+  ],
+  "official248": [
+    {
+      "format": "hwp",
+      "captionSide": "top",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "0eed6ace37f93ea0475fcf6bad9d607905de4ac99dfe64a2f8c87de15d3aca2a",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "8030921f86e31b14a94a38972b0da4e7d9feaa02b305373b3fd17edf30a4686b",
+      "sourceFileSha256": "20b253f18c4a4eeb868d5499f4ed1cb396a3f0f388169290c24c980380520ec2",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "captionSide": "top",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "b6c0914de4defd7b4edd543521617fad7768f6f5f16014b11a1267e90bd83cd5",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "6a3f7215275da8c0fb9c0a2578166313a130705b23756d1c331e7ac83572a0d0",
+      "sourceFileSha256": "410914e66f0d40400f266b6a36406773e485351d49d558ec623fb14a35ea6eb5",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwp",
+      "captionSide": "bottom",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "182d7c3a53c7786590e2353e7e64cbc43e64d5177e30ca29d34b2c76c70771a6",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "98c5279deab39932684b136701c83ec655ba928bf9c87a63128167ebb59deb84",
+      "sourceFileSha256": "9be915b33f2e41d57ddacdc785708b87ad17839467b942e4c4e9b1fb82797dda",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "captionSide": "bottom",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "219e60fdc30b2b7cc85efaf58ef9ad82a298e629274df795085190d087f999c3",
+      "originalModelCalls": 2,
+      "replayModelCalls": 0,
+      "exactSourceTarget": "s0p1t0c0p1t0",
+      "explicitIndependentTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "5867bf708f4c691a96df0ed37c255e367799a2dd8d1bfef8be52bbb3744a8d01",
+      "sourceFileSha256": "15b7fae78f0433d0024c9c8a8573ec25743fae979714190dbb97356cd8c103a0",
+      "wrongTextOrStyleRejected": true,
+      "oneUndoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    }
+  ],
+  "official248Retries": [
+    {
+      "side": "top",
+      "format": "hwp",
+      "initialReportSha256": "642c94374c81571b3a0452b44a2e4ace6158f72c7c09aca41116f79115ed37c7",
+      "issue": "The actual loopback model gateway did not respond within the first browser run timeout.",
+      "resolution": "Repeated the affected case after the other actual model calls ended."
+    }
+  ]
+}

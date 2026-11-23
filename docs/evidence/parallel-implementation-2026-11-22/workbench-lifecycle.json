@@ -1,0 +1,18 @@
+{
+  "verified": [
+    "failed document checkpoint preserves the old workspace and dirty document during a later settings write",
+    "created and renamed a second chat, with distinct messages and completed run histories",
+    "linked two read-only local directory handles, expanded a nested folder and rejected a duplicate",
+    "created and switched workspaces while preserving the original document, chats and folders",
+    "disconnecting the directory only removed its link and preserved the source bytes",
+    "pointer and keyboard resize persist; reload restores names, isolated chat content, dirty document and only the retained folder link",
+    "a corrupt previously selected recovery record remains in IndexedDB and the healthy document opens active"
+  ],
+  "folderAccess": "Chromium OPFS directory handles through a simulated picker",
+  "provider": "local deterministic fixture",
+  "localModelRequests": 2,
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "deb4474f173a489d7fa6d78fd830490a54188983868317902754cbd353f07567",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+}

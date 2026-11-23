@@ -1,0 +1,473 @@
+{
+  "checklist": [
+    "N007"
+  ],
+  "date": "2026-11-23",
+  "scope": "Delete an ordinary body row containing one two-column merge from a two-page table with a repeated two-row title and its existing two-row vertical merge",
+  "format": "synthetic HWP and HWPX",
+  "engine": {
+    "sourceId": "32875d6170422448",
+    "patchCount": 249,
+    "wasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471"
+  },
+  "baseline": {
+    "applicationSourceSha256": "952ade17f4ab4c1f67165e15f13f5cf968f9b6ce22cbae05c1459e304054c13d",
+    "verification": "Direct native WASM plus the unmodified editor and launcher routing functions. No browser or Qwen call for baseline.",
+    "cases": [
+      {
+        "format": "hwp",
+        "case": "first-global-body-row",
+        "bodyRow": 3,
+        "sourceSha256": "468c56f4f9fd7b61434df5ebc8d5ae953837892bc00c909cbe90d2f7f51f11fc",
+        "bodyRowAbsentFromModelRoutingEvidence": true,
+        "rejectedBeforePreflightReviewApply": true,
+        "nativeSaveAndReopenWithTwoRepeatedTitlePages": true,
+        "protectedControlRejected": true
+      },
+      {
+        "format": "hwp",
+        "case": "first-body-row-on-second-page",
+        "bodyRow": 12,
+        "sourceSha256": "88874b97988d50d013564571fd2bfddecc3bddda155015b398d6e3fca49c97dc",
+        "bodyRowAbsentFromModelRoutingEvidence": true,
+        "rejectedBeforePreflightReviewApply": true,
+        "nativeSaveAndReopenWithTwoRepeatedTitlePages": true,
+        "protectedControlRejected": true
+      },
+      {
+        "format": "hwpx",
+        "case": "first-global-body-row",
+        "bodyRow": 3,
+        "sourceSha256": "62f0f44be455d7bd7632205e1663ecc185796448b5361603f2b707da98f43d65",
+        "bodyRowAbsentFromModelRoutingEvidence": true,
+        "rejectedBeforePreflightReviewApply": true,
+        "nativeSaveAndReopenWithTwoRepeatedTitlePages": true,
+        "protectedControlRejected": true
+      },
+      {
+        "format": "hwpx",
+        "case": "first-body-row-on-second-page",
+        "bodyRow": 12,
+        "sourceSha256": "d3fa079207335ec22fbc351d5e15df2b93de43bfe8a80f37cd6ff2d1308f1d5f",
+        "bodyRowAbsentFromModelRoutingEvidence": true,
+        "rejectedBeforePreflightReviewApply": true,
+        "nativeSaveAndReopenWithTwoRepeatedTitlePages": true,
+        "protectedControlRejected": true
+      }
+    ],
+    "rawReport": {
+      "path": "build/completion-final/n007-horizontal-title-body-delete-baseline-249/result.json",
+      "sha256": "e5359b002ed79b093518b6214f14d26b1f58c66cacf9bb6fe566a605d0682660"
+    }
+  },
+  "candidate": {
+    "applicationSourceSha256": "6a4d66df000c91b53d8589c11ed00b66f6e2171bf1551971430dc82cfb9d6e20",
+    "patchSha256": "5e8e1f5545f38c35bb35ed2ead66f6b711da8fd341923b4ef8c144a4c70410e3",
+    "buildEvidenceSha256": "4236d1eb40837e1d74a0e46ff9474b1d71754d10f097df5cafca0f1821d6fd65",
+    "launcherProviderSha256": "d9be422d07d13c418919bfca7dcb12a16c8b8d27158531358e6c316554de0670",
+    "browser": "Chrome/158.0.8127.37",
+    "model": "qwen35-review",
+    "modelRequests": 8,
+    "externalBrowserRequests": 0,
+    "browserChecks": 8,
+    "approved": [
+      {
+        "format": "hwp",
+        "case": "first-body",
+        "bodyRow": 3,
+        "sourceSha256": "468c56f4f9fd7b61434df5ebc8d5ae953837892bc00c909cbe90d2f7f51f11fc",
+        "savedSha256": "29c292acb7b32b439f7b6662755feec46485394898dbb57ea1a019ebc5da962f",
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          },
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ],
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwp",
+        "case": "first-body-on-second-page",
+        "bodyRow": 12,
+        "sourceSha256": "88874b97988d50d013564571fd2bfddecc3bddda155015b398d6e3fca49c97dc",
+        "savedSha256": "ca9a989fb124f539de25ca05f736c4a49981051f589b4c0e7572a21703851c23",
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          },
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ],
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "case": "first-body",
+        "bodyRow": 3,
+        "sourceSha256": "62f0f44be455d7bd7632205e1663ecc185796448b5361603f2b707da98f43d65",
+        "savedSha256": "3a135a1368f409e38a9f3c0e3b3b9f429b180f27d232adbd91230140863f6eef",
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          },
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ],
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwpx",
+        "case": "first-body-on-second-page",
+        "bodyRow": 12,
+        "sourceSha256": "d3fa079207335ec22fbc351d5e15df2b93de43bfe8a80f37cd6ff2d1308f1d5f",
+        "savedSha256": "0e808de098f359ea94bca09a16cecf5229acf76391a91a3077de7898164f0459",
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          },
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ],
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "savedAndReopened": true
+      }
+    ],
+    "rejected": [
+      {
+        "format": "hwp",
+        "case": "protected",
+        "bodyRow": 12,
+        "sourceSha256": "802755fb31a62bbdccb646f0f64e40aba4132a9d80184b65d5ca0cdb676185b5",
+        "modelRequests": 0,
+        "rejectedBeforeReview": true,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwp",
+        "case": "title-crossing",
+        "bodyRow": 12,
+        "sourceSha256": "283193604ae01c1fd8665f86824be05f727c848c55dd862d822dc9b06ef6ff8b",
+        "modelRequests": 0,
+        "rejectedBeforeReview": true,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwpx",
+        "case": "protected",
+        "bodyRow": 12,
+        "sourceSha256": "fe812575c1dff5a97c8b61e05b449c4562a2f1176eb315435ba48e64621fea01",
+        "modelRequests": 0,
+        "rejectedBeforeReview": true,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwpx",
+        "case": "title-crossing",
+        "bodyRow": 12,
+        "sourceSha256": "4cb5c378dd571c47a256b6ee94d2b2c513268ffb959d24827dfe0a107a4c663b",
+        "modelRequests": 0,
+        "rejectedBeforeReview": true,
+        "documentAndDiskUnchanged": true
+      }
+    ],
+    "rawReport": {
+      "path": "build/completion-final/n007-horizontal-title-body-delete-249/candidate-qwen-final/result.json",
+      "sha256": "28cd81b4475d94e6ab1c26b995ceeb6685112ce39389ebcb8a2e38ce6019091f"
+    }
+  },
+  "verification": {
+    "stageSha256": "ac37c71d9b742e7e58af9eb697925b918488871d96fb3157c5b418c8c07a234e",
+    "browserScriptSha256": "ffba93e52f0e591cc93e70c74cf0a55c1392e1bbf79d6fe3e502a26ec33705f9",
+    "firstAttempt": {
+      "modelRequests": 2,
+      "appliedRows": 14,
+      "outcome": "Harness row-projection assertion shadowed the requested row index with each cell index; rerun uses the corrected assertion.",
+      "rawReportSha256": "80f89ca066e8e7645480f40dc2057b01c66ed5b2dd68f1226cf1ecb7b7760dc7"
+    }
+  },
+  "official249R2": {
+    "status": "passed",
+    "applicationSourceSha256": "6a4d66df000c91b53d8589c11ed00b66f6e2171bf1551971430dc82cfb9d6e20",
+    "engineWasmSha256": "47c6a87b1428578a6a98e6cb741e807b62bd54c6de04a58366f30140890c2471",
+    "enginePatchCount": 249,
+    "officialManifestSha256": "b80589836ff27aa9c57b35dc46d1a844ab8031bfc07ffbb1187a97c7db58a2ad",
+    "officialStageSha256": "7f4fd2e53b76ea0aafa362abbe65c70d8033e3fc87bcfcd81bd8861577066e3d",
+    "launcherFiles": {
+      "apps/launcher/contracts/repeated-title-body-row-delete-request.mjs": "2e25d3a4ceb989912d10a7ab9cc1d9e2a529e17d050fccfd003e96c7d5fb1b88",
+      "apps/launcher/providers/generation-contract.mjs": "c98d0e8acf74190d3ae5597c717850201bfb3cdbfae4eac02de861679afcba8d",
+      "apps/launcher/providers/local-table-pagination.mjs": "d9be422d07d13c418919bfca7dcb12a16c8b8d27158531358e6c316554de0670",
+      "apps/launcher/providers/openai-compatible.mjs": "d1b69d2e5e0104257e3b24d753deba1ee69c1a267a352395f883e2a48f0aeb90",
+      "apps/launcher/server.mjs": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+      "apps/editor/src/modules/document/public/repeated-title-body-row-delete-request.mjs": "527093b22111af4ce289cc48b7640325e18e05210038c1ebf3fff24184545ce3"
+    },
+    "browser": "Chrome/158.0.8127.37",
+    "model": "qwen35-review",
+    "browserChecks": 8,
+    "modelRequests": 8,
+    "externalBrowserRequests": 0,
+    "ownedChromeAndLauncherStopped": true,
+    "cases": [
+      {
+        "format": "hwp",
+        "case": "first-body",
+        "bodyRow": 3,
+        "status": "approved-saved-reopened",
+        "sourceSha256": "468c56f4f9fd7b61434df5ebc8d5ae953837892bc00c909cbe90d2f7f51f11fc",
+        "savedSha256": "29c292acb7b32b439f7b6662755feec46485394898dbb57ea1a019ebc5da962f",
+        "savedBytesMatchIsolatedCandidate": true,
+        "modelRequests": 2,
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          },
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ]
+      },
+      {
+        "format": "hwp",
+        "case": "first-body-on-second-page",
+        "bodyRow": 12,
+        "status": "approved-saved-reopened",
+        "sourceSha256": "88874b97988d50d013564571fd2bfddecc3bddda155015b398d6e3fca49c97dc",
+        "savedSha256": "ca9a989fb124f539de25ca05f736c4a49981051f589b4c0e7572a21703851c23",
+        "savedBytesMatchIsolatedCandidate": true,
+        "modelRequests": 2,
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          },
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ]
+      },
+      {
+        "format": "hwp",
+        "case": "protected",
+        "bodyRow": 12,
+        "status": "rejected-before-review",
+        "sourceSha256": "802755fb31a62bbdccb646f0f64e40aba4132a9d80184b65d5ca0cdb676185b5",
+        "modelRequests": 0,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwp",
+        "case": "title-crossing",
+        "bodyRow": 12,
+        "status": "rejected-before-review",
+        "sourceSha256": "283193604ae01c1fd8665f86824be05f727c848c55dd862d822dc9b06ef6ff8b",
+        "modelRequests": 0,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwpx",
+        "case": "first-body",
+        "bodyRow": 3,
+        "status": "approved-saved-reopened",
+        "sourceSha256": "62f0f44be455d7bd7632205e1663ecc185796448b5361603f2b707da98f43d65",
+        "savedSha256": "3a135a1368f409e38a9f3c0e3b3b9f429b180f27d232adbd91230140863f6eef",
+        "savedBytesMatchIsolatedCandidate": true,
+        "modelRequests": 2,
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          },
+          {
+            "http": 200,
+            "promptTokens": 194,
+            "completionTokens": 20
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ]
+      },
+      {
+        "format": "hwpx",
+        "case": "first-body-on-second-page",
+        "bodyRow": 12,
+        "status": "approved-saved-reopened",
+        "sourceSha256": "d3fa079207335ec22fbc351d5e15df2b93de43bfe8a80f37cd6ff2d1308f1d5f",
+        "savedSha256": "0e808de098f359ea94bca09a16cecf5229acf76391a91a3077de7898164f0459",
+        "savedBytesMatchIsolatedCandidate": true,
+        "modelRequests": 2,
+        "modelCalls": [
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          },
+          {
+            "http": 200,
+            "promptTokens": 196,
+            "completionTokens": 26
+          }
+        ],
+        "cancelPreserved": true,
+        "undoRedo": true,
+        "repeatedTitleGeometryAndBodyPreserved": true,
+        "pagesBeforeAfterReopen": [
+          2,
+          2,
+          2
+        ],
+        "rowsBeforeAfterReopen": [
+          15,
+          14,
+          14
+        ]
+      },
+      {
+        "format": "hwpx",
+        "case": "protected",
+        "bodyRow": 12,
+        "status": "rejected-before-review",
+        "sourceSha256": "fe812575c1dff5a97c8b61e05b449c4562a2f1176eb315435ba48e64621fea01",
+        "modelRequests": 0,
+        "documentAndDiskUnchanged": true
+      },
+      {
+        "format": "hwpx",
+        "case": "title-crossing",
+        "bodyRow": 12,
+        "status": "rejected-before-review",
+        "sourceSha256": "4cb5c378dd571c47a256b6ee94d2b2c513268ffb959d24827dfe0a107a4c663b",
+        "modelRequests": 0,
+        "documentAndDiskUnchanged": true
+      }
+    ],
+    "rawReport": {
+      "path": "build/completion-final/n007-horizontal-title-body-delete-249-r2/official-qwen-249-r2/result.json",
+      "sha256": "37a3122e0067bf737212b22ae8a02098dea8c565694dede2ac99c8c9ef32fca5"
+    },
+    "fixtures": {
+      "path": "build/completion-final/n007-horizontal-title-body-delete-249-r2/official-qwen-249-r2/fixtures.json",
+      "sha256": "ac16153acbecf74dcb459a8f6a06f445eb0dd9046118eb9d4b7d31944e19b0b8"
+    },
+    "verification": {
+      "frozenOfficialSha256": "41f8d60eba1ce950b6e6afd2d813beb0e93c859ceb72051bf999128b48009047",
+      "browserScriptSha256": "a305bba944ae9e9eab33e2682df9ba6b5ab08e8cda4621680bb4e09089c773d9",
+      "shutdownReportSha256": "599a5879eaf3c614012c6bda628f87677f901e3957020705966534f4feb20458"
+    }
+  }
+}

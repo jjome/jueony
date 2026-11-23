@@ -1,0 +1,33 @@
+{
+  "checklist": ["R15"],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "9212940176c0ee5a10eced420cec3c0c271e47bf2912024124e848198bf5b371",
+    "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+    "patches": 253,
+    "manifestSha256": "b8c2591b37f65ada32e6727cf02903d62a6d91a8139db4ccd1ece2f22816a514"
+  },
+  "editor": {
+    "tests": 2480,
+    "pass": 2479,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "a43a05591685c1061a2b298a1755fbc1ee35fcc0e730f8669b968813d536d0f2",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 159,
+    "pass": 159,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "6f0b15c2fd401ad44d6054806f0594d322938b02ac517cc103a79cf19085c454"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 656,
+  "boundaryDiagnostics": 0,
+  "checklistTestsPassed": 12,
+  "evidence": ["default-build-253-r31-regression.json", "last-repeated-title-earlier-vertical-merge-253.json", "today-effective-edition-retrieval-253.json"]
+}

@@ -1,0 +1,13 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "results": [
+    "hwp body endnote reverse cross-paragraph selection survives restart and rejects a changed note",
+    "hwpx body endnote reverse cross-paragraph selection survives restart and rejects a changed note"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "b4501776cb6d90e88c6ed2ca4128626b7e0f5d05a001e8391e7d44f220297614"
+}

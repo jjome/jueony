@@ -10,7 +10,7 @@
 
 | 구분 | 실행 작업 | 상위 범위 |
 | :--- | :---: | :---: |
-| 구현 | 완료 🟢 **9/9** · 부분 0 | 완료 0/11 · 부분 9 · 미구현 2 |
+| 구현 | 완료 🟢 **9/9** · 부분 0 | 완료 0/11 · 부분 10 · 미구현 1 |
 | 검증 | 완료 0/9 · 부분 9 | 완료 0/11 · 부분 6 · 미검증 5 |
 | Agent 연결 | 연결 🟢 **8/8** · 부분 0 · 해당 없음 1 | 연결 0/11 · 부분 2 · 미연결 9 |
 
@@ -45,7 +45,7 @@
 | [B087](<10-headers-notes-fields.md#b087>) · 범위 | 각주·미주 모양 | ◐ 부분 | ◐ 부분 | ☐ 미연결 |
 | [B088](<10-headers-notes-fields.md#b088>) · 범위 | 날짜·시간·파일명 | ◐ 부분 | ◐ 부분 | ☐ 미연결 |
 | [B089](<10-headers-notes-fields.md#b089>) · 범위 | 덧말 | ☐ 미구현 | ◐ 부분 | ☐ 미연결 |
-| [B093](<10-headers-notes-fields.md#b093>) · 범위 | 상호 참조 | ☐ 미구현 | ◐ 부분 | ☐ 미연결 |
+| [B093](<10-headers-notes-fields.md#b093>) · 범위 | 상호 참조 | ◐ 부분 | ◐ 부분 | ☐ 미연결 |
 | [B095](<10-headers-notes-fields.md#b095>) · 범위 | 하이퍼링크 | ◐ 부분 | ☐ 미검증 | ☐ 미연결 |
 
 <a id="work-2"></a>
@@ -185,12 +185,13 @@
 <summary>B093 · 상호 참조</summary>
 
 - 종류: 한글 상위 기능 · 우선순위: P2.
-- 상태: 구현 ☐ 미구현 / 검증 ◐ 부분 / Agent ☐ 미연결.
+- 상태: 구현 ◐ 부분 / 검증 ◐ 부분 / Agent ☐ 미연결.
 - 검증 구분: 자동 **PASS** / 한글 **NOT_RUN**.
-- 완료 범위: 한글 2024 전체 해당 기능·문맥·대화상자·저장 수명을 포함한 상위 항목. 안전한 책갈피 상호참조 계약은 있으나 현재 Rust/WASM 삽입 API가 없어 실제 기능은 미구현이다.
-- 다음 작업: commit 0e5fd9c4 기준 일반 본문의 유일한 명명 책갈피에 대한 identity·revision·bookmark fingerprint·보호·story·중복·명령 형식 검사와 snapshot rollback 계약을 만들었다. fake port 7/7은 삽입·표시 갱신·undo/redo·실패 복원을 검증하지만 실제 엔진에는 insertCrossReferenceB093가 없어 capability가 mutation 전에 차단된다. 실제 Rust/WASM HWP/HWPX 저장·재열기·renderer·UI·한글 비교는 NOT_RUN이며 일반 텍스트 대체도 만들지 않았다.
-- 근거: [editor-code-audit.md](<../evidence/hangul-comparison-2026-10-11/editor-code-audit.md>) · [engine-code-audit.md](<../evidence/hangul-comparison-2026-10-11/engine-code-audit.md>) · [cross-reference-b093.ts](<../../apps/editor/src/adapters/rhwp/cross-reference-b093.ts>) · [cross-reference-b093.test.ts](<../../apps/editor/tests/cross-reference-b093.test.ts>)
-- 원래 기록: `MISSING;SAFE_CROSS_REFERENCE_CONTRACT_FAKE_PORT_PASS_2026_11_09;NATIVE_INSERT_API_MISSING`
+- 완료 범위: 한글 2024 상호 참조의 대상 종류와 편집 문맥, 대화상자 및 저장 수명. 한 구역 일반 본문의 책갈피 쪽 번호 필드를 삽입하거나 기존 표시값을 변경할 수 있다.
+- 다음 작업: 입력 메뉴에서 사용자가 지정한 책갈피가 있는 쪽의 번호를 다른 본문 문단에 상호참조 필드로 삽입한다. 241 기본 Windows Chrome에서 HWP·HWPX의 여러 책갈피 중 대상 선택, 취소, 삽입, 한 번 되돌리기와 다시 실행, 저장·재열기를 확인했다. 기존 필드의 표시 쪽 번호 변경도 두 형식에서 검증했다. 삽입 후 대상 쪽이 달라지는 경우에 기존 Undo와 원본을 복원하는 네이티브 검사도 통과했다. 삽입 뒤 자동 갱신, 다른 종류의 상호 참조, HWP에서 변환한 HWPX의 상호참조 속성 및 독립 한글 비교가 남았다. 긴 이름도 폭이 좁은 창에서 선택하고 쪽 번호를 입력할 수 있다. HWP·HWPX에서 실제 메뉴와 선택한 책갈피의 필드 값을 대조했다. 242에서 한 구역의 서로 다른 본문 문단을 참조하는 기존 필드는 책갈피의 현재 쪽 번호를 가져와 적용할 수 있다. HWP·HWPX에서 저장된 27을 실제 쪽 번호 1로 갱신하고 취소·원복·다시 실행·저장 재열기를 확인했다. 적용하면서 책갈피가 다른 쪽으로 이동하면 원본을 복원하는 네이티브 검사도 통과했다. 두 구역에서 번호를 자연스럽게 이어 쓰는 HWP·HWPX는 대상 책갈피가 있는 전체 1·2·3쪽 번호를 가져온다. 244 Chrome에서 취소, 한 번 되돌리기·다시 실행과 저장·재열기를 확인했다. 명시 시작 번호·홀수 시작·새 번호와 쪽 번호 감추기는 제한했다. 기존 한 구역 갱신과 삽입도 대조했다.
+- UI 명령: `ext:jueony-insert-bookmark-page-reference;ext:jueony-update-bookmark-page-reference`
+- 근거: [editor-code-audit.md](<../evidence/hangul-comparison-2026-10-11/editor-code-audit.md>) · [engine-code-audit.md](<../evidence/hangul-comparison-2026-10-11/engine-code-audit.md>) · [cross-reference-b093.ts](<../../apps/editor/src/adapters/rhwp/cross-reference-b093.ts>) · [cross-reference-b093.test.ts](<../../apps/editor/tests/cross-reference-b093.test.ts>) · [bookmark-page-cross-reference-update-239.json](<../evidence/parallel-implementation-2026-11-22/bookmark-page-cross-reference-update-239.json>) · [bookmark-page-reference-dialog.ts](<../../apps/editor/src/adapters/browser/bookmark-page-reference-dialog.ts>) · [bookmark-page-reference-insertion-native-candidate.json](<../evidence/parallel-implementation-2026-11-22/bookmark-page-reference-insertion-native-candidate.json>) · [bookmark-page-reference-default-241.json](<../evidence/parallel-implementation-2026-11-22/bookmark-page-reference-default-241.json>) · [bookmark-page-dialog-narrow-241.json](<../evidence/parallel-implementation-2026-11-22/bookmark-page-dialog-narrow-241.json>) · [bookmark-current-page-refresh-242.json](<../evidence/parallel-implementation-2026-11-22/bookmark-current-page-refresh-242.json>) · [bookmark-current-page-two-sections-244.json](<../evidence/parallel-implementation-2026-11-22/bookmark-current-page-two-sections-244.json>)
+- 원래 기록: `SAFE_CROSS_REFERENCE_CONTRACT_FAKE_PORT_PASS_2026_11_09;NATIVE_BOOKMARK_PAGE_DISPLAY_UPDATE_239_2026_11_23;WINDOWS_CHROME_BOOKMARK_PAGE_UPDATE_239_2026_11_23;NATIVE_BOOKMARK_PAGE_INSERTION_CANDIDATE_2026_11_23;BOOKMARK_PAGE_REFERENCE_NATIVE_CHROME_241_2026_11_23;BOOKMARK_DIALOG_NARROW_REFLOW_CHROME_241_2026_11_23;EXPLICIT_CURRENT_BOOKMARK_PAGE_CHROME_242_2026_11_23;BOOKMARK_CURRENT_PAGE_TWO_NATURALLY_NUMBERED_SECTIONS_244_2026_11_23`
 
 </details>
 

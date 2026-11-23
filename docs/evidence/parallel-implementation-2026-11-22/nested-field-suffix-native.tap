@@ -1,0 +1,6 @@
+PASS hwp distinct parents, native edit, undo/redo, guarded export/reopen, stale/mixed/protected refusal
+PASS hwpx distinct parents, native edit, undo/redo, guarded export/reopen, stale/mixed/protected refusal
+PASS hwp merged owner with multiple paragraphs and character runs, stale/protected refusal, undo/redo, saved reopen
+PASS hwpx merged owner with multiple paragraphs and character runs, stale/protected refusal, undo/redo, saved reopen
+PASS hwp nested merged-cell suffix after two same-name fields, absent prefix/guard edit, protected ancestor and exact undo/reopen
+PASS hwpx nested merged-cell suffix after two same-name fields, absent prefix/guard edit, protected ancestor and exact undo/reopen

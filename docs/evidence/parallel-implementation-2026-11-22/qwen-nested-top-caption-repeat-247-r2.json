@@ -1,0 +1,123 @@
+{
+  "checklist": [
+    "N038"
+  ],
+  "date": "2026-11-23",
+  "templateVersion": 7,
+  "scope": "Exactly one Top caption line, one nesting level, one page; optional Top tag preserves older Bottom templates.",
+  "nativeLayoutEvidence": {
+    "storedGapHwpUnits": 283,
+    "publishedHwpGapCssPixels": [
+      3.8,
+      3.9
+    ],
+    "validation": "Each measured gap must agree with exact stored spacing within 0.21 CSS px; all other relative line and character evidence is compared.",
+    "olderBottomFingerprintPreserved": true
+  },
+  "build": {
+    "app": "b547f6fa87e716bb4a7386c7e2ad12de8218fb32173351a6eacdc9baa5afc68c",
+    "wasm": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c"
+  },
+  "isolatedCandidate": [
+    {
+      "format": "hwp",
+      "direction": "grow",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "31b00b61b9232e6075f3d3464d3768c62242ef01492348e71b34de2d4fc3e154",
+      "initialModelCalls": 2,
+      "replayModelCalls": 0,
+      "explicitTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "7d9340ca7b4ba3b57acfa75b03e53b222b32c5595e8ce961b68e6d7d3fa5dd60",
+      "sourceFileSha256": "4f964080816da91ea5c22c8c8b15a94976acce88198c6f6525e3bf53b088e085",
+      "undoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "direction": "grow",
+      "browser": "Chrome/158.0.8127.37",
+      "reportSha256": "bb07852379d3fb31381a5301609f3412e9535580942e9ce35715dc97e14a9fd9",
+      "initialModelCalls": 2,
+      "replayModelCalls": 0,
+      "explicitTarget": "s0p2t0c0p1t0",
+      "savedTargetSha256": "210b06c59dbd788c9081f576c905337b78616d32acccd3688428c8c1d0eceeeb",
+      "sourceFileSha256": "1409e7b15c8b98282768516e2696a8589c5894e1ff0259da3073df19cae555fc",
+      "undoAndRedoByteExact": true,
+      "concurrentMainBodyEditPreserved": true
+    }
+  ],
+  "official247R2": {
+    "status": "passed",
+    "cases": [
+      {
+        "format": "hwp",
+        "direction": "grow",
+        "browser": "Chrome/158.0.8127.37",
+        "reportSha256": "31b00b61b9232e6075f3d3464d3768c62242ef01492348e71b34de2d4fc3e154",
+        "initialModelCalls": 2,
+        "replayModelCalls": 0,
+        "explicitTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "7d9340ca7b4ba3b57acfa75b03e53b222b32c5595e8ce961b68e6d7d3fa5dd60",
+        "sourceFileSha256": "4f964080816da91ea5c22c8c8b15a94976acce88198c6f6525e3bf53b088e085",
+        "undoAndRedoByteExact": true,
+        "concurrentMainBodyEditPreserved": true
+      },
+      {
+        "format": "hwp",
+        "direction": "shrink",
+        "browser": "Chrome/158.0.8127.37",
+        "reportSha256": "bec1b0c99324792665237a29a452f6f2e22cf7f5db0ed47c81e8dcf1bfb627bf",
+        "initialModelCalls": 2,
+        "replayModelCalls": 0,
+        "explicitTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "158fa3ac4cc22130ad54119a5319e11770563fd191fe8a402e6f78f7d8f08703",
+        "sourceFileSha256": "cb922c917b04defa0343df1cc4c1a6de35bcd2301457af20603ebcf85fbf2aa5",
+        "undoAndRedoByteExact": true,
+        "concurrentMainBodyEditPreserved": true
+      },
+      {
+        "format": "hwpx",
+        "direction": "grow",
+        "browser": "Chrome/158.0.8127.37",
+        "reportSha256": "bb07852379d3fb31381a5301609f3412e9535580942e9ce35715dc97e14a9fd9",
+        "initialModelCalls": 2,
+        "replayModelCalls": 0,
+        "explicitTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "210b06c59dbd788c9081f576c905337b78616d32acccd3688428c8c1d0eceeeb",
+        "sourceFileSha256": "1409e7b15c8b98282768516e2696a8589c5894e1ff0259da3073df19cae555fc",
+        "undoAndRedoByteExact": true,
+        "concurrentMainBodyEditPreserved": true
+      },
+      {
+        "format": "hwpx",
+        "direction": "shrink",
+        "browser": "Chrome/158.0.8127.37",
+        "reportSha256": "9353a2691ace86a4c9c440a053b0009bea8a825d39978b12c4299f104983d59d",
+        "initialModelCalls": 2,
+        "replayModelCalls": 0,
+        "explicitTarget": "s0p2t0c0p1t0",
+        "savedTargetSha256": "e64012585843b1ee9afa68dd83f5d744640a05b823c92a8eb0dc8e6437289324",
+        "sourceFileSha256": "bd4452600c61eed160c3b792be9691259c3d835653cb54168c2f69644529603c",
+        "undoAndRedoByteExact": true,
+        "concurrentMainBodyEditPreserved": true
+      }
+    ],
+    "initialFixtureOpenRaces": [
+      {
+        "format": "hwp",
+        "reportSha256": "6099a5aaac456759a0ecfc00a2e5e833d759e3f269cf8ab66400789515c0f94f",
+        "resolution": "Wait for the fixture tab and retry only the transient open rejection."
+      },
+      {
+        "format": "hwpx",
+        "reportSha256": "34dbe1c1e09682d762fa8ea07a15ed1bd1fe94a8c0c4515cd72097ecf99d5b66",
+        "resolution": "Wait for the fixture tab and retry only the transient open rejection."
+      }
+    ]
+  },
+  "focusedTests": {
+    "passed": 30,
+    "failed": 0,
+    "reportSha256": "f3062157d6c36cee196fc7b48c4e2259a5a1eeec5a562b8fcc8ce78062a03c4e"
+  }
+}

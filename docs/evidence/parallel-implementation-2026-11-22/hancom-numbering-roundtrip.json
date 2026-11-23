@@ -1,0 +1,67 @@
+{
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c",
+  "roundTrips": [
+    {
+      "source": "issue7418/condense_numbered_synthetic-hancom-2024.hwpx",
+      "sourceSha256": "6e0e3918ee177b6ace53b957a0350d71261d783090329ba01b65eaa94f9d9cdd",
+      "authorApplication": "Hancom Office Hangul",
+      "authorVersion": "13, 0, 0, 564 WIN32LEWindows_10",
+      "target": "pr4093/outline_navigation_panel_demo.hwpx",
+      "originalStyles": [
+        2,
+        3
+      ],
+      "importedStyles": [
+        22,
+        23
+      ],
+      "levels": 10,
+      "levelFormats": [
+        "^1.",
+        "^2.",
+        "^3)",
+        "^4)",
+        "(^5)",
+        "(^6)",
+        "^7",
+        "^8",
+        "",
+        ""
+      ],
+      "savedHwpX": "hancom-style-reopened-0.hwpx",
+      "reopenedSha256": "2425888ac51f29d2442a5d76654d3c00fde0703378cc3a8d366039e8706199cb",
+      "preserved": true
+    },
+    {
+      "source": "pr4093/outline_navigation_panel_demo.hwpx",
+      "sourceSha256": "90e7442874bee1e5f774287b38323ed556e241539c783e100d0b7b93631aa6b4",
+      "authorApplication": "Hancom Office Hangul",
+      "authorVersion": "11, 0, 0, 3524 WIN32LEWindows_8",
+      "target": "issue7418/condense_numbered_synthetic-hancom-2024.hwpx",
+      "originalStyles": [
+        2,
+        3
+      ],
+      "importedStyles": [
+        23,
+        24
+      ],
+      "levels": 10,
+      "levelFormats": [
+        "^1.",
+        "^2.",
+        "^3)",
+        "^4)",
+        "(^5)",
+        "(^6)",
+        "^7",
+        "^8",
+        "",
+        ""
+      ],
+      "savedHwpX": "hancom-style-reopened-1.hwpx",
+      "reopenedSha256": "27e41e34c9e8891bd27e7dddfdab2694a4353e4e8633207e302f2f78c8096f18",
+      "preserved": true
+    }
+  ]
+}

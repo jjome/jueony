@@ -1,0 +1,139 @@
+{
+  "checklist": [
+    "N034"
+  ],
+  "date": "2026-11-23",
+  "reportSha256": "85ebae9ac7885365d5b5455db6fdb0cf0992b3cb053d44fc830c59905b67c58a",
+  "model": "qwen35-review",
+  "actualCalls": 4,
+  "applicationSourceSha256": "b8eb3029f4d1eaf20c7651ac6f25957532c094856db1fe2c6b0a601213e9a3f3",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "cases": [
+    {
+      "format": "hwp",
+      "expected": "3,250천원",
+      "expectedAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 0,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        },
+        "ancestors": [
+          {
+            "controlIndex": 2,
+            "cellIndex": 0,
+            "cellParagraph": 1,
+            "row": 0,
+            "column": 0
+          }
+        ]
+      },
+      "citations": [
+        "검수-중첩-기준.hwp · 43자 · 모델이 참조 표시\n임시 첨부 시점의 파일. 한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+      ],
+      "citation": {
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 0,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "value": "3,250천원",
+        "state": {
+          "name": "검수-중첩-기준.hwp",
+          "pageCount": 1,
+          "dirty": false,
+          "revision": "2:0"
+        },
+        "bound": false
+      },
+      "sourceSha256": "e4d9bfee08f516c217f2650c5150963c0d9fdf1ee98e8f51fee97642627ff518",
+      "otherSha256": "a0bc95aa7d98ea19464bda604942ca0ce148b96d5b7b1b06e8880415f4be31e8",
+      "originalFilesAndActiveDocumentPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "expected": "4,820천원",
+      "expectedAddress": {
+        "kind": "hwp",
+        "section": 0,
+        "paragraph": 0,
+        "offset": 0,
+        "cell": {
+          "controlIndex": 0,
+          "cellIndex": 1,
+          "cellParagraph": 0,
+          "row": 0,
+          "column": 1
+        },
+        "ancestors": [
+          {
+            "controlIndex": 2,
+            "cellIndex": 0,
+            "cellParagraph": 1,
+            "row": 0,
+            "column": 0
+          }
+        ]
+      },
+      "citations": [
+        "검수-중첩-기준.hwpx · 43자 · 모델이 참조 표시\n임시 첨부 시점의 파일. 한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+      ],
+      "citation": {
+        "position": {
+          "sectionIndex": 0,
+          "paragraphIndex": 0,
+          "charOffset": 0,
+          "parentParaIndex": 0,
+          "controlIndex": 2,
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "cellPath": [
+            {
+              "controlIndex": 2,
+              "cellIndex": 0,
+              "cellParaIndex": 1
+            },
+            {
+              "controlIndex": 0,
+              "cellIndex": 1,
+              "cellParaIndex": 0
+            }
+          ]
+        },
+        "value": "4,820천원",
+        "state": {
+          "name": "검수-중첩-기준.hwpx",
+          "pageCount": 1,
+          "dirty": false,
+          "revision": "2:0"
+        },
+        "bound": false
+      },
+      "sourceSha256": "c53809058e4a85ee793bc51db992f7f46837d2a5e5088b6d25ea2e2d14ae851e",
+      "otherSha256": "f9d8acea942f17e02c4d041207271823f4e0b7f518c5a2d5678794d3772f331f",
+      "originalFilesAndActiveDocumentPreserved": true
+    }
+  ]
+}

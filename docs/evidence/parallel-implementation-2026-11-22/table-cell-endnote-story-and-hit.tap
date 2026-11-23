@@ -1,0 +1,124 @@
+TAP version 13
+# Subtest: capability is exact: section-owned endnote number size is supported, footnote is fail-closed
+ok 1 - capability is exact: section-owned endnote number size is supported, footnote is fail-closed
+  ---
+  duration_ms: 161.825
+  type: 'test'
+  ...
+# Subtest: actual Rust/WASM applies small endnote content numbers, restores exact snapshots, and persists in HWP/HWPX
+ok 2 - actual Rust/WASM applies small endnote content numbers, restores exact snapshots, and persists in HWP/HWPX
+  ---
+  duration_ms: 159.4456
+  type: 'test'
+  ...
+# Subtest: stale seals and post-mutation verification failure never overwrite the current shape
+ok 3 - stale seals and post-mutation verification failure never overwrite the current shape
+  ---
+  duration_ms: 5.0199
+  type: 'test'
+  ...
+# Subtest: unknown shape schema is blocked before snapshot or mutation
+ok 4 - unknown shape schema is blocked before snapshot or mutation
+  ---
+  duration_ms: 0.786
+  type: 'test'
+  ...
+# Subtest: root owners delegate while table, nested-table and shape lists fail closed with exact blockers
+ok 5 - root owners delegate while table, nested-table and shape lists fail closed with exact blockers
+  ---
+  duration_ms: 7.9497
+  type: 'test'
+  ...
+# Subtest: malformed, missing, oversized, duplicate and cyclic inventory never yields a restorable owner
+ok 6 - malformed, missing, oversized, duplicate and cyclic inventory never yields a restorable owner
+  ---
+  duration_ms: 39.7117
+  type: 'test'
+  ...
+# Subtest: actual table-cell endnote owner stays identifiable but non-restorable across HWP and HWPX reopen
+ok 7 - actual table-cell endnote owner stays identifiable but non-restorable across HWP and HWPX reopen
+  ---
+  duration_ms: 586.2459
+  type: 'test'
+  ...
+# Subtest: shared SessionCursor and document-view journal retain a reverse Unicode endnote selection
+ok 8 - shared SessionCursor and document-view journal retain a reverse Unicode endnote selection
+  ---
+  duration_ms: 11.7704
+  type: 'test'
+  ...
+# Subtest: shared restore rejects stale story and deleted owner before the Studio callback
+ok 9 - shared restore rejects stale story and deleted owner before the Studio callback
+  ---
+  duration_ms: 2.3423
+  type: 'test'
+  ...
+# Subtest: footnotes and unsupported note contents do not enter the endnote bookmark path
+ok 10 - footnotes and unsupported note contents do not enter the endnote bookmark path
+  ---
+  duration_ms: 1.6635
+  type: 'test'
+  ...
+# Subtest: Studio callback validates the live endnote locator and preserves selection direction
+ok 11 - Studio callback validates the live endnote locator and preserves selection direction
+  ---
+  duration_ms: 26.3854
+  type: 'test'
+  ...
+# Subtest: a return position outside the endnote can be restored only with the same body text and offset
+ok 12 - a return position outside the endnote can be restored only with the same body text and offset
+  ---
+  duration_ms: 11.7628
+  type: 'test'
+  ...
+# Subtest: endnote owner, locator, Unicode focus and directional anchor capture and restore exactly
+ok 13 - endnote owner, locator, Unicode focus and directional anchor capture and restore exactly
+  ---
+  duration_ms: 1.7617
+  type: 'test'
+  ...
+# Subtest: caret-only state omits anchor and restores without inventing a selection
+ok 14 - caret-only state omits anchor and restores without inventing a selection
+  ---
+  duration_ms: 1.2509
+  type: 'test'
+  ...
+# Subtest: footnotes and conflicting special areas never enter the endnote path
+ok 15 - footnotes and conflicting special areas never enter the endnote path
+  ---
+  duration_ms: 0.5625
+  type: 'test'
+  ...
+# Subtest: owner, story, locator and caret context independently reject stale restoration
+ok 16 - owner, story, locator and caret context independently reject stale restoration
+  ---
+  duration_ms: 3.8068
+  type: 'test'
+  ...
+# Subtest: malformed stories, note info, geometry, selection and forged bookmarks fail closed
+ok 17 - malformed stories, note info, geometry, selection and forged bookmarks fail closed
+  ---
+  duration_ms: 2.9506
+  type: 'test'
+  ...
+# Subtest: restore refuses to replace an already active special-area selection
+ok 18 - restore refuses to replace an already active special-area selection
+  ---
+  duration_ms: 0.6373
+  type: 'test'
+  ...
+# Subtest: root and sibling table-cell endnotes paint from exact owners in section and document end flows
+ok 19 - root and sibling table-cell endnotes paint from exact owners in section and document end flows
+  ---
+  duration_ms: 1226.4811
+  type: 'test'
+  ...
+1..19
+# tests 19
+# suites 0
+# pass 19
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1606.9445

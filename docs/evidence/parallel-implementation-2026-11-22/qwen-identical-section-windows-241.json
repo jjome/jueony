@@ -1,0 +1,186 @@
+{
+  "checklist": [
+    "N030"
+  ],
+  "date": "2026-11-23",
+  "modelFamily": "Qwen 3.5 0.8B",
+  "fixture": {
+    "formats": [
+      "HWP",
+      "HWPX"
+    ],
+    "pages": 62,
+    "bodyScalars": 134437,
+    "sectionParagraphs": [
+      18,
+      18
+    ],
+    "duplicateParagraphs": [
+      "s0p1",
+      "s1p1"
+    ]
+  },
+  "focusedTests": {
+    "editor": 25,
+    "launcher": 2
+  },
+  "reports": [
+    {
+      "model": "local-table-size-review",
+      "browser": "Chrome/158.0.8127.37",
+      "applicationSourceSha256": "b8eb3029f4d1eaf20c7651ac6f25957532c094856db1fe2c6b0a601213e9a3f3",
+      "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+      "rawReportSha256": "157b761ce6e05295a60368d7e52dceea50a58c7e60fbead2603f27395292d678",
+      "cases": [
+        {
+          "format": "hwp",
+          "scenario": "missing-section",
+          "modelHttpStatuses": [
+            200
+          ],
+          "sourceSha256": "6af36ef33e2122cb9fa44d16e9a6b33ac2cc9d93a93445601f03c37fd3e62f81",
+          "initialBodyParagraphs": 0,
+          "revisionDiskDirtyAndRecoveryPreserved": true,
+          "rejectedReadAddress": "s2p1"
+        },
+        {
+          "format": "hwp",
+          "scenario": "wrong-section-reply",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "sourceSha256": "6af36ef33e2122cb9fa44d16e9a6b33ac2cc9d93a93445601f03c37fd3e62f81",
+          "initialBodyParagraphs": 0,
+          "modelRead": {
+            "id": "s1p1",
+            "text": "검토중",
+            "editable": true,
+            "length": 26,
+            "start": 2,
+            "end": 5,
+            "nextOffset": 5
+          },
+          "revisionDiskDirtyAndRecoveryPreserved": true,
+          "controlledResponseAddress": "s0p1"
+        },
+        {
+          "format": "hwp",
+          "scenario": "positive",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "sourceSha256": "6af36ef33e2122cb9fa44d16e9a6b33ac2cc9d93a93445601f03c37fd3e62f81",
+          "initialBodyParagraphs": 0,
+          "modelRead": {
+            "id": "s1p1",
+            "text": "검토중",
+            "editable": true,
+            "length": 26,
+            "start": 2,
+            "end": 5,
+            "nextOffset": 5
+          },
+          "savedSha256": "3bb3b85546b5dab4ec27546d5f3867b52be19eca7ddd2e6981919b7557423a35",
+          "savedAndReopened": true,
+          "changedParagraphs": [
+            "s1p1"
+          ],
+          "unchangedParagraphCount": 35
+        },
+        {
+          "format": "hwpx",
+          "scenario": "missing-section",
+          "modelHttpStatuses": [
+            200
+          ],
+          "sourceSha256": "738684ca8a130d3faef387df65b591c5b824caac5e64bfb69b78778abc018f52",
+          "initialBodyParagraphs": 0,
+          "revisionDiskDirtyAndRecoveryPreserved": true,
+          "rejectedReadAddress": "s2p1"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "wrong-section-reply",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "sourceSha256": "738684ca8a130d3faef387df65b591c5b824caac5e64bfb69b78778abc018f52",
+          "initialBodyParagraphs": 0,
+          "modelRead": {
+            "id": "s1p1",
+            "text": "검토중",
+            "editable": true,
+            "length": 26,
+            "start": 2,
+            "end": 5,
+            "nextOffset": 5
+          },
+          "revisionDiskDirtyAndRecoveryPreserved": true,
+          "controlledResponseAddress": "s0p1"
+        },
+        {
+          "format": "hwpx",
+          "scenario": "positive",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "sourceSha256": "738684ca8a130d3faef387df65b591c5b824caac5e64bfb69b78778abc018f52",
+          "initialBodyParagraphs": 0,
+          "modelRead": {
+            "id": "s1p1",
+            "text": "검토중",
+            "editable": true,
+            "length": 26,
+            "start": 2,
+            "end": 5,
+            "nextOffset": 5
+          },
+          "savedSha256": "73c73cacaa9e311eb114d3740a4aa6d81ca74374b2a1f9a66f8e15a6c210128b",
+          "savedAndReopened": true,
+          "changedParagraphs": [
+            "s1p1"
+          ],
+          "unchangedParagraphCount": 35
+        }
+      ]
+    },
+    {
+      "model": "qwen35-review",
+      "browser": "Chrome/158.0.8127.37",
+      "applicationSourceSha256": "b8eb3029f4d1eaf20c7651ac6f25957532c094856db1fe2c6b0a601213e9a3f3",
+      "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+      "rawReportSha256": "5197345ad236564b06971ed350aa1d12e1bc17384f38a5d92ed45bd923a4ae0f",
+      "cases": [
+        {
+          "format": "hwp",
+          "scenario": "positive",
+          "modelHttpStatuses": [
+            200,
+            200
+          ],
+          "sourceSha256": "6af36ef33e2122cb9fa44d16e9a6b33ac2cc9d93a93445601f03c37fd3e62f81",
+          "initialBodyParagraphs": 0,
+          "modelRead": {
+            "id": "s1p1",
+            "text": "검토중",
+            "editable": true,
+            "length": 26,
+            "start": 2,
+            "end": 5,
+            "nextOffset": 5
+          },
+          "savedSha256": "3bb3b85546b5dab4ec27546d5f3867b52be19eca7ddd2e6981919b7557423a35",
+          "savedAndReopened": true,
+          "changedParagraphs": [
+            "s1p1"
+          ],
+          "unchangedParagraphCount": 35
+        }
+      ]
+    }
+  ]
+}

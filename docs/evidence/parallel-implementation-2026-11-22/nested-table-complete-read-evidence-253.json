@@ -1,0 +1,30 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N006"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "An aggregate nested-table read validates the entire owner structure before supplying repeat-work template evidence.",
+  "checks": ["1,000 cells still provide five nested table addresses and five fingerprints", "1,001 cells provide neither addresses nor fingerprints", "only the second of two nested tables in the same containing paragraph changes in the exact-address save and reopen control", "original bytes remain identical"],
+  "baseline": {
+    "path": "build/completion-final/n006-nested-read-budget-253/baseline-native.jsonl",
+    "sha256": "4c080a96cf7b79cc589ab2d38a550fcbb7921af960199d204162464fcd625854"
+  },
+  "candidate": {
+    "path": "build/completion-final/n006-nested-read-budget-253/candidate-native.jsonl",
+    "sha256": "059d53927ccef506d9ef0004accb2f6aaaf1d1a5c42b558b6cfd9b7730eb3c34"
+  },
+  "addressControl": {
+    "path": "build/completion-final/n006-nested-read-budget-253/same-owner-native.jsonl",
+    "sha256": "706c2697e197def4a39406949be2b9dfeda0c8ef1fdfadf19c0cd4f2af9a11bd"
+  },
+  "integratedReport": {
+    "path": "build/n006-n023-253-integrated.tap",
+    "sha256": "51d70f1c5fb794f712a46e3ecd9eb5a10e203eccdae684a818e899b7b5568710",
+    "passed": 71,
+    "failed": 0,
+    "skipped": 1
+  },
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

@@ -1,0 +1,160 @@
+{
+  "checklist": [
+    "N005"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "model": "qwen35-review",
+  "scenario": "The second of two ordinary root tables on one synthetic HWP5 page, one specified cell at row 2 and column 2",
+  "build": {
+    "source": "c6fa98c7624192fdfdd8240ae938bdff139de748cc2caa135b916f8491b4bf30",
+    "engine": "5499ce359c0d5671bc8edfd1c67e53cc2ede69eb3a2702d97e7fb0e6b7434245",
+    "patches": 246,
+    "launcher": "c0c072af89d5b26f5b7277cafe0bbfd98d2a1b90f2acb47ff92e79c067099273",
+    "compatible": "a6de08862850c0e6c6c37e909fc5fc9a14cbd0341f5ddab68b38890daf875cec",
+    "tableRoute": "2f6d850def70ca336ad54252cdc2aaa9cbaed6a305b041bf7f7b3d3ac60cf5ea"
+  },
+  "patchSha256": "26cccbbe5572c12f11e073ae6ff49754669fd423500a83f8e3aea6ebf1af0a58",
+  "actualLocalQwen": {
+    "port": 5428,
+    "reportSha256": "5b107613bfc3083299032578c5c0088fac49984226c05bb793809e3b7da410c1",
+    "payloadFields": [
+      "instruction",
+      "target",
+      "sources"
+    ],
+    "calls": [
+      {
+        "action": "cancel",
+        "status": 200,
+        "target": {
+          "tableNumber": 2,
+          "rowNumber": 2,
+          "columnNumber": 2
+        },
+        "attachmentsSent": 1,
+        "wireSha256": "3fa655600f47d471ab47ece384fff91c6c4cb140597e8fbb7a95f451e20aa47a",
+        "promptTokens": 204,
+        "completionTokens": 34,
+        "answer": {
+          "tableNumber": 2,
+          "rowNumber": 2,
+          "columnNumber": 2,
+          "splitRows": 2,
+          "splitColumns": 3,
+          "sourceNumber": 1
+        },
+        "bodyOrNeighborContentSent": false
+      },
+      {
+        "action": "approve",
+        "status": 200,
+        "target": {
+          "tableNumber": 2,
+          "rowNumber": 2,
+          "columnNumber": 2
+        },
+        "attachmentsSent": 1,
+        "wireSha256": "3fa655600f47d471ab47ece384fff91c6c4cb140597e8fbb7a95f451e20aa47a",
+        "promptTokens": 204,
+        "completionTokens": 34,
+        "answer": {
+          "tableNumber": 2,
+          "rowNumber": 2,
+          "columnNumber": 2,
+          "splitRows": 2,
+          "splitColumns": 3,
+          "sourceNumber": 1
+        },
+        "bodyOrNeighborContentSent": false
+      }
+    ],
+    "noExternalRequests": true,
+    "cases": [
+      {
+        "format": "hwp",
+        "firstTargetRejectedWithoutProvider": true,
+        "sourceUnchanged": true
+      },
+      {
+        "format": "hwp",
+        "sourceSha256": "49f9a9c76a46759f47d8a81bbd26b73e6ca3dcc0c496e278250f8c5ad839f995",
+        "savedSha256": "ffd505e159ff88281c2571f3e8d0c9e857398af0c60a9cb26b830a864150ac50",
+        "transcript": {
+          "text": "참고자료를 읽은 요청의 변경 확인\n내 요청\n첨부 자료를 근거로 두 번째 표의 2행 2열 셀을 2행 3열로 나눠 주세요.\n현재 문서\nplain.hwp\n모델에 제공한 자료\ncell-split-scope.txt\n1구역 4문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기\n사전 검증한 문서 구조 변경\n1구역 4문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열\n취소\n확인한 변경 적용",
+          "heading": "1구역 4문단 표 (1번) · 2행 2열의 셀을 2행 × 3열로 나누기",
+          "structures": [
+            "1구역 4문단 표 (1번) 크기 3행 × 3열 → 4행 × 5열"
+          ]
+        },
+        "sourceUnchanged": true,
+        "onlyRequestedCellChanged": true,
+        "otherTableUnchanged": true,
+        "reviewedBeforeMutation": true,
+        "cancelUnchanged": true,
+        "undoRedo": true,
+        "savedAndReopened": true
+      },
+      {
+        "format": "hwp",
+        "mode": "protected",
+        "noReview": true,
+        "noModelCalls": true,
+        "unchanged": true
+      }
+    ]
+  },
+  "deterministicChromeGuards": {
+    "reportSha256": "e32d63bbbbc91fb71c41d4f4a48650163a6101d978519d74588b625ba25af1a9",
+    "staleApproval": {
+      "format": "hwp",
+      "mode": "stale-approval",
+      "confirmationStillOpen": true,
+      "issue": "요청 후 문서가 변경되었습니다. 최신 문서로 다시 요청해 주세요.",
+      "revisionChangedBeforeConfirm": true,
+      "earlierGridPreserved": true,
+      "interveningEditPreserved": true,
+      "diskUnchanged": true
+    },
+    "nonTargetLayoutReflow": {
+      "format": "hwp",
+      "mode": "tail-layout",
+      "preflightDenied": true,
+      "noReview": true,
+      "unchanged": true,
+      "issue": "분할 뒤 다른 표와 본문의 쪽 배치가 달라졌습니다."
+    }
+  },
+  "engineChecks": {
+    "official246BaselineReportSha256": "fb60717b5f222ea4725a047dee4722939603f390668b0cd4b7a388e0e2808bc0",
+    "candidateReportSha256": "452389f2f3f7d0a9c4ce82a69d78bb7a96819b306d78c65df053845609ce52cc",
+    "baselineHwpRoundTripPassed": true,
+    "baselineHwpPairCapability": false,
+    "candidateWholeNonTargetPageRenderingUnchanged": true,
+    "reflowRejectedAndOriginalBinaryRestored": true
+  },
+  "official247": {
+    "status": "passed",
+    "customSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "enginePatches": 247,
+    "frozenLauncherSha256": "4d8b7f2558aa73e2cb36e506a418797cdc6a85392509ac7103940948a72b7443",
+    "summarySha256": "cf5dd99ee63cd7e2472312092e3bf597fd9fac7ab594bd403355010eb6c4eb87",
+    "actualLocalQwen": {
+      "reportSha256": "9bb2d8e9b9943fe4becf35077f665bbdf66c2b3de3f396622cecb1b895e36547",
+      "requestCount": 2,
+      "casesPassed": 3,
+      "promptTokens": [204, 204],
+      "bodyOrNeighborContentSent": false,
+      "sourceSha256": "49f9a9c76a46759f47d8a81bbd26b73e6ca3dcc0c496e278250f8c5ad839f995",
+      "savedSha256": "ffd505e159ff88281c2571f3e8d0c9e857398af0c60a9cb26b830a864150ac50"
+    },
+    "deterministicChromeGuards": {
+      "reportSha256": "56487236c387110eb655862adf7db0624e39a555ab409b81a4662cdbb2ab773d",
+      "casesPassed": 5,
+      "nonTargetLayoutReflowRejected": true,
+      "staleApprovalRejected": true,
+      "interveningEditPreserved": true
+    }
+  }
+}

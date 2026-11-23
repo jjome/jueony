@@ -1,0 +1,39 @@
+✔ root owners delegate while table, nested-table and shape lists fail closed with exact blockers (7.579ms)
+✔ malformed, missing, oversized, duplicate and cyclic inventory never yields a restorable owner (29.1174ms)
+✔ actual table-cell endnote owner stays identifiable but non-restorable across HWP and HWPX reopen (349.9836ms)
+✔ shared SessionCursor and document-view journal retain a reverse Unicode endnote selection (5.9759ms)
+✔ shared restore rejects stale story and deleted owner before the Studio callback (1.1387ms)
+✔ footnotes and unsupported note contents do not enter the endnote bookmark path (1.0997ms)
+✔ the view journal retains the exact reverse cell endnote selection without storing its text or screen coordinates (1.9141ms)
+✔ stale cell endnote tokens and aliased owner or endpoint coordinates never fall back to a root selection (1.541ms)
+✔ Studio callback validates the live endnote locator and preserves selection direction (7.0761ms)
+✔ a return position outside the endnote can be restored only with the same body text and offset (8.0033ms)
+✔ endnote owner, locator, Unicode focus and directional anchor capture and restore exactly (1.3366ms)
+✔ caret-only state omits anchor and restores without inventing a selection (1.145ms)
+✔ footnotes and conflicting special areas never enter the endnote path (0.4649ms)
+✔ owner, story, locator and caret context independently reject stale restoration (2.5795ms)
+✔ malformed stories, note info, geometry, selection and forged bookmarks fail closed (1.9497ms)
+✔ restore refuses to replace an already active special-area selection (0.4933ms)
+✔ root and sibling table-cell endnotes paint from exact owners in section and document end flows (896.6634ms)
+▶ root endnote edits repaint section and document end in HWP and HWPX
+  ✔ section end hwp (130.9383ms)
+  ✔ section end hwpx (120.5223ms)
+  ✔ document end hwp (111.3643ms)
+  ✔ document end hwpx (127.6279ms)
+✔ root endnote edits repaint section and document end in HWP and HWPX (644.3698ms)
+▶ cell endnote text edits preserve exact owners and reject protected cells in HWP and HWPX
+  ✔ hwp section end (192.0975ms)
+  ✔ hwp document end (139.0231ms)
+  ✔ hwp protected cell (82.9881ms)
+  ✔ hwpx section end (166.6567ms)
+  ✔ hwpx document end (155.2629ms)
+  ✔ hwpx protected cell (62.8479ms)
+✔ cell endnote text edits preserve exact owners and reject protected cells in HWP and HWPX (810.1689ms)
+ℹ tests 29
+ℹ suites 0
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2694.3746

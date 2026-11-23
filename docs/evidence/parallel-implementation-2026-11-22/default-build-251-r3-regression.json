@@ -1,0 +1,52 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "applicationSourceSha256": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+    "engineWasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c",
+    "patches": 251,
+    "manifestSha256": "1f9de4b9b7ad135ef4ff3845b286928a3ef702a93835d270ed13fff674966dd9"
+  },
+  "editor": {
+    "tests": 2356,
+    "pass": 2355,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "5a56f11c279f3ec89e2b29ba5fc26a4ce73d5a35be9be1a96dcb396bcb5d3c5a",
+    "browser": "Google Chrome",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 143,
+    "pass": 143,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "fa459591363dc24d6a5a01d1dab8c87b9e617d7510b820d6e3c4494652e83cd7"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 648,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    "qwen-nested-top-caption-attachment-251.json",
+    "qwen-trailing-root-subdivision-251.json",
+    "table-cell-endnote-stored-character-style-251.json",
+    "qwen-two-page-contained-cell-subdivision-251.json"
+  ],
+  "previousRegression": {
+    "appSha256": "03b6c2aa227476b7e01637de3032491647c3ea19f448552e24a97090565ac1d1",
+    "editorReportSha256": "57a2c77ce4649408e71903d8b7fccee81db929585bfb2b98371371ae9b1bd3b0",
+    "failures": 33,
+    "causes": [
+      "Thirty-two schema-size assertions still expected the previous 66 operations.",
+      "An unconditional await delayed unrelated Agent generation and changed the immediate cancellation path."
+    ],
+    "fixes": [
+      "The wire assertions cover 67 operations and the scoped launcher tests cover the new operation and private-source omission.",
+      "Only explicit table-cell endnote style requests await their local text fingerprint."
+    ]
+  }
+}

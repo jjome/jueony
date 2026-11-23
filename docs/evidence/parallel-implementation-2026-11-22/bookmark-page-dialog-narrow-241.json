@@ -1,0 +1,62 @@
+{
+  "checklist": [
+    "N023",
+    "B093"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "devicePixelRatio": 1.5,
+  "editorViewportCssPixels": [
+    279,
+    349
+  ],
+  "bookmarkCharacters": 86,
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "beforeApplicationSourceSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+  "beforeRawReportSha256": "7cfe6efc0eebcea1118b87d701fb5ca844f5d4bb21199784c9e5ba290fec6e06",
+  "afterApplicationSourceSha256": "cce8082ca86076c451badd140eff1b3f4498178f9018de671b9305221e0094f9",
+  "afterRawReportSha256": "6e8d2ccebbd1778f1c5207b879f63b449360bd05f31be726358fa091f38cad4c",
+  "pageErrors": 0,
+  "cases": [
+    {
+      "format": "hwp",
+      "command": "insert",
+      "beforeScrollWidth": 1077,
+      "afterScrollWidth": 243,
+      "afterClientWidth": 243,
+      "insideViewport": true,
+      "escapeCanceledUnchanged": true,
+      "selectedBookmarkAndStoredFieldPreserved": true
+    },
+    {
+      "format": "hwp",
+      "command": "update",
+      "beforeScrollWidth": 1220,
+      "afterScrollWidth": 243,
+      "afterClientWidth": 243,
+      "insideViewport": true,
+      "escapeCanceledUnchanged": true,
+      "selectedBookmarkAndStoredFieldPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "command": "insert",
+      "beforeScrollWidth": 1077,
+      "afterScrollWidth": 243,
+      "afterClientWidth": 243,
+      "insideViewport": true,
+      "escapeCanceledUnchanged": true,
+      "selectedBookmarkAndStoredFieldPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "command": "update",
+      "beforeScrollWidth": 1220,
+      "afterScrollWidth": 243,
+      "afterClientWidth": 243,
+      "insideViewport": true,
+      "escapeCanceledUnchanged": true,
+      "selectedBookmarkAndStoredFieldPreserved": true
+    }
+  ]
+}

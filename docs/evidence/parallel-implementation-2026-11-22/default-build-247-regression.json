@@ -1,0 +1,55 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "engineSourceId": "0b269c05dfbc72bf",
+    "patches": 247
+  },
+  "editor": {
+    "tests": 2307,
+    "pass": 2306,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "66d8f456944a52876ee2df2720a1f6510564a2d773bce977dc357b6137283002",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 135,
+    "pass": 135,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "1b0684e5a1a5a80985af3a7f493882823845da6838c94f120934e4e17722ec3a"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 641,
+  "boundaryDiagnostics": 0,
+  "evidence": [
+    {
+      "id": "N005",
+      "file": "qwen-explicit-cell-subdivision-paired-hwp-246.json"
+    },
+    {
+      "id": "N016",
+      "file": "adjacent-root-endnote-selection-247.json"
+    },
+    {
+      "id": "N033",
+      "file": "retrieval-equal-effective-edition-247.json"
+    },
+    {
+      "id": "N036",
+      "file": "retrieval-embedding-246-recheck.json"
+    },
+    {
+      "id": "N043",
+      "file": "windows-native-open-stale-parent-247.json"
+    }
+  ],
+  "independentHancomVerification": "pending"
+}

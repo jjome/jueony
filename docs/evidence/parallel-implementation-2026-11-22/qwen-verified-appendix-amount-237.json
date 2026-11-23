@@ -1,0 +1,166 @@
+{
+  "checklist": [
+    "N033",
+    "N034"
+  ],
+  "date": "2026-11-23",
+  "rawChromeResultSha256": "ca495efc1314224bfba74d048b727db7edce8ba6662f252106c7a1a097e5e08c",
+  "engineWasmSha256": "e7fed9fc2461823c2a5a2b09b5342474a5d8512fe81a9385e64acca468e09dfe",
+  "applicationSourceSha256": "6de90b410b894026b2ed456fb1c14c7aee29293c9f5f9568be9d3fa6e99f2732",
+  "model": "qwen35-review",
+  "previousSystemCharacters": 60858,
+  "systemCharacters": 292,
+  "currentDocumentExposed": false,
+  "unchangedSourceHashes": {
+    "같은 계열 가 환경부담금 기준 v1.hwp": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+    "같은 계열 가 환경부담금 기준 v2.hwpx": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+    "같은 계열 나 환경부담금 기준 v1.hwpx": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+    "같은 계열 나 환경부담금 기준 v2.hwp": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da"
+  },
+  "nativeCitationLocations": 12,
+  "requests": [
+    {
+      "case": "가-lexical-positive",
+      "retrievedCharacters": 74,
+      "format": "hwpx",
+      "passageSha256": "4b390c0d35dd3bfe98fe76e96d658d3fec8ad41d100a4816d47f7834cbf71257",
+      "sourceSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+      "range": {
+        "start": 1423,
+        "end": 1497,
+        "startLine": 14,
+        "endLine": 21
+      },
+      "actualAnswer": "87,100원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "가-lexical-historical",
+      "retrievedCharacters": 31,
+      "format": "hwp",
+      "passageSha256": "c00a7276ddd9a1f4bc870769df1061d701217c850df2717651a686f00e48f354",
+      "sourceSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+      "range": {
+        "start": 62,
+        "end": 93,
+        "startLine": 5,
+        "endLine": 6
+      },
+      "actualAnswer": "31,900원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "가-bm25-positive",
+      "retrievedCharacters": 74,
+      "format": "hwpx",
+      "passageSha256": "4b390c0d35dd3bfe98fe76e96d658d3fec8ad41d100a4816d47f7834cbf71257",
+      "sourceSha256": "3f1edfe099b45d1861fa64ab2d005e7a4c69f006fece815aa3d81c5595610b1e",
+      "range": {
+        "start": 1423,
+        "end": 1497,
+        "startLine": 14,
+        "endLine": 21
+      },
+      "actualAnswer": "87,100원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "가-bm25-historical",
+      "retrievedCharacters": 31,
+      "format": "hwp",
+      "passageSha256": "c00a7276ddd9a1f4bc870769df1061d701217c850df2717651a686f00e48f354",
+      "sourceSha256": "a1527272b6c8c1156dbe89254fd374f69cc248c50f1f870a53e2bf51ddf4db40",
+      "range": {
+        "start": 62,
+        "end": 93,
+        "startLine": 5,
+        "endLine": 6
+      },
+      "actualAnswer": "31,900원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "나-lexical-positive",
+      "retrievedCharacters": 74,
+      "format": "hwp",
+      "passageSha256": "cee8786aa9e78f05ca03534cdea8d8db28b84382c410b27dc06dfac89aac96f0",
+      "sourceSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+      "range": {
+        "start": 1423,
+        "end": 1497,
+        "startLine": 14,
+        "endLine": 21
+      },
+      "actualAnswer": "64,200원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "나-lexical-historical",
+      "retrievedCharacters": 31,
+      "format": "hwpx",
+      "passageSha256": "ca6939a08b46c3328d454ab191ba2aa9e4ab3666f9349fa4cca6b92d0a8e0404",
+      "sourceSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+      "range": {
+        "start": 62,
+        "end": 93,
+        "startLine": 5,
+        "endLine": 6
+      },
+      "actualAnswer": "42,800원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "나-bm25-positive",
+      "retrievedCharacters": 74,
+      "format": "hwp",
+      "passageSha256": "cee8786aa9e78f05ca03534cdea8d8db28b84382c410b27dc06dfac89aac96f0",
+      "sourceSha256": "15f1a606647f3de7099dbc8b275c7ef53d535ab0e2976e9c0889075904f0c0da",
+      "range": {
+        "start": 1423,
+        "end": 1497,
+        "startLine": 14,
+        "endLine": 21
+      },
+      "actualAnswer": "64,200원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    },
+    {
+      "case": "나-bm25-historical",
+      "retrievedCharacters": 31,
+      "format": "hwpx",
+      "passageSha256": "ca6939a08b46c3328d454ab191ba2aa9e4ab3666f9349fa4cca6b92d0a8e0404",
+      "sourceSha256": "11ed6e2bc127c452615c0936fd780200b30f42017d7f971c579813c68867ca5e",
+      "range": {
+        "start": 62,
+        "end": 93,
+        "startLine": 5,
+        "endLine": 6
+      },
+      "actualAnswer": "42,800원",
+      "httpStatus": 200,
+      "exactCitation": true,
+      "operations": 0
+    }
+  ],
+  "conditions": [
+    "one native appendix passage",
+    "one grounded Korean won cap or limit",
+    "direct relay of product provider request"
+  ],
+  "errors": [],
+  "externalRequests": []
+}

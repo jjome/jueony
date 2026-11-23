@@ -1,0 +1,22 @@
+{
+  "institutionForm": {
+    "format": "hwpx",
+    "verifiedDocumentOpenedAsSeparateCopy": true,
+    "savedMemoRead": true,
+    "mergedCellStylesPreserved": true,
+    "plainCellParagraphsAndStylesPreserved": true,
+    "storedNameVerifiesFullZip": true,
+    "repackedMemoRejected": true,
+    "proof": "opened a provided form, proposed only its explicitly tagged empty narrative field, and kept the original file byte-exact; cell text and mixed styles survived in the downloaded draft, and the archive inspector accepted all original files and identified the altered attachment. A browser storage directory substituted for the picker received one byte-identical ZIP across two archiving requests."
+  },
+  "institutionModelProof": {
+    "providerModel": "local-table-size-review",
+    "text": "회의에 필요한 검토 자료를 미리 제출합니다.",
+    "onlyVirtualFields": true
+  },
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "2f3803731877e0135ffff18dab921571c8ab164101a70d88e337ea459b8b6d8f",
+  "engineWasmSha256": "d0a81968d5f2a4712951e79e493e43f34118ae8d05b34597e88b577f1e4abd56",
+  "originalReportSha256": "bd75c2d78b0cb26fd8564f9bd7ade71ed584d1426794307819eb8f7a310d3b23"
+}

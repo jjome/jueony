@@ -1,0 +1,133 @@
+{
+  "date": "2026-11-23",
+  "checklist": [
+    "N032"
+  ],
+  "rawReportSha256": "12155d23bc49317361097578efcc3a34f34d139c60a3c222a618c26139c3ec58",
+  "applicationSourceSha256": "a86d7ece1d029f1e309b77ced7a65f47b14ac3d3cd8c34cc07db348b91464f8b",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "model": "qwen35-review",
+  "connectionProbe": 200,
+  "baselineBodyLookup": {
+    "answer": "사업비 합계는 12,500천원입니다.\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+    "error": "",
+    "unchanged": true,
+    "turns": [
+      "tools",
+      "final"
+    ],
+    "calls": [
+      {
+        "name": "read_paragraph",
+        "arguments": {
+          "id": "s0p0"
+        },
+        "error": null
+      }
+    ],
+    "verifiedReadReturned": true
+  },
+  "cases": [
+    {
+      "format": "hwpx",
+      "sourceSha256": "4f6eb57e58e24ad249aea83328fdfa3f0a5eb30884c788c4e35d67cfffb2a5e9",
+      "injectAt": 1,
+      "expected": {
+        "finalize": "read-only"
+      },
+      "turns": [
+        {
+          "injected": false,
+          "repair": null,
+          "finalize": null,
+          "priorResults": []
+        },
+        {
+          "injected": true,
+          "repair": null,
+          "finalize": null,
+          "priorResults": [
+            {
+              "name": "read_paragraph",
+              "result": {
+                "id": "s0p0",
+                "text": "검수 사업비 합계는 12,500천원입니다.",
+                "editable": false,
+                "length": 23
+              }
+            }
+          ]
+        },
+        {
+          "injected": false,
+          "repair": null,
+          "finalize": "read-only",
+          "priorResults": [
+            {
+              "name": "read_paragraph",
+              "result": {
+                "id": "s0p0",
+                "text": "검수 사업비 합계는 12,500천원입니다.",
+                "editable": false,
+                "length": 23
+              }
+            }
+          ]
+        }
+      ],
+      "response": {
+        "answer": "사업비 합계는 12,500천원입니다.\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "unchanged": true
+      }
+    },
+    {
+      "format": "hwp",
+      "sourceSha256": "b6a0856beca299e2e88af8dd0d6f841a43cda8fcefcfeb3bfb54188dd233fecc",
+      "injectAt": 0,
+      "expected": {
+        "repair": "unverified-citation"
+      },
+      "turns": [
+        {
+          "injected": true,
+          "repair": null,
+          "finalize": null,
+          "priorResults": []
+        },
+        {
+          "injected": false,
+          "repair": "unverified-citation",
+          "finalize": null,
+          "priorResults": []
+        },
+        {
+          "injected": false,
+          "repair": "unverified-citation",
+          "finalize": null,
+          "priorResults": [
+            {
+              "name": "read_paragraph",
+              "result": {
+                "id": "s0p0",
+                "text": "검수 사업비 합계는 12,500천원입니다.",
+                "editable": false,
+                "length": 23
+              }
+            }
+          ]
+        }
+      ],
+      "response": {
+        "answer": "사업비 합계는 12,500천원입니다.\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "unchanged": true
+      }
+    }
+  ],
+  "condition": "One intermediate reply per case was injected by the browser harness. The other calls passed through the normal launcher to the local Qwen model.",
+  "remaining": [
+    "operating endpoints",
+    "data with more than one relevant passage"
+  ]
+}

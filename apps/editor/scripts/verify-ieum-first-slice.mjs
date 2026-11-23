@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { zipSync, unzipSync, strFromU8, strToU8 } from 'fflate';
 import { loadReviewEngine } from './lib/hancom-review.mjs';
 import { exportStylePackage } from '../src/adapters/rhwp/style-package-native.ts';
 import { parseOfficeTextQuery } from '../src/modules/references/public/index.ts';
+import { parseDocumentToolTurn } from '../../launcher/providers/document-tool-contract.mjs';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const dist = resolve(repo, process.env.JUEONY_TEST_DIST ?? 'apps/editor/dist');
@@ -24,7 +25,7 @@ const officeProof = [];
 const macroProof = [];
 const localShapeMacroProof=[];
 const localShapeMacroPort=Number(process.env.JUEONY_TEST_LOCAL_SHAPE_MACRO_PORT??0);
-const localShapeQuestion='본문에서 편집할 수 있는 유일한 도형의 단색 채우기를 #3478AB로 바꿔 주세요.';
+const localShapeQuestion=process.env.JUEONY_TEST_FOCUS==='textbox-macro'?'본문에서 편집할 수 있는 유일한 글상자의 단색 채우기를 #3478AB로 바꿔 주세요.':'본문에서 편집할 수 있는 유일한 도형의 단색 채우기를 #3478AB로 바꿔 주세요.';
 let expectedShapeOperation;
 let localShapeMacroCalls=0;
 const localNestedMacroProof=[];
@@ -42,6 +43,7 @@ const nativeToolProof = [];
 const paperEdgeProof = [];
 const localLayoutModelPort=Number(process.env.JUEONY_TEST_LOCAL_LAYOUT_MODEL_PORT??0);
 const paperEdgeQuestion='문서의 쪽 배치를 검사해 주세요. 종이 경계를 벗어난 글줄이 있으면 쪽 번호와 문제를 알려 주세요.';
+const textBoxEdgeQuestion='쪽 배치를 실제로 검사하고, 종이 경계를 벗어난 글상자가 있으면 쪽 번호와 검사 문구를 그대로 알려 주세요.';
 const localOfficeModelPort=Number(process.env.JUEONY_TEST_LOCAL_OFFICE_MODEL_PORT??0);
 const officeLocalProof=[];
 const excelLookupQuestion='참고 엑셀 예산 시트 C2의 금액을 찾아 숫자 그대로 답해 주세요.';
@@ -67,6 +69,169 @@ const localReplanModelPort=Number(process.env.JUEONY_TEST_LOCAL_REPLAN_MODEL_POR
 const localReplanQuestion='문서의 마지막 본문 문단을 직접 찾아 읽고 최종 확인일의 날짜를 알려 주세요.';
 const localReplanProof={syntheticUnverifiedFirstAnswer:0,realModelTurns:[],verifiedReadText:undefined,unchangedDocument:false};
 let institutionTemplateProof;
+const institutionModelPort=Number(process.env.JUEONY_TEST_LOCAL_INSTITUTION_MODEL_PORT??0);
+let institutionModelProof;
+async function verifyInstitutionFormFlow(page,browser,attachment){
+  const snapshots=editor=>editor.evaluate(()=>({state:window.jueonyEditor.state(),nodes:window.jueonyEditor.snapshot().nodes,bound:Boolean(window.jueonyEditor.fileHandle())}));
+  const format=process.env.JUEONY_TEST_INSTITUTION_FORMAT??'hwpx';
+  const storyMode=process.env.JUEONY_TEST_INSTITUTION_STORIES;
+  const stories=storyMode==='1'||storyMode==='mixed';
+  const merged=storyMode!=='1';
+  assert(['hwp','hwpx'].includes(format));
+  const institutionPath=resolve(out,'institution-template-fixture.'+format);
+  const institutionDoc=HwpDocument.createEmpty();
+  let institutionBytes;
+  try{
+    institutionDoc.createBlankDocument();
+    institutionDoc.insertText(0,0,0,'원본 업무 파일 {{기관명}}');
+    institutionDoc.applyCharFormat(0,0,9,institutionDoc.getParagraphLength(0,0),'{"bold":true}');
+    institutionDoc.splitParagraph(0,0,institutionDoc.getParagraphLength(0,0));
+    institutionDoc.insertText(0,1,0,'1. {{본문:제출 내용}}');
+    institutionDoc.splitParagraph(0,1,institutionDoc.getParagraphLength(0,1));
+    const table=JSON.parse(institutionDoc.createTable(0,2,0,3,3));
+    for(const [i,text] of ['기관 {{기관명}}','내용 {{본문:제출 내용}}','보존 이웃','가','나','다','라','마','바'].entries()){
+      institutionDoc.insertTextInCell(0,table.paraIdx,table.controlIdx,i,0,0,text);
+      institutionDoc.setCellProperties(0,table.paraIdx,table.controlIdx,i,'{"width":12000,"height":5000}');
+    }
+    institutionDoc.applyCharFormatInCell(0,table.paraIdx,table.controlIdx,1,0,3,institutionDoc.getCellParagraphLength(0,table.paraIdx,table.controlIdx,1,0),'{"italic":true}');
+    institutionDoc.splitParagraphInCell(0,table.paraIdx,table.controlIdx,2,0,5);
+    institutionDoc.insertTextInCell(0,table.paraIdx,table.controlIdx,2,1,0,'담당 {{기관명}}');
+    institutionDoc.applyCharFormatInCell(0,table.paraIdx,table.controlIdx,2,1,3,10,'{"bold":true}');
+    institutionDoc.applyParaFormatInCell(0,table.paraIdx,table.controlIdx,2,1,'{"alignment":"right"}');
+    if(stories){
+      institutionDoc.createHeaderFooter(0,true,0);institutionDoc.insertTextInHeaderFooter(0,true,0,0,0,'발신 {{기관명}}');
+      institutionDoc.createHeaderFooter(0,false,2);institutionDoc.insertTextInHeaderFooter(0,false,2,0,0,'회람 {{본문:제출 내용}}');
+      institutionDoc.createHeaderFooter(0,false,1);institutionDoc.insertTextInHeaderFooter(0,false,1,0,0,'짝수 쪽 원문');
+    }
+    if(merged)institutionDoc.mergeTableCells(0,table.paraIdx,table.controlIdx,0,0,0,1);
+    institutionBytes=Buffer.from(format==='hwp'?institutionDoc.exportHwp():institutionDoc.exportHwpx());
+  }finally{institutionDoc.free();}
+  await writeFile(institutionPath,institutionBytes);
+  await page.click('#institution-template-copy');
+  const institutionDialog=await page.waitForSelector('#institution-template-dialog[open]');
+  await (await institutionDialog.$('input[type=file]')).uploadFile(institutionPath);
+  await page.waitForSelector('#institution-template-dialog input[name="기관명"]');
+  await page.type('#institution-template-dialog input[name="기관명"]','검수 기관명');
+  await page.click('#institution-template-dialog summary');
+  await page.type('#institution-template-dialog textarea','제출 내용: 회의에 필요한 검토 자료를 미리 제출합니다.');
+  await page.click('#institution-template-dialog details button');
+  await page.waitForFunction(()=>document.querySelector('#institution-template-dialog details button')?.textContent==='초안 제안 받기',{timeout:institutionModelPort?210000:30000});
+  assert.match(await page.$eval('#institution-template-dialog [role=status]',node=>node.textContent),/제안한 문장/u);
+  const draft=await page.$eval('#institution-template-dialog input[name="제출 내용"]',input=>input.value);
+  if(institutionModelPort){
+    assert.equal(draft,institutionModelProof?.text);
+    assert.match(draft,/자료/u);assert.match(draft,/제출/u);
+  }else assert.equal(draft,'검토 자료를 회의 전까지 제출해 주세요.');
+  assert.equal(await page.$eval('#institution-template-dialog input[name="기관명"]',input=>input.value),'검수 기관명');
+  await page.click('#institution-template-dialog button[type=submit]');
+  await page.waitForFunction(()=>!document.getElementById('institution-template-dialog')).catch(async error=>{
+    throw Error(`${error.message}: ${await page.$eval('#institution-template-dialog [role=status]',node=>node.textContent)}`);
+  });
+  const institutionCopy=await snapshots(await (await page.$('.editor-frame:not([hidden])')).contentFrame());
+  assert.equal(institutionCopy.state.name,'institution-template-fixture 사본.'+format);
+  assert.equal(institutionCopy.bound,false);
+  assert.equal(institutionCopy.state.dirty,true);
+  assert.deepEqual(institutionCopy.nodes.slice(0,2).map(node=>node.text),['원본 업무 파일 검수 기관명','1. '+draft]);
+  assert.deepEqual(await readFile(institutionPath),institutionBytes);
+  let proof='opened a provided form, proposed only its explicitly tagged empty narrative field, and kept the original file byte-exact';
+  await browser.defaultBrowserContext().setDownloadBehavior({policy:'allow',downloadPath:out});
+  await page.click('#macro-manager');await page.click('#institution-review-bundle');
+  const review=await page.waitForSelector('#institution-review-dialog[open]');
+  await (await review.$('input[type=file]')).uploadFile(attachment);
+  await page.type('#institution-review-dialog textarea','붙임을 포함해 검토합니다.');
+  await page.click('#institution-review-dialog button[type=submit]');
+  await page.waitForFunction(()=>!document.getElementById('institution-review-dialog')).catch(async error=>{
+    throw Error(`${error.message}: ${await page.$eval('#institution-review-dialog [role=status]',node=>node.textContent)}`);
+  });
+  const downloaded=resolve(out,'검토 묶음.zip');
+  let zipBytes;
+  for(let attempt=0;attempt<50&&!zipBytes;attempt++){
+    try{zipBytes=await readFile(downloaded);}
+    catch(error){if(error.code!=='ENOENT')throw error;await new Promise(resolve=>setTimeout(resolve,100));}
+  }
+  assert(zipBytes,'The browser did not download the review bundle');
+  const reviewFiles=unzipSync(zipBytes),reviewRecord=JSON.parse(strFromU8(reviewFiles['검토 기록.json']));
+  assert.equal(reviewRecord.status,'draft');
+  assert.equal(reviewRecord.notes,'붙임을 포함해 검토합니다.');
+  assert.deepEqual(Buffer.from(reviewFiles['붙임/'+basename(attachment)]),await readFile(attachment));
+  const reviewDoc=new HwpDocument(reviewFiles[reviewRecord.document.path]);
+  try{
+    assert.equal(reviewDoc.getSourceFormat(),format);
+    if(stories){
+      assert.equal(JSON.parse(reviewDoc.getHeaderFooter(0,true,0)).text,'발신 검수 기관명');
+      assert.equal(JSON.parse(reviewDoc.getHeaderFooter(0,false,2)).text,'회람 '+draft);
+      assert.equal(JSON.parse(reviewDoc.getHeaderFooter(0,false,1)).text,'짝수 쪽 원문');
+    }
+    assert.match(JSON.parse(reviewDoc.getTextFileUnicode()),/원본 업무 파일 검수 기관명/u);
+    assert.equal(JSON.parse(reviewDoc.getCharPropertiesAt(0,0,9)).bold,true);
+    assert.equal(JSON.parse(reviewDoc.getCellInfo(0,2,0,0)).colSpan,merged?2:1);
+    assert.equal(reviewDoc.getTextInCell(0,2,0,0,0,0,reviewDoc.getCellParagraphLength(0,2,0,0,0)),'기관 검수 기관명');
+    const cell=merged?0:1,para=merged?1:0;
+    assert.equal(reviewDoc.getTextInCell(0,2,0,cell,para,0,reviewDoc.getCellParagraphLength(0,2,0,cell,para)),'내용 '+draft);
+    assert.equal(JSON.parse(reviewDoc.getCellCharPropertiesAt(0,2,0,cell,para,3)).italic,true);
+    const dimensions=JSON.parse(reviewDoc.getTableDimensions(0,2,0));
+    const neighbor=Array.from({length:dimensions.cellCount},(_,index)=>index).find(index=>{
+      const cell=JSON.parse(reviewDoc.getCellInfo(0,2,0,index));return cell.row===0&&cell.col===2;
+    });
+    assert.equal(reviewDoc.getCellParagraphCount(0,2,0,neighbor),2);
+    assert.equal(reviewDoc.getTextInCell(0,2,0,neighbor,0,0,5),'보존 이웃');
+    assert.equal(reviewDoc.getTextInCell(0,2,0,neighbor,1,0,9),'담당 검수 기관명');
+    assert.equal(JSON.parse(reviewDoc.getCellCharPropertiesAt(0,2,0,neighbor,1,3)).bold,true);
+    assert.equal(JSON.parse(reviewDoc.getCellParaPropertiesAt(0,2,0,neighbor,1)).alignment,'right');
+  }
+  finally{reviewDoc.free();}
+  await writeFile(resolve(out,'institution-review.zip'),zipBytes);
+  await page.evaluate(()=>{
+    window.showDirectoryPicker=async()=>await (await navigator.storage.getDirectory()).getDirectoryHandle('기관 검토 보관',{create:true});
+  });
+  await page.click('#macro-manager');await page.click('#institution-review-bundle');
+  await page.click('#institution-review-dialog details summary');
+  const archiveInput=await page.$('#institution-review-dialog details input[type=file]');
+  await archiveInput.uploadFile(downloaded);
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details [role=status]').textContent.includes('SHA-256이 기록과 일치합니다.'));
+  assert.equal(await page.$$eval('#institution-review-dialog details li',items=>items.length),2);
+  assert.match(await page.$eval('#institution-review-dialog details',node=>node.innerText),/검토 메모 · 붙임을 포함해 검토합니다\./);
+  await page.click('#store-institution-review');
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details p:last-child').textContent.includes('다시 읽어 일치를 확인했습니다.'));
+  const filed=await page.evaluate(async()=>{
+    const dir=await window.showDirectoryPicker();const entries=[];
+    for await(const [name,handle] of dir.entries())entries.push({name,bytes:[...new Uint8Array(await (await handle.getFile()).arrayBuffer())]});
+    return entries;
+  });
+  assert.equal(filed.length,1);assert.match(filed[0].name,/^검토-[a-f0-9]{64}\.zip$/u);assert.deepEqual(Buffer.from(filed[0].bytes),zipBytes);
+  await page.click('#store-institution-review');
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details p:last-child').textContent.includes('이미 보관한 같은 묶음'));
+  const archivedPath=resolve(out,filed[0].name);
+  await writeFile(archivedPath,Buffer.from(filed[0].bytes));
+  await archiveInput.uploadFile(archivedPath);
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details [role=status]').textContent.includes('보관 파일명과 전체 바이트도 일치'));
+  const repacked=resolve(out,'메모 변경');await mkdir(repacked,{recursive:true});
+  const sameName=resolve(repacked,filed[0].name);
+  await writeFile(sameName,zipSync({...reviewFiles,'검토 기록.json':strToU8(JSON.stringify({...reviewRecord,notes:'메모 변경'}))}));
+  await archiveInput.uploadFile(sameName);
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details [role=status]').textContent.includes('보관 파일명의 SHA-256'));
+  assert.equal(await page.$$eval('#institution-review-dialog details li',items=>items.length),0);
+  const alteredPath=resolve(out,'변경한 검토 묶음.zip');
+  await writeFile(alteredPath,zipSync({...reviewFiles,['붙임/'+basename(attachment)]:Uint8Array.from(reviewFiles['붙임/'+basename(attachment)],(value,i)=>i===0?value^1:value)}));
+  await archiveInput.uploadFile(alteredPath);
+  await page.waitForFunction(()=>document.querySelector('#institution-review-dialog details [role=status]').textContent.includes('일치하지 않습니다.'));
+  assert.equal(await page.$$eval('#institution-review-dialog details li',items=>items.length),0);
+  assert.equal(await page.$eval('#open-institution-review-copy',button=>button.disabled),true);
+  await archiveInput.uploadFile(archivedPath);
+  await page.waitForSelector('#open-institution-review-copy:not([disabled])');
+  const previousTabCount=await page.$$eval('.document-tab',items=>items.length);
+  await page.click('#open-institution-review-copy');
+  await page.waitForFunction(()=>!document.querySelector('#institution-review-dialog'));
+  assert.equal(await page.$$eval('.document-tab',items=>items.length),previousTabCount+1);
+  const reviewCopy=await snapshots(await (await page.$('.editor-frame:not([hidden])')).contentFrame());
+  assert.equal(reviewCopy.state.name,'검토본 '+institutionCopy.state.name);
+  assert.equal(reviewCopy.bound,false);assert.deepEqual(reviewCopy.nodes,institutionCopy.nodes);
+  assert.deepEqual(await readFile(archivedPath),zipBytes);assert.deepEqual(await readFile(institutionPath),institutionBytes);
+  proof+='; cell text and mixed styles survived in the downloaded draft, and the archive inspector accepted all original files and identified the altered attachment. A browser storage directory substituted for the picker received one byte-identical ZIP across two archiving requests.';
+  return {format,verifiedDocumentOpenedAsSeparateCopy:true,savedMemoRead:true,
+    ...(stories?{headerAndOddFooterFilled:true,unmarkedEvenFooterPreserved:true}:{}),...(merged?{mergedCellStylesPreserved:true}:{}),plainCellParagraphsAndStylesPreserved:true,
+    storedNameVerifiesFullZip:true,repackedMemoRejected:true,proof};
+}
 let printProof;
 let releaseLateReference,lateReferenceStarted;
 const lateReferenceReached=new Promise(resolve=>{lateReferenceStarted=resolve;});
@@ -144,6 +309,30 @@ const provider = http.createServer(async (req,res) => {
     const body=JSON.parse(text);
     const { messages, tools } = body;
     const input = JSON.parse(messages[1].content);
+    if(body.response_format?.json_schema?.name==='jueony_form_draft'){
+      assert.equal(messages.length,2);
+      assert.deepEqual(Object.keys(input).sort(),['fields','notes']);
+      assert.doesNotMatch(JSON.stringify(input),/검수 기관명|원본 업무 파일|institution-template-fixture|초안 입력 대기|시범 기관|업무 협조/u);
+      const {fields,notes}=input;
+      const institution=fields.length===1&&fields[0]==='제출 내용';
+      if(institution&&institutionModelPort){
+        console.log('Requesting one marked narrative field from the local model');
+        const response=await fetch(`http://127.0.0.1:${institutionModelPort}/v1/chat/completions`,{
+          method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({...body,model:'local-table-size-review'}),signal:AbortSignal.timeout(150000),
+        });
+        const raw=await response.text();assert.equal(response.status,200,raw);
+        const payload=JSON.parse(raw),turn=parseDocumentToolTurn(payload.choices[0].message);
+        assert.equal(turn.kind,'final');assert.deepEqual(Object.keys(turn.generation),fields);
+        const text=turn.generation[fields[0]];
+        assert.doesNotMatch(text,/\d|기관명|승인|붙임/u);
+        institutionModelProof={providerModel:payload.model,text,onlyVirtualFields:true};
+        res.setHeader('Content-Type','application/json');res.end(raw);return;
+      }
+      const proposals=notes==='허용 범위 밖 명령 시험'?{'다른 항목':'허용 범위 밖 값'}:Object.fromEntries(fields.map((name,i)=>[name,i===0?'검토 자료를 회의 전까지 제출해 주세요.':'']));
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({choices:[{message:{content:JSON.stringify(proposals)}}]}));return;
+    }
     if (input.request?.includes('jueony_probe')) {
       assert.deepEqual(input.paragraphs,[{id:'jueony_probe',editable:false}]);
       assert.equal(input.selectedReferenceCount,0);
@@ -271,9 +460,10 @@ const provider = http.createServer(async (req,res) => {
       assert.deepEqual(input.document,{nodes:[],operations:[expected]});
       assert.deepEqual(input.conversation,[]);
       assert.deepEqual(input.references,[]);
+      console.log('Requesting local model confirmation for',expected.kind);
       const reply=await fetch(`http://127.0.0.1:${shapeRequest||nestedRequest||axisRequest}/v1/chat/completions`,{
         method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({...body,model:'local-table-size-review'}),signal:AbortSignal.timeout(70_000),
+        body:JSON.stringify({...body,model:'local-table-size-review'}),signal:AbortSignal.timeout(170_000),
       });
       const responseText=await reply.text();
       assert.equal(reply.status,200,responseText);
@@ -495,7 +685,7 @@ const provider = http.createServer(async (req,res) => {
       res.writeHead(response.status,{'Content-Type':'application/json'});
       return res.end(responseBody);
     }
-    if(input.request===paperEdgeQuestion){
+    if(input.request===paperEdgeQuestion||input.request===textBoxEdgeQuestion){
       assert(input.paragraphs.length&&input.paragraphs.every(paragraph=>!paragraph.editable));
       assert.match(messages[0].content,/document lookup without edits/);
       assert(tools.some(tool=>tool.function.name==='inspect_layout'));
@@ -504,7 +694,8 @@ const provider = http.createServer(async (req,res) => {
         if(!localLayoutModelPort)assert.equal(observed.tool_call_id,'inspect_paper_edges');
         const report=JSON.parse(observed.content);
         assert.equal(report.checkedPages,1);
-        assert(report.findings.some(finding=>finding.rule==='page-overflow'&&finding.address.path?.[0].cellIndex===0));
+        assert(report.findings.some(finding=>finding.rule==='page-overflow'&&finding.address.path?.[0].cellIndex===0
+          &&(input.request===paperEdgeQuestion||finding.address.textBox===true)));
         paperEdgeProof.push({format:paperEdgeFormat,status:report.status,findings:report.findings.length,localModel:Boolean(localLayoutModelPort)});
       }
       if(localLayoutModelPort){
@@ -770,70 +961,243 @@ review: try {
   },bytes,name);
   const before = () => frame.evaluate(()=>({state:window.jueonyEditor.state(),bytes:Array.from(window.jueonyEditor.recovery().bytes)}));
   const command = id => frame.evaluate(name=>window.jueonyEditor.executeCommand(name),id);
-  await open(fixture(true),'audit.hwpx');
-  const auditBefore=await before();
-  assert.equal((await command('ext:jueony-administrative-audit')).ok,true);
-  await frame.waitForFunction(()=>document.querySelector('#jueony-administrative-audit li button')?.textContent.includes('HY신명조'));
-  await frame.click('#jueony-administrative-audit li button');
-  await frame.waitForFunction(()=>!document.querySelector('#jueony-administrative-audit'));
-  assert.deepEqual(await before(),auditBefore);
-  assert.equal((await command('ext:jueony-layout-diagnostics')).ok,true);
-  await frame.waitForFunction(()=>document.querySelector('#jueony-administrative-audit [role=status]')?.textContent.includes('글줄'));
-  await frame.evaluate(()=>[...document.querySelectorAll('#jueony-administrative-audit button')].find(button=>button.textContent==='닫기').click());
-  assert.deepEqual(await before(),auditBefore);
-  assert.equal((await command('ext:jueony-read-memos')).ok,true);
-  await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검토용 메모'));
-  await frame.click('#jueony-document-memos li button');
-  await frame.waitForFunction(()=>!document.querySelector('#jueony-document-memos'));
-  assert.deepEqual(await before(),auditBefore);
+  async function connectFixtureProvider(){
+    await page.click('#connection-settings');await page.click('#new-connection');await page.select('#config-adapter','openai-compatible');
+    await fill('config-label','검수 모의 모델');await fill('config-endpoint',`http://127.0.0.1:${provider.address().port}/v1`);
+    await page.click('#discover-local-models');await page.waitForFunction(()=>document.querySelector('#local-model-options option')?.value==='fixture');
+    await fill('config-model','fixture');await fill('config-key','fixture-only');await page.$eval('#config-remember',button=>button.checked=false);
+    await page.click('#test-document-tools');
+    await page.waitForFunction(()=>document.getElementById('config-status').textContent.includes('실제 조회 도구 호출을 반환했습니다'));
+    await page.click('#model-form button[type=submit]');await page.waitForFunction(()=>!document.getElementById('model-dialog').open);
+  }
+  if(process.env.JUEONY_TEST_FOCUS==='textbox-layout'){
+    const doc=HwpDocument.createEmpty(), checks=[];
+    try{
+      if(localLayoutModelPort){
+        await connectFixtureProvider();
+        await page.click('#document-tool-mode');
+      }
+      doc.createBlankDocument();
+      doc.splitParagraph(0,0,0);
+      const {controlIdx}=JSON.parse(doc.createShapeControl(JSON.stringify({
+        sectionIdx:0,paraIdx:1,charOffset:0,width:18000,height:4800,treatAsChar:false,horzOffset:54000,vertOffset:10000,
+      })));
+      assert.equal(JSON.parse(doc.setTextBoxAt(1,controlIdx,true)).ok,true);
+      doc.insertTextInCell(0,1,controlIdx,0,0,0,'shape 한😀 marker');
+      for(const format of ['hwp','hwpx']){
+        const bytes=Array.from(format==='hwp'?doc.exportHwp():doc.exportHwpx());
+        await open(bytes,'textbox-layout.'+format);
+        const content=()=>frame.evaluate(controlIdx=>{
+          const automation=window.rhwpStudio.automation,id='ext:verify-textbox-layout-content';
+          let result;
+          automation.registerCommand({id,label:'검수',canExecute:()=>true,execute:services=>{
+            const doc=services.getInputHandler().getSessionCaretAccess().wasm.borrowDocumentHandle();
+            result=[doc.getTextFileUnicode(),doc.getShapeProperties(0,1,controlIdx),doc.getPageTextLayout(0)];
+          }});
+          try{automation.execute(id);return result;}finally{automation.unregisterCommand(id);}
+        },controlIdx);
+        const original=await before();
+        const originalContent=await content();
+        const report=await frame.evaluate(()=>window.jueonyEditor.documentFacades.query.inspectLayout());
+        assert.deepEqual(report.findings.map(({rule,address,page})=>[rule,address.textBox,page]),
+          [['page-overflow',true,0]]);
+        const {offset}=report.findings[0].address;
+        // Desktop font metrics can place the paper edge on either of these runs.
+        assert.ok([6,9].includes(offset));
+        assert.equal((await command('ext:jueony-layout-diagnostics')).ok,true);
+        const button=await frame.waitForSelector('#jueony-administrative-audit[open] li button');
+        assert.match(await button.evaluate(button=>button.textContent),/글상자로 이동/u);
+        await button.click();
+        await frame.waitForSelector('#jueony-administrative-audit',{hidden:true});
+        const cursor=await frame.evaluate(()=>{
+          const automation=window.rhwpStudio.automation,id='ext:verify-textbox-layout-address';
+          let position;
+          automation.registerCommand({id,label:'검수',canExecute:()=>true,execute:services=>position=services.getInputHandler().getCursorPosition()});
+          try{automation.execute(id);return position;}finally{automation.unregisterCommand(id);}
+        });
+        assert.deepEqual([cursor.isTextBox,cursor.parentParaIndex,cursor.controlIndex,cursor.cellParaIndex,cursor.charOffset],
+          [true,1,controlIdx,0,offset]);
+        assert.deepEqual((await before()).state,original.state);
+        assert.deepEqual(await content(),originalContent);
+        if(localLayoutModelPort){
+          paperEdgeFormat=format;
+          const assistant='#messages .assistant:not(.pending)';
+          const previousAnswers=await page.$$eval(assistant,messages=>messages.length);
+          await fill('request-input',textBoxEdgeQuestion);await page.click('#send-request');
+          await page.waitForFunction((selector,count)=>document.querySelectorAll(selector).length>count||
+            !document.getElementById('request-error').hidden,{timeout:110000},assistant,previousAnswers);
+          assert.equal(await page.$eval('#request-error',node=>node.hidden?'':node.textContent),'');
+          const answer=await page.$$eval(assistant,messages=>messages.at(-1).textContent);
+          assert.match(answer,/1\s*쪽/u);
+          assert.match(answer,/글상자/u);
+          assert.match(answer,/경계.{0,12}(벗어|넘)|(종이|페이지).{0,8}밖/u);
+          assert.deepEqual((await before()).state,original.state);
+          assert.deepEqual(await content(),originalContent);
+          assert.ok(paperEdgeProof.some(proof=>proof.localModel&&proof.format===format));
+        }
+        const disk=await frame.evaluate(async()=>Array.from(new Uint8Array(await(await window.jueonyEditor.fileHandle().getFile()).arrayBuffer())));
+        assert.deepEqual(disk,bytes);
+        checks.push({format,page:1,offset:cursor.charOffset,textBox:true,originalUnchanged:true});
+      }
+    }finally{doc.free();}
+    assert.deepEqual(errors,[]);
+    assert.deepEqual(externalRequests,[]);
+    await writeFile(resolve(out,'result.json'),JSON.stringify({build:{customSourceSha256,engineWasmSha256},checks,paperEdgeProof,errors,externalRequests},null,2));
+    console.log('PASS both original formats report a real paper overflow and navigate to the verified text box without editing');
+    break review;
+  }
+  if(!['institution-form','textbox-macro','workspace-reference-reader'].includes(process.env.JUEONY_TEST_FOCUS)){
+    await open(fixture(true),'audit.hwpx');
+    const auditBefore=await before();
+    assert.equal((await command('ext:jueony-administrative-audit')).ok,true);
+    await frame.waitForFunction(()=>document.querySelector('#jueony-administrative-audit li button')?.textContent.includes('HY신명조'));
+    await frame.click('#jueony-administrative-audit li button');
+    await frame.waitForFunction(()=>!document.querySelector('#jueony-administrative-audit'));
+    assert.deepEqual(await before(),auditBefore);
+    assert.equal((await command('ext:jueony-layout-diagnostics')).ok,true);
+    const layout=await frame.evaluate(()=>window.jueonyEditor.documentFacades.query.inspectLayout());
+    assert.notEqual(layout.status,'unavailable');assert.ok(layout.checkedPages>0);
+    await frame.waitForFunction(({checkedPages,count})=>{
+      const dialog=document.querySelector('#jueony-administrative-audit[open]');
+      const status=dialog?.querySelector('[role=status]')?.textContent??'';
+      return status.includes(checkedPages+'쪽의 배치를 검사했습니다.')&&
+        (count?status.includes(count+'건을 확인했습니다.'):status.includes('검사 범위에서 확인할 항목이 없습니다.'));
+    },{},layout);
+    await frame.evaluate(()=>[...document.querySelectorAll('#jueony-administrative-audit button')].find(button=>button.textContent==='닫기').click());
+    assert.deepEqual(await before(),auditBefore);
+    assert.equal((await command('ext:jueony-read-memos')).ok,true);
+    await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검토용 메모'));
+    await frame.click('#jueony-document-memos li button');
+    await frame.waitForFunction(()=>!document.querySelector('#jueony-document-memos'));
+    assert.deepEqual(await before(),auditBefore);
 
-  const memoir=HwpDocument.createEmpty();
-  try {
-    memoir.createBlankDocument();memoir.insertText(0,0,0,'메모의 본문은 유지합니다.');
-    assert.equal(JSON.parse(memoir.insertCommentAtCursorV1(0,0,3,'이전 메모','검수자')).ok,true);
-    await open(Array.from(memoir.exportHwpx()),'memo-actions.hwpx');
-  } finally {memoir.free();}
-  const memoDialog='#jueony-document-memos';
-  const memoButton = label => frame.evaluate(text=>{
-    const element=[...document.querySelectorAll('#jueony-document-memos button')].find(button=>button.textContent===text);
-    if (!element) throw new Error('Memo button is missing: '+text);
-    element.click();
-  },label);
-  assert.equal((await command('ext:jueony-read-memos')).ok,true);
-  await memoButton('내용 편집');
-  await frame.$eval(`${memoDialog} input`,field=>{field.value='고친 메모';field.dispatchEvent(new Event('input'));});
-  await frame.click(`${memoDialog} button[type=submit]`);
-  await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검수자 · 고친 메모'));
-  await memoButton('닫기');
-  const editedMemoBytes=await frame.evaluate(async()=>{
-    const api=window.jueonyEditor,file=api.fileHandle();await api.save();
-    return Array.from(new Uint8Array(await(await file.getFile()).arrayBuffer()));
-  });
-  const reopenedMemo=new HwpDocument(new Uint8Array(editedMemoBytes));
-  try {
-    const [record]=JSON.parse(reopenedMemo.getCommentListV1());
-    assert.deepEqual([record.text,record.author,record.startCharIdx],['고친 메모','검수자',3]);
-    assert.equal(reopenedMemo.getTextRange(0,0,0,reopenedMemo.getParagraphLength(0,0)),'메모의 본문은 유지합니다.');
-  } finally {reopenedMemo.free();}
-  assert.equal((await command('ext:jueony-read-memos')).ok,true);
-  page.once('dialog',request=>void request.accept());
-  await memoButton('삭제');
-  await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos [role=status]')?.textContent.includes('메모가 없습니다'));
-  await memoButton('닫기');
-  assert.equal((await command('edit:undo')).ok,true);
-  assert.equal((await command('ext:jueony-read-memos')).ok,true);
-  await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검수자 · 고친 메모'));
-  await memoButton('닫기');
+    const memoir=HwpDocument.createEmpty();
+    try {
+      memoir.createBlankDocument();memoir.insertText(0,0,0,'메모의 본문은 유지합니다.');
+      assert.equal(JSON.parse(memoir.insertCommentAtCursorV1(0,0,3,'이전 메모','검수자')).ok,true);
+      await open(Array.from(memoir.exportHwpx()),'memo-actions.hwpx');
+    } finally {memoir.free();}
+    const memoDialog='#jueony-document-memos';
+    const memoButton = label => frame.evaluate(text=>{
+      const element=[...document.querySelectorAll('#jueony-document-memos button')].find(button=>button.textContent===text);
+      if (!element) throw new Error('Memo button is missing: '+text);
+      element.click();
+    },label);
+    assert.equal((await command('ext:jueony-read-memos')).ok,true);
+    await memoButton('내용 편집');
+    await frame.$eval(`${memoDialog} input`,field=>{field.value='고친 메모';field.dispatchEvent(new Event('input'));});
+    await frame.click(`${memoDialog} button[type=submit]`);
+    await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검수자 · 고친 메모'));
+    await memoButton('닫기');
+    const editedMemoBytes=await frame.evaluate(async()=>{
+      const api=window.jueonyEditor,file=api.fileHandle();await api.save();
+      return Array.from(new Uint8Array(await(await file.getFile()).arrayBuffer()));
+    });
+    const reopenedMemo=new HwpDocument(new Uint8Array(editedMemoBytes));
+    try {
+      const [record]=JSON.parse(reopenedMemo.getCommentListV1());
+      assert.deepEqual([record.text,record.author,record.startCharIdx],['고친 메모','검수자',3]);
+      assert.equal(reopenedMemo.getTextRange(0,0,0,reopenedMemo.getParagraphLength(0,0)),'메모의 본문은 유지합니다.');
+    } finally {reopenedMemo.free();}
+    assert.equal((await command('ext:jueony-read-memos')).ok,true);
+    page.once('dialog',request=>void request.accept());
+    await memoButton('삭제');
+    await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos [role=status]')?.textContent.includes('메모가 없습니다'));
+    await memoButton('닫기');
+    assert.equal((await command('edit:undo')).ok,true);
+    assert.equal((await command('ext:jueony-read-memos')).ok,true);
+    await frame.waitForFunction(()=>document.querySelector('#jueony-document-memos li p')?.textContent.includes('검수자 · 고친 메모'));
+    await memoButton('닫기');
+  }
 
   await open(fixture(false),'tools.hwpx');
-  await page.click('#connection-settings');await page.click('#new-connection');await page.select('#config-adapter','openai-compatible');
-  await fill('config-label','검수 모의 모델');await fill('config-endpoint',`http://127.0.0.1:${provider.address().port}/v1`);
-  await page.click('#discover-local-models');await page.waitForFunction(()=>document.querySelector('#local-model-options option')?.value==='fixture');
-  await fill('config-model','fixture');await fill('config-key','fixture-only');await page.$eval('#config-remember',button=>button.checked=false);
-  await page.click('#test-document-tools');
-  await page.waitForFunction(()=>document.getElementById('config-status').textContent.includes('실제 조회 도구 호출을 반환했습니다'));
-  await page.click('#model-form button[type=submit]');await page.waitForFunction(()=>!document.getElementById('model-dialog').open);
-  if(process.env.JUEONY_TEST_WORKSPACE_REFERENCE_READER==='1')await verifyOpenWorkspaceReference();
+  await connectFixtureProvider();
+  if(process.env.JUEONY_TEST_WORKSPACE_REFERENCE_READER==='1'||process.env.JUEONY_TEST_FOCUS==='workspace-reference-reader')await verifyOpenWorkspaceReference();
+  async function verifyLocalShapeMacro(shapeHwpBytes,shapeBytes,textBox){
+    const nestedSnapshot=()=>frame.evaluate(()=>window.jueonyEditor.snapshot());
+    const readShapeColors=()=>frame.evaluate(()=>Object.values(window.jueonyEditor.snapshot().shapeFillSources).map(source=>source.color));
+    for(const [format,bytes] of [['hwp',shapeHwpBytes],['hwpx',shapeBytes]]){
+      await open(bytes,`local-macro-shape.${format}`);
+      const snapshot=await nestedSnapshot(),original=(await before()).bytes;
+      const [[target,source]]=Object.entries(snapshot.shapeFillSources);
+      if(textBox)assert.equal(source.textBox,true);
+      expectedShapeOperation={kind:'set_shape_fill',target,originalFingerprint:source.fingerprint,color:'#3478ab'};
+      const historyStart=localShapeMacroCalls;
+      const result=page.waitForResponse(response=>response.url()===origin+'/api/generate',{timeout:190000});
+      await fill('request-input',localShapeQuestion);await page.click('#send-request');
+      await result;
+      await page.waitForSelector('#send-request:not([disabled])',{timeout:20000}).catch(async error=>{
+        throw Error(`${error.message}: ${await page.$eval('#app-status',node=>node.textContent)}`);
+      });
+      assert.equal(localShapeMacroCalls,historyStart+1);
+      assert.equal(await page.$eval('#request-error',node=>node.hidden?'':node.textContent),'');
+      assert.deepEqual(await readShapeColors(),['#3478ab']);
+      assert.deepEqual((await nestedSnapshot()).nodes,snapshot.nodes);
+      const requestAction=label=>page.evaluate(label=>{
+        const card=document.querySelector('#messages .assistant:last-child');
+        [...card.querySelectorAll('button')].find(button=>button.textContent===label).click();
+      },label);
+      const macroName=`로컬 AI 도형 검수 ${format}`;
+      page.once('dialog',dialog=>dialog.accept(macroName));
+      await requestAction('반복 작업으로 저장');
+      await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('반복 작업에 저장'));
+      await requestAction('요청 되돌리기');
+      await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('되돌렸습니다'));
+      assert.deepEqual((await before()).bytes,original);
+      await page.click('#macro-manager');
+      await page.evaluate(name=>{
+        const row=[...document.querySelectorAll('#macro-list .macro-row')].find(item=>item.querySelector('strong').textContent===name);
+        row.querySelector('button').click();
+      },macroName);
+      assert.deepEqual(await page.$eval('#macro-shapes select',select=>[...select.options].map(option=>option.value)),['',target]);
+      await page.select('#macro-shapes select',target);
+      await page.click('#macro-parameters-form button[type=submit]');
+      await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('반복 작업을 실행했습니다'));
+      assert.equal(localShapeMacroCalls,historyStart+1);
+      const saved=await frame.evaluate(async()=>{
+        const api=window.jueonyEditor;
+        if(await api.save()!=='saved')throw new Error('The local shape macro output was not saved');
+        return [...new Uint8Array(await (await api.fileHandle().getFile()).arrayBuffer())];
+      });
+      await writeFile(resolve(out,`local-shape-macro.${format}`),new Uint8Array(saved));
+      await open(saved,`local-macro-shape-reopened.${format}`);
+      assert.deepEqual(await readShapeColors(),['#3478ab']);
+      assert.deepEqual((await nestedSnapshot()).nodes,snapshot.nodes);
+      if(textBox){
+        const stored=new HwpDocument(new Uint8Array(saved));
+        try{
+          assert.equal(stored.getTextInCell(0,source.paragraph,source.control,0,1,0,5),'서식 원문');
+          assert.equal(JSON.parse(stored.getCellCharPropertiesAt(0,source.paragraph,source.control,0,1,0)).bold,true);
+        }finally{stored.free();}
+      }
+      localShapeMacroProof.push({format,...(textBox?{textBoxStoryPreserved:true}:{}),realModel:true,replayWithoutModel:true,undoByteExact:true,savedAndReopened:true});
+    }
+  }
+  if(process.env.JUEONY_TEST_FOCUS==='textbox-macro'){
+    assert(localShapeMacroPort);
+    const seed=HwpDocument.createEmpty();
+    try{
+      seed.createBlankDocument();seed.insertText(0,0,0,'글상자를 포함한 문서');
+      seed.splitParagraph(0,0,seed.getParagraphLength(0,0));
+      const box=JSON.parse(seed.createShapeControl(JSON.stringify({sectionIdx:0,paraIdx:1,charOffset:0,shapeType:'textbox',treatAsChar:true,width:9000,height:4000})));
+      seed.insertTextInCell(0,1,box.controlIdx,0,0,0,'보존할 원문');seed.splitParagraphInCell(0,1,box.controlIdx,0,0,6);
+      seed.insertTextInCell(0,1,box.controlIdx,0,1,0,'서식 원문');seed.applyCharFormatInCell(0,1,box.controlIdx,0,1,0,2,'{"bold":true}');
+      await verifyLocalShapeMacro([...seed.exportHwp()],[...seed.exportHwpx()],true);
+    }finally{seed.free();}
+    assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);
+    await writeFile(resolve(out,'result.json'),JSON.stringify({build:{customSourceSha256,engineWasmSha256},localShapeMacroProof,errors,externalRequests},null,2));
+    console.log('PASS real model, private text box story, exact undo, replay and reopen in HWP and HWPX');
+    break review;
+  }
+  if(process.env.JUEONY_TEST_FOCUS==='institution-form'){
+    const attachment=resolve(out,'기관 붙임.txt');
+    await writeFile(attachment,'검증할 붙임 원문','utf8');
+    const institutionForm=await verifyInstitutionFormFlow(page,browser,attachment);
+    assert.deepEqual(errors,[]);assert.deepEqual(externalRequests,[]);
+    await writeFile(resolve(out,'result.json'),JSON.stringify({build:{customSourceSha256,engineWasmSha256},institutionForm,institutionModelProof,errors,externalRequests},null,2));
+    console.log('PASS institution source, restricted AI draft, verified fields, archive readback and independent review copy');
+    break review;
+  }
   if(process.env.JUEONY_TEST_FOCUS==='workspace-reference-reader'){
     assert(workspaceReferenceReaderProof);
     assert.deepEqual(errors,[]);
@@ -1638,52 +2002,7 @@ review: try {
   assert.deepEqual(await readShapeColors(),['#336699']);
   macroProof.push('a plain body shape color was proposed, verified, recorded with an explicit equivalent target, replayed and reopened');
 
-  if(localShapeMacroPort)for(const [format,bytes] of [['hwp',shapeHwpBytes],['hwpx',shapeBytes]]){
-    await open(bytes,`local-macro-shape.${format}`);
-    const snapshot=await nestedSnapshot(),original=(await before()).bytes;
-    const [[target,source]]=Object.entries(snapshot.shapeFillSources);
-    expectedShapeOperation={kind:'set_shape_fill',target,originalFingerprint:source.fingerprint,color:'#3478ab'};
-    const historyStart=localShapeMacroCalls;
-    const result=page.waitForResponse(response=>response.url()===origin+'/api/generate');
-    await fill('request-input',localShapeQuestion);await page.click('#send-request');
-    await result;
-    await page.waitForSelector('#send-request:not([disabled])');
-    assert.equal(localShapeMacroCalls,historyStart+1);
-    assert.equal(await page.$eval('#request-error',node=>node.hidden?'':node.textContent),'');
-    assert.deepEqual(await readShapeColors(),['#3478ab']);
-    assert.deepEqual((await nestedSnapshot()).nodes,snapshot.nodes);
-    const requestAction=label=>page.evaluate(label=>{
-      const card=document.querySelector('#messages .assistant:last-child');
-      [...card.querySelectorAll('button')].find(button=>button.textContent===label).click();
-    },label);
-    const macroName=`로컬 AI 도형 검수 ${format}`;
-    page.once('dialog',dialog=>dialog.accept(macroName));
-    await requestAction('반복 작업으로 저장');
-    await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('반복 작업에 저장'));
-    await requestAction('요청 되돌리기');
-    await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('되돌렸습니다'));
-    assert.deepEqual((await before()).bytes,original);
-    await page.click('#macro-manager');
-    await page.evaluate(name=>{
-      const row=[...document.querySelectorAll('#macro-list .macro-row')].find(item=>item.querySelector('strong').textContent===name);
-      row.querySelector('button').click();
-    },macroName);
-    assert.deepEqual(await page.$eval('#macro-shapes select',select=>[...select.options].map(option=>option.value)),['',target]);
-    await page.select('#macro-shapes select',target);
-    await page.click('#macro-parameters-form button[type=submit]');
-    await page.waitForFunction(()=>document.getElementById('app-status').textContent.includes('반복 작업을 실행했습니다'));
-    assert.equal(localShapeMacroCalls,historyStart+1);
-    const saved=await frame.evaluate(async()=>{
-      const api=window.jueonyEditor;
-      if(await api.save()!=='saved')throw new Error('The local shape macro output was not saved');
-      return [...new Uint8Array(await (await api.fileHandle().getFile()).arrayBuffer())];
-    });
-    await writeFile(resolve(out,`local-shape-macro.${format}`),new Uint8Array(saved));
-    await open(saved,`local-macro-shape-reopened.${format}`);
-    assert.deepEqual(await readShapeColors(),['#3478ab']);
-    assert.deepEqual((await nestedSnapshot()).nodes,snapshot.nodes);
-    localShapeMacroProof.push({format,realModel:true,replayWithoutModel:true,undoByteExact:true,savedAndReopened:true});
-  }
+  if(localShapeMacroPort)await verifyLocalShapeMacro(shapeHwpBytes,shapeBytes,false);
 
   await open(fixture(false),'manual-align.hwpx');
   const originalManual=(await before()).bytes;
@@ -1713,7 +2032,7 @@ review: try {
   });
   assert.equal(macroJson.name,'jueony-paragraph-alignment.json');
   const portableMacro=JSON.parse(macroJson.text);
-  assert.match(portableMacro.recordedFrom.documentIdentity,/^sha256:[a-f0-9]{64}$/u);
+  assert.match(portableMacro.recordedFrom.documentIdentity,/^caret-neutral-sha256:[a-f0-9]{64}$/u);
   assert.deepEqual(portableMacro.steps.map(step=>step.commandId),['format:align-center','format:align-right']);
   assert.doesNotMatch(macroJson.text,/구 문서입니다|manual-align\.hwpx/u);
   await page.click('#close-macros');
@@ -1844,7 +2163,7 @@ review: try {
     button.click();
   },label);
   await clickFrameButton('스타일마당 JSON');
-  await frame.$eval('dialog[open] textarea',(area,text)=>{area.value=text;},JSON.stringify(galleryProfile));
+  await frame.$eval('dialog[open] textarea',(area,text)=>{area.value=text;area.dispatchEvent(new Event('input',{bubbles:true}));},JSON.stringify(galleryProfile));
   await clickFrameButton('검증 후 가져오기');
   assert.match(await frame.$eval('dialog[open] [role=status]',status=>status.textContent),/프로필을 가져왔습니다/);
   await clickFrameButton('닫기');
@@ -2403,63 +2722,7 @@ review: try {
     }
   }
   assert.deepEqual(await original.evaluate(()=>window.jueonyEditor.state()),originalState);
-  const institutionPath=resolve(out,'institution-template-fixture.hwpx');
-  const institutionDoc=HwpDocument.createEmpty();
-  let institutionBytes;
-  try{
-    institutionDoc.createBlankDocument();
-    institutionDoc.insertText(0,0,0,'원본 업무 파일 {{기관명}}');
-    institutionDoc.splitParagraph(0,0,institutionDoc.getParagraphLength(0,0));
-    institutionDoc.insertText(0,1,0,'1. {{본문:제출 내용}}');
-    institutionBytes=Buffer.from(institutionDoc.exportHwpx());
-  }finally{institutionDoc.free();}
-  await writeFile(institutionPath,institutionBytes);
-  await page.click('#institution-template-copy');
-  const institutionDialog=await page.waitForSelector('#institution-template-dialog[open]');
-  await (await institutionDialog.$('input[type=file]')).uploadFile(institutionPath);
-  await page.waitForSelector('#institution-template-dialog input[name="기관명"]');
-  await page.type('#institution-template-dialog input[name="기관명"]','검수 기관명');
-  await page.click('#institution-template-dialog summary');
-  await page.type('#institution-template-dialog textarea','회의에 필요한 검토 자료를 미리 제출합니다.');
-  await page.click('#institution-template-dialog details button');
-  await page.waitForFunction(()=>document.querySelector('#institution-template-dialog [role=status]')?.textContent.includes('제안한 문장'));
-  assert.equal(await page.$eval('#institution-template-dialog input[name="기관명"]',input=>input.value),'검수 기관명');
-  await page.click('#institution-template-dialog button[type=submit]');
-  await page.waitForFunction(()=>!document.getElementById('institution-template-dialog')).catch(async error=>{
-    throw Error(`${error.message}: ${await page.$eval('#institution-template-dialog [role=status]',node=>node.textContent)}`);
-  });
-  const institutionCopy=await snapshots(await (await page.$('.editor-frame:not([hidden])')).contentFrame());
-  assert.equal(institutionCopy.state.name,'institution-template-fixture 사본.hwpx');
-  assert.equal(institutionCopy.bound,false);
-  assert.equal(institutionCopy.state.dirty,true);
-  assert.deepEqual(institutionCopy.nodes.map(node=>node.text),['원본 업무 파일 검수 기관명','1. 검토 자료를 회의 전까지 제출해 주세요.']);
-  assert.deepEqual(await readFile(institutionPath),institutionBytes);
-  institutionTemplateProof='opened a provided form, proposed only its explicitly tagged empty narrative field, and kept the original file byte-exact';
-  await browser.defaultBrowserContext().setDownloadBehavior({policy:'allow',downloadPath:out});
-  await page.click('#macro-manager');await page.click('#institution-review-bundle');
-  const review=await page.waitForSelector('#institution-review-dialog[open]');
-  await (await review.$('input[type=file]')).uploadFile(excel);
-  await page.type('#institution-review-dialog textarea','붙임을 포함해 검토합니다.');
-  await page.click('#institution-review-dialog button[type=submit]');
-  await page.waitForFunction(()=>!document.getElementById('institution-review-dialog')).catch(async error=>{
-    throw Error(`${error.message}: ${await page.$eval('#institution-review-dialog [role=status]',node=>node.textContent)}`);
-  });
-  const downloaded=resolve(out,'검토 묶음.zip');
-  let zipBytes;
-  for(let attempt=0;attempt<50&&!zipBytes;attempt++){
-    try{zipBytes=await readFile(downloaded);}
-    catch(error){if(error.code!=='ENOENT')throw error;await new Promise(resolve=>setTimeout(resolve,100));}
-  }
-  assert(zipBytes,'The browser did not download the review bundle');
-  const reviewFiles=unzipSync(zipBytes),reviewRecord=JSON.parse(strFromU8(reviewFiles['검토 기록.json']));
-  assert.equal(reviewRecord.status,'draft');
-  assert.equal(reviewRecord.notes,'붙임을 포함해 검토합니다.');
-  assert.deepEqual(Buffer.from(reviewFiles['붙임/reference.xlsx']),await readFile(excel));
-  const reviewDoc=new HwpDocument(reviewFiles[reviewRecord.document.path]);
-  try{assert.match(JSON.parse(reviewDoc.getTextFileUnicode()),/원본 업무 파일 검수 기관명/u);}
-  finally{reviewDoc.free();}
-  await writeFile(resolve(out,'institution-review.zip'),zipBytes);
-  institutionTemplateProof+='; the local review ZIP reopened with the verified draft and byte-exact selected attachment';
+  institutionTemplateProof=await verifyInstitutionFormFlow(page,browser,excel);
   await page.evaluate(()=>{window.reviewOAuthEnabled=true;});
   await page.click('#connection-settings');await page.click('#new-connection');
   await page.select('#config-adapter','gemini');await page.type('#config-model','gemini-review-fixture');

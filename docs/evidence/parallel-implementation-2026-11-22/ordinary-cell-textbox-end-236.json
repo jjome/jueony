@@ -1,0 +1,131 @@
+{
+  "task": "N021",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "rawComparisonSha256": "feb9350e82acc79d4bb17154e517e54d43c6308f8b95a9b198fc0f475b239f43",
+  "fixture": "Official 236 engine and Chrome; same renderer for exact bounds and native hit testing",
+  "focusedTestsPassed": 19,
+  "sourceAndRecoveryPreserved": true,
+  "cases": [
+    {
+      "kind": "horizontal",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 327.1,
+      "y": 184.4,
+      "keptBytes": true
+    },
+    {
+      "kind": "horizontal",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 327.1,
+      "y": 184.4,
+      "keptBytes": true
+    },
+    {
+      "kind": "vertical",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 420.4,
+      "y": 192.9,
+      "keptBytes": true
+    },
+    {
+      "kind": "vertical",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 420.4,
+      "y": 192.9,
+      "keptBytes": true
+    },
+    {
+      "kind": "nested",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 0,
+      "end": 0,
+      "x": 403.7,
+      "y": 159.3,
+      "keptBytes": true
+    },
+    {
+      "kind": "nested",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 0,
+      "end": 0,
+      "x": 403.7,
+      "y": 159.3,
+      "keptBytes": true
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 3,
+      "x": 451.6,
+      "y": 184.4,
+      "keptBytes": true
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 3,
+      "x": 451.6,
+      "y": 184.4,
+      "keptBytes": true
+    },
+    {
+      "kind": "root",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 7,
+      "end": 7,
+      "x": 210.7,
+      "y": 161.1,
+      "keptBytes": true
+    },
+    {
+      "kind": "root",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 7,
+      "end": 7,
+      "x": 210.7,
+      "y": 161.1,
+      "keptBytes": true
+    },
+    {
+      "kind": "wrapped",
+      "format": "hwp",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 432.4,
+      "y": 184.4,
+      "keptBytes": true
+    },
+    {
+      "kind": "wrapped",
+      "format": "hwpx",
+      "initial": 1,
+      "previousEnd": 1,
+      "end": 1,
+      "x": 432.4,
+      "y": 184.4,
+      "keptBytes": true
+    }
+  ],
+  "unsupportedScope": "Wrapped lines, merged or nested cell owners, selection and modifier shortcuts keep their prior paths"
+}

@@ -1,0 +1,25 @@
+✔ root click-here field selection preserves structure across HWP/HWPX reopen and restore is byte-read-only (501.9757ms)
+✔ backward field selection preserves direction (17.6526ms)
+✔ stale, missing and ambiguous field evidence fails closed before the callback (53.9379ms)
+✔ cross-field, empty, incomplete cell and special-story selections are never advertised as restorable (22.4947ms)
+✔ unsupported or forged bookmarks fail without exposing a false success (13.5886ms)
+✔ top-level table-cell ClickHere full selection restores both directions across HWP/HWPX without changing bytes (220.7084ms)
+✔ cell ClickHere crossing, empty, unresolvable nested, caption-like, overlapping, stale and other-story selections fail closed (46.3763ms)
+✔ cell selection restore verifies callback readback and attempts rollback before reporting failure (32.5318ms)
+✔ nested table-cell ClickHere exact full selection preserves the complete owner chain across HWP/HWPX (134.7003ms)
+✔ nested partial and full field selections refuse changed owner chains, caption-like paths and stale values (36.9669ms)
+✔ N016 nested partial ClickHere requires the exact unlocked parent chain and field owner (705.9841ms)
+✔ N016 restores a strict partial top-level cell ClickHere selection in both directions after HWP/HWPX reopen (365.7711ms)
+✔ N016 stale and tampered cell partial seals fail before cursor mutation (68.7656ms)
+✔ N016 nested, empty, full, caption-like, overlapping, ambiguous and other field cases fail closed (179.3422ms)
+✔ N016 restores strict partial ClickHere selections in both directions after actual HWP/HWPX reopen (617.0236ms)
+✔ N016 stale and tampered partial selections fail before cursor mutation (31.7278ms)
+✔ N016 full, empty, caption-like, overlapping and ambiguous cases fail closed (98.9663ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2909.858

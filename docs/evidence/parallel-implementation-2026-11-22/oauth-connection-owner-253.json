@@ -1,0 +1,17 @@
+{
+  "checklist": ["N024"],
+  "date": "2026-11-23",
+  "scope": "Two windows share one launcher and change the connection while its Google authorization is pending",
+  "baselineSha256": "6ec74972e174b28c98c1e374f6831f1d552d11e107829bc9f6bf98204f844439",
+  "candidateSha256": "52c0efc5b31c56f49ca38648797a8cb9d5475b837ff96ddd931ba22c383821f1",
+  "integratedSha256": "b4464b99e4e13338cf845867df4de9b3572b1c6b352cb23f966a40e11aad60f5",
+  "integratedScenariosPassed": 11,
+  "focused": {"pass": 15, "fail": 0, "reportSha256": "0bcdd7549443de60b29ae82644fa5ce76ec28bac5ff7ed19b2421012e5828129"},
+  "verified": [
+    "A committed update to or removal of the same connection invalidates its pending result both while exchanging the token and when ready for the UI to claim it",
+    "A separate connection update or a failed write preserves the pending result",
+    "If completion is already writing, the serial queue commits the later update in order",
+    "The current connection or deletion survives service restart without an additional provider revoke request"
+  ],
+  "limit": "Synthetic OAuth and credential-storage ports. Focused tests exercise a real local callback server with synthetic tokens. A registered Google project and live authorization are still required."
+}

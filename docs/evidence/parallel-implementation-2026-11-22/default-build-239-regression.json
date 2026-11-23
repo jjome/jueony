@@ -1,0 +1,27 @@
+{
+  "date": "2026-11-23",
+  "patchCount": 239,
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "applicationSourceSha256": "79487d950901c68dc6bdd83aeb26f62367c64e08e9c19ef9cf9830e09cc85eb5",
+  "buildManifestSha256": "2ca740b1ac5586c6ca31d31338ee5de8712200eab61d6a4523df3b15a4072e20",
+  "buildMode": "native-review-no-opt",
+  "editor": {
+    "tests": 2273,
+    "pass": 2272,
+    "fail": 0,
+    "skipped": 1,
+    "logSha256": "a155a003f80188c6f47f8d22ebc4a2de0eee28dc25c71ba2e8bb7354ca75ae19"
+  },
+  "launcher": {
+    "tests": 120,
+    "pass": 120,
+    "fail": 0,
+    "skipped": 0,
+    "logSha256": "bc589d8384bae4bb7e7b0fadea9b26fa1400d5549965eda1a9adb447cee07569"
+  },
+  "editorSkipped": "unpatched-engine nested caption guard",
+  "browser": "Chrome/158.0.8127.37",
+  "typeCheckDiagnostics": 0,
+  "moduleBoundaryDiagnostics": 0,
+  "checklistTestsPassed": 12
+}

@@ -1,0 +1,44 @@
+{
+  "checklist": [
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "runtime": {
+    "app": {
+      "appSha256": "7ab1be1371399c2cc201921ef57a576a741464a8445daba436c1e9304341ef97",
+      "studioPatchSha256": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+      "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1"
+    },
+    "webview": "Edg/157.0.4341.60"
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "separateOwnedProcessRestarted": true,
+      "exactTabCheckpointPreserved": true,
+      "restoredUnsavedSha256": "61781bca8d514e0047c662277c98c7cfacafee7c37ad1b7617c6eefb8cbb6efc",
+      "originalSha256": "7b23aec59906d9a30d693db2147af2985006e678ee7372f3bfc3972b067679bc",
+      "originalAndIdentityPreservedUntilPicker": true,
+      "processLimitedHandleRequiresReselection": true,
+      "destinationVerifiedByHarness": true,
+      "existingFileExplicitlyReauthorizedInWindowsPicker": true,
+      "savedAndReopened": true,
+      "resultingSha256": "a45404aebbe2aa318a95cda03a2442de187da77bf2308ead65b04354d5fef427",
+      "rawReportSha256": "28f6a04d7396c81f1ca79356a45e8aa9ea4abb944d22b9734fa68a51decda231"
+    },
+    {
+      "format": "hwpx",
+      "separateOwnedProcessRestarted": true,
+      "exactTabCheckpointPreserved": true,
+      "restoredUnsavedSha256": "7426664b340a33a2e70602a3efd077371d291e8af53402ba54d7af08090df89d",
+      "originalSha256": "a3c4876f27d466fab86d5d8a5118850ab14db48c10d26737033c68be20eef57a",
+      "originalAndIdentityPreservedUntilPicker": true,
+      "processLimitedHandleRequiresReselection": true,
+      "destinationVerifiedByHarness": true,
+      "existingFileExplicitlyReauthorizedInWindowsPicker": true,
+      "savedAndReopened": true,
+      "resultingSha256": "f3546c763f512a8378efc153a1eed99a53673436017222dd378a197deb345a7c",
+      "rawReportSha256": "67d1d7ac20400605c07574e5b7f77fe58b42fbe8ceebf02a6725165438b0623a"
+    }
+  ]
+}

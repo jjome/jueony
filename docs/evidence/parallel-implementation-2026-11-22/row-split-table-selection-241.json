@@ -1,0 +1,122 @@
+{
+  "checklist": [
+    "N015"
+  ],
+  "date": "2026-11-23",
+  "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+  "browser": "Chrome/158.0.8127.37",
+  "beforeApplicationSourceSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+  "baselineRawReportSha256": "8b0f4f88d07d8047a59c67a1aa1ca7c107cad0ea072f6758526299133b9d20e3",
+  "afterApplicationSourceSha256": "e809735c066806d7bc2dee6551c5c77a2e830e70081e13c25bfe8e6a7e875f37",
+  "candidateRawReportSha256": "8dbe2c14e03b64e13faa38bb59787efabee05f0e9fb57eae47b98342157af060",
+  "baselineUnexpectedlyRestored": [
+    "second page cell fill changed",
+    "second page cell became protected"
+  ],
+  "scenarios": [
+    {
+      "format": "hwp",
+      "sourceSha256": "0f6ed67eb087f212505f5ea247744d424f5308e6fd88b806bd978c8227ae3943",
+      "cellsPerPage": [
+        16,
+        8
+      ],
+      "restored": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "outlines": 2,
+      "resizeHandles": 16,
+      "distinctBrowserProcesses": true,
+      "rejectedStaleSelection": [
+        "fill",
+        "text",
+        "protect",
+        "legacy"
+      ],
+      "selectedCellCompared": 23,
+      "documentDiskRecoveryFocusAndRevisionPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "sourceSha256": "913f673fb6c4854a7f0c095539a93ba8329b2abeb3db5a77f658dec550352f44",
+      "cellsPerPage": [
+        16,
+        8
+      ],
+      "restored": {
+        "sec": 0,
+        "ppi": 1,
+        "ci": 0
+      },
+      "outlines": 2,
+      "resizeHandles": 16,
+      "distinctBrowserProcesses": true,
+      "rejectedStaleSelection": [
+        "fill",
+        "text",
+        "protect",
+        "legacy"
+      ],
+      "selectedCellCompared": 23,
+      "documentDiskRecoveryFocusAndRevisionPreserved": true
+    }
+  ],
+  "focusedChecks": 30,
+  "defaultRecheck": {
+    "applicationSourceSha256": "d47aeac187c7604b9e248c2f40a3f6a52e006463b3bba94b4eda8a178d919366",
+    "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "rawReportSha256": "8bb3f54275f3461e38c51db5a4cf4cb11aacb6ad94d1986062b726680bb4dee3",
+    "cases": [
+      {
+        "format": "hwp",
+        "sourceSha256": "0f6ed67eb087f212505f5ea247744d424f5308e6fd88b806bd978c8227ae3943",
+        "cellsPerPage": [
+          16,
+          8
+        ],
+        "restored": {
+          "sec": 0,
+          "ppi": 1,
+          "ci": 0
+        },
+        "outlines": 2,
+        "resizeHandles": 16,
+        "distinctBrowserProcesses": true,
+        "rejectedStaleSelection": [
+          "fill",
+          "text",
+          "protect",
+          "legacy"
+        ],
+        "selectedCellCompared": 23,
+        "documentDiskRecoveryFocusAndRevisionPreserved": true
+      },
+      {
+        "format": "hwpx",
+        "sourceSha256": "913f673fb6c4854a7f0c095539a93ba8329b2abeb3db5a77f658dec550352f44",
+        "cellsPerPage": [
+          16,
+          8
+        ],
+        "restored": {
+          "sec": 0,
+          "ppi": 1,
+          "ci": 0
+        },
+        "outlines": 2,
+        "resizeHandles": 16,
+        "distinctBrowserProcesses": true,
+        "rejectedStaleSelection": [
+          "fill",
+          "text",
+          "protect",
+          "legacy"
+        ],
+        "selectedCellCompared": 23,
+        "documentDiskRecoveryFocusAndRevisionPreserved": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "checklist": [
+    "N043"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 247 Windows WebView2 host, actual native open dialogs, isolated synthetic local NTFS HWPX recheck",
+  "build": {
+    "appSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "shellSha256": "b58ee35854d50cc70a67cef04e89277e532dd8a6ad5ad11ba2ec1f81a7337b7c",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "sourceEvidenceSha256": "88472f035f7b314a9b371f002f8e863e6c2ec7468d275dc8ce4cb1f1806df7f9"
+  },
+  "canonicalPathProbe": {
+    "logSha256": "313eeeb74cead2f95e67c242f6af4f09ddb9fdfa42ddbaac3ca5185df72f60c1",
+    "missingDocumentWin32Error": 3,
+    "missingParentWin32Error": 2,
+    "oldParentReplacedWithRegularFileWin32Error": 3,
+    "errorKind": "NotFound"
+  },
+  "previousPathReplacementEvidence": "windows-native-hardlink-replacement-save-246.json",
+  "cases": [
+    {
+      "format": "hwpx",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "b88882e93f41d0fad32e73e7832ea55999d93c8ca67bb5bb0cff29912340170d",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "actualWindowsOpenPickerCount": 4,
+      "originalAndMovedFileId": "2e561f2b561ef377:24b92000000004000000000000000000",
+      "originalAndMovedSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "unrelatedSameNameFileId": "2e561f2b561ef377:92bb2000000005000000000000000000",
+      "unrelatedAfterParentReplacementFileId": "2e561f2b561ef377:93bb2000000004000000000000000000",
+      "unrelatedSameNameOpenedCleanTab": true,
+      "movedSameIdOpenedNewCleanTabWithoutRebindingOriginal": true,
+      "unrelatedAfterRegularFileReplacedOldParentOpenedCleanTab": true,
+      "originalTabRetainedDirtyRevisionBodyAndHandle": true,
+      "staleNormalSaveRefused": true,
+      "staleSaveFirstRejectedCommand": "read_document",
+      "staleSaveNotice": "저장하지 못했습니다. 문서는 수정 상태로 유지됩니다.\n파일을 찾을 수 없습니다.×",
+      "unchangedMovedFileAndComparisonFixtures": true,
+      "nativeWritesCommitted": 0,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "limits": [
+    "The directory rename was complete before the subsequent pick and the comparisons used the existing window-owned tokens",
+    "The original tab kept its stale writable connection; reopening the moved path did not silently retarget it",
+    "Access-denied directories, junctions, network shares, cross-window behavior and concurrent moves during final writes were outside this scenario"
+  ]
+}

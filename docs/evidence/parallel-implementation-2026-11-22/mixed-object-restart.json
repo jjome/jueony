@@ -1,0 +1,15 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "results": [
+    "hwp root shape object selection persists actual restart and rejects changed content",
+    "hwp root group object selection persists actual restart and rejects changed content",
+    "hwpx root shape object selection persists actual restart and rejects changed content",
+    "hwpx root group object selection persists actual restart and rejects changed content"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "f60f4122fd4d8e96b67aa45f8bbbe50d58e3960fcb9964e7beb52b1db450e2c3",
+  "engineWasmSha256": "2ee40ab0e6f8053cf7af68526c4b5fb496d1ff45424cda01c5b05eb57b41714a",
+  "originalReportSha256": "dab3da7c13c3f2f0d0c9663a8298d878bee5f490eabe28ea5d8b5e68d424dd05"
+}

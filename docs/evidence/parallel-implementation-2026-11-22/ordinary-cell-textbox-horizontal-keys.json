@@ -1,0 +1,302 @@
+{
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "checks": [
+    {
+      "kind": "horizontal",
+      "format": "hwp",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "horizontal",
+      "format": "hwpx",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "vertical",
+      "format": "hwp",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "vertical",
+      "format": "hwpx",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "nested",
+      "format": "hwp",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "nested",
+      "format": "hwpx",
+      "candidate": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwp",
+      "candidate": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowLeft",
+          0
+        ],
+        [
+          "ArrowLeft",
+          0
+        ],
+        [
+          "ArrowRight",
+          3
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "ordinary",
+      "format": "hwpx",
+      "candidate": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowLeft",
+          0
+        ],
+        [
+          "ArrowLeft",
+          0
+        ],
+        [
+          "ArrowRight",
+          3
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          1
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "root",
+      "format": "hwp",
+      "candidate": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    },
+    {
+      "kind": "root",
+      "format": "hwpx",
+      "candidate": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ],
+      "baseline": [
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ],
+        [
+          "ArrowRight",
+          2
+        ],
+        [
+          "ArrowLeft",
+          1
+        ]
+      ]
+    }
+  ],
+  "reportSha256": "0e04d810f445c5c6344beeb6449130b8ca9fe5cd1f13e514b4222f59888678d7"
+}

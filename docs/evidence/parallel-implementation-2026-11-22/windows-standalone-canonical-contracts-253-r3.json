@@ -1,0 +1,71 @@
+{
+  "checklist": [
+    "R13"
+  ],
+  "date": "2026-11-23",
+  "status": "passed",
+  "scope": "Windows standalone bundle launcher startup with the shipped Node runtime and empty model settings",
+  "appSha256": "8a51d86fe995be074aa27ce8a0a29a258827f3ef7b0f63b00422144faea5d411",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "bundleManifestSha256": "beb641ab2f4f016cb27153c10e28abc5190e7e768d5208ea0f1c067bdfc81ddb",
+  "packagingScriptSha256": "9455c13fbc82dc15e02e73f2c0dcb2d9b7d4211b03e694f70b42f2cbeab06c50",
+  "runtime": "v24.22.3",
+  "contractImports": [
+    {
+      "path": "contracts/body-footnote-style-request.mjs",
+      "sha256": "76328e85f5513c3b6291d14a9c6e548cb493cbe5c393d1422f58c0ead20d88a7",
+      "status": "passed"
+    },
+    {
+      "path": "contracts/cell-endnote-style-request.mjs",
+      "sha256": "3be3b6aeb0de5d67edd320710cb78c3c6095a24ffba63c7f72372220b4d3a9a2",
+      "status": "passed"
+    },
+    {
+      "path": "contracts/document-wire-schema.mjs",
+      "sha256": "16990faa7f6919e04a4c37b0ef17f822d7bbb3309ec374d7497d98ef5af9b8f9",
+      "status": "passed"
+    },
+    {
+      "path": "contracts/nested-caption-attachment-request.mjs",
+      "sha256": "8f8248aae63fdeb3306a1afc881ba1ab849815e81b1be7a10dd7707456f0fae8",
+      "status": "passed"
+    },
+    {
+      "path": "contracts/nested-fixed-field-gap-request.mjs",
+      "sha256": "d4bf60d63050df6b5d4513f6d5c22b2bf0efacb894f52cecdd04495b9de6a0c6",
+      "status": "passed"
+    },
+    {
+      "path": "contracts/repeated-title-body-row-delete-request.mjs",
+      "sha256": "527093b22111af4ce289cc48b7640325e18e05210038c1ebf3fff24184545ce3",
+      "status": "passed"
+    }
+  ],
+  "initialFailure": {
+    "code": "ERR_MODULE_NOT_FOUND",
+    "missingCanonicalContract": "cell-endnote-style-request.mjs"
+  },
+  "reports": [
+    {
+      "path": "build/completion-final/n004-standalone-mask-253-r3/unmodified-cli.json",
+      "sha256": "4d4344b62df512bcfcac2fdd7fb831d4e512931bbdb862e04b15d45683ff4318"
+    },
+    {
+      "path": "build/completion-final/n004-standalone-mask-253-r3/diagnostic-cli.json",
+      "sha256": "ce61f6a5f6ae328b79fa07b1dffa288fbffa0c7c4df77d27e7a02202f4432da9"
+    },
+    {
+      "path": "build/completion-final/n004-standalone-mask-253-r3/diagnostic-loopback.json",
+      "sha256": "ddc416d83a8d51d720ae195c95915a79624d9af41ca29ebed9bf96b6356c234d"
+    }
+  ],
+  "loopback": {
+    "healthAndSession": "HTTP 200",
+    "connections": [],
+    "unconfiguredGeneration": "HTTP 400 before provider"
+  },
+  "modelCalls": 0,
+  "externalCalls": 0,
+  "installedAnything": false
+}

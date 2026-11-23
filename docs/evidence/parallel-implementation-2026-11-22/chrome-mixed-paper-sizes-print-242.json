@@ -1,0 +1,118 @@
+{
+  "checklist": [
+    "N042"
+  ],
+  "date": "2026-11-23",
+  "browser": "Chrome/158.0.8127.37",
+  "build": {
+    "appSource": "29a684749274dbdba900abb5ca6f2bdd8aafc32ec7f7fcc7b1d9c0d8d438680e",
+    "studioPatch": "e70029dbdb3893837d9817bcab0edd8c4f749a9df864d663670fbd8a82c5d862",
+    "engineWasm": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+    "builtAt": "2026-11-22T21:24:09.397Z"
+  },
+  "rawReportSha256": "b38b9c21cd06b21e5acf98124f0dc7226ca7e0ad0f7acccb62d5b0a20063f159",
+  "samePixelRasterAcrossFormats": 3,
+  "externalRequests": 0,
+  "pageErrors": 0,
+  "outputScope": "Windows Chrome PDF output from the normal print preview",
+  "cases": [
+    {
+      "format": "hwp",
+      "pdfSha256": "fc0715a7b6565256e0c20ac3791c380102f143df1cc2ce70c857f7ee89aa22ff",
+      "sourcePreserved": true,
+      "pages": [
+        {
+          "page": 1,
+          "nominalSizeMm": [
+            210,
+            297
+          ],
+          "pdfMediaBoxPoints": [
+            594.95996,
+            841.91998
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "e3523d0a904249a45c75f8f2b9ee5dc6b35b2674cb9289dda50f953764a0f2c2"
+        },
+        {
+          "page": 2,
+          "nominalSizeMm": [
+            297,
+            210
+          ],
+          "pdfMediaBoxPoints": [
+            841.91998,
+            594.95996
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "d63308c1e69d25c920ab9fa41665e2d9089f858593f337f69b895c7d62b4864d"
+        },
+        {
+          "page": 3,
+          "nominalSizeMm": [
+            180.3,
+            241.7
+          ],
+          "pdfMediaBoxPoints": [
+            510.95999,
+            684.95996
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "fa64dad06dec7d42015a0e55597b18c88d8f9908a8b605e069e7136e47cf26ec"
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "pdfSha256": "d169b8f7e645fb8f9aaa6e99d7083eb076470210b8fbe8e6d0f4221f1723a74e",
+      "sourcePreserved": true,
+      "pages": [
+        {
+          "page": 1,
+          "nominalSizeMm": [
+            210,
+            297
+          ],
+          "pdfMediaBoxPoints": [
+            594.95996,
+            841.91998
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "e3523d0a904249a45c75f8f2b9ee5dc6b35b2674cb9289dda50f953764a0f2c2"
+        },
+        {
+          "page": 2,
+          "nominalSizeMm": [
+            297,
+            210
+          ],
+          "pdfMediaBoxPoints": [
+            841.91998,
+            594.95996
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "d63308c1e69d25c920ab9fa41665e2d9089f858593f337f69b895c7d62b4864d"
+        },
+        {
+          "page": 3,
+          "nominalSizeMm": [
+            180.3,
+            241.7
+          ],
+          "pdfMediaBoxPoints": [
+            510.95999,
+            684.95996
+          ],
+          "declaredRotation": 0,
+          "markersInsidePage": true,
+          "rasterSha256": "fa64dad06dec7d42015a0e55597b18c88d8f9908a8b605e069e7136e47cf26ec"
+        }
+      ]
+    }
+  ]
+}

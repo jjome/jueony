@@ -1,0 +1,51 @@
+diff --git a/src/renderer/composer/unchanged_native_tac.rs b/src/renderer/composer/unchanged_native_tac.rs
+index 3ae7841d..ed34fc9a 100644
+--- a/src/renderer/composer/unchanged_native_tac.rs
++++ b/src/renderer/composer/unchanged_native_tac.rs
+@@ -3,8 +3,36 @@
+ //! physical fit nor a source-row, reset, origin, or serialization authority.
+ use super::*;
+ use crate::renderer::height_measurer::MeasuredTable;
+-use crate::model::table::TablePageBreak;
++use crate::model::table::{Table, TablePageBreak};
+ fn exact(a:f64,b:f64)->bool{a.is_finite()&&b.is_finite()&&(a-b).abs()<=f64::EPSILON*a.abs().max(b.abs()).max(1.0)*8.0}
++
++fn matches_stored_height(table: &Table, measured: &MeasuredTable, dpi: f64) -> bool {
++    let declared = table.common.height as i32;
++    if exact(measured.total_height, hwpunit_to_px(declared, dpi)) {
++        return true;
++    }
++    let [cell] = table.cells.as_slice() else { return false; };
++    let [paragraph] = cell.paragraphs.as_slice() else { return false; };
++    let [line] = paragraph.line_segs.as_slice() else { return false; };
++    if table.row_count != 1 || table.col_count != 1 || table.cell_spacing != 0
++        || cell.row != 0 || cell.col != 0 || cell.row_span != 1 || cell.col_span != 1
++        || cell.width != table.common.width || cell.height != table.common.height
++        || paragraph.text.is_empty() || paragraph.stored_text_partition_is_dirty() || paragraph.cell_format_vpos_dirty
++        || line.text_start != 0 || line.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0
++        || line.vertical_pos != 0 || line.line_height != declared
++    {
++        return false;
++    }
++    // A single stored text line can fill cellSz before measurement adds its
++    // effective vertical padding. This is still the same measured cell, not
++    // evidence for resuming a previously painted table or offset.
++    let padding = cell.effective_padding(&table.padding);
++    if padding.top < 0 || padding.bottom < 0 {
++        return false;
++    }
++    let padded = declared.checked_add(cell.effective_vertical_padding_hu(&table.padding));
++    padded.is_some_and(|height| exact(measured.total_height, hwpunit_to_px(height, dpi)))
++}
+ #[allow(clippy::too_many_arguments)]
+ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Option<&Paragraph>,ci:usize,seg:&LineSeg,
+     measurements:&[MeasuredTable],styles:&ResolvedStyleSet,dpi:f64)->bool{
+@@ -32,7 +60,7 @@ pub(crate) fn unchanged_native_tac_spacing(index:usize,para:&Paragraph,next:Opti
+       || measured.caption_height!=0.0 || measured.row_heights.len()!=table.row_count as usize
+       || measured.row_heights.iter().any(|h|!h.is_finite()||*h<=0.0)
+       || measured.cumulative_heights.len()!=measured.row_heights.len()+1
+-      || !exact(measured.total_height,hwpunit_to_px(table.common.height as i32,dpi))
++      || !matches_stored_height(table,measured,dpi)
+       || !exact(*measured.cumulative_heights.last().unwrap_or(&f64::NAN),measured.total_height)
+       || table.cells.iter().any(|c|c.dirty_flag||c.paragraphs.iter().any(|p|!p.controls.is_empty()||!p.field_ranges.is_empty())) {return false;}
+     if !measured.cell_spacing.is_finite() || measured.cell_spacing<0.0 || measured.cumulative_heights.first()!=Some(&0.0){return false;}

@@ -1,0 +1,60 @@
+{
+  "checklist": [
+    "R15"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "customSourceSha256": "8aac19ae0ad5c0acf14ea952c53f4990c9f57fb7568ad089adea0d15e63ea3cd",
+    "engineWasmSha256": "66b14fa5dcc1d7bb8aad63489a0843d345c15eb1d8ebdf94d1bcbb792354bcaf",
+    "engineSourceId": "52613b588847f580",
+    "pasteIntegrationSha256": "860ccdc21d57cfc07debb3de79b93a7c5100efed2f12a69693492a80965fed21",
+    "manifestSha256": "fedb96a49ccc8ff60face2f0e249b3ad52f7aaeb14900254f1a831878db55b36",
+    "patches": 248
+  },
+  "editor": {
+    "tests": 2312,
+    "pass": 2311,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 1,
+    "reportSha256": "d4676f792b22b39e3d7fda18a288b9b10380a6f8b68a16ac6adf260353fc6139",
+    "skippedReason": "unpatched engine guard"
+  },
+  "launcher": {
+    "tests": 136,
+    "pass": 136,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "e22d5a10384fad6caf8be295232e807b8b5ba5f0a9762c79323f19dbff337201"
+  },
+  "typeDiagnostics": 0,
+  "boundaryFiles": 641,
+  "boundaryDiagnostics": 0,
+  "initialParallelBrowserRun": {
+    "failedToLaunch": 2,
+    "timedOut": 1,
+    "reportSha256": "a2bbc0ff4ed8086b3f65da8e9d9ae509436681a77e3baf4024ea564f773ad0c5"
+  },
+  "restrictedLowConcurrencyRun": {
+    "reportSha256": "430a7e16836a9777d341e81990f612ecec16dec235ac257952dabb0e21d172cd"
+  },
+  "edgeLoopbackRetry": {
+    "reportSha256": "8fb2dbf514ce811836682d6b53e4f6ddc3326c2d23df636051be50581bf7f286",
+    "timedOutSuite": "N019",
+    "resolution": "Ran the three browser regressions and then the full suite in Google Chrome."
+  },
+  "chromeFocusedRetry": {
+    "tests": 3,
+    "pass": 3,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "reportSha256": "096c5b7fcfecc246b537b757680affd362669e746f0ca15834945b7de31800fe"
+  },
+  "evidence": [
+    "body-footnote-first-paragraph-style-248.json",
+    "contiguous-body-selection-paste-undo-248.json",
+    "qwen-plain-nested-caption-repeat-248.json"
+  ]
+}

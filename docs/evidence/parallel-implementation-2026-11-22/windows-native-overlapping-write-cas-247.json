@@ -1,0 +1,78 @@
+{
+  "checklist": [
+    "N043",
+    "N044"
+  ],
+  "date": "2026-11-23",
+  "scope": "Official 247, two actual Windows WebView2 editor windows and their original native handles, synthetic local NTFS HWP/HWPX, one isolated Tauri host per format",
+  "build": {
+    "appSourceSha256": "a6c934fe3d65008098466e7d46770b2489b00dd0dd6bbe5daf4e8bec369c4693",
+    "shellSha256": "b58ee35854d50cc70a67cef04e89277e532dd8a6ad5ad11ba2ec1f81a7337b7c",
+    "engineWasmSha256": "1fe18f35308b57572e79c67e831b75d2136fc9491a6be013c9ae1d46afd0434c",
+    "sourceEvidenceSha256": "88472f035f7b314a9b371f002f8e863e6c2ec7468d275dc8ce4cb1f1806df7f9"
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "a8c2f88dc0adc9733dabfc5c7e2ffc6f9bc58cd10656624b6c7e69da4ef25e9b",
+      "desktopOwnerReportSha256": "17f7988391ccc513f779fb4f89bbdbcecab0073dd5cc0993437b1064dfae6c34",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "independentNativeWindows": 2,
+      "sameOriginalBeforeEdits": true,
+      "separateWindowAndDocumentOwners": true,
+      "originalFileIdBeforeRequests": "2e561f2b561ef377:2e4c2100000007000000000000000000",
+      "originalBytesSha256": "d18ffb78de27246f059c1b48f880e22ebbaf07aa4b7fda31c9ec94e0a11db456",
+      "originalIntactWithTwoNativeWritePostsWaiting": true,
+      "releaseDispatchGapMs": 0.3055999999924097,
+      "lastReleaseToFirstResponseMs": 32.8237999999983,
+      "committingWindow": "main",
+      "refusedWindow": "child",
+      "nativeCommitCount": 1,
+      "nativeCasRefusalCount": 1,
+      "winnerFileIdAtOriginalPath": "2e561f2b561ef377:8c502100000001000000000000000000",
+      "winnerBytesSha256": "64cf2c60ff5f40eb290260febd2ff4f48d6f9d1f3d3a1b19bb6bd089d89a7dc2",
+      "refusedWriteBytesSha256": "1a4a6b87835631fd87ed82a8ffc4fb27c5eae97314039f575e4876bbf8f454f8",
+      "refusalMessage": "다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.",
+      "winnerFileReopenedInOriginalFormat": true,
+      "bothEditorsRetainedDirtyBufferAndBinding": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    },
+    {
+      "format": "hwpx",
+      "browser": "Edg/157.0.4341.60",
+      "rawReportSha256": "6c31b66dd7be4ad108441e0dc3e78af8d0cc0967846b66b8300d9978731ec8d7",
+      "desktopOwnerReportSha256": "09e2f4d48aff5e30d70a68e413a69a7c6d2cef937f6d60318233a6b379f6f221",
+      "hostBinarySha256": "8d31969d28da72104f5a0ce3622f4a119371e18d910b8dfad0bdb5e17a3235cb",
+      "independentNativeWindows": 2,
+      "sameOriginalBeforeEdits": true,
+      "separateWindowAndDocumentOwners": true,
+      "originalFileIdBeforeRequests": "2e561f2b561ef377:f23b2100000001000000000000000000",
+      "originalBytesSha256": "354d4a443da9b017a61490fbdcb66ae07e47a6d11fc3a78e29c60f470015f543",
+      "originalIntactWithTwoNativeWritePostsWaiting": true,
+      "releaseDispatchGapMs": 0.23649999999906868,
+      "lastReleaseToFirstResponseMs": 24.130700000001525,
+      "committingWindow": "main",
+      "refusedWindow": "child",
+      "nativeCommitCount": 1,
+      "nativeCasRefusalCount": 1,
+      "winnerFileIdAtOriginalPath": "2e561f2b561ef377:08062000000002000000000000000000",
+      "winnerBytesSha256": "79e6311bd521c3fb515d77c6f09341a1621c995309051f9478f5c3782663cbb6",
+      "refusedWriteBytesSha256": "abbccf62b2d5e64893ad20e8b69b836084a07f56df21257db39c2b18ee8eadde",
+      "refusalMessage": "다른 프로그램에서 파일이 변경됐습니다. 다른 이름으로 저장해 주세요.",
+      "winnerFileReopenedInOriginalFormat": true,
+      "bothEditorsRetainedDirtyBufferAndBinding": true,
+      "noTemporaryLeftovers": true,
+      "pageErrors": 0,
+      "isolatedProcessTerminated": true
+    }
+  ],
+  "limits": [
+    "A CDP request barrier held both unmodified write_document POSTs until both native handles had supplied a different payload for the same original path",
+    "The two network continuations were sent together before either response. The broker serializes the disk commits; simultaneous physical disk writes were not tested",
+    "The test invokes the existing native writable handles directly. Ordinary Save UI behavior is covered by the separate sequential two-window evidence",
+    "Release and response times are observer timestamps from the same verification process, not timestamps inside the broker"
+  ]
+}

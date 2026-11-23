@@ -1,0 +1,114 @@
+{
+  "checklist": [
+    "N045"
+  ],
+  "date": "2026-11-23",
+  "build": {
+    "profile": "institution-offline",
+    "commit": "a8331028fa4b3fe589e9c34073272ee480af804e",
+    "appSha256": "f8e5baf079162de45a3606972e5f46fa034a128392382430a612dc01d7be648a",
+    "engineWasmSha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c",
+    "patches": 241,
+    "externalFontLiteralsDisabled": 256
+  },
+  "browser": "Chrome/158.0.8127.37",
+  "networkBoundary": "Fresh page. Chromium denies all HTTP origins except the real local launcher serving the institution build. No provider, account, or external endpoint configured.",
+  "renderer": "Canvas2D",
+  "rawReportSha256": "d3b0d525f6c26d23b132f9f22630cc25ad1c377039c1954349bd44c303867289",
+  "cases": [
+    {
+      "format": "hwp",
+      "openedVia": "Workbench standard browser file chooser",
+      "pages": [
+        {
+          "page": 1,
+          "font": "D2Coding",
+          "cssPixels": 24,
+          "bold": true,
+          "italic": false,
+          "color": "#aa2211",
+          "paintedColorPixels": 988
+        },
+        {
+          "page": 2,
+          "font": "고운바탕",
+          "cssPixels": 21.3,
+          "bold": false,
+          "italic": true,
+          "color": "#1144aa",
+          "paintedColorPixels": 162
+        }
+      ],
+      "assets": [
+        {
+          "name": "/assets/rhwp_bg-Bn1CUWyB.wasm",
+          "status": 200,
+          "bytes": 17213355,
+          "sha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c"
+        },
+        {
+          "name": "/fonts/D2Coding-Regular.woff2",
+          "status": 200,
+          "bytes": 1485508,
+          "sha256": "358df12fdf9b65d0fd31554a826f97af4eeefd96a047297a28a856315fe872c1"
+        },
+        {
+          "name": "/fonts/GowunBatang-Regular.woff2",
+          "status": 200,
+          "bytes": 495092,
+          "sha256": "0c6a288aa0c12081dccde769c312f71f290b353243747dd24fb8c57f94f01d72"
+        }
+      ],
+      "outsideRequests": 0,
+      "failedRequests": 0,
+      "pageErrors": 0
+    },
+    {
+      "format": "hwpx",
+      "openedVia": "Workbench standard browser file chooser",
+      "pages": [
+        {
+          "page": 1,
+          "font": "D2Coding",
+          "cssPixels": 24,
+          "bold": true,
+          "italic": false,
+          "color": "#aa2211",
+          "paintedColorPixels": 988
+        },
+        {
+          "page": 2,
+          "font": "고운바탕",
+          "cssPixels": 21.3,
+          "bold": false,
+          "italic": true,
+          "color": "#1144aa",
+          "paintedColorPixels": 162
+        }
+      ],
+      "assets": [
+        {
+          "name": "/assets/rhwp_bg-Bn1CUWyB.wasm",
+          "status": 200,
+          "bytes": 17213355,
+          "sha256": "572efa0508065575638af5a88f0154b80f21bb062b918d642ebf1f4e937da33c"
+        },
+        {
+          "name": "/fonts/D2Coding-Regular.woff2",
+          "status": 200,
+          "bytes": 1485508,
+          "sha256": "358df12fdf9b65d0fd31554a826f97af4eeefd96a047297a28a856315fe872c1"
+        },
+        {
+          "name": "/fonts/GowunBatang-Regular.woff2",
+          "status": 200,
+          "bytes": 495092,
+          "sha256": "0c6a288aa0c12081dccde769c312f71f290b353243747dd24fb8c57f94f01d72"
+        }
+      ],
+      "outsideRequests": 0,
+      "failedRequests": 0,
+      "pageErrors": 0
+    }
+  ]
+}

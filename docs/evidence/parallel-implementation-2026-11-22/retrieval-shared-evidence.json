@@ -1,0 +1,43 @@
+{
+  "provenance": {
+    "wasmSha256": "f7817af405a9d0cfb77ea2dab8858c28a4778af2d6ddd7d65edafd7e68ba5b35",
+    "engineJsSha256": "30e91229b8ae562ff159c7552dbff38c1a44dd123635804f57bd1d5686e1d923",
+    "manifestSha256": "45a29149ef3620674588e018868319df61caa4a9b202cb7922f3ecde01c94fb0",
+    "casesSha256": "2628da58dacb575977f5820dddf7ed090a06b1adb7a6bebb4894434098f85468",
+    "evaluationScriptSha256": "fbb8de742fe7488fdae31f7f1f8599a6265ffe351246161f3c924e3d9df21b49"
+  },
+  "physicalFileCount": 21,
+  "contractChecks": {
+    "passed": 69,
+    "failed": 0
+  },
+  "lexical": {
+    "queryCount": 22,
+    "answerableCount": 18,
+    "unanswerableCount": 4,
+    "sourceRecallAt1": 0.2777777777777778,
+    "sourceRecallAt3": 0.8888888888888888,
+    "sourceRecallAt8": 1,
+    "sourcePrecisionAt1": 0.2777777777777778,
+    "sourcePrecisionAt3": 0.2962962962962962,
+    "sourcePrecisionAt8": 0.16732804232804233,
+    "meanReciprocalRank": 0.5740740740740741,
+    "answerSpanMacroRecall": 1,
+    "unanswerableFalsePositiveQueries": 0,
+    "queriesWithQualityIssues": 13,
+    "meanExtractionMilliseconds": 281.0580136363635,
+    "meanIndexMilliseconds": 1.656931818181833,
+    "meanSearchMilliseconds": 3.264231818181749,
+    "meanContextMilliseconds": 3.4086272727273683
+  },
+  "bm25": {
+    "sourceRecallAt1": 1,
+    "sourceRecallAt8": 1,
+    "meanReciprocalRank": 1,
+    "unanswerableFalsePositiveQueries": 0,
+    "meanSearchMilliseconds": 8.389122727272706,
+    "passesAdoptionGate": false
+  },
+  "networkRequests": 0,
+  "llmCalls": 0
+}

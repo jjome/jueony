@@ -1,0 +1,66 @@
+{
+  "checklist": [
+    "N035",
+    "N037"
+  ],
+  "date": "2026-11-23",
+  "rawReportSha256": "06b217de10bde9486cc2c08f7c7cae81de2b05c9033d5014ddba7d558cc53ec4",
+  "model": "qwen35-review",
+  "engineWasmSha256": "36f8031fc63283f6e3318e3256d87f780ed33dd6c71a4ae16d0ef1c6f08ffe3b",
+  "applicationSourceSha256": "6f0384369c4f3d3ced364c4148457ae89001341049426a2e03e8e74f32d5fd61",
+  "temporaryChipCounts": [
+    1,
+    1,
+    2
+  ],
+  "sqlite": [
+    {
+      "chunk": "5eec9e3c6f4f0930eeb91d0a72848795970f06edd2808097a58f7ffd2be09960",
+      "matchedTokens": [
+        "identitysouth"
+      ],
+      "matchedValues": [
+        "68421"
+      ]
+    },
+    {
+      "chunk": "faa075bbf00a5d61816ad580b86f447dfac3bf8cd65c753d76c4394003da81a9",
+      "matchedTokens": [
+        "identitynorth"
+      ],
+      "matchedValues": [
+        "23918"
+      ]
+    }
+  ],
+  "originalsUnchanged": true,
+  "cases": {
+    "temporaryBasename": {
+      "modelCalls": 2,
+      "citations": [],
+      "documentUnchanged": true
+    },
+    "folderBasename": {
+      "modelCalls": 2,
+      "citations": [],
+      "documentUnchanged": true
+    },
+    "folderComparison": {
+      "modelCalls": 3,
+      "citations": [
+        "windows-identity-fixture/south/동명 조회.hwp · 추출문 1–4줄 · 32자 · 모델이 참조 표시",
+        "windows-identity-fixture/north/동명 조회.hwp · 추출문 1–4줄 · 32자 · 모델이 참조 표시"
+      ],
+      "documentUnchanged": true
+    },
+    "folderSingle": {
+      "modelCalls": 2,
+      "citations": [
+        "windows-identity-fixture/north/동명 조회.hwp · 32자 · 모델이 참조 표시"
+      ],
+      "documentUnchanged": true
+    }
+  },
+  "scope": "Windows Chrome file selection and linked folders, production SQLite index, actual local Qwen",
+  "errors": []
+}

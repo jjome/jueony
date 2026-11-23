@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N014"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "studioCursorSourceSha256": "d1701d173d3563b0a307761673f2fae9f4551c2da50e3835906c0f07a2153907",
+  "scope": "The caret at an automatic line break in an ordinary unrotated and unflipped root rectangular textbox without a caption, after validating both native caret positions on the same page.",
+  "formats": ["hwp", "hwpx"],
+  "restoredCaretAndReverseSelectionCases": 4,
+  "failedRestoreRollbackCases": 4,
+  "checks": ["same logical offsets, caret coordinates and selection direction", "validation failure restores the initial visual caret within the same or another root textbox", "retry succeeds and original bytes remain unchanged", "legacy bookmarks without a line-start marker retain their behavior"],
+  "beforeRestore": {
+    "path": "build/completion-final/n014-root-wrap-affinity/native-wrap-baseline.json",
+    "sha256": "4c7410200c74fc07c60b63e2fff56b6c80798b8be4c45542c4ea2fc86ca3cf35"
+  },
+  "afterRestore": {
+    "path": "build/completion-final/n014-root-wrap-affinity/native-wrap-candidate.json",
+    "sha256": "5a9a6aa65adb30310b28dc352a14a7f1a3b7161082abbe3c67b6b8ef609a4cfe"
+  },
+  "beforeFailureRollback": {
+    "path": "build/completion-final/n014-root-wrap-affinity/native-wrap-rollback-before.json",
+    "sha256": "793929f528136c9df9cf4d4fb9fc45d9b3a48f6005cb2f8bc7f246ece78448f0"
+  },
+  "afterFailureRollback": {
+    "path": "build/completion-final/n014-root-wrap-affinity/native-wrap-rollback-after.json",
+    "sha256": "7503a23f8ad6a1beaa073e554f79d49608fbe821fdd443aa4a080a88e69cb8fc"
+  },
+  "integratedReport": {
+    "path": "build/n014-root-textbox-wrap-253-integrated.tap",
+    "sha256": "199c920c42056915e1c3ff69a15a8db894f74ee05ad05f4e7ba4ee241fc99f95",
+    "passed": 60,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

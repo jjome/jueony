@@ -1,0 +1,47 @@
+{
+  "checklist": ["N018", "N034", "N044"],
+  "date": "2026-11-23",
+  "build": "253 r20",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "rollbackRenderOwner": {
+    "baseline": {"caretUpdatesOnReplacement": 1, "reportSha256": "0ba92e908e057d148c3c27f53947a2e4147ad18b8de0492c13e3b8a77f6a3fcd"},
+    "generatedR20": {"caretUpdatesOnReplacement": 0, "commitEvents": 0, "reportSha256": "0300138cb56d50810fcb5552c3e8ff8237626f8af99d3629fe6a1e2eb1bac9fb"},
+    "limit": "The InputHandler probe covers the second render and preserves replacement bytes. The host adapter's error classification and dirty-state ownership require separate verification."
+  },
+  "recoveryCoordinator": {
+    "runtime": "Actual tab recovery queue and WorkspaceStore with synthetic IndexedDB and official WASM",
+    "scenariosPassed": 7,
+    "roundTripFormats": ["hwp to hwpx", "hwpx to hwp"],
+    "baselineReportSha256": "3966fe546b9315bd01fd97b9604b6f0a68e5fb10bd5da8fd8a2fb670abcc55fb",
+    "integratedReportSha256": "15c4f0c40ecf9d92a567fbf7bd02cbe20e6acec928e913d61bf9cfb130982bdb",
+    "focusedPass": 27,
+    "focusedReportSha256": "aff04f7d9cd400387346fe6a0ae074727b02915f05fa5c682595b19a7fcaa2d9",
+    "verified": ["A delayed older write failure leaves a newer edited document's checkpoint scheduled", "A newer edit in the same document is also scheduled", "An unchanged document, clean replacement or disposed tab is not retried", "A foreign newer checkpoint survives compare and swap conflict"]
+  },
+  "nestedCellCitation": {
+    "formats": ["hwp", "hwpx"],
+    "baselineReportSha256": "2ef56f6bf54a24007fa191c95fecbfa5896916d9ae8b068754762ab30ec02978",
+    "integratedReportSha256": "40df526dcb532eb55a4375a41b80d44e13c4c63f1f80057e820ae2a34cb91d99",
+    "savedSourceOffset": 7,
+    "caretLogicalOffset": 8,
+    "positionXBeforeAfter": [235.8, 323.3],
+    "verified": ["The saved citation opens the exact trailing line in the same outer cell", "Stored address, source bytes and dirty state are unchanged", "Two embedded tables without a unique anchor do not move focus", "Neighbor cells, nested contents and floating-table controls are preserved"],
+    "officialChromeR20": {
+      "casesPassed": 6,
+      "trustedCitationClicks": 6,
+      "inlineCaretCssPx": [326.8, 159.3],
+      "floatingCaretCssPx": [247.4, 159.3],
+      "originalDiskBytesPreserved": 6,
+      "ambiguousVerificationTabsRemoved": 2,
+      "hwpCopyDifference": "Saved caret metadata only (12 byte range within DocInfo)",
+      "hwpxCopyDifference": "None",
+      "syntheticLoopbackModelReplies": 6,
+      "actualModelCalls": 0,
+      "reportSha256": "0bdc6e6c2b7d7c8e86936ee9eedc7f4e1a29136e7d57e6ffa65b980a7fce6199"
+    },
+    "limit": "The generated editor and actual saved-citation composition ran with synthetic file and tab ports. The conversion covers the first text immediately after a unique inline table in a root cell."
+  },
+  "combinedFocused": {"pass": 44, "fail": 0, "reportSha256": "587adc7d19a768915dddc4730f417932d0ad8387a51dcf23f166ea223b78beb0"},
+  "typeDiagnostics": 0,
+  "boundaryDiagnostics": 0
+}

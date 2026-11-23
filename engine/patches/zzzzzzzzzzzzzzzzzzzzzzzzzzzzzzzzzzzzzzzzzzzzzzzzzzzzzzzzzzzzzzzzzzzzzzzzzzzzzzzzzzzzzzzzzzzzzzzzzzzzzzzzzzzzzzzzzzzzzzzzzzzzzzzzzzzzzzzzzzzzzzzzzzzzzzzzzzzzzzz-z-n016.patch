@@ -1,0 +1,448 @@
+diff --git a/src/document_core/commands/formatting.rs b/src/document_core/commands/formatting.rs
+--- a/src/document_core/commands/formatting.rs
++++ b/src/document_core/commands/formatting.rs
+@@ -257,6 +257,7 @@
+             .get(sec_idx)?
+             .endnote_para_sources
+             .get(local_idx)
++            .filter(|source| source.cell_path.is_empty())
+             .cloned()
+     }
+ 
+diff --git a/src/document_core/queries/cursor_rect.rs b/src/document_core/queries/cursor_rect.rs
+--- a/src/document_core/queries/cursor_rect.rs
++++ b/src/document_core/queries/cursor_rect.rs
+@@ -5644,6 +5644,7 @@
+         section_idx: usize,
+         para_idx: usize,
+         char_offset: usize,
++        allow_fallback: bool,
+     ) -> Result<Option<String>, HwpError> {
+         use crate::renderer::render_tree::{RenderNode, RenderNodeType};
+ 
+@@ -5724,6 +5725,9 @@
+             }
+         }
+ 
++        if !allow_fallback {
++            return Ok(None);
++        }
+         let last = runs.last().unwrap();
+         let cursor_x = if !last.char_positions.is_empty() {
+             last.bbox_x + last.char_positions.last().copied().unwrap_or(0.0)
+@@ -5774,6 +5778,7 @@
+             src.section_index == section_idx
+                 && src.para_index == para_idx
+                 && src.control_index == control_idx
++                && src.cell_path.is_empty()
+                 && src.note_para_index == note_para_idx
+         })?;
+         let virtual_para_idx =
+@@ -5900,6 +5905,7 @@
+                     section_idx,
+                     virtual_para_idx,
+                     render_char_offset,
++                    true,
+                 )?
+                 .ok_or_else(|| {
+                     HwpError::RenderError("미주 커서 위치를 찾을 수 없습니다".to_string())
+@@ -5909,6 +5915,78 @@
+                 "지정된 컨트롤이 각주/미주가 아닙니다".to_string(),
+             )),
+         }
++    }
++
++    /// Read a table-cell endnote caret by its exact owner and source offset.
++    /// A root paragraph or a different cell can never satisfy this lookup.
++    pub(crate) fn table_cell_endnote_caret(
++        &self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        paragraph: usize,
++        offset: usize,
++    ) -> Result<serde_json::Value, HwpError> {
++        let unavailable = || HwpError::RenderError("표 셀 미주의 정확한 배치 위치를 찾을 수 없습니다".to_string());
++        if path.is_empty() {
++            return Err(unavailable());
++        }
++        let owner_section = self.document.sections.get(section).ok_or_else(unavailable)?;
++        let note = crate::renderer::pagination::endnote_at_path(
++            &owner_section.paragraphs, parent, control, path,
++        ).ok_or_else(unavailable)?;
++        let source = note.paragraphs.get(paragraph).ok_or_else(unavailable)?;
++        if offset > source.text.chars().count()
++            || source.controls.iter().any(|control| !matches!(control, Control::AutoNumber(_)))
++        {
++            return Err(unavailable());
++        }
++        let render_offset = if paragraph == 0 {
++            let trimmed = source.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00A0}' | '\u{2007}')).count();
++            let prefix = note_marker_text(
++                note.number, note.number_shape, note.before_decoration_letter, note.after_decoration_letter,
++            ).chars().count();
++            offset.checked_sub(trimmed).ok_or_else(unavailable)? + prefix + 1
++        } else {
++            offset
++        };
++        let mut locations = self.pagination.iter().enumerate().flat_map(|(render_section, pagination)| {
++            let matches = move |source: &crate::renderer::pagination::EndnoteParaSource| {
++                source.section_index == section && source.para_index == parent
++                    && source.cell_path == path && source.control_index == control
++                    && source.note_para_index == paragraph
++            };
++            pagination.endnote_para_sources.iter().enumerate()
++                .filter(move |(_, source)| matches(source))
++                .map(move |(index, _)| (render_section, pagination,
++                    self.document.sections[render_section].paragraphs.len() + index))
++        });
++        let (render_section, pagination, virtual_paragraph) = locations.next().ok_or_else(unavailable)?;
++        if locations.next().is_some() {
++            return Err(unavailable());
++        }
++        let page_base = self.global_page_base_for_section(render_section);
++        for (page, content) in pagination.pages.iter().enumerate() {
++            if !content.column_contents.iter().flat_map(|column| column.items.iter())
++                .any(|item| item.para_index() == virtual_paragraph) {
++                continue;
++            }
++            if let Some(rect) = self.cursor_rect_for_render_paragraph(
++                page_base + page as u32, render_section, virtual_paragraph, render_offset, false,
++            )? {
++                let caret: serde_json::Value = serde_json::from_str(&rect).map_err(|_| unavailable())?;
++                return Ok(serde_json::json!({
++                    "section": section, "parent": parent, "control": control,
++                    "path": path.iter().map(|&(table, cell, para)| serde_json::json!({
++                        "controlIndex": table, "cellIndex": cell, "cellParaIndex": para,
++                    })).collect::<Vec<_>>(),
++                    "paragraph": paragraph, "offset": offset, "renderSection": render_section,
++                    "virtualParagraph": virtual_paragraph, "caret": caret,
++                }));
++            }
++        }
++        Err(unavailable())
+     }
+ 
+     /// 각주 내 커서 위치 (커서 렉트) 계산
+diff --git a/src/document_core/queries/rendering.rs b/src/document_core/queries/rendering.rs
+--- a/src/document_core/queries/rendering.rs
++++ b/src/document_core/queries/rendering.rs
+@@ -5428,17 +5428,9 @@
+                         }
+                         for (pi, para) in sec_j.paragraphs.iter().enumerate() {
+                             for (ci, ctrl) in para.controls.iter().enumerate() {
+-                                if let crate::model::control::Control::Endnote(en) = ctrl {
+-                                    acc.push(DeferredEndnote {
+-                                        reff: EndnoteRef {
+-                                            number: en.number,
+-                                            section_index: sj,
+-                                            para_index: pi,
+-                                            control_index: ci,
+-                                        },
+-                                        endnote: (**en).clone(),
+-                                    });
+-                                }
++                                EndnoteRef::visit_control(sj, pi, ci, ctrl, &mut |reff, endnote| {
++                                    acc.push(DeferredEndnote { reff, endnote: endnote.clone() });
++                                });
+                             }
+                         }
+                     }
+@@ -6620,6 +6612,7 @@
+                             "para": src.para_index,
+                             "controlIndex": src.control_index,
+                             "noteParaIndex": src.note_para_index,
++                            "cellPath": src.cell_path,
+                         })
+                     })
+                     .unwrap_or(serde_json::Value::Null)
+diff --git a/src/renderer/layout.rs b/src/renderer/layout.rs
+--- a/src/renderer/layout.rs
++++ b/src/renderer/layout.rs
+@@ -2826,6 +2826,7 @@
+     a.section_index == b.section_index
+         && a.para_index == b.para_index
+         && a.control_index == b.control_index
++        && a.cell_path == b.cell_path
+ }
+ 
+ fn para_large_tac_picture_or_shape_height_px(para: &Paragraph, dpi: f64) -> Option<f64> {
+@@ -4933,11 +4934,7 @@
+         };
+         let sources = self.endnote_para_sources.borrow();
+         match (sources.get(local_idx), sources.get(local_idx + 1)) {
+-            (Some(cur), Some(next)) => {
+-                cur.section_index == next.section_index
+-                    && cur.para_index == next.para_index
+-                    && cur.control_index == next.control_index
+-            }
++            (Some(cur), Some(next)) => same_endnote_control(cur, next),
+             _ => false,
+         }
+     }
+@@ -5010,6 +5007,11 @@
+         let base = self.endnote_para_base.get();
+         let local_idx = para_index.checked_sub(base)?;
+         let src = self.endnote_para_sources.borrow().get(local_idx)?.clone();
++        // NoteControlRef carries a body-only address. Do not expose a wrong
++        // editable owner for equations rendered in a table-cell note.
++        if !src.cell_path.is_empty() {
++            return None;
++        }
+         Some(NoteControlRef {
+             kind: "endnote".to_string(),
+             section_index: src.section_index,
+@@ -9993,10 +9995,7 @@
+                             let next_para = paragraphs.get(next_pi)?;
+                             let next_source = self.endnote_para_source_for(next_pi)?;
+                             let current_source = current_source.as_ref()?;
+-                            let same_note = current_source.section_index
+-                                == next_source.section_index
+-                                && current_source.para_index == next_source.para_index
+-                                && current_source.control_index == next_source.control_index;
++                            let same_note = same_endnote_control(current_source, &next_source);
+                             (endnote_question_number(next_para).is_some() && !same_note)
+                                 .then_some(())
+                         })
+diff --git a/src/renderer/pagination.rs b/src/renderer/pagination.rs
+--- a/src/renderer/pagination.rs
++++ b/src/renderer/pagination.rs
+@@ -12,7 +12,7 @@
+ use super::page_layout::PageLayoutInfo;
+ use super::style_resolver::ResolvedStyleSet;
+ use crate::model::control::Control;
+-use crate::model::footnote::{Footnote, FootnoteShape};
++use crate::model::footnote::{Endnote, Footnote, FootnoteShape};
+ use crate::model::header_footer::HeaderFooterApply;
+ use crate::model::page::{ColumnDef, PageDef};
+ use crate::model::paragraph::Paragraph;
+@@ -104,8 +104,85 @@
+     pub section_index: usize,
+     /// 본문 문단 인덱스
+     pub para_index: usize,
+-    /// 문단 내 컨트롤 인덱스
++    /// Local control index in the body paragraph or the last cell paragraph.
+     pub control_index: usize,
++    /// Table control, cell and paragraph indices for every container.
++    pub cell_path: Vec<(usize, usize, usize)>,
++}
++
++impl EndnoteRef {
++    pub(crate) fn matches_owner(&self, other: &Self) -> bool {
++        self.section_index == other.section_index
++            && self.para_index == other.para_index
++            && self.control_index == other.control_index
++            && self.cell_path == other.cell_path
++    }
++
++    pub(crate) fn visit_control<'a>(
++        section_index: usize,
++        para_index: usize,
++        control_index: usize,
++        control: &'a Control,
++        visit: &mut impl FnMut(Self, &'a Endnote),
++    ) {
++        fn walk<'a>(
++            section_index: usize,
++            para_index: usize,
++            control_index: usize,
++            control: &'a Control,
++            path: &mut Vec<(usize, usize, usize)>,
++            visit: &mut impl FnMut(EndnoteRef, &'a Endnote),
++        ) {
++            match control {
++                Control::Endnote(note) => visit(
++                    EndnoteRef {
++                        number: note.number,
++                        section_index,
++                        para_index,
++                        control_index,
++                        cell_path: path.clone(),
++                    },
++                    note,
++                ),
++                Control::Table(table) if path.len() < 8 => {
++                    for (cell_index, cell) in table.cells.iter().enumerate() {
++                        for (cell_para_index, paragraph) in cell.paragraphs.iter().enumerate() {
++                            path.push((control_index, cell_index, cell_para_index));
++                            for (child_index, child) in paragraph.controls.iter().enumerate() {
++                                walk(section_index, para_index, child_index, child, path, visit);
++                            }
++                            path.pop();
++                        }
++                    }
++                }
++                _ => {}
++            }
++        }
++
++        walk(section_index, para_index, control_index, control, &mut Vec::new(), visit);
++    }
++}
++
++pub(crate) fn endnote_at_path<'a>(
++    paragraphs: &'a [Paragraph],
++    para_index: usize,
++    control_index: usize,
++    cell_path: &[(usize, usize, usize)],
++) -> Option<&'a Endnote> {
++    if cell_path.len() > 8 {
++        return None;
++    }
++    let mut paragraph = paragraphs.get(para_index)?;
++    for &(table_index, cell_index, cell_para_index) in cell_path {
++        let Control::Table(table) = paragraph.controls.get(table_index)? else {
++            return None;
++        };
++        paragraph = table.cells.get(cell_index)?.paragraphs.get(cell_para_index)?;
++    }
++    match paragraph.controls.get(control_index)? {
++        Control::Endnote(note) => Some(note),
++        _ => None,
++    }
+ }
+ 
+ /// [미주 배치 — END_OF_DOCUMENT] 문서 끝으로 미룬, 앞선 구역의 미주 하나.
+@@ -139,8 +216,10 @@
+     pub section_index: usize,
+     /// 원본 Endnote 컨트롤이 있는 본문 문단 인덱스
+     pub para_index: usize,
+-    /// 본문 문단 내 Endnote 컨트롤 인덱스
++    /// Local Endnote control index at its owner paragraph.
+     pub control_index: usize,
++    /// Table-cell owner path, empty for body notes.
++    pub cell_path: Vec<(usize, usize, usize)>,
+     /// Endnote 내부 문단 인덱스
+     pub note_para_index: usize,
+ }
+diff --git a/src/renderer/typeset/notes/endnotes/content.rs b/src/renderer/typeset/notes/endnotes/content.rs
+--- a/src/renderer/typeset/notes/endnotes/content.rs
++++ b/src/renderer/typeset/notes/endnotes/content.rs
+@@ -1,7 +1,7 @@
+ //! 미주 참조 해석과 번호 문자 준비. 원본 IR은 변경하지 않는다.
+ 
+ use crate::renderer::typeset::{
+-    format_number, Control, EndnoteDeferral, EndnoteRef, Paragraph, RenderNumberFormat,
++    format_number, EndnoteDeferral, EndnoteRef, Paragraph, RenderNumberFormat,
+ };
+ 
+ /// [미주 배치] `en_ref` 의 미주 본문(en_ctrl)을 해석한다. 현재 구역 미주면 본문
+@@ -14,22 +14,17 @@
+     deferral: &'a EndnoteDeferral<'a>,
+ ) -> Option<&'a crate::model::footnote::Endnote> {
+     if en_ref.section_index == section_index {
+-        match paragraphs
+-            .get(en_ref.para_index)
+-            .and_then(|p| p.controls.get(en_ref.control_index))
+-        {
+-            Some(Control::Endnote(en_ctrl)) => Some(en_ctrl.as_ref()),
+-            _ => None,
+-        }
++        crate::renderer::pagination::endnote_at_path(
++            paragraphs,
++            en_ref.para_index,
++            en_ref.control_index,
++            &en_ref.cell_path,
++        )
+     } else if let EndnoteDeferral::RenderAll(deferred) = deferral {
+         deferred
+             .iter()
+-            .find(|d| {
+-                d.reff.section_index == en_ref.section_index
+-                    && d.reff.para_index == en_ref.para_index
+-                    && d.reff.control_index == en_ref.control_index
+-            })
+-            .map(|d| &d.endnote)
++            .find(|entry| entry.reff.matches_owner(en_ref))
++            .map(|entry| &entry.endnote)
+     } else {
+         None
+     }
+diff --git a/src/renderer/typeset/notes/endnotes/paragraph.rs b/src/renderer/typeset/notes/endnotes/paragraph.rs
+--- a/src/renderer/typeset/notes/endnotes/paragraph.rs
++++ b/src/renderer/typeset/notes/endnotes/paragraph.rs
+@@ -122,6 +122,7 @@
+                 section_index: en_ref.section_index,
+                 para_index: en_ref.para_index,
+                 control_index: en_ref.control_index,
++                cell_path: en_ref.cell_path.clone(),
+                 note_para_index: ep_idx,
+             });
+             last_render_endnote_para_local_idx = Some(en_para_local_idx);
+@@ -1288,6 +1289,7 @@
+                         section_index: en_ref.section_index,
+                         para_index: en_ref.para_index,
+                         control_index: en_ref.control_index,
++                        cell_path: en_ref.cell_path.clone(),
+                         note_para_index: ep_idx + 1,
+                     });
+                     last_render_endnote_para_local_idx = Some(st.endnote_paragraphs.len() - 1);
+diff --git a/src/renderer/typeset/section/controls.rs b/src/renderer/typeset/section/controls.rs
+--- a/src/renderer/typeset/section/controls.rs
++++ b/src/renderer/typeset/section/controls.rs
+@@ -605,13 +605,9 @@
+                         native_hwp5_footnote_break,
+                     );
+                 }
+-                Control::Endnote(en_ctrl) => {
+-                    // [Task #836] 미주 수집 — 문서 끝에 모아서 렌더
+-                    st.collect_endnote(EndnoteRef {
+-                        number: en_ctrl.number,
+-                        section_index,
+-                        para_index: para_idx,
+-                        control_index: ctrl_idx,
++                Control::Endnote(_) | Control::Table(_) => {
++                    EndnoteRef::visit_control(section_index, para_idx, ctrl_idx, ctrl, &mut |note, _| {
++                        st.collect_endnote(note);
+                     });
+                 }
+                 _ => {}
+diff --git a/src/wasm_api.rs b/src/wasm_api.rs
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -5294,6 +5294,44 @@
+             control_idx as usize,
+         )
+         .map_err(|e| e.into())
++    }
++
++    /// Cursor geometry for an endnote owned by an exact table-cell path.
++    #[wasm_bindgen(js_name = getTableCellEndnoteCaret)]
++    pub fn get_table_cell_endnote_caret(
++        &self,
++        section_idx: u32,
++        parent_para_idx: u32,
++        path_json: &str,
++        control_idx: u32,
++        note_para_idx: u32,
++        char_offset: u32,
++    ) -> Result<String, JsValue> {
++        #[derive(serde::Deserialize)]
++        #[serde(rename_all = "camelCase", deny_unknown_fields)]
++        struct Step {
++            control_index: usize,
++            cell_index: usize,
++            cell_para_index: usize,
++        }
++        let invalid_path = || JsValue::from_str("표 셀 미주 경로 형식이 올바르지 않습니다.");
++        if path_json.len() > 1024 {
++            return Err(invalid_path());
++        }
++        let steps: Vec<Step> = serde_json::from_str(path_json).map_err(|_| invalid_path())?;
++        if steps.is_empty() || steps.len() > 8 {
++            return Err(invalid_path());
++        }
++        let path: Vec<_> = steps.into_iter()
++            .map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect();
++        self.core.table_cell_endnote_caret(
++            section_idx as usize,
++            parent_para_idx as usize,
++            &path,
++            control_idx as usize,
++            note_para_idx as usize,
++            char_offset as usize,
++        ).map(|value| value.to_string()).map_err(Into::into)
+     }
+ 
+     /// 각주/미주 내부 커서 렉트 계산

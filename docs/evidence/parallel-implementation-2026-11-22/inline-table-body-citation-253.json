@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["N034"],
+  "status": "integrated-focused-tests-passed",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "formats": ["hwp", "hwpx"],
+  "scope": "Move to a verified body citation in a paragraph containing an inline table. Convert its stored Unicode scalar to a logical editor caret only at the navigation boundary.",
+  "baseline": "A citation immediately after the table had the correct text offset 5, but navigating directly to logical position 5 placed the caret at the object's anchor.",
+  "checks": ["Logical offset 6 lands on the referenced line after the inline table in both formats", "Plain body text, text following a floating table, and table-cell citation paths retain their original addresses", "Out-of-range body positions are rejected and exports retain their original bytes"],
+  "nativeReport": {
+    "path": "build/completion-final/n034-inline-citation-offset-253/native.json",
+    "sha256": "2406bc7c652c6828bc44a8eba2d87cfa2d3afacffcef83a382513b6a9e9a3676"
+  },
+  "integratedReport": {
+    "path": "build/n033-n034-n044-253-integrated.tap",
+    "sha256": "5ddaa1fc7610508b4ac5371e6b6b35e3fe4447b36165096fcf7207ff33765c40",
+    "passed": 44,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

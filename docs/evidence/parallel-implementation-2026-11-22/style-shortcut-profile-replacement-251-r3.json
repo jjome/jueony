@@ -1,0 +1,115 @@
+{
+  "checklist": [
+    "N013"
+  ],
+  "date": "2026-11-23",
+  "status": "passed",
+  "browser": "Google Chrome",
+  "case": "Retain per-profile keyboard bindings and prevent stale assignments from changing another document",
+  "verifiedBuild": {
+    "appSha256": "ca433488944c07c4e025af2de5b3a4a1c7b095c12e37d0d9e95b852c75309685",
+    "wasmSha256": "f5c5dc9272dbe777bcc22a7299777eaa2c5a8523f01d97492110f87429d0377c"
+  },
+  "rawReport": {
+    "path": "build/completion-final/n013-shortcut-scope-251/official-251-r3.json",
+    "sha256": "bffc610040e5965907323110644fc1944543b2e327874d13b0a62a54768febb0"
+  },
+  "firstAttempt": {
+    "path": "build/completion-final/n013-shortcut-scope-251/official-251-r2.json",
+    "outcome": "The harness called a shell menu command from a standalone Studio; reran from the normal shell menu."
+  },
+  "formats": [
+    {
+      "format": "hwp",
+      "defaultStyle": "바탕글",
+      "toolbarResult": {
+        "style": "바탕글",
+        "focused": "BUTTON",
+        "focusText": "스타일 번호키",
+        "hint": ""
+      },
+      "toolbarEvents": [
+        {
+          "trusted": true,
+          "tag": "BUTTON"
+        },
+        {
+          "trusted": true,
+          "tag": "BUTTON"
+        }
+      ],
+      "toolbarPreserved": true,
+      "retainedSlots": [
+        {
+          "slot": 0,
+          "styleId": 0,
+          "styleName": "바탕글",
+          "styleType": 0,
+          "source": "document"
+        },
+        {
+          "slot": 1,
+          "styleId": 22,
+          "styleName": "검토 전용 번호키",
+          "styleType": 0,
+          "source": "document"
+        }
+      ],
+      "bodyStoredStyle": "검토 전용 번호키",
+      "reopened": true,
+      "wrongCatalogPreserved": true,
+      "changedProfilePreserved": true,
+      "replacementReopened": true,
+      "replacementStoredStyle": "기관 보고서 교체 스타일",
+      "oldProfileSha256": "bb7aa73a0f690c71c33fc6ee7a97e13da1807735ea0f7160f35a6474fd87b616",
+      "replacementProfileSha256": "a5832465584bf3e773138e184a26dbd46c5f66406ceb1627da1f7bdc913dfeb0"
+    },
+    {
+      "format": "hwpx",
+      "defaultStyle": "바탕글",
+      "toolbarResult": {
+        "style": "바탕글",
+        "focused": "BUTTON",
+        "focusText": "스타일 번호키",
+        "hint": ""
+      },
+      "toolbarEvents": [
+        {
+          "trusted": true,
+          "tag": "BUTTON"
+        },
+        {
+          "trusted": true,
+          "tag": "BUTTON"
+        }
+      ],
+      "toolbarPreserved": true,
+      "retainedSlots": [
+        {
+          "slot": 0,
+          "styleId": 0,
+          "styleName": "바탕글",
+          "styleType": 0,
+          "source": "document"
+        },
+        {
+          "slot": 1,
+          "styleId": 22,
+          "styleName": "검토 전용 번호키",
+          "styleType": 0,
+          "source": "document"
+        }
+      ],
+      "bodyStoredStyle": "검토 전용 번호키",
+      "reopened": true,
+      "wrongCatalogPreserved": true,
+      "changedProfilePreserved": true,
+      "replacementReopened": true,
+      "replacementStoredStyle": "기관 보고서 교체 스타일",
+      "oldProfileSha256": "bb7aa73a0f690c71c33fc6ee7a97e13da1807735ea0f7160f35a6474fd87b616",
+      "replacementProfileSha256": "a5832465584bf3e773138e184a26dbd46c5f66406ceb1627da1f7bdc913dfeb0"
+    }
+  ],
+  "externalBrowserRequests": 0,
+  "browserErrors": 0
+}

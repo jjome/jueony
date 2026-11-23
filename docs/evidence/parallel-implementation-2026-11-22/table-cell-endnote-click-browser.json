@@ -1,0 +1,170 @@
+{
+  "results": [
+    {
+      "name": "endnote-section-end.hwp",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "bodyPosition": {
+        "sectionIndex": 0,
+        "paragraphIndex": 0,
+        "charOffset": 8,
+        "cursorRect": {
+          "pageIndex": 0,
+          "x": 178.8,
+          "y": 132.3,
+          "height": 13.3
+        }
+      },
+      "rootPosition": {
+        "sectionIndex": 0,
+        "paragraphIndex": 4,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 0,
+          "x": 172.9,
+          "y": 269.2,
+          "height": 12
+        }
+      },
+      "rootNoteMode": false,
+      "preservedActiveRootNote": true
+    },
+    {
+      "name": "endnote-section-end.hwpx",
+      "page": 0,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "bodyPosition": {
+        "sectionIndex": 0,
+        "paragraphIndex": 0,
+        "charOffset": 8,
+        "cursorRect": {
+          "pageIndex": 0,
+          "x": 178.8,
+          "y": 132.3,
+          "height": 13.3
+        }
+      },
+      "rootPosition": {
+        "sectionIndex": 0,
+        "paragraphIndex": 4,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 0,
+          "x": 172.9,
+          "y": 269.2,
+          "height": 12
+        }
+      },
+      "rootNoteMode": false,
+      "preservedActiveRootNote": true
+    },
+    {
+      "name": "endnote-document-end.hwp",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "bodyPosition": {
+        "sectionIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 1,
+          "x": 175.6,
+          "y": 132.3,
+          "height": 13.3
+        }
+      },
+      "rootPosition": {
+        "sectionIndex": 1,
+        "paragraphIndex": 2,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 1,
+          "x": 172.9,
+          "y": 188.6,
+          "height": 12
+        }
+      },
+      "rootNoteMode": false,
+      "preservedActiveRootNote": true
+    },
+    {
+      "name": "endnote-document-end.hwpx",
+      "page": 1,
+      "path": [
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 1,
+          "controlIndex": 0
+        },
+        {
+          "cellIndex": 0,
+          "cellParaIndex": 0,
+          "controlIndex": 0
+        }
+      ],
+      "bodyPosition": {
+        "sectionIndex": 1,
+        "paragraphIndex": 0,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 1,
+          "x": 175.6,
+          "y": 132.3,
+          "height": 13.3
+        }
+      },
+      "rootPosition": {
+        "sectionIndex": 1,
+        "paragraphIndex": 2,
+        "charOffset": 9,
+        "cursorRect": {
+          "pageIndex": 1,
+          "x": 172.9,
+          "y": 188.6,
+          "height": 12
+        }
+      },
+      "rootNoteMode": false,
+      "preservedActiveRootNote": true
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "b0c4531b33b7573370190bc972980e0d559d903d5e60e59b1299e6f93dc6911f",
+  "engineWasmSha256": "cbbbec98270fe65ad40f9d945834dd63816de8a800e9555caf0726c378bf607c"
+}

@@ -1,0 +1,18 @@
+{
+  "results": [
+    "closing a stalled new tab reactivates the prior document and preserves its checkpoint"
+  ],
+  "observations": [
+    {
+      "stalledNewTabClosed": true,
+      "previousTabReactivated": true,
+      "checkpointContentAndViewUnchanged": true
+    }
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": [],
+  "customSourceSha256": "e221e6af30fc8d9b8f6f33cdf5e8ccf32c6b2d4816f6923475c4c4c11f58df3c",
+  "engineWasmSha256": "2429102f5d038417a0bcaff9f64eddc135d6d2a59158dba5726ef9c24792dbc1"
+}

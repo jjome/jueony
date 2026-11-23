@@ -38,6 +38,23 @@ test('write and readback failures restore the exact previous profile or report u
     assert.throws(()=>commitPortableStyleGalleryImport(state.storage,preview),(error:any)=>error instanceof StyleGalleryPortableStorageError&&error.settingsState==='unchanged');assert.equal(state.raw(),before,failure);}
 });
 
+test('readback preserves a different valid profile or deletion committed by another window',async t=>{
+  const before=JSON.stringify(profile());
+  for(const concurrent of [JSON.stringify(profile('다른 창의 최신 프로필')),null])await t.test(concurrent===null?'deletion':'replacement',()=>{
+    const state=memory(before);
+    const preview=previewPortableStyleGalleryImport(state.storage,JSON.stringify(profile('교체 프로필')));
+    const write=state.storage.setItem;
+    let writes=0;
+    state.storage.setItem=(key,next)=>{
+      write(key,next);
+      if(++writes===1)state.set(concurrent);
+    };
+    assert.throws(()=>commitPortableStyleGalleryImport(state.storage,preview),StyleGalleryPortableStorageError);
+    assert.equal(state.raw(),concurrent);
+    assert.equal(writes,1);
+  });
+});
+
 test('UI-imported profile drives the existing preview/apply path and survives HWP/HWPX reopen', {skip:!process.env.JUEONY_ENGINE_PACKAGE}, async()=>{
   const root=resolve(process.env.JUEONY_ENGINE_PACKAGE!),engine:any=await import(pathToFileURL(resolve(root,'rhwp.js')).href+`?n013=${Date.now()}`);await engine.default({module_or_path:await readFile(resolve(root,'rhwp_bg.wasm'))});
   const state=memory(),importPreview=previewPortableStyleGalleryImport(state.storage,JSON.stringify(profile()));commitPortableStyleGalleryImport(state.storage,importPreview);

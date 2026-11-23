@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-23",
+  "status": "integrated-focused-tests-passed",
+  "engine": {
+    "sourceId": "8205045129c13fc7",
+    "patchCount": 253,
+    "wasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b"
+  },
+  "N011": {
+    "formats": ["hwp", "hwpx"],
+    "baseline": "Both Korean and English duplicate names could be cut between the UTF-16 units of an emoji. The malformed preview names differed from the saved names in both formats.",
+    "checks": ["the original names remain unchanged", "both saved collision names match the preview after reopening", "malformed UTF-16 in a package name is rejected before any write"],
+    "baselineTest": {
+      "path": "build/n011-style-package-unicode-baseline.tap",
+      "sha256": "53ce8f3ae3c90a6d47f291ee389cebbe597373f79ce3f3f0e1fa4ab4b651ff9b",
+      "failed": 2
+    }
+  },
+  "N029": {
+    "formats": ["hwp", "hwpx"],
+    "baseline": "The two-column, 12.7 mm operation changed the stored column type from parallel to normal. The verified review displayed a generic column change.",
+    "verifiedReview": "1구역 · 다단 · 단 종류 평행 → 일반",
+    "checks": ["original document unchanged", "edited column definition verified after save and reopen", "count, width mode and gap changes display stored before and after values in the changed section"],
+    "beforeReport": {
+      "path": "build/completion-final/n029-column-review-253/baseline.json",
+      "sha256": "cb7524af85fdd83ddf42a133c486a298f2ba4c59ac2e904d550a3b3b10c03ce5"
+    },
+    "afterReport": {
+      "path": "build/completion-final/n029-column-review-253/candidate.json",
+      "sha256": "48e189477745d2aae2853a9c4777128c0b224fa43670e91ae73384dc476e0de5"
+    }
+  },
+  "N032": {
+    "documentModes": ["compact", "windowed"],
+    "baseline": "Following an unverified citation, a successful read of an empty or whitespace-only paragraph counted as repair evidence. Four simulated final replies could publish an unsupported amount.",
+    "checks": ["blank-only recovery returns an explicit unavailable result", "a paragraph containing the amount still supports recovery", "an ordinary blank-paragraph answer remains available", "all cases make zero document edits"],
+    "beforeReport": {
+      "path": "build/n032-verified-repair-baseline.tap",
+      "sha256": "ea52711137ff9c42285422589bcb32ca62b90986f8897257d767be1a09464a96",
+      "failedCases": 4
+    }
+  },
+  "integratedTests": {
+    "editor": {
+      "path": "build/n011-n029-n032-253-integrated.tap",
+      "sha256": "4f8d24a9fefc861c99c2957fdbe53381612541da4b17cb6e135046cd91ac51ce",
+      "passed": 73,
+      "failed": 0
+    },
+    "launcherSimulatedModelContract": {
+      "path": "build/n032-253-launcher-expanded-model-integrated.tap",
+      "sha256": "c7eca1021aafcd9fa4295b5fbf7ef4fbcf6f506a19261707c3c23b8f2d65b6d9",
+      "passed": 44,
+      "failed": 0
+    },
+    "typeDiagnostics": 0,
+    "moduleBoundaryFiles": 650,
+    "moduleBoundaryDiagnostics": 0
+  },
+  "targetedExternalRequests": 0,
+  "targetedActualModelRequests": 0,
+  "targetedBrowserRuns": 0
+}

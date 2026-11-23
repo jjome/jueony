@@ -1,0 +1,74 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "local-table-size-review",
+  "cases": [
+    {
+      "format": "hwp",
+      "paragraphs": 36,
+      "documentLength": 132352,
+      "read": {
+        "id": "s0p35",
+        "text": "검토중",
+        "editable": true,
+        "length": 17,
+        "start": 2,
+        "end": 5,
+        "nextOffset": 5
+      },
+      "modelHttpStatuses": [
+        200,
+        200
+      ],
+      "operation": {
+        "kind": "replace_body_text",
+        "target": "s0p35",
+        "start": 2,
+        "count": 3,
+        "text": "검토완료"
+      },
+      "refusedOutOfRange": true,
+      "unchangedAfterRefusal": true,
+      "unreadTextWithheld": true,
+      "otherParagraphsPreserved": true,
+      "savedAndReopened": true,
+      "sourceSha256": "254994190f7d7b7d20540ce6062ae98719613decaacfbd71610fde0b8925ce94",
+      "savedSha256": "c3c035be225553ba65df4601cc7bb7a9a90d78a12abad564dfbbd2d97d938a5b"
+    },
+    {
+      "format": "hwpx",
+      "paragraphs": 36,
+      "documentLength": 132352,
+      "read": {
+        "id": "s0p35",
+        "text": "검토중",
+        "editable": true,
+        "length": 17,
+        "start": 2,
+        "end": 5,
+        "nextOffset": 5
+      },
+      "modelHttpStatuses": [
+        200,
+        200
+      ],
+      "operation": {
+        "kind": "replace_body_text",
+        "target": "s0p35",
+        "start": 2,
+        "count": 3,
+        "text": "검토완료"
+      },
+      "refusedOutOfRange": true,
+      "unchangedAfterRefusal": true,
+      "unreadTextWithheld": true,
+      "otherParagraphsPreserved": true,
+      "savedAndReopened": true,
+      "sourceSha256": "3bf91165875fbb3171dac1de7a074503291d01cb94b1b6e00bdab556353936b2",
+      "savedSha256": "466bd3511b538a58b7ff014be8bb1a0918f6d69049ff5e65c1723c50624c05d8"
+    }
+  ],
+  "errors": [],
+  "externalRequests": [],
+  "customSourceSha256": "73315e71e552789813c2035dc41b9cf6ed9146c395de63cdb3f655064d54e44d",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c"
+}

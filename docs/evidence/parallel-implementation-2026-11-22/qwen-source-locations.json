@@ -1,0 +1,92 @@
+{
+  "model": "local-table-size-review",
+  "applicationSourceSha256": "6f8688f888f997b7f7b626ea9bff014d1035c7d8220d3c5d2949ca4e70188342",
+  "engineWasmSha256": "2ee40ab0e6f8053cf7af68526c4b5fb496d1ff45424cda01c5b05eb57b41714a",
+  "sourceSha256": "4f6eb57e58e24ad249aea83328fdfa3f0a5eb30884c788c4e35d67cfffb2a5e9",
+  "checks": {
+    "discovery": true,
+    "connection": {
+      "httpStatus": 200,
+      "message": "연결 테스트 성공 · 문서/대화/자료 전송 없음. 새로 입력한 키는 테스트로 저장되지 않습니다. 저장하려면 다시 입력하고 연결 저장을 누르세요."
+    },
+    "toolProbe": {
+      "httpStatus": 200,
+      "message": "모델이 실제 조회 도구 호출을 반환했습니다."
+    },
+    "savedInIsolatedSession": true,
+    "documentTools": {
+      "answer": "검수 사업비 합계는 12,500천원입니다.\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+      "error": "",
+      "unchanged": true,
+      "turns": [
+        "tools",
+        "final"
+      ],
+      "verifiedReadReturned": true
+    },
+    "exactAmount": true,
+    "hwpReferenceAddresses": [
+      {
+        "format": "hwp",
+        "value": "4,280천원",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 1,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        "sourceId": "attachment:d234be36-c46f-4bad-9f9b-bfa76cea2835",
+        "citations": [
+          "verified-address.hwp · 29자 · 모델이 참조 표시\n임시 첨부 시점의 파일. 한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 각주·미주 내부는 근거 주소를 제공하지 않습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+        ],
+        "originalPreserved": true,
+        "answer": "4,280천원\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "unchanged": true
+      },
+      {
+        "format": "hwpx",
+        "value": "8,222천원",
+        "address": {
+          "kind": "hwp",
+          "section": 0,
+          "paragraph": 1,
+          "offset": 0,
+          "cell": {
+            "controlIndex": 0,
+            "cellIndex": 1,
+            "cellParagraph": 0,
+            "row": 0,
+            "column": 1
+          }
+        },
+        "sourceId": "attachment:82efe5d7-7ae7-430d-a74e-3cef45b968f2",
+        "citations": [
+          "verified-address.hwpx · 29자 · 모델이 참조 표시\n임시 첨부 시점의 파일. 한글 문서의 Unicode 추출문. 그림 속 글자는 제외했습니다. 각주·미주 내부는 근거 주소를 제공하지 않습니다. 주소가 표시되지 않은 부분은 추출문 줄 번호로 확인할 수 있습니다. SHA-256은 첨부 파일 기준. 앱 새로고침 시 첨부 해제."
+        ],
+        "originalPreserved": true,
+        "answer": "8,222천원\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+        "error": "",
+        "unchanged": true
+      }
+    ],
+    "lateSpreadsheetCell": {
+      "answer": "98760\n\n문서에 적용한 변경은 없습니다.\n쪽 배치 1쪽에서 확인할 항목 0건. 검토 메뉴에서 위치를 확인할 수 있습니다.",
+      "error": "",
+      "unchanged": true,
+      "addresses": 160,
+      "reread": "98760",
+      "originalPreserved": true
+    }
+  },
+  "errors": [],
+  "externalRequests": [],
+  "originalReportSha256": "77010a7bb85c2c2bf552d037f793b85fb7aedc404f43a59474692b88f6bd200a"
+}

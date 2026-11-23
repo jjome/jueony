@@ -1,0 +1,28 @@
+{
+  "date": "2026-11-23",
+  "checklist": ["G125"],
+  "status": "integrated-native-tests-passed",
+  "engineSourceId": "8205045129c13fc7",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "patchCount": 253,
+  "formats": ["hwp", "hwpx"],
+  "beforeFindings": {"inside": 0, "partlyClipped": 0, "fullyOutside": 0},
+  "afterFindingsPerFormat": {"inside": 0, "partlyClipped": 1, "fullyOutside": 0},
+  "wrongHitAndMissingFrameRejected": true,
+  "unchangedNestedControls": 6,
+  "originalExportBytesPreserved": true,
+  "description": "A clipped right caption of a root body table links to its first glyph when the frame, source run, caret and hit test agree on the same owner.",
+  "beforeAndAfterReport": {
+    "path": "build/completion-final/g125-root-caption-paper-253-r4/result.json",
+    "sha256": "44df194a1042e066fa1b5385c92e12b32bd1ae09282e9fe847d7bc315c5ccda1"
+  },
+  "integratedTest": {
+    "path": "build/g125-root-table-right-caption-253-integrated.tap",
+    "sha256": "bdaa3d4b9d769bae5b99f7452d8c3934f97743e4f0eeff6a6b30cdce2c314b8c",
+    "passed": 11,
+    "failed": 0
+  },
+  "targetedBrowserRuns": 0,
+  "targetedActualModelRequests": 0,
+  "targetedExternalRequests": 0
+}

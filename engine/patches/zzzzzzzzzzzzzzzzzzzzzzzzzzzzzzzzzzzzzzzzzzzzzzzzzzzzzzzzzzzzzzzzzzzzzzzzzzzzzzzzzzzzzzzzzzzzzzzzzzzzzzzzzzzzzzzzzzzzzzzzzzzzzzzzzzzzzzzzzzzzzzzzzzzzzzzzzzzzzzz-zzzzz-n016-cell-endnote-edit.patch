@@ -1,0 +1,349 @@
+--- a/src/document_core/commands/footnote_ops.rs
++++ b/src/document_core/commands/footnote_ops.rs
+@@ -514,25 +514,166 @@
+         }
+     }
+ 
+-    fn finish_root_note_content_edit(&mut self, section_idx: usize, para_idx: usize, control_idx: usize) {
++    fn note_content_render_section(&self, section_idx: usize, is_endnote: bool) -> usize {
+         use crate::model::footnote::FootnotePlacement;
+ 
+-        let section = &self.document.sections[section_idx];
+-        let control = &section.paragraphs[para_idx].controls[control_idx];
+-        let render_section = if matches!(control, Control::Endnote(_))
+-            && matches!(section.section_def.endnote_shape.placement, FootnotePlacement::EachColumn)
+-        {
++        if is_endnote && matches!(self.document.sections[section_idx].section_def.endnote_shape.placement, FootnotePlacement::EachColumn) {
+             self.document.sections.len() - 1
+         } else {
+             section_idx
+-        };
+-
++        }
++    }
++
++    fn finish_note_content_edit(&mut self, section_idx: usize, render_section: usize) {
+         self.document.sections[section_idx].raw_stream = None;
+         self.mark_section_dirty(section_idx);
+         if render_section != section_idx {
+             self.mark_section_dirty(render_section);
+         }
+         self.paginate_if_needed();
++    }
++
++    fn finish_root_note_content_edit(&mut self, section_idx: usize, para_idx: usize, control_idx: usize) {
++        let control = &self.document.sections[section_idx].paragraphs[para_idx].controls[control_idx];
++        let render_section = self.note_content_render_section(section_idx, matches!(control, Control::Endnote(_)));
++        self.finish_note_content_edit(section_idx, render_section);
++    }
++
++    fn table_cell_endnote_mut(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++    ) -> Result<&mut crate::model::footnote::Endnote, HwpError> {
++        let unavailable = || HwpError::RenderError("편집할 표 셀 미주를 찾을 수 없습니다".to_string());
++        if path.is_empty() || path.len() > 8 || self.document.header.encrypted
++            || self.document.header.distribution || self.document.provenance.hwp3_lineage {
++            return Err(unavailable());
++        }
++        let mut host = self.document.sections.get_mut(section)
++            .and_then(|section| section.paragraphs.get_mut(parent)).ok_or_else(unavailable)?;
++        for &(table_index, cell_index, cell_paragraph) in path {
++            let Some(Control::Table(table)) = host.controls.get_mut(table_index) else {
++                return Err(unavailable());
++            };
++            let cell = table.cells.get_mut(cell_index).ok_or_else(unavailable)?;
++            if table.common.locked || cell.cell_protect() || cell.field_name.is_some() || cell.text_direction != 0 {
++                return Err(unavailable());
++            }
++            host = cell.paragraphs.get_mut(cell_paragraph).ok_or_else(unavailable)?;
++        }
++        match host.controls.get_mut(control) {
++            Some(Control::Endnote(note)) if note.list_header_property == 0 => Ok(note),
++            _ => Err(unavailable()),
++        }
++    }
++
++    fn table_cell_endnote_edit_width(
++        &self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        paragraph: usize,
++        render_section: usize,
++    ) -> Option<f64> {
++        let render = self.document.sections.get(render_section)?;
++        let pagination = self.pagination.get(render_section)?;
++        let mut paragraph_sources = pagination.endnote_para_sources.iter().enumerate().filter(|(_, source)| {
++            source.section_index == section && source.para_index == parent
++                && source.cell_path == path && source.control_index == control
++                && source.note_para_index == paragraph
++        });
++        let virtual_paragraph = render.paragraphs.len() + paragraph_sources.next()?.0;
++        if paragraph_sources.next().is_some() {
++            return None;
++        }
++        let mut width: Option<f64> = None;
++        for page in &pagination.pages {
++            for column in &page.column_contents {
++                if !column.items.iter().any(|item| item.para_index() == virtual_paragraph) {
++                    continue;
++                }
++                let layout = column.zone_layout.as_ref().unwrap_or(&page.layout);
++                let actual = layout.column_areas.get(column.column_index as usize)?.width;
++                if !actual.is_finite() || actual <= 0.0 || width.is_some_and(|other| (other - actual).abs() > 0.01) {
++                    return None;
++                }
++                width = Some(actual);
++            }
++        }
++        width
++    }
++
++    /// Edit one source paragraph and publish layout only after all validation has succeeded.
++    pub(crate) fn change_table_cell_endnote_text(
++        &mut self,
++        section: usize,
++        parent: usize,
++        path: &[(usize, usize, usize)],
++        control: usize,
++        paragraph: usize,
++        offset: usize,
++        count: usize,
++        text: &str,
++    ) -> Result<serde_json::Value, HwpError> {
++        let invalid = || HwpError::RenderError("표 셀 미주 텍스트 범위를 확인하세요".to_string());
++        if text.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
++            return Err(invalid());
++        }
++        let mut staged = self.table_cell_endnote_mut(section, parent, path, control)?
++            .paragraphs.get(paragraph).ok_or_else(invalid)?.clone();
++        let controls = staged.controls.len();
++        if controls != 0 && !(paragraph == 0 && matches!(staged.controls.as_slice(), [Control::AutoNumber(_)])
++            && staged.control_text_positions() == [0]) {
++            return Err(invalid());
++        }
++        let leading_spaces = if paragraph == 0 {
++            staged.text.chars().take_while(|ch| matches!(ch, ' ' | '\u{00a0}' | '\u{2007}')).count()
++        } else {
++            0
++        };
++        if offset < leading_spaces || offset.checked_add(count).is_none_or(|end| end > staged.text.chars().count()) {
++            return Err(invalid());
++        }
++        let inserted = text.chars().count();
++        if count == 0 && inserted == 0 {
++            return Ok(serde_json::json!({"ok": true, "changed": false, "paragraph": paragraph, "offset": offset, "deletedText": ""}));
++        }
++        let deleted: String = staged.text.chars().skip(offset).take(count).collect();
++        if staged.delete_text_at(offset, count) != count {
++            return Err(invalid());
++        }
++        if inserted > 0 && staged.insert_text_at_caret(offset, text, true) != offset {
++            return Err(invalid());
++        }
++        if staged.controls.len() != controls || (controls == 1 && staged.control_text_positions() != [0]) {
++            return Err(invalid());
++        }
++
++        let render_section = self.note_content_render_section(section, true);
++        let width = self.table_cell_endnote_edit_width(section, parent, path, control, paragraph, render_section)
++            .ok_or_else(|| HwpError::RenderError("표 셀 미주의 조판 너비를 확인할 수 없습니다".to_string()))?;
++        let styles = self.styles.for_section(render_section);
++        let style = styles.para_styles.get(staged.para_shape_id as usize).ok_or_else(invalid)?;
++        let width = width - style.margin_left - style.margin_right;
++        if !width.is_finite() || width <= 0.0 {
++            return Err(invalid());
++        }
++        reflow_line_segs(&mut staged, ParagraphBox::content_width_px(width, self.dpi), &styles, self.dpi);
++
++        let target = self.table_cell_endnote_mut(section, parent, path, control)?
++            .paragraphs.get_mut(paragraph).ok_or_else(invalid)?;
++        *target = staged;
++        self.finish_note_content_edit(section, render_section);
++        self.event_log.push(DocumentEvent::TableCellEndnoteTextChanged {
++            section, para: parent, cell_path: path.to_vec(), ctrl: control,
++            note_para: paragraph, offset, deleted: count, inserted,
++        });
++        Ok(serde_json::json!({
++            "ok": true, "changed": true, "paragraph": paragraph, "offset": offset + inserted, "deletedText": deleted,
++        }))
+     }
+ 
+     /// 각주 내 텍스트 삽입
+--- a/src/model/event.rs
++++ b/src/model/event.rs
+@@ -26,6 +26,17 @@
+         para: usize,
+         offset: usize,
+         count: usize,
++    },
++    /// Text changed inside an exact table-cell endnote owner.
++    TableCellEndnoteTextChanged {
++        section: usize,
++        para: usize,
++        cell_path: Vec<(usize, usize, usize)>,
++        ctrl: usize,
++        note_para: usize,
++        offset: usize,
++        deleted: usize,
++        inserted: usize,
+     },
+     /// 머리말/꼬리말의 반열린 범위 `[start, end)`를 원자적으로 치환했다.
+     ///
+@@ -221,6 +232,15 @@
+                 r#"{{"type":"TextDeleted","section":{},"para":{},"offset":{},"count":{}}}"#,
+                 section, para, offset, count
+             ),
++            DocumentEvent::TableCellEndnoteTextChanged {
++                section, para, cell_path, ctrl, note_para, offset, deleted, inserted,
++            } => serde_json::json!({
++                "type": "TableCellEndnoteTextChanged", "section": section, "para": para, "ctrl": ctrl,
++                "cellPath": cell_path.iter().map(|&(c, i, p)| serde_json::json!({
++                    "controlIndex": c, "cellIndex": i, "cellParaIndex": p,
++                })).collect::<Vec<_>>(),
++                "noteParagraph": note_para, "offset": offset, "deleted": deleted, "inserted": inserted,
++            }).to_string(),
+             DocumentEvent::HeaderFooterTextReplaced {
+                 section,
+                 is_header,
+--- a/src/wasm_api.rs
++++ b/src/wasm_api.rs
+@@ -49,23 +49,27 @@
+ /// 어떤 렌더 export가 교체 가능한 경계 뒤에 있는지 선언하는 곳 (#4577, #4642).
+ mod render_patch_boundary;
+ mod template_automation;
++#[derive(serde::Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct TableEndnotePathStep {
++    control_index: usize,
++    cell_index: usize,
++    cell_para_index: usize,
++}
++
++fn table_endnote_path(steps: Vec<TableEndnotePathStep>) -> Result<Vec<(usize, usize, usize)>, &'static str> {
++    if steps.is_empty() || steps.len() > 8 {
++        return Err("표 셀 미주 경로 형식이 올바르지 않습니다.");
++    }
++    Ok(steps.into_iter().map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect())
++}
++
+ fn parse_table_endnote_path(path_json: &str) -> Result<Vec<(usize, usize, usize)>, &'static str> {
+-    #[derive(serde::Deserialize)]
+-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+-    struct Step {
+-        control_index: usize,
+-        cell_index: usize,
+-        cell_para_index: usize,
+-    }
+-    let invalid_path = || "표 셀 미주 경로 형식이 올바르지 않습니다.";
++    let invalid = "표 셀 미주 경로 형식이 올바르지 않습니다.";
+     if path_json.len() > 1024 {
+-        return Err(invalid_path());
+-    }
+-    let steps: Vec<Step> = serde_json::from_str(path_json).map_err(|_| invalid_path())?;
+-    if steps.is_empty() || steps.len() > 8 {
+-        return Err(invalid_path());
+-    }
+-    Ok(steps.into_iter().map(|step| (step.control_index, step.cell_index, step.cell_para_index)).collect())
++        return Err(invalid);
++    }
++    table_endnote_path(serde_json::from_str(path_json).map_err(|_| invalid)?)
+ }
+ 
+ mod session_story;
+--- a/src/wasm_api/session_story.rs
++++ b/src/wasm_api/session_story.rs
+@@ -223,3 +223,88 @@
+   match result{Ok(v)=>v.to_string(),Err(reason)=>json!({"version":1,"complete":false,"reason":reason}).to_string()}
+  }
+ }
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct TableCellEndnoteEditOwner {
++    section: usize,
++    parent: usize,
++    path: Vec<super::TableEndnotePathStep>,
++    control: usize,
++}
++
++#[derive(Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++struct TableCellEndnoteEditRequest {
++    owner: TableCellEndnoteEditOwner,
++    paragraph: usize,
++    offset: usize,
++    token: String,
++    operation: TableCellEndnoteTextOperation,
++}
++
++#[derive(Deserialize)]
++#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
++enum TableCellEndnoteTextOperation {
++    Insert { text: String },
++    Delete { count: usize },
++}
++
++fn table_cell_endnote_edit_state(
++    core: &DocumentCore, section: usize, parent: usize, control: usize, path: &[(usize, usize, usize)],
++) -> Result<(String, usize), JsValue> {
++    let evidence = observe_table_cell_endnote(core, section, parent, control, path)
++        .map_err(|reason| JsValue::from_str(&reason))?;
++    let text_length = |value: &Value| value["text"].as_str().map_or(0, |text| text.chars().count());
++    let host_length: usize = evidence["context"].as_array().into_iter().flatten()
++        .map(|entry| text_length(&entry["host"])).sum();
++    let note_length: usize = evidence["paragraphs"].as_array().into_iter().flatten()
++        .map(text_length).sum();
++    let token = blake3::hash(evidence.to_string().as_bytes()).to_hex().to_string();
++    Ok((token, host_length + text_length(&evidence["leafHost"]) + note_length))
++}
++
++#[wasm_bindgen]
++impl HwpDocument {
++    /// Bind a pending edit to the observed source owner and semantic story.
++    #[wasm_bindgen(js_name = getTableCellEndnoteEditToken)]
++    pub fn get_table_cell_endnote_edit_token(&self, owner_json: &str) -> Result<String, JsValue> {
++        let invalid = || JsValue::from_str("표 셀 미주 식별자를 확인하세요");
++        if owner_json.len() > 2048 {
++            return Err(invalid());
++        }
++        let owner: TableCellEndnoteEditOwner = serde_json::from_str(owner_json).map_err(|_| invalid())?;
++        let path = super::table_endnote_path(owner.path).map_err(JsValue::from_str)?;
++        let (token, _) = table_cell_endnote_edit_state(&self.core, owner.section, owner.parent, owner.control, &path)?;
++        Ok(serde_json::json!({"version": 1, "token": token}).to_string())
++    }
++
++    /// Insert or delete plain text in the observed table-cell endnote only.
++    #[wasm_bindgen(js_name = editTableCellEndnoteText)]
++    pub fn edit_table_cell_endnote_text(&mut self, request_json: &str) -> Result<String, JsValue> {
++        let invalid = || JsValue::from_str("표 셀 미주 텍스트 편집 요청을 확인하세요");
++        if request_json.len() > 512 * 1024 {
++            return Err(invalid());
++        }
++        let request: TableCellEndnoteEditRequest = serde_json::from_str(request_json).map_err(|_| invalid())?;
++        if request.token.len() != 64 {
++            return Err(invalid());
++        }
++        let owner = request.owner;
++        let path = super::table_endnote_path(owner.path).map_err(JsValue::from_str)?;
++        let (current, observed_chars) = table_cell_endnote_edit_state(&self.core, owner.section, owner.parent, owner.control, &path)?;
++        if request.token != current {
++            return Err(JsValue::from_str("표 셀 미주의 내용이나 소유자가 바뀌었습니다. 다시 선택하세요"));
++        }
++        let (text, count) = match &request.operation {
++            TableCellEndnoteTextOperation::Insert { text } => (text.as_str(), 0),
++            TableCellEndnoteTextOperation::Delete { count } => ("", *count),
++        };
++        if observed_chars.saturating_sub(count) + text.chars().count() > 100000 {
++            return Err(invalid());
++        }
++        self.core.change_table_cell_endnote_text(
++            owner.section, owner.parent, &path, owner.control, request.paragraph, request.offset, count, text,
++        ).map(|value| value.to_string()).map_err(Into::into)
++    }
++}

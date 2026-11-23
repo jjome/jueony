@@ -1,0 +1,20 @@
+{
+  "checklist": ["N013"],
+  "date": "2026-11-23",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "summarySha256": "1267fcf3a1499d8e81c56206334a6853da431ab10fdd7f1901dbe6c5c8fe7c6d",
+  "baselineChromeSha256": "917403780dec77e42cbf75f6255dfa2d43b21e650afd5eaffd43f262343ced19",
+  "candidateChromeSha256": "31d489db921ebd6cdef05170332241c80e35a63803a4c3a81d733cfa85d4ef68",
+  "integratedR26ChromeSha256": "f989957793d7283180b9a2cce465f0236743c34d01e21453c363a5d913928790",
+  "candidateFocusedTestsPassed": 15,
+  "integratedFocusedTestsPassed": 28,
+  "integratedFocusedReportSha256": "f1822624b3730b99c65fec2295d7a35861a0d300e592ce9de7978a1b826aee6d",
+  "verified": [
+    "The package slot validates stored native character or paragraph style shapes after checking the profile, entry and catalog",
+    "A same-name and same-ID style with a different definition cannot be applied using the institutional shortcut",
+    "The approved definition applies using Ctrl+1 and survives actual save and reopen in both formats",
+    "Manual slots and legacy v1 records remain readable"
+  ],
+  "limit": "Synthetic institutional style profiles and files through real Chrome and official WASM. No live model, separate Hancom, or physical keyboard IME was used."
+}

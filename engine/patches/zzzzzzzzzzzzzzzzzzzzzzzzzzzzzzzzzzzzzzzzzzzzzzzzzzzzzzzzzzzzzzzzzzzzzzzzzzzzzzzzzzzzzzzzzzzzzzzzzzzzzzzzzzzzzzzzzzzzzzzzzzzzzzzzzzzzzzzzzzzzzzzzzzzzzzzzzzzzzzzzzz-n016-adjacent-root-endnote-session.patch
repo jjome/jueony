@@ -1,0 +1,104 @@
+diff --git a/src/wasm_api/session_story.rs b/src/wasm_api/session_story.rs
+index d5ce3954..036eaac4 100644
+--- a/src/wasm_api/session_story.rs
++++ b/src/wasm_api/session_story.rs
+@@ -75,6 +75,83 @@ fn paragraph(core:&DocumentCore,p:&Paragraph,section:usize,characters:&mut usize
+  let empty=if len==0{Some(char_evidence(core,p.char_shapes.first().map(|r|r.char_shape_id).unwrap_or(0))?)}else{None};
+  Ok(json!({"text":p.text,"paragraph":para_evidence(core,p,section)?,"characters":segments,"emptyCharacters":empty,"endCharacters":char_evidence(core,id_at(len).ok_or_else(||fail("missing end character format"))?)?,"metadata":metadata,"style":style_meta,"controls":p.controls}))
+ }
++fn placed_adjacent_endnote(
++    core: &DocumentCore, section: usize, parent: usize, control: usize,
++    paragraphs: &[Paragraph],
++) -> Result<(u32, usize, usize), String> {
++    let unavailable = || fail("adjacent endnote is not fully visible on one page");
++    if !(1..=2).contains(&paragraphs.len()) {
++        return Err(unavailable());
++    }
++    let edit: Value = serde_json::from_str(&core.get_note_edit_info_native(section, parent, control)
++        .map_err(|_| unavailable())?).map_err(|_| unavailable())?;
++    let page = edit["pageNum"].as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(unavailable)?;
++    let index = edit["footnoteIndex"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(unavailable)?;
++    let virtual_paragraph = edit["virtualParaIndex"].as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(unavailable)?;
++    if edit["kind"] != "endnote" || edit["ok"] != true || edit["fnParaIndex"] != 0 {
++        return Err(unavailable());
++    }
++    let paper: Value = serde_json::from_str(&core.get_page_info_native(page)
++        .map_err(|_| unavailable())?).map_err(|_| unavailable())?;
++    let width = paper["width"].as_f64().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(unavailable)?;
++    let height = paper["height"].as_f64().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(unavailable)?;
++    for (paragraph, content) in paragraphs.iter().enumerate() {
++        let length = content.text.chars().count();
++        if length == 0 || length > 4_000 || content.text.chars().any(|c| c.is_control() || c == '\u{fffc}') {
++            return Err(unavailable());
++        }
++        for offset in [0, length] {
++            let rect: Value = serde_json::from_str(&core.get_cursor_rect_in_note_native(
++                section, parent, control, paragraph, offset,
++            ).map_err(|_| unavailable())?).map_err(|_| unavailable())?;
++            let x = rect["x"].as_f64().ok_or_else(unavailable)?;
++            let y = rect["y"].as_f64().ok_or_else(unavailable)?;
++            let h = rect["height"].as_f64().ok_or_else(unavailable)?;
++            if rect["pageIndex"] != page || !(0.0..=width).contains(&x)
++                || !(0.0..=height).contains(&y) || !h.is_finite() || h <= 0.0 || y + h > height {
++                return Err(unavailable());
++            }
++        }
++    }
++    Ok((page, index, virtual_paragraph))
++}
++
++fn adjacent_endnote_context(
++    core: &DocumentCore, section: usize, owner: (usize, usize, &Control),
++    neighbor: (usize, usize, &Control), chars: &mut usize, runs: &mut usize,
++) -> Result<Value, String> {
++    let (parent, control, Control::Endnote(target)) = owner else {
++        return Err(fail("not a root endnote pair"));
++    };
++    let (neighbor_paragraph, neighbor_control, Control::Endnote(note)) = neighbor else {
++        return Err(fail("not a root endnote pair"));
++    };
++    if parent.abs_diff(neighbor_paragraph) != 1 || note.list_header_property != 0 || note.number == 0
++        || note.number == target.number || (note.instance_id != 0 && note.instance_id == target.instance_id) {
++        return Err(fail("ambiguous adjacent endnote ownership"));
++    }
++    let current = placed_adjacent_endnote(core, section, parent, control, &target.paragraphs)?;
++    let (page, index, virtual_paragraph) =
++        placed_adjacent_endnote(core, section, neighbor_paragraph, neighbor_control, &note.paragraphs)?;
++    if page != current.0 || index == current.1 || virtual_paragraph == current.2 {
++        return Err(fail("adjacent endnotes do not have two distinct same-page owners"));
++    }
++    let mut paragraphs = note.paragraphs.iter()
++        .map(|p| paragraph(core, p, section, chars, runs)).collect::<Result<Vec<_>, _>>()?;
++    // Generated paragraph record IDs are excluded just as for the target story.
++    for value in &mut paragraphs {
++        remove(&mut value["metadata"], &["identity"]);
++    }
++    let identity = clean_identity(&note.instance_id.to_le_bytes())?;
++    let mut properties = encoded(note)?;
++    remove(&mut properties, &["paragraphs", "instance_id"]);
++    Ok(json!({
++        "kind":"endnote", "target":false, "control":neighbor_control, "identity":identity,
++        "properties":properties, "paragraphs":paragraphs,
++        "locator":{"page":page, "index":index, "virtualParagraph":virtual_paragraph}
++    }))
++}
++
+ fn observe(core:&DocumentCore,r:&Request)->Result<Value,String>{
+  if core.document.header.encrypted||core.document.header.distribution||core.document.provenance.hwp3_lineage{return Err(fail("protected or legacy source"));}
+  let sec=core.document.sections.get(r.section).ok_or_else(||fail("invalid section"))?;
+@@ -85,7 +162,14 @@ fn observe(core:&DocumentCore,r:&Request)->Result<Value,String>{
+  let mut owner_meta=encoded(owner)?;let object=owner_meta.as_object_mut().and_then(|o|o.values_mut().next()).ok_or_else(||fail("invalid owner shape"))?;remove(object,&["paragraphs","raw_ctrl_extra","instance_id"]);if let Some(attr)=object.get("raw_attr").and_then(Value::as_u64){object["raw_attr"]=json!(attr & !3);}
+  let mut chars=0;let mut runs=0;let mut paragraphs=paras.iter().map(|p|paragraph(core,p,r.section,&mut chars,&mut runs)).collect::<Result<Vec<_>,_>>()?;
+  let mut story_ids=Vec::new();for p in &mut paragraphs{let metadata=p.get_mut("metadata").and_then(Value::as_object_mut).ok_or_else(||fail("invalid story provenance"))?;story_ids.push(metadata.remove("identity").ok_or_else(||fail("missing story provenance"))?);}
+- let mut context_ids=Vec::new();let mut context=Vec::new();for pi in parent.saturating_sub(1)..=(parent+1).min(sec.paragraphs.len()-1){let p=&sec.paragraphs[pi];if p.text.chars().count()>100000{return Err(fail("oversized adjacent host"));}if p.ctrl_data_records.iter().any(Option::is_some){return Err(fail("opaque adjacent control payload"));}let mut kinds=Vec::new();for (ci,c) in p.controls.iter().enumerate(){if pi==parent&&ci==control{kinds.push(json!({"kind":r.kind,"target":true}));continue;}match c{Control::SectionDef(s) if s.master_pages.is_empty()=>{if s.flags&!0x0038_031f!=0||s.page_num_type>2||s.text_direction>1||!s.extra_child_records.is_empty()||s.raw_ctrl_extra.iter().any(|v|*v!=0)||s.memo_shape_id!=0{return Err(fail("unreadable surrounding section flags"));}let properties:Value=serde_json::from_str(&core.get_section_def_native(r.section).map_err(|_|fail("section meaning unreadable"))?).map_err(|_|fail("invalid section meaning"))?;kinds.push(json!({"kind":"section","properties":properties,"lineGrid":s.line_grid,"charGrid":s.char_grid,"textDirection":s.text_direction,"firstBorder":s.first_page_border,"firstFill":s.first_page_fill}));},Control::ColumnDef(column)=>{if column.raw_attr&!0x1fff!=0||column.raw_attr&3==3||(column.raw_attr>>10)&3==3||!column.same_width||column.proportional_widths{return Err(fail("unreadable surrounding column graph"));}let mut v=encoded(column)?;remove(&mut v,&["raw_attr"]);kinds.push(json!({"kind":"column","properties":v}));},_=>return Err(fail("adjacent object semantic graph not observed"))};}
++ let mut neighbor_seen = false;
++ let mut context_ids=Vec::new();let mut context=Vec::new();for pi in parent.saturating_sub(1)..=(parent+1).min(sec.paragraphs.len()-1){let p=&sec.paragraphs[pi];if p.text.chars().count()>100000{return Err(fail("oversized adjacent host"));}if p.ctrl_data_records.iter().any(Option::is_some){return Err(fail("opaque adjacent control payload"));}let mut kinds=Vec::new();for (ci,c) in p.controls.iter().enumerate(){if pi==parent&&ci==control{kinds.push(json!({"kind":r.kind,"target":true}));continue;}match c{Control::SectionDef(s) if s.master_pages.is_empty()=>{if s.flags&!0x0038_031f!=0||s.page_num_type>2||s.text_direction>1||!s.extra_child_records.is_empty()||s.raw_ctrl_extra.iter().any(|v|*v!=0)||s.memo_shape_id!=0{return Err(fail("unreadable surrounding section flags"));}let properties:Value=serde_json::from_str(&core.get_section_def_native(r.section).map_err(|_|fail("section meaning unreadable"))?).map_err(|_|fail("invalid section meaning"))?;kinds.push(json!({"kind":"section","properties":properties,"lineGrid":s.line_grid,"charGrid":s.char_grid,"textDirection":s.text_direction,"firstBorder":s.first_page_border,"firstFill":s.first_page_fill}));},Control::ColumnDef(column)=>{if column.raw_attr&!0x1fff!=0||column.raw_attr&3==3||(column.raw_attr>>10)&3==3||!column.same_width||column.proportional_widths{return Err(fail("unreadable surrounding column graph"));}let mut v=encoded(column)?;remove(&mut v,&["raw_attr"]);kinds.push(json!({"kind":"column","properties":v}));},
++   Control::Endnote(_) if r.kind == "endnote" && pi != parent => {
++       if neighbor_seen { return Err(fail("more than two adjacent endnote owners")); }
++       kinds.push(adjacent_endnote_context(core, r.section, (parent, control, owner), (pi, ci, c), &mut chars, &mut runs)?);
++       neighbor_seen = true;
++   },
++   _=>return Err(fail("adjacent object semantic graph not observed"))};}
+  let mut detached=p.clone();detached.controls.clear();detached.ctrl_data_records.clear();detached.control_mask &= !generated_mask(p);let mut host=paragraph(core,&detached,r.section,&mut chars,&mut runs)?;let identity=host.get_mut("metadata").and_then(Value::as_object_mut).and_then(|o|o.remove("identity")).ok_or_else(||fail("missing host provenance"))?;context_ids.push(json!({"paragraph":pi,"identity":identity}));
+  context.push(json!({"paragraph":pi,"text":p.text,"paragraphProperties":para_evidence(core,p,r.section)?,"host":host,"controlKinds":kinds}));}
+  Ok(json!({"version":1,"scope":"cursor-owner-and-neighbor-paragraphs","complete":true,"identityKnown":true,"identity":identity,"kind":r.kind,"section":r.section,"parent":parent,"control":control,"applyTo":r.apply_to,"owner":owner_meta,"context":context,"paragraphs":paragraphs,"provenance":{"kind":"generated-paragraph-record-identities","story":story_ids,"context":context_ids}}))

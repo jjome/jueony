@@ -1,0 +1,14 @@
+{
+  "checklist": ["N038"],
+  "date": "2026-11-23",
+  "scope": "Repeat an approved new bottom caption on a directly selected uncaptioned nested table",
+  "formats": ["hwp", "hwpx"],
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "candidateReportSha256": "362bac51797db808e915569f22a9ccc4d13d1c4cd49f3c23445f9b8fffb1e39d",
+  "candidateFocusedTestsPassed": 52,
+  "combinedIntegrationTestsPassed": 47,
+  "combinedIntegrationReportSha256": "37765151e531c9e70ac6b1ea3a6d70d89e98f1bd84211da5136815afae186e01",
+  "templateVersion": 9,
+  "verified": "The approved edit can be recorded and replayed in a separate document after direct table selection and verification of the table's original content, formatting and layout. Both formats preserve content on save and reopen, restore the original bytes with one undo, and use zero replay model calls. The local table fingerprint is retained for repeat capture and removed from the shared model context.",
+  "limit": "Candidate evidence uses synthetic documents, the official engine and mocked model replies. The template covers a verified new bottom caption."
+}

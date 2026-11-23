@@ -1,0 +1,12 @@
+✔ hwp deletes one plain horizontal merge at the title/body boundary of a 5-row table (1756.6025ms)
+✔ hwp deletes one plain horizontal merge at the title/body boundary of a 18-row table (3181.2951ms)
+✔ hwpx deletes one plain horizontal merge at the title/body boundary of a 5-row table (1228.645ms)
+✔ hwpx deletes one plain horizontal merge at the title/body boundary of a 18-row table (3318.3196ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11125.9028

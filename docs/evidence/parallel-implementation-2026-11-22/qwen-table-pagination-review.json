@@ -1,0 +1,63 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "model": "Qwen3.5 0.8B",
+  "launcherSha256": "6d8680233398d97001e7a52e29ddaf01928268ce9ef6a4d42b613a01429ba198",
+  "adapterSha256": "8713a3e143fb9f2d0ba99f75625a821d77fdc3ab9858f0fb4ca323f8aee9975f",
+  "applicationSourceSha256": "0cfaffc3f52bf2bb2c7f532fd5abe137d2a9553ff2fac855c696d27bef364499",
+  "engineWasmSha256": "4face8cface996f3e1e06e982f50abf7c36158572581a45ea6f5cf39d77182d3",
+  "buildMode": "local-debug-verification",
+  "servedFilesMatch": true,
+  "results": [
+    {
+      "format": "hwpx",
+      "scenario": "pagination",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 쪽 나눔 나누지 않음 → 행 단위 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "92d3954ce4c21c3d3499edb3ee4f3b9507cc76b51afe765c8980063bb49eb324",
+      "savedSha256": "8a2cfe4e95e06a3921fd6e866a7389117e5a59bc35ff7d66991e5eeb996bb222",
+      "usage": {
+        "completion_tokens": 22,
+        "prompt_tokens": 281,
+        "total_tokens": 303,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      }
+    },
+    {
+      "format": "hwp",
+      "scenario": "pagination",
+      "structureLines": [
+        "1구역 2문단 표 (1번) (3행 × 2열) · 쪽 나눔 나누지 않음 → 행 단위 변경"
+      ],
+      "unchangedBeforeReview": true,
+      "savedAndReopened": true,
+      "siblingAndBodyPreserved": true,
+      "sourceSha256": "66aa4df5aa50be8f961d0ed479e35d091ac1911a7db3266c9e48002670d364ca",
+      "savedSha256": "ec18159a5fa3e80b2df1942a853c1284efc13ee2da4d801aabef329c1686a06f",
+      "usage": {
+        "completion_tokens": 22,
+        "prompt_tokens": 281,
+        "total_tokens": 303,
+        "prompt_tokens_details": {
+          "cached_tokens": 277
+        }
+      },
+      "response": {
+        "tableNumber": 1,
+        "setting": "행 단위",
+        "sourceNumber": 1
+      }
+    }
+  ],
+  "externalRequests": []
+}

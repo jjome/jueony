@@ -1,0 +1,104 @@
+{
+  "task": "N044",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "isolatedChromeProcessTerminated": true,
+  "firstTabStrictCheckpointAborted": true,
+  "secondTabStrictCheckpointCommitted": true,
+  "firstTabPreviousDurableCheckpointPreserved": true,
+  "cases": [
+    {
+      "mode": "checkpoint",
+      "appSourceSha256": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+      "rawReportSha256": "03acc347fe0acda3426f947aad798d778229338dc99bf84d1efb33e6ad96efbc",
+      "restored": [
+        {
+          "name": "동일 업무 B.hwpx",
+          "dirty": true,
+          "cursor": [
+            0,
+            1,
+            12
+          ],
+          "bytesSha256": "dafd4fc775bfdad4d12f817e638a351675cf3c6ed2c8e3e9cc08a213d8b72598",
+          "originalHandleMatches": true
+        },
+        {
+          "name": "동일 업무 A.hwp",
+          "dirty": true,
+          "cursor": [
+            0,
+            0,
+            6
+          ],
+          "bytesSha256": "26dfe3f3456c98acfb9fff8451aac942afffa93093286a9e5ffb1ec57baacd96",
+          "originalHandleMatches": true
+        }
+      ],
+      "activeTab": "동일 업무 B.hwpx",
+      "tabOrder": [
+        "동일 업무 A.hwp",
+        "동일 업무 B.hwpx"
+      ],
+      "sourceDigests": [
+        {
+          "name": "동일 업무 A.hwp",
+          "beforeSha256": "175f9c9ca10860c524d40ed598795df805114da2dfcd46bcfdc97882dcdcbfe7",
+          "afterSha256": "175f9c9ca10860c524d40ed598795df805114da2dfcd46bcfdc97882dcdcbfe7"
+        },
+        {
+          "name": "동일 업무 B.hwpx",
+          "beforeSha256": "743e02ffeb9bc6d8ef40609d5f60a5a5368c40153303a3405b51e9ccd75509ce",
+          "afterSha256": "743e02ffeb9bc6d8ef40609d5f60a5a5368c40153303a3405b51e9ccd75509ce"
+        }
+      ]
+    },
+    {
+      "mode": "file",
+      "appSourceSha256": "0d827bdfbcbccec442d228a7f4e5108a398f90946e3e2abb8aa5fd08942c0a52",
+      "rawReportSha256": "4598225ff3c58a97a60c24b7ebfa293d5c1fb9dbe3053873c2fbb5d9d127343e",
+      "restored": [
+        {
+          "name": "동일 업무 B.hwpx",
+          "dirty": false,
+          "cursor": [
+            0,
+            1,
+            12
+          ],
+          "bytesSha256": "dafd4fc775bfdad4d12f817e638a351675cf3c6ed2c8e3e9cc08a213d8b72598",
+          "originalHandleMatches": true
+        },
+        {
+          "name": "동일 업무 A.hwp",
+          "dirty": true,
+          "cursor": [
+            0,
+            0,
+            6
+          ],
+          "bytesSha256": "26dfe3f3456c98acfb9fff8451aac942afffa93093286a9e5ffb1ec57baacd96",
+          "originalHandleMatches": true
+        }
+      ],
+      "activeTab": "동일 업무 B.hwpx",
+      "tabOrder": [
+        "동일 업무 A.hwp",
+        "동일 업무 B.hwpx"
+      ],
+      "sourceDigests": [
+        {
+          "name": "동일 업무 A.hwp",
+          "beforeSha256": "175f9c9ca10860c524d40ed598795df805114da2dfcd46bcfdc97882dcdcbfe7",
+          "afterSha256": "175f9c9ca10860c524d40ed598795df805114da2dfcd46bcfdc97882dcdcbfe7"
+        },
+        {
+          "name": "동일 업무 B.hwpx",
+          "beforeSha256": "743e02ffeb9bc6d8ef40609d5f60a5a5368c40153303a3405b51e9ccd75509ce",
+          "afterSha256": "dafd4fc775bfdad4d12f817e638a351675cf3c6ed2c8e3e9cc08a213d8b72598"
+        }
+      ]
+    }
+  ],
+  "pageErrors": [],
+  "externalRequests": []
+}

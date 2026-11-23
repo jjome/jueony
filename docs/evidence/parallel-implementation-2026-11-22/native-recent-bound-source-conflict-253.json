@@ -1,0 +1,25 @@
+{
+  "checklist": ["N043"],
+  "date": "2026-11-23",
+  "scope": "Windows native recent-file binding and pre-write identity conflict classification",
+  "r31NativeBaseline": {
+    "hwpReportSha256": "d96d3a6e834ee3fb3c5d667611cb7d628665f5ee88682bc4b942b2d9c805793d",
+    "hwpxReportSha256": "def15afbbb026532c692f76855f3038fb91dc45dd54a229ef8ebbbee6d6828da",
+    "behavior": "Actual saved bytes and reread match. A replacement with the same bytes and another Win32 identity cannot be overwritten. Restoring the original identity allows a successful save with the same binding. The toast reports the cause and the top status is generic.",
+    "hwpCleanup": "Graceful close wait timed out after the successful file checks. The harness stopped the owned test process."
+  },
+  "candidate": {
+    "patchSha256": "f0974e88efa20e459d4b7ffc1fe3a4c6dc856339a2fedaff0b8410bc8f17179c",
+    "windowsStorageTestsPassed": 13,
+    "nodeNativeHostTestsPassed": 23,
+    "combinedIntegrationTestsPassed": 47,
+    "combinedIntegrationReportSha256": "37765151e531c9e70ac6b1ea3a6d70d89e98f1bd84211da5136815afae186e01"
+  },
+  "verified": "The recent-file preflight classifies a missing or changed bound source as a source conflict. Sharing or permission failures keep their existing details, and a failed reread after dispatch stays uncertain.",
+  "r34NativeQaBuild": {
+    "executableSha256": "e09836f4497d19a47a9553812db77fcaf49c70a7d01aa52878814a10df0bfdee",
+    "buildReportSha256": "3a43b526abc62a3f8659b715d864aa3eef70616ed64510f19a97843b860b82f0",
+    "compiled": true
+  },
+  "limit": "The r31 baseline uses a dedicated QA profile and synthetic recent-file records. The combined focus suite checks the candidate adapter with controlled IPC replies. Actual r34 WebView2 save-flow verification is pending."
+}

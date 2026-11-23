@@ -1,0 +1,80 @@
+diff --git a/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+index c22dd970..f9d06c27 100644
+--- a/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
++++ b/src/document_core/queries/cursor_rect/table_cell_endnote_range.rs
+@@ -14,7 +14,7 @@ use crate::renderer::render_tree::{BoundingBox, PageRenderTree, RenderNode, Rend
+ 
+ const MAX_PARAGRAPHS: usize = 4;
+ const MAX_SCALARS: usize = 128;
+-const MAX_PAGES: usize = 2;
++const MAX_PAGES: usize = 3;
+ 
+ #[derive(Clone, Copy, Serialize)]
+ #[serde(rename_all = "camelCase")]
+@@ -226,7 +226,7 @@ impl DocumentCore {
+         pagination: &PaginationResult,
+         render_offset: usize,
+         trees: &mut BTreeMap<u32, PageRenderTree>,
+-    ) -> Result<(), HwpError> {
++    ) -> Result<u32, HwpError> {
+         let base = self.global_page_base_for_section(address.section);
+         for index in note_render_pages(pagination, address.paragraph) {
+             let page = base + index as u32;
+@@ -244,7 +244,7 @@ impl DocumentCore {
+             if height <= 0.0 || !tree.root.bbox.contains(&BoundingBox::new(x, y, 0.0, height)) {
+                 return Err(unavailable());
+             }
+-            return Ok(());
++            return Ok(page);
+         }
+         Err(unavailable())
+     }
+@@ -298,6 +298,7 @@ impl DocumentCore {
+         let mut total = 0usize;
+         let mut result = Vec::new();
+         let mut trees = BTreeMap::new();
++        let (mut start_page, mut end_page) = (None, None);
+         for paragraph in start.0..=end.0 {
+             let (source, trim, prefix) = table_endnote_offset_basis(note, paragraph).ok_or_else(unavailable)?;
+             let len = source.text.chars().count();
+@@ -310,10 +311,14 @@ impl DocumentCore {
+             let (address, pagination) =
+                 self.range_render_address(section, parent, path, control, paragraph).ok_or_else(unavailable)?;
+             if paragraph == start.0 {
+-                self.verify_range_endpoint_in_page(&address, pagination, lo - trim + prefix, &mut trees)?;
++                start_page = Some(self.verify_range_endpoint_in_page(
++                    &address, pagination, lo - trim + prefix, &mut trees,
++                )?);
+             }
+             if paragraph == end.0 {
+-                self.verify_range_endpoint_in_page(&address, pagination, hi - trim + prefix, &mut trees)?;
++                end_page = Some(self.verify_range_endpoint_in_page(
++                    &address, pagination, hi - trim + prefix, &mut trees,
++                )?);
+             }
+             if lo == hi {
+                 continue;
+@@ -329,8 +334,21 @@ impl DocumentCore {
+             }
+             append_fragments(&mut result, covered)?;
+         }
+-        if result.is_empty() {
+-            return Err(unavailable());
++        let first = result.first().ok_or_else(unavailable)?;
++        if trees.len() == MAX_PAGES {
++            let last = result.last().ok_or_else(unavailable)?;
++            // A three-page selection must paint an unbroken run beginning and
++            // ending on the pages where its logical endpoints were verified.
++            if start_page != Some(first.page_index)
++                || end_page != Some(last.page_index)
++                || first.page_index.checked_add(2) != Some(last.page_index)
++                || !result.windows(2).all(|pair| {
++                    let page = pair[0].page_index;
++                    (page..=page.saturating_add(1)).contains(&pair[1].page_index)
++                })
++            {
++                return Err(unavailable());
++            }
+         }
+         Ok(serde_json::json!(result))
+     }

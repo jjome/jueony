@@ -1,0 +1,139 @@
+{
+  "browser": "Chrome/158.0.8127.37",
+  "applicationSourceSha256": "c0eca83ef170ec721ee36add180792ff915f737cd5b1be0bb689cb5e3be52782",
+  "engineWasmSha256": "f952c15535486959a2e31bda53c616916c7702ca81757dc5bde861e02a52740c",
+  "checks": [
+    {
+      "format": "hwp",
+      "owner": "body",
+      "direction": "forward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "89f60db71282b5cc4b49ee26997b5fe0de13ffdeba11f39b86530c971296b429",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwp",
+      "owner": "body",
+      "direction": "backward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "89f60db71282b5cc4b49ee26997b5fe0de13ffdeba11f39b86530c971296b429",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwp",
+      "owner": "cell",
+      "direction": "forward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "141282e9380ad8881ebc947e9cfb2d4a64254bb6903e23baf964f8baaf0c0785",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwp",
+      "owner": "cell",
+      "direction": "backward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "141282e9380ad8881ebc947e9cfb2d4a64254bb6903e23baf964f8baaf0c0785",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "owner": "body",
+      "direction": "forward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "a70cd46c4956c78cb28cbf139d0b666640946dec7d9127c7b0d1d8befd889584",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "owner": "body",
+      "direction": "backward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "a70cd46c4956c78cb28cbf139d0b666640946dec7d9127c7b0d1d8befd889584",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "owner": "cell",
+      "direction": "forward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "905a9684b6c578c16a21af8ccb381d3c9c7c0bb162a917eefeb90341c8382239",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    },
+    {
+      "format": "hwpx",
+      "owner": "cell",
+      "direction": "backward",
+      "browserReload": true,
+      "storedInIndexedDb": true,
+      "bookmarkContainsNoFixtureText": true,
+      "sameSelectedOffsets": [
+        2,
+        4
+      ],
+      "unchangedDocumentDigest": "905a9684b6c578c16a21af8ccb381d3c9c7c0bb162a917eefeb90341c8382239",
+      "selectionDidNotMarkDirty": true,
+      "changedValueRejected": true,
+      "chatFocusPreserved": true
+    }
+  ],
+  "trustedBodyTypingMarksDirty": true,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "externalRequests": []
+}

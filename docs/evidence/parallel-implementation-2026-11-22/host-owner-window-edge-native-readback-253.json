@@ -1,0 +1,44 @@
+{
+  "checklist": ["N018", "N030", "N043"],
+  "date": "2026-11-23",
+  "engineWasmSha256": "2161f87e74115ed5cdc1ae6d6e04dc02522cd2ad47efcdb81ff0adb6aa9e946b",
+  "hostRenderOwner": {
+    "formats": ["hwp", "hwpx"],
+    "scenariosPassed": 12,
+    "baselineReportSha256": "7110adfd4d6bb637abea2ebd58e86deecd646aa263f651249c95a059748d5114",
+    "integratedR21ReportSha256": "295b12e5bec41ae47d6b1009ef303a00521e13d67804df1ed66f62046c2b65f6",
+    "verified": ["Late failure from the previous document does not inspect or mark the replacement dirty", "The replacement can prepare a save and capture a new editing target", "Same-owner rollback success and real rollback failure retain distinct outcomes"],
+    "limit": "The generated production bridge and native WASM ran with a synthetic renderer and file environment."
+  },
+  "windowedEditBoundaries": {
+    "nativeCandidateHwpReportSha256": "0579380fdc3a988ecb588ebb60d6697e1e3cd0c9b8f4181ec9ca58b73000fdf1",
+    "nativeHwpScalarBoundary": 4000,
+    "nativeHwpUtf16LengthAtBoundary": 4001,
+    "verified": ["A zero-length insertion at the unobserved end or start of a partial range is rejected before capturing a write snapshot", "Joined reads permit the observed interior boundary while their outer unobserved boundaries remain rejected", "The real paragraph boundaries remain editable", "A native HWP window returns the correct scalar boundary after an emoji and reads the following combining-text marker"],
+    "nativeHwpAndHwpx": {
+      "paragraphsInEachFixture": 1001,
+      "baselineReportSha256": "38cc0fa2c7e1a453a26e769b376eec90a42ddc8bbd794a0e8d93f701ba0dfaaa",
+      "candidateReportSha256": "a201270b8537c2112f9ef7e3739682868e3bf8822e5d88b122d94a8dae2a1ca7",
+      "attemptsBlockedBeforeCapturingEditBase": 4,
+      "ordinaryEditsSavedAndReopened": 8
+    }
+  },
+  "windowsCommittedReadback": {
+    "nativeWindowsStorageTestsPassed": 13,
+    "nativeWindowsStorageTestsFailed": 0,
+    "nativeWindowsReportSha256": "ead7342d36795517b7cdf2a31a075930fb8b4b5ed11b0ea023fc4fbee20b63e7",
+    "nativeWindowsRawLogSha256": "f5b3120d17b6f477787bb16126f068c7fb61627444f60e5720e2bc2a3a6357fb",
+    "typescriptBaselineReportSha256": "475cbf045a5e4f6b845d4033f2e90b4a55ecf3b5ada1da291164544271f390a2",
+    "tauriHostCompile": {
+      "status": "environment-blocked",
+      "msvcFailure": "link.exe is missing",
+      "msvcLogSha256": "4678178740cf0eff4f7c99d092581d930afa7e418986889a5fabe2682bab796f",
+      "bundledGnuFailure": "Tauri 2.12.1 package build script exited with STATUS_ACCESS_VIOLATION",
+      "bundledGnuLogSha256": "05331405a12d423a26a2b1da78e99436d269a7bc2eeab24208b5f5b380d4e3e6",
+      "gnuStaticRuntimeLogSha256": "883c7d90a83bccf5c72859df145d003efcbcf630d3c035dc6960c2548294c89e"
+    },
+    "verified": ["Actual Windows native replacement retains the old baseline if the post-replacement observation errors, vanishes, or differs", "Known committed verification failure reaches the normal Studio writer as save-state-uncertain via synthetic native IPC", "The original visible editor fingerprint is retained and blind retry is blocked before any second native write"],
+    "limit": "The compiled storage tests use real Windows files and injected readback results. The structured IPC result was observed with a synthetic transport."
+  },
+  "combinedFocused": {"pass": 107, "fail": 0, "reportSha256": "100262334c6914dc3a192f202fbffced461b4b0bddbba0da6676f9d844c5dde5"}
+}

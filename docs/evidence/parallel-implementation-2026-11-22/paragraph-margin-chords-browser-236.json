@@ -1,0 +1,745 @@
+{
+  "task": "N022",
+  "engineWasmSha256": "ac1969d12ddbf29ab8e1da0a30a37a902ab3cb57f0c70c81c4f03abd4e20cf9c",
+  "historical": {
+    "environment": "Hancom Office Hangul 2024; one empty body paragraph; Hamchorom Batang 10pt",
+    "date": "2026-10-12",
+    "keys": {
+      "F7": {
+        "file": "both-f7.hwpx",
+        "values": {
+          "left": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          },
+          "right": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          },
+          "intent": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          }
+        }
+      },
+      "F8": {
+        "file": "both-f8.hwpx",
+        "values": {
+          "left": {
+            "value": "0",
+            "unit": "HWPUNIT"
+          },
+          "right": {
+            "value": "0",
+            "unit": "HWPUNIT"
+          },
+          "intent": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          }
+        }
+      },
+      "before": {
+        "file": "right-more.hwpx",
+        "values": {
+          "left": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          },
+          "right": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          },
+          "intent": {
+            "value": "200",
+            "unit": "HWPUNIT"
+          }
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "format": "hwp",
+      "mode": "single",
+      "stages": [
+        {
+          "key": "F7",
+          "changes": [
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            },
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": null,
+          "sha256": "80e771b484ebf89f004ca53918d1bbb26f25a9edd473b17820cc1cedf728d935"
+        },
+        {
+          "key": "F8",
+          "changes": [
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            },
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": null,
+          "sha256": "bb5788f1b06aea3e3c09ba6f2e486e4a91f5a02d0aef0efbd5724bc70d113f80"
+        }
+      ],
+      "composingKeys": [
+        "F7",
+        "F8"
+      ]
+    },
+    {
+      "format": "hwp",
+      "mode": "reverse",
+      "stages": [
+        {
+          "key": "F7",
+          "changes": [
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": {
+            "anchor": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 5,
+              "parent": null
+            },
+            "focus": {
+              "section": 0,
+              "paragraph": 0,
+              "offset": 2,
+              "parent": null
+            }
+          },
+          "sha256": "a421968fd0b247d5820bd79bd0264b87fb8ee8b7ab6f9a1cc6ab25495465a0de"
+        },
+        {
+          "key": "F8",
+          "changes": [
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": {
+            "anchor": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 5,
+              "parent": null
+            },
+            "focus": {
+              "section": 0,
+              "paragraph": 0,
+              "offset": 2,
+              "parent": null
+            }
+          },
+          "sha256": "f37379fd83850137aff23e9c63f971a9a5379e645b9373712b743f67ac00d46a"
+        }
+      ]
+    },
+    {
+      "format": "hwpx",
+      "mode": "single",
+      "stages": [
+        {
+          "key": "F7",
+          "changes": [
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            },
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": null,
+          "sha256": "fc34fb9e5b173ecf4acc146914259322adf7bc301af9b671c5972ccdd6856890",
+          "storage": [
+            {
+              "index": 0,
+              "id": "20",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1150,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2001,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 552,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 2301,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 4003,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 1105,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 1,
+              "id": "23",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 3150,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 4101,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": -351,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 6301,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 8203,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": -701,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 2,
+              "id": "22",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1603,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2904,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 154,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 3207,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 5809,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 309,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "key": "F8",
+          "changes": [
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            },
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": null,
+          "sha256": "d8698cafcb2c63049ba3431bd457f59deb45f38b83074d0a5027df826064927a",
+          "storage": [
+            {
+              "index": 0,
+              "id": "20",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1150,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2001,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 552,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 2301,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 4003,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 1105,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 1,
+              "id": "21",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 3050,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 4001,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": -351,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 6101,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 8003,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": -701,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 2,
+              "id": "22",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1603,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2904,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 154,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 3207,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 5809,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 309,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "composingKeys": [
+        "F7",
+        "F8"
+      ]
+    },
+    {
+      "format": "hwpx",
+      "mode": "reverse",
+      "stages": [
+        {
+          "key": "F7",
+          "changes": [
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 200,
+              "right": 200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": {
+            "anchor": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 5,
+              "parent": null
+            },
+            "focus": {
+              "section": 0,
+              "paragraph": 0,
+              "offset": 2,
+              "parent": null
+            }
+          },
+          "sha256": "e838a6daf63ce83053f9aa574b7944caf45364b6296f19063da7677f1ce607f7",
+          "storage": [
+            {
+              "index": 0,
+              "id": "23",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1250,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2101,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 552,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 2501,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 4203,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 1105,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 1,
+              "id": "24",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 3150,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 4101,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": -351,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 6301,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 8203,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": -701,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 2,
+              "id": "22",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1603,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2904,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 154,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 3207,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 5809,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 309,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "key": "F8",
+          "changes": [
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": -200,
+              "right": -200,
+              "intent": 0
+            },
+            {
+              "left": 0,
+              "right": 0,
+              "intent": 0
+            }
+          ],
+          "selection": {
+            "anchor": {
+              "section": 0,
+              "paragraph": 1,
+              "offset": 5,
+              "parent": null
+            },
+            "focus": {
+              "section": 0,
+              "paragraph": 0,
+              "offset": 2,
+              "parent": null
+            }
+          },
+          "sha256": "a0e673b7a89cb3e85d3d8fce683f969bb1209f628274a0e80e3c5251cab9a390",
+          "storage": [
+            {
+              "index": 0,
+              "id": "20",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1150,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2001,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 552,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 2301,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 4003,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 1105,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 1,
+              "id": "21",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 3050,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 4001,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": -351,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 6101,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 8003,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": -701,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            },
+            {
+              "index": 2,
+              "id": "22",
+              "margins": {
+                "case": {
+                  "left": {
+                    "value": 1603,
+                    "unit": "CHAR"
+                  },
+                  "right": {
+                    "value": 2904,
+                    "unit": "CHAR"
+                  },
+                  "intent": {
+                    "value": 154,
+                    "unit": "CHAR"
+                  }
+                },
+                "default": {
+                  "left": {
+                    "value": 3207,
+                    "unit": "HWPUNIT"
+                  },
+                  "right": {
+                    "value": 5809,
+                    "unit": "HWPUNIT"
+                  },
+                  "intent": {
+                    "value": 309,
+                    "unit": "HWPUNIT"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "rawComparisonSha256": "5678c1ac735cdf601f4ceb755154739ba9c2418d1d7b9fe14c0facac618883f7",
+  "stagesThatSavedAndReopened": 8,
+  "independentHwpxXmlCases": 4,
+  "focusedNodeTestsPassed": 29,
+  "imeScope": "Trusted Ctrl chords with synthetic composition state in the editor",
+  "newHancomRun": false
+}

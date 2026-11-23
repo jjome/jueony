@@ -1,0 +1,90 @@
+{
+  "checklist": [
+    "N007"
+  ],
+  "date": "2026-11-23",
+  "applicationSourceSha256": "29a684749274dbdba900abb5ca6f2bdd8aafc32ec7f7fcc7b1d9c0d8d438680e",
+  "engineWasmSha256": "6df82097604c0bdfea3cfee212c37a23594187c42adb820cdc7b2b3949e511d1",
+  "launcherProviderSha256": "4855f2ee36b2342e0acaffbd4b9c367c14d50cd283ba27a2ad9ac88f6cd88e7d",
+  "firstModelRequests": [
+    {
+      "format": "hwp",
+      "promptTokens": 70470,
+      "contextLimit": 16384
+    },
+    {
+      "format": "hwpx",
+      "promptTokens": 70545,
+      "contextLimit": 16384
+    }
+  ],
+  "model": "qwen35-review",
+  "modelCalls": [
+    {
+      "format": "hwp",
+      "scenario": "positive",
+      "promptTokens": 196
+    },
+    {
+      "format": "hwp",
+      "scenario": "positive",
+      "promptTokens": 196
+    },
+    {
+      "format": "hwp",
+      "scenario": "collapse",
+      "promptTokens": 196
+    },
+    {
+      "format": "hwpx",
+      "scenario": "positive",
+      "promptTokens": 196
+    },
+    {
+      "format": "hwpx",
+      "scenario": "positive",
+      "promptTokens": 196
+    },
+    {
+      "format": "hwpx",
+      "scenario": "collapse",
+      "promptTokens": 196
+    }
+  ],
+  "cases": [
+    {
+      "format": "hwp",
+      "removedBodyRow": 13,
+      "pageCountBeforeAndAfter": 2,
+      "beforeRows": 15,
+      "afterRows": 14,
+      "canceledUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "b2985687f86425aeaaa4431f912364dfb5be0e455f514c581c72158e63afb620"
+    },
+    {
+      "format": "hwpx",
+      "removedBodyRow": 13,
+      "pageCountBeforeAndAfter": 2,
+      "beforeRows": 15,
+      "afterRows": 14,
+      "canceledUnchanged": true,
+      "undoRedo": true,
+      "savedAndReopened": true,
+      "savedSha256": "085261265d1e83e2a4be720027af12ce184ea69e7d335dee0ac4db8dccbf203a"
+    }
+  ],
+  "collapseRejectedBeforeReview": [
+    "hwp",
+    "hwpx"
+  ],
+  "ordinaryDeletionToOnePagePreserved": true,
+  "browserReviewChecks": 14,
+  "reportSha256": {
+    "baselineQwen": "974f0382da5c528bd82a264ed7d259d259d12f6000f2938e43f98c0c24dd85fb",
+    "baselineCollapse": "0bdcad626e571b96af935cb53a709b236cb14eed16488df4c044cd1844535369",
+    "actual": "ae3512e8fff3bad2c2aa84e4ab5aec2482d5a6d07fae5ee291ba822a82652376",
+    "browser": "a8d9cac3768abbcce56a43400e3b2a662ca8c7a797bcd767e4495f4c8f0f33ef"
+  }
+}

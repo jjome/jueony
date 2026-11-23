@@ -8,7 +8,7 @@
 
 같은 줄에서 선택한 범위는 엔진이 계산한 두 캐럿 사이를 칠한다. 영역 좌우의 순서는 선택 방향과 별도로 계산한다. TSF로 넘기는 위치에는 화면에 표시된 범위의 두 끝점이 포함된다. [본문 선택](selection.md)
 
-표시하는 쪽에 투영된 PNG 그림은 쪽 기준 배치 좌표에 보기 배율을 적용해 표시한다. 그리기는 종이 테두리에서 잘리고 본문 선택·글자·캐럿은 그림 위에 그린다. 이미지 검사와 비트맵 생성·캐시는 렌더 대상에 귀속된다. [PNG 비트맵](render/picture.md)
+표시하는 쪽에 투영된 PNG 그림은 쪽 기준 배치 좌표에 보기 배율을 적용해 표시한다. 그림의 표시 여부는 창 상단에서 상태 표시줄 상단까지의 본문 영역과 대조한다. 그리기는 종이 테두리에서 잘리고 본문 선택·글자·캐럿은 그림 위에 그린다. 이미지 검사와 비트맵 생성·캐시는 렌더 대상에 귀속된다. [PNG 비트맵](render/picture.md)
 
 ## 로컬 IPR
 
@@ -23,3 +23,7 @@
 [보기 모델](page.md) · [Direct2D 시작하기](https://learn.microsoft.com/en-us/windows/win32/direct2d/getting-started-with-direct2d)
 
 일반 단일 밑줄은 UTF-16 길이를 가진 런 전체의 DirectWrite 장식으로 전달한다. 다른 밑줄 유형도 문서 속성으로 반환하며, 화면의 일반 단일 밑줄로 그리지는 않는다.
+
+## Windows 대상 복구 검증
+
+`native-isolated-desktop-tests` 시험은 화면을 전환하지 않는 전용 Windows 데스크톱에서 실제 HWND와 Direct2D 창 대상을 만든다. 시험은 GDI 호환 대상에서 그린 픽셀을 읽고, 성공한 네이티브 그리기 직후 `D2DERR_RECREATE_TARGET`을 한 번 주입한다. 새 대상의 네이티브 태그와 같은 크기·DPI를 확인하고, 115% 확대와 스크롤이 적용된 실제 합성 문서의 본문·PNG·캐럿 픽셀과 캐럿 좌표를 전후로 비교한다. GPU나 모니터의 실제 장치 손실 재현은 별도 검증 범위다. [회귀 테스트](../src/render/target_loss_test.rs) · [Direct2D 대상의 픽셀 조회](https://learn.microsoft.com/en-us/windows/win32/api/d2d1/nf-d2d1-id2d1gdiinteroprendertarget-getdc)

@@ -25,6 +25,9 @@ use crate::text_store::LocatedPreedit;
 mod picture;
 use self::picture::PictureCache;
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod target_loss_test;
+
 pub struct TextCaret {
     pub position: i32,
     pub source: BodyCaretRect,
@@ -52,6 +55,8 @@ pub struct Renderer {
     write: IDWriteFactory,
     status_format: IDWriteTextFormat,
     surface: Option<Surface>,
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    target_probe: Option<target_loss_test::TargetProbe>,
 }
 
 impl Renderer {
@@ -75,6 +80,8 @@ impl Renderer {
                 write,
                 status_format,
                 surface: None,
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                target_probe: None,
             })
         }
     }
@@ -91,11 +98,24 @@ impl Renderer {
 
     fn draw_once(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
-            self.surface = Some(Surface::new(&self.factory, hwnd, size, dpi)?);
+            self.surface = Some(Surface::new(
+                &self.factory, hwnd, size, dpi,
+                #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+                self.target_probe.is_some(),
+            )?);
         }
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
-        surface.paint(&self.write, &self.status_format, frame)
+        let carets = surface.paint(
+            &self.write, &self.status_format, frame,
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            self.target_probe.as_mut(),
+        )?;
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(error) = self.target_probe.as_mut().and_then(|probe| probe.inject_after_draw.take()) {
+            return Err(windows::core::Error::from_hresult(error));
+        }
+        Ok(carets)
     }
 }
 
@@ -114,12 +134,17 @@ struct Surface {
 }
 
 impl Surface {
-    fn new(factory: &ID2D1Factory, hwnd: HWND, size: D2D_SIZE_U, dpi: u32) -> Result<Self> {
+    fn new(
+        factory: &ID2D1Factory, hwnd: HWND, size: D2D_SIZE_U, dpi: u32,
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))] sample_pixels: bool,
+    ) -> Result<Self> {
         let properties = D2D1_RENDER_TARGET_PROPERTIES {
             dpiX: dpi as f32,
             dpiY: dpi as f32,
             ..Default::default()
         };
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        let properties = if sample_pixels { target_loss_test::sampling_properties(properties) } else { properties };
         let hwnd_properties = D2D1_HWND_RENDER_TARGET_PROPERTIES {
             hwnd,
             pixelSize: size,
@@ -162,6 +187,8 @@ impl Surface {
         write: &IDWriteFactory,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
         unsafe {
             let size = self.target.GetSize();
@@ -209,7 +236,7 @@ impl Surface {
             let pictures = self.pictures.prepare(
                 &self.target,
                 &page,
-                D2D_RECT_F { bottom: status.top, ..status },
+                D2D_RECT_F { top: 0.0, bottom: status.top, ..status },
                 frame.document_page.map_or(&[], |document| document.pictures.as_slice()),
             )?;
             let mode = if page.fit { "쪽 맞춤 " } else { "" };
@@ -276,7 +303,11 @@ impl Surface {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            let sampled = target_probe.map(|probe| probe.sample(&self.target));
             self.target.EndDraw(None, None)?;
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            sampled.transpose()?;
             Ok(carets)
         }
     }

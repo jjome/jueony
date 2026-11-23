@@ -16,3 +16,5 @@
 편집 메뉴의 **PNG 그림 넣기**는 인라인 정지 그림을 현재 본문 위치에 넣는다. 실제 Windows 창의 삽입 경로에서 64×32 DIP 결과, Undo/Redo와 원본 PNG 바이트를 확인했다. 별도 공개 API 시험은 HWP·HWPX 저장과 재열기 후 32×16 DIP 및 같은 PNG 자산을 확인했다. `build/rhwp-wrap/test-editor-inline-picture-verified.log` SHA-256은 `bfbfa3d954055f420a2f6d952177cf1571362836fc8ac3cf887d71ee55d67a38`다.
 
 별도 Direct2D 픽셀 회귀 7개는 반투명 합성, 2배 확대율, 용지 경계 클립, 손상 PNG 건너뛰기와 렌더 대상 재생성을 확인했다. `build/rhwp-wrap/test-editor-png-render.log` SHA-256은 `4219b524b32761d9952d90897d08457ea69d11f49ef3893634ba4e16ad53c456`다. [그림 삽입 입력](../../../apps/editor-native/.dosa/picture_input.md) · [Direct2D PNG](../../../apps/editor-native/.dosa/render/picture.md)
+
+실제 HWND 검증에서 상태 표시줄 위쪽의 그림 뷰포트 높이가 0으로 계산돼 PNG가 사라지는 문제를 찾았다. 뷰포트 좌표를 고친 뒤 HWND의 실제 그림 색상과 대상 재생성 뒤의 픽셀을 확인했다. [Windows 대상 손실 복구](nr-02-nr-06-editor-windows.md#렌더-대상-재생성)

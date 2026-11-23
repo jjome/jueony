@@ -16,3 +16,7 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Action Test 
 | 실제 파일 저장 | 두 형식 모두 새 경로에 저장하고 다시 열었다. 기존 바인딩 업데이트, 외부 변경 거절, 기존 대상에 새 이름 저장 거절, 확장자와 실제 형식 불일치 거절과 임시 파일 정리를 확인했다. |
 
 현재 첫 쪽 미리보기와 첫 본문 문단의 끝에 확정 문자를 입력하는 경로다. TSF 조합, 편집기 선택·캐럿, 실행 취소, 파일 대화상자, 편집 영역 접근성, 다중 모니터 DPI 실측은 별도 작업이다. [앱 호출 테스트](../../../apps/editor-native/tests/native_document_flow.rs) · [파일 테스트](../../../apps/editor-native/tests/native_file_flow.rs) · [작업표](../../native-rust-progress.md)
+
+## 렌더 대상 재생성
+
+격리 Windows 데스크톱의 실제 편집기 HWND와 Direct2D 렌더 대상에서 115% 확대와 합성 DPI 144를 사용했다. 정상 `EndDraw` 뒤 `D2DERR_RECREATE_TARGET`를 테스트에서 한 번 주입해 새 대상과 PNG 비트맵의 재생성, 본문·그림·캐럿 픽셀과 캐럿 좌표 일치를 확인했다. 일반 `E_FAIL`은 재시도 없이 전달했다. 물리 장치 분리는 시행하지 않았다. Windows 렌더 테스트 8개가 통과했으며 `build/rhwp-wrap/test-editor-d2d-target-loss-windows.log` SHA-256은 `ac5dd96ad95251871e8a6364db4cfc3ee5d8af57a4bf1a97f8de3454e902180d`다. [Direct2D 렌더링 계약](../../../apps/editor-native/.dosa/render.md)

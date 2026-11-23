@@ -6,16 +6,16 @@
 
 **기능별 실행 작업 246개** · 구현 2/246 · 부분 41 · 검증 2/246 · 부분 40 · Agent 0/121 · 부분 2
 
-**다음 착수 가능** [NR-02](#nr-02)
+**다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
-| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 3/9 · 부분 6 | 3/9 · 부분 6 | — |
+| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 4/9 · 부분 5 | 4/9 · 부분 5 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 10 | 0/10 · 부분 10 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 4 |
-| **전체 작업** | 26 | 3/26 · 부분 23 | 3/26 · 부분 23 | 0/6 · 부분 4 |
+| **전체 작업** | 26 | 4/26 · 부분 22 | 4/26 · 부분 22 | 0/6 · 부분 4 |
 
 ## 기능별 요약
 
@@ -48,7 +48,7 @@
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | 고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. · [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
-| <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ◐ 진행 | ◐ 부분 | — | 실제 Win32·Direct2D 첫 화면·창 크기 변경·UI Automation 창 확인. 다중 DPI 및 장치 복구 실측 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
+| <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ☑ 완료 | ☑ 완료 | — | 첫 A4·포커스·UIA·창 크기·배율과 실제 HWND에서 모의 대상 손실 뒤 Direct2D 대상·PNG·본문·캐럿 복구 검증. 실제 다중 모니터와 장치 분리는 NR-16. · [Windows 창·A4·UI Automation](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [실제 Windows 렌더 대상 복구](../apps/editor-native/.dosa/render.md) |
 | <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ☑ 완료 | ☑ 완료 | — | 공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. · [Windows 공개 편집·이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. 여러 문단·다른 창·다중 모니터 회귀 진행 중. · [TSF 위치](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 두벌식 본문·표 셀](evidence/native-rust/nr-04-cell-input-window.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 일반 표 생성·셀 클릭·Tab·TSF·두 형식 재열기 및 래퍼 단위 테스트를 검증. 여러 쪽·복합 표와 한글 조판 비교 진행 중. · [Windows 새 표](../apps/editor-native/.dosa/insert_table_dialog.md) · [셀 이동과 입력](evidence/native-rust/nr-04-cell-input-window.md) · [Windows 셀 캐럿·적중](evidence/native-rust/nr-05-cell-geometry.md) |
@@ -67,7 +67,7 @@
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 한 쪽 단순 표에서 선택 셀의 위·아래 행 삽입, 기존 입력 위치와 내용 유지 및 구조 Undo에서 대상 재선택. 양형식 재열기 확인. 열·병합·복합 표는 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
-| <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 편집 메뉴에서 정적 PNG를 본문에 삽입하고 Direct2D 배율·투명도로 표시. 양형식 재열기·Undo/Redo·PNG 원본 보존 확인. 그림 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [Windows PNG 선택 창](../apps/editor-native/.dosa/image_file_dialog.md) |
+| <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 정적 PNG 삽입·저장과 실제 HWND 픽셀 출력, 렌더 대상 재생성 뒤 그림 복구 확인. 개체 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [실제 HWND와 그림 픽셀](../apps/editor-native/.dosa/render.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 실제 강제 종료 복원, 복구 관리, 최근 문서 저장 및 Windows 파일 메뉴에서 보이는 정확한 경로 열기 검증. 복잡 문서·변환 사본 및 권한 검증 진행 중. · [Windows 복구 및 강제 종료](evidence/native-rust/nr-17-recovery-store.md) · [최근 문서 저장과 열기](../apps/editor-native/.dosa/recent_documents.md) |
 | <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅과 연결 폴더 재실행, 질문·응답 승인 저장, 활성 채팅 기록 읽기 전용 화면과 역할 분리 확인. 환경·예전 사용자 데이터 가져오기 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) |

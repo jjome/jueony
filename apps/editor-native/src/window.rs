@@ -103,7 +103,7 @@ use crate::{
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
-        ApprovedModelRequest, confirm_cell_macro_edit, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
+        ApprovedModelRequest, confirm_cell_macro_edit, confirm_form_copy, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
@@ -2100,6 +2100,46 @@ impl WindowState {
                         return Ok(Some("구역을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
+                }
+                MacroLibraryAction::CopyForm(index) => {
+                    use jueony_editor_native::{business_form::BusinessForm, macro_replay::{DocumentMacro, VariableType}};
+                    let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
+                    let (source_path, source_fingerprint, format) = {
+                        let preview = self.preview.borrow();
+                        if preview.file_path().is_none() || preview.has_unsaved_changes() {
+                            return Ok(Some("양식 원본을 먼저 파일로 저장하세요."));
+                        }
+                        let (source, fingerprint) = preview.view_source().map_err(file_error_message)?;
+                        (source, fingerprint, preview.preferred_format())
+                    };
+                    let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
+                        else { return Ok(None) };
+                    let (needle, replacement) = input.recipe.resolve(&input.variables)?;
+                    if needle == replacement {
+                        return Ok(Some("양식에 적용할 치환 값이 원래 문구와 같습니다."));
+                    }
+                    let mut recipe = DocumentMacro::default();
+                    for name in input.variables.keys() {
+                        recipe.declare_variable(name, VariableType::Text).map_err(|_| "양식 변수 이름을 확인하세요.")?;
+                    }
+                    recipe.add_replacement(definition.needle_template(), definition.replacement_template())
+                        .map_err(|_| "양식 치환 정의를 확인하세요.")?;
+                    let form = BusinessForm::open_template(source_path.clone(), recipe).map_err(file_error_message)?;
+                    if self.preview.borrow().view_source().ok() != Some((source_path, source_fingerprint)) {
+                        return Ok(Some("양식 원본이 변경되었습니다. 다시 여세요."));
+                    }
+                    let review = form.preview(&input.variables).map_err(|error| match error {
+                        jueony_editor_native::macro_replay::ReplayError::MissingMatch => "원본에 찾을 문구가 없습니다.",
+                        _ => "양식 변수와 원본 내용을 확인하세요.",
+                    })?;
+                    if !confirm_form_copy(hwnd, &needle, &replacement)? {
+                        return Ok(None);
+                    }
+                    let Some(output) = file_dialog::save_new_document(hwnd, format)
+                        .map_err(|error| error.to_string())? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    review.approve().save_new_file(output).map_err(file_error_message)?;
+                    Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
                 MacroLibraryAction::Delete(index) => {
                     let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;

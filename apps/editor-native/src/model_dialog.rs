@@ -158,8 +158,7 @@ pub(crate) fn confirm_section_macro_edit(
     confirm_text_change(owner, "구역 용지 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
 }
 
-#[cfg(test)]
-pub(crate) fn confirm_form_copy_in_test(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+pub(crate) fn confirm_form_copy(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
     confirm_text_change(owner, "업무 양식 사본 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 

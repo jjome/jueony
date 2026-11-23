@@ -2167,7 +2167,7 @@ mod tests {
     fn exercise_nr23_win32_cell_and_section_modals() {
         use sha2::{Digest, Sha256};
         use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
-            model_dialog::{confirm_cell_macro_edit, confirm_form_copy_in_test, confirm_section_macro_edit}};
+            model_dialog::{confirm_cell_macro_edit, confirm_form_copy, confirm_section_macro_edit}};
         use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
             workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
         use std::{cell::RefCell, time::{Duration, Instant}};
@@ -2207,7 +2207,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if matches!(command, 619..=621) {
+                    if matches!(command, 619..=622) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -2391,6 +2391,8 @@ mod tests {
             recipe.declare_variable("count", VariableType::Integer).unwrap();
             recipe.add_replacement("COUNT", "${count}").unwrap();
             let form = BusinessForm::open_template(source_path.clone(), recipe).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 622, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::CopyForm(0)));
             let values = |count: &str| BTreeMap::from([("count".into(), count.into())]);
             assert_eq!(form.preview(&values("2.5")).err(), Some(ReplayError::InvalidVariable("count".into())));
             assert!(!output.exists());
@@ -2403,7 +2405,7 @@ mod tests {
                 assert_eq!(after, "보고 건수: 12");
                 let command = if accept { IDOK } else { IDCANCEL };
                 let accepted = modal(owner.0, "업무 양식 사본 확인", command.0 as usize, ||
-                    confirm_form_copy_in_test(owner.0, "보고 건수: COUNT", after)).unwrap();
+                    confirm_form_copy(owner.0, "보고 건수: COUNT", after)).unwrap();
                 assert_eq!(accepted, accept);
                 if accepted {
                     let mut approved = review.approve();

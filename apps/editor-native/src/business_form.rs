@@ -89,6 +89,10 @@ mod tests {
             let mut recipe = DocumentMacro::default();
             recipe.declare_variable("department", VariableType::Text).unwrap();
             recipe.add_replacement("DEPT", "${department}").unwrap();
+            assert!(matches!(
+                BusinessForm::open_template(dir.path().join(format!("missing.{ext}")), recipe.clone()),
+                Err(FileError::NotFound)
+            ));
             let form = BusinessForm::open_template(source.clone(), recipe).unwrap();
             let values = BTreeMap::from([("department".into(), "기록팀".into())]);
 

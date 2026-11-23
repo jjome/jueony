@@ -23,18 +23,24 @@ fn both_serializations_store_the_resolved_references_as_formula_fields() {
     for file_format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let bytes = document.encode(file_format).unwrap();
         let parsed = DocumentCore::from_bytes(&bytes).unwrap();
-        let table = parsed.document().sections[0].paragraphs[0].controls.iter().find_map(|control| {
-            if let Control::Table(table) = control { Some(table) } else { None }
-        }).unwrap();
+        let Control::Table(table_model) = &parsed.document().sections[anchor.section]
+            .paragraphs[anchor.paragraph].controls[table.control] else { panic!("missing stored table") };
         let mut ids = Vec::new();
         for (row, expression, value) in [(0, "=A1+A1", "6.0"), (1, "=A2+A1", "7.0")] {
-            let index = table.cell_index_at(row, 2).unwrap();
-            let paragraph = &table.cells[index].paragraphs[0];
+            let index = table_model.cell_index_at(row, 2).unwrap();
+            let cell = &table_model.cells[index];
+            assert_eq!((cell.row, cell.col), (row, 2));
+            let paragraph = &cell.paragraphs[0];
             let [Control::Field(field)] = paragraph.controls.as_slice() else { panic!("missing stored field") };
             assert_eq!(field.field_type, FieldType::Formula);
             assert_eq!(field.command, format!("{expression}??%.1f;;{value}"));
             assert_eq!(paragraph.text, value);
             assert_eq!(paragraph.field_ranges.len(), 1);
+            let html = parsed.export_selection_in_cell_html_native(
+                anchor.section, anchor.paragraph, table.control, index, 0, 0, 0, value.len(),
+            ).unwrap();
+            assert!(html.contains(&format!(">{value}<")), "{file_format:?} row {row}: {html}");
+            assert!(!html.contains(expression));
             ids.push(field.field_id);
         }
         assert_ne!(ids[0], ids[1]);

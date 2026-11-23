@@ -50,6 +50,9 @@ use window_tabs::WindowTabs;
 #[path = "window_document_view.rs"]
 mod window_document_view;
 use window_document_view::DocumentViewBinding;
+#[path = "window_agent_review.rs"]
+mod window_agent_review;
+use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
@@ -59,7 +62,7 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
-    agent_review::AgentEditCapture,
+    agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::{ChatModelContext, ChatRecording},
     clipboard::{ClipboardCommand, WindowsClipboard},
@@ -73,7 +76,7 @@ use crate::{
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
-        ApprovedModelRequest, confirm_agent_edit, confirm_macro_edit, confirm_model_request,
+        ApprovedModelRequest, confirm_macro_edit, confirm_model_request,
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
@@ -222,7 +225,7 @@ struct ModelPreferences {
 
 struct PendingModelRequest {
     worker: ModelJob,
-    edit: Option<AgentEditCapture>,
+    edit: Option<WindowAgentReview>,
     recording: Option<ChatRecording>,
 }
 
@@ -258,6 +261,7 @@ struct WindowState {
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
     model_job: RefCell<Option<PendingModelRequest>>,
+    agent_review: RefCell<Option<QueuedAgentReview>>,
 }
 
 struct Window {
@@ -347,6 +351,7 @@ impl Window {
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
             model_job: RefCell::new(None),
+            agent_review: RefCell::new(None),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -485,12 +490,14 @@ unsafe extern "system" fn window_proc(
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
+        AGENT_APPLY_MESSAGE => state.apply_queued_agent_review(hwnd, wparam.0),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
         WM_TIMER if wparam.0 == MODEL_TIMER => state.finish_model_if_ready(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
+            state.cancel_agent_review();
             if let Ok(job) = state.model_job.try_borrow() {
                 if let Some(job) = job.as_ref() {
                     job.worker.cancel();
@@ -624,13 +631,14 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let busy = self.model_job.borrow().is_some();
+            let busy = self.model_job.borrow().is_some() || self.agent_review.borrow().is_some();
             if busy {
                 let answer = unsafe {
                     MessageBoxW(Some(hwnd), w!("진행 중인 AI 요청을 취소할까요?"),
                         w!("AI 요청 취소"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
                 };
                 if answer == IDYES {
+                    self.cancel_agent_review();
                     if let Some(job) = self.model_job.borrow().as_ref() {
                         job.worker.cancel();
                         self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
@@ -650,7 +658,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
-                let captured = self.preview.borrow().capture_agent_edit();
+                let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
                     Ok(edit) => Some(edit),
                     Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -784,7 +792,11 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match worker.finish() {
             Ok(Ok(result)) => match edit {
-                Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
+                Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
+                    // The existing rewrite provider returns a literal paragraph for the one selected slot.
+                    id: "rewrite".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
+                    replacement: result.text,
+                }]),
                 None => self.present_model_response(hwnd, &result.selection, &result.text, recording),
             },
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
@@ -813,39 +825,6 @@ impl WindowState {
             }
         }
         self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(model.provider())));
-    }
-
-    fn review_agent_edit(&self, hwnd: HWND, capture: AgentEditCapture, replacement: String) {
-        let proposal = match capture.propose(replacement) {
-            Ok(proposal) => proposal,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
-        let review = proposal.preview();
-        if !self.preview.borrow().is_current_version(review.version) {
-            return self.set_notice(hwnd, "응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.");
-        }
-        match confirm_agent_edit(hwnd, review.before, review.after) {
-            Ok(true) => {
-                let notice = {
-                    let mut preview = self.preview.borrow_mut();
-                    match preview.apply_agent_edit(proposal.approve()) {
-                        Ok(true) => {
-                            self.sync_active_tsf(&mut preview);
-                            preview.page().is_some().then(|| "AI 제안을 본문에 적용했습니다.".to_owned())
-                        }
-                        Ok(false) => Some("변경 전과 변경 후가 같습니다.".to_owned()),
-                        Err(error) => Some(error.to_string()),
-                    }
-                };
-                if let Some(notice) = notice {
-                    self.set_notice(hwnd, notice);
-                } else {
-                    invalidate(hwnd);
-                }
-            }
-            Ok(false) => self.set_notice(hwnd, "AI 제안 적용을 취소했습니다."),
-            Err(error) => self.set_notice(hwnd, error.to_string()),
-        }
     }
 
     fn restore_on_startup(&self, hwnd: HWND) {
@@ -1560,6 +1539,9 @@ impl WindowState {
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        if command == FileCommand::Close {
+            self.cancel_agent_review();
+        }
         if command == FileCommand::Close && self.print_job.borrow().is_some() {
             self.preview.borrow_mut().show_notice("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
             invalidate(hwnd);

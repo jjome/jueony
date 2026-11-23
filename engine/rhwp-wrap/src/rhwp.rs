@@ -1,4 +1,7 @@
-use ::rhwp::model::{control::Control, paragraph::Paragraph};
+use ::rhwp::model::{
+    control::Control,
+    paragraph::{ColumnBreakType, Paragraph},
+};
 use ::rhwp::parser::{detect_format, parse_document_with_metadata, FileFormat, ParseError};
 use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
@@ -59,6 +62,8 @@ impl EngineDocument {
             DocumentEdit::ReplaceText { range, replacement } => {
                 self.replace_text(range, replacement)
             }
+            DocumentEdit::SplitParagraph { at } => self.split_paragraph(at),
+            DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
         }
     }
@@ -69,7 +74,7 @@ impl EngineDocument {
         replacement: &str,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
-        let original = editable_paragraph(&self.core, target)?;
+        let original = editable_paragraph(&self.core, target)?.text.as_str();
         let before = original
             .get(..range.bytes.start)
             .ok_or(EditDocumentError::InvalidRange)?;
@@ -116,6 +121,86 @@ impl EngineDocument {
         })
     }
 
+    fn split_paragraph(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        let first = at.paragraph;
+        let original = structurally_editable_paragraph(&self.core, first)?;
+        let (prefix, suffix) = original
+            .text
+            .split_at_checked(at.byte)
+            .ok_or(EditDocumentError::InvalidRange)?;
+        let offset = prefix.chars().count();
+        let prefix = prefix.to_owned();
+        let suffix = suffix.to_owned();
+        let original_count = self.core.document().sections[first.section].paragraphs.len();
+        let next = BodyParagraph {
+            paragraph: first.paragraph + 1,
+            ..first
+        };
+
+        self.atomic_edit(|core| {
+            core.split_paragraph_native(first.section, first.paragraph, offset, None)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraphs = &core.document().sections[first.section].paragraphs;
+            if paragraphs.len() != original_count + 1
+                || paragraphs[first.paragraph].text != prefix
+                || paragraphs[next.paragraph].text != suffix
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        })?;
+
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: first,
+            insertion_end: Some(TextPosition {
+                paragraph: next,
+                byte: 0,
+            }),
+        })
+    }
+
+    fn join_paragraphs(&mut self, first: BodyParagraph) -> Result<AppliedEdit, EditDocumentError> {
+        let previous = structurally_editable_paragraph(&self.core, first)?;
+        let next = BodyParagraph {
+            paragraph: first.paragraph + 1,
+            ..first
+        };
+        let following = structurally_editable_paragraph(&self.core, next)?;
+        if !following.controls.is_empty()
+            || following.column_type != ColumnBreakType::None
+            || following.raw_break_type != 0
+            || following.numbering_restart.is_some()
+            || following.style_id != previous.style_id
+            || following.para_shape_id != previous.para_shape_id
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let original_count = self.core.document().sections[first.section].paragraphs.len();
+        let insertion_end = Some(TextPosition {
+            paragraph: first,
+            byte: previous.text.len(),
+        });
+        let mut expected = previous.text.clone();
+        expected.push_str(&following.text);
+
+        self.atomic_edit(|core| {
+            core.merge_paragraph_native(first.section, next.paragraph)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraphs = &core.document().sections[first.section].paragraphs;
+            if paragraphs.len() != original_count - 1 || paragraphs[first.paragraph].text != expected {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        })?;
+
+        Ok(AppliedEdit {
+            changed: true,
+            affected_from: first,
+            insertion_end,
+        })
+    }
+
     fn insert_table(
         &mut self,
         at: TextPosition,
@@ -126,7 +211,7 @@ impl EngineDocument {
             return Err(EditDocumentError::InvalidTableSize);
         }
         let target = at.paragraph;
-        let text = editable_paragraph(&self.core, target)?;
+        let text = editable_paragraph(&self.core, target)?.text.as_str();
         let start = text
             .get(..at.byte)
             .ok_or(EditDocumentError::InvalidRange)?
@@ -258,7 +343,7 @@ fn body_paragraph(core: &DocumentCore, target: BodyParagraph) -> Option<&Paragra
         .get(target.paragraph)
 }
 
-fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&str, EditDocumentError> {
+fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
     if !paragraph.field_ranges.is_empty()
         || paragraph.controls.iter().any(|control| {
@@ -267,7 +352,30 @@ fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&str
     {
         return Err(EditDocumentError::UnsupportedContent);
     }
-    Ok(paragraph.text.as_str())
+    Ok(paragraph)
+}
+
+fn structurally_editable_paragraph(
+    core: &DocumentCore,
+    target: BodyParagraph,
+) -> Result<&Paragraph, EditDocumentError> {
+    let paragraph = editable_paragraph(core, target)?;
+    // The ten standard header bytes contain counters and the paragraph instance ID.
+    // Nonzero trailing bytes can describe revision metadata that a join would discard.
+    let extended_revision = paragraph
+        .raw_header_extra
+        .get(10..)
+        .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
+    if !paragraph.orphan_field_ends.is_empty()
+        || !paragraph.range_tags.is_empty()
+        || !paragraph.title_marks.is_empty()
+        || !paragraph.markpen_marks.is_empty()
+        || paragraph.text.chars().any(char::is_control)
+        || extended_revision
+    {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(paragraph)
 }
 
 fn page_rect(bounds: BoundingBox) -> Rect {

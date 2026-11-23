@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 14 · 검증 1/246 · 부분 14 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 15 · 검증 1/246 · 부분 15 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -13,9 +13,9 @@
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 1/9 · 부분 5 | 1/9 · 부분 5 | — |
-| [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 | 0/10 | — |
+| [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 1 | 0/10 · 부분 1 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 | 0/7 | 0/6 |
-| **전체 작업** | 26 | 1/26 · 부분 5 | 1/26 · 부분 5 | 0/6 |
+| **전체 작업** | 26 | 1/26 · 부분 6 | 1/26 · 부분 6 | 0/6 |
 
 ## 기능별 요약
 
@@ -26,7 +26,7 @@
 | [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 | 0/11 | 0/7 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 2 | 0/26 · 부분 2 | 0/6 | [NR-06](#nr-06) |
-| [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 3 | 0/15 · 부분 3 | 0/4 | [NR-03](#nr-03) |
+| [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 4 | 0/15 · 부분 4 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 | 0/25 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 1 | 0/43 · 부분 1 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
@@ -62,7 +62,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
+| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 래퍼의 본문 문단 나누기·합치기 및 HWP/HWPX 왕복 검증. 앱 명령과 찾기·클립보드 확장 대기. · [Windows 문단 경계 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) |
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -205,7 +205,7 @@
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [A001](<features/06-editing-and-selection.md#a001>) 새 본문 문서 작성 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단 경계 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) |
 | [A003](<features/06-editing-and-selection.md#a003>) 본문 범위 교체 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [A004](<features/06-editing-and-selection.md#a004>) 본문 범위 삭제 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |

@@ -52,6 +52,10 @@ pub enum DocumentEdit<'a> {
         range: TextRange,
         replacement: &'a str,
     },
+    /// Start a new body paragraph at a UTF-8 byte boundary.
+    SplitParagraph { at: TextPosition },
+    /// Join this paragraph with its immediate successor in the same section.
+    JoinParagraphs { first: BodyParagraph },
     InsertTable {
         at: TextPosition,
         rows: u16,
@@ -64,7 +68,7 @@ pub struct AppliedEdit {
     pub changed: bool,
     /// The first body paragraph affected by the command.
     pub affected_from: BodyParagraph,
-    /// The text insertion end, when the command replaces text.
+    /// The resulting caret for a text or paragraph edit.
     pub insertion_end: Option<TextPosition>,
 }
 

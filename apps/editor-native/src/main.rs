@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
+#[cfg(all(windows, test))]
+mod agent_review;
 #[cfg(windows)]
 mod auto_recovery;
 #[cfg(windows)]

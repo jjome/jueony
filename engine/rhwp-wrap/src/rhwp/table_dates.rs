@@ -5,6 +5,22 @@ impl EngineDocument {
     pub(crate) fn fill_table_dates(
         &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
     ) -> Result<usize, TableDateFillError> {
+        let plan = self.date_fill_plan(seed, through, step)?;
+        self.apply_table_fill(seed.table, &plan).map_err(TableDateFillError::Edit)
+    }
+
+    pub(crate) fn preview_table_dates(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.date_fill_plan(seed, through, step)?.into_iter().map(|(target, value)| {
+            super::table_fill::resolve_fill_cell(&self.core, target).map_err(TableDateFillError::Edit)?;
+            Ok(value)
+        }).collect()
+    }
+
+    fn date_fill_plan(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<(CellParagraph, String)>, TableDateFillError> {
         use TableDateFillError::{Edit, InvalidDate, InvalidRange};
 
         let dr = i32::from(through.0) - i32::from(seed.row);
@@ -24,7 +40,7 @@ impl EngineDocument {
         }
         let date = Date::parse(&first.paragraph.text).ok_or(InvalidDate)?;
         let count = dr.abs().max(dc.abs());
-        let plan = (1..=count).map(|index| {
+        (1..=count).map(|index| {
             let row = (i32::from(seed.row) + dr.signum() * index) as u16;
             let column = (i32::from(seed.column) + dc.signum() * index) as u16;
             let offset = i64::from(increment) * i64::from(index);
@@ -34,9 +50,7 @@ impl EngineDocument {
                 TableDateStep::Years(_) => date.shift_months(12 * offset),
             }.ok_or(InvalidDate)?;
             Ok((CellParagraph { row, column, ..seed }, format!("{:04}-{:02}-{:02}", date.year, date.month, date.day)))
-        }).collect::<Result<Vec<_>, _>>()?;
-
-        self.apply_table_fill(seed.table, &plan).map_err(Edit)
+        }).collect()
     }
 }
 

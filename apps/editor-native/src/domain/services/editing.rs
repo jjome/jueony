@@ -384,6 +384,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn preview_table_dates(
+        &self, document: &EngineDocument<E>, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_dates(&document.document, seed, through, step)
+    }
+
     pub(crate) fn preview_table_integers(
         &self, document: &EngineDocument<E>, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
@@ -783,6 +789,12 @@ mod tests {
         fn fill_table_formulas(
             &self, _: &mut String, _: crate::model::TableFormulaFill<'_>,
         ) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_dates(
+            &self, _: &String, _: CellParagraph, _: (u16, u16), _: crate::model::TableDateStep,
+        ) -> Result<Vec<String>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

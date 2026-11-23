@@ -1,3 +1,4 @@
+use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -545,7 +546,10 @@ impl WindowState {
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
-            MenuCommand::FillTableIntegers => self.run_integer_fill(hwnd),
+            MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
+            MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
+            MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
             MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
@@ -1454,20 +1458,28 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
-        MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(Preview::can_fill_table_integers));
+        MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+        let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
+        for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
+            command.set_available(menu, date_available);
+        }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         true
     }
 
-    fn run_integer_fill(&self, hwnd: HWND) {
+    fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
+        let (title, selection_help) = match kind {
+            TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "YYYY-MM-DD 날짜로 시작하는 한 행 또는 열과 날짜 범위를 확인하세요."),
+        };
         if self.tsf_is_composing() || self.file_prompt.get() {
-            return self.set_notice(hwnd, "현재 정수 채우기를 실행할 수 없습니다.");
+            return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
         }
         self.cancel_text_drag(hwnd);
-        let proposal = self.preview.borrow().preview_integer_fill();
+        let proposal = self.preview.borrow().preview_table_fill(kind);
         let proposal = match proposal {
             Ok(proposal) => proposal,
-            Err(_) => return self.set_notice(hwnd, "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
+            Err(_) => return self.set_notice(hwnd, selection_help),
         };
         let count = proposal.values.len();
         let sample = proposal.values.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", ");
@@ -1475,12 +1487,12 @@ impl WindowState {
         let question: Vec<_> = format!("대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
             .encode_utf16().chain([0]).collect();
         let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("정수 채우기"),
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title,
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         } == IDYES;
         if confirmed && !self.tsf_is_composing() && !self.file_prompt.get() {
-            self.run_edit_key(hwnd, |preview| match preview.apply_integer_fill(proposal) {
-                Ok(()) => preview.show_notice("정수 채우기를 적용했습니다."),
+            self.run_edit_key(hwnd, |preview| match preview.apply_table_fill(proposal) {
+                Ok(()) => preview.show_notice("셀 채우기를 적용했습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
                 Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
             });

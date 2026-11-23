@@ -209,6 +209,13 @@ impl Jueony {
         self.host.fill_table_formulas(version, request)
     }
 
+    /// Read the destination dates for the specified selection and interval.
+    pub fn preview_table_dates(
+        &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_dates(version, seed, through, step)
+    }
+
     /// Read proposed integer values after the first two cells, in selection order.
     pub fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),

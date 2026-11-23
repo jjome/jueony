@@ -40,6 +40,11 @@ impl Jueony {
         self.host.open_file(path)
     }
 
+    #[cfg(windows)]
+    pub fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        self.host.view_source(version)
+    }
+
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
     }
@@ -97,6 +102,21 @@ impl Jueony {
 
     pub fn redo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Redo)
+    }
+
+    /// Replace a contiguous body selection with plain clipboard text as one edit.
+    pub fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_body(version, anchor, caret, clipboard)
+    }
+
+    pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_page_break(version, at)
+    }
+
+    pub fn insert_page_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_page_break(version, at)
     }
 
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
@@ -198,6 +218,13 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
+    /// Check whether the selected span can be edited.
+    pub fn can_edit_table_span(
+        &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.host.can_edit_table_span(version, table, edit)
+    }
+
     /// Apply a merge or split as one versioned Undo entry.
     pub fn edit_table_span(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
@@ -219,6 +246,14 @@ impl Jueony {
 
     pub fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
         self.host.cell_paragraph(version, address)
+    }
+
+    /// Borrows the exact open revision for read-only cell state validation.
+    #[cfg(windows)]
+    pub fn cell_view_resolver(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+        self.host.cell_view_resolver(version)
     }
 
     pub fn cell_caret_rect(

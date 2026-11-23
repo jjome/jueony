@@ -11,6 +11,9 @@ use crate::model::{
 };
 use std::ops::Range;
 
+#[path = "body_paste.rs"]
+mod body_paste;
+
 const MAX_BODY_MATCHES: usize = 4096;
 
 pub(crate) struct Editing<E> {
@@ -26,6 +29,11 @@ pub(crate) struct OpenDocument<D, C> {
 impl<D, C> OpenDocument<D, C> {
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn engine_document(&self) -> &D {
+        &self.document
     }
 }
 
@@ -163,6 +171,20 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| {
             engine.replace(document, request.range, request.replacement)
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_page_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_page_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_page_break(document, at))?;
+        Ok(EditReceipt { version, caret })
     }
 
     pub(crate) fn split_paragraph(
@@ -344,6 +366,12 @@ impl<E: DocumentEngine> Editing<E> {
             engine.edit_table_values(document, edit)
         })?;
         Ok(crate::model::TableValueReceipt { version, outcome })
+    }
+
+    pub(crate) fn can_edit_table_span(
+        &self, document: &EngineDocument<E>, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.engine.can_edit_table_span(&document.document, table, edit)
     }
 
     pub(crate) fn edit_table_span(
@@ -647,6 +675,12 @@ mod tests {
             Ok(())
         }
 
+        fn can_insert_page_break(&self, _: &String, _: TextPosition) -> bool { false }
+
+        fn insert_page_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -722,6 +756,7 @@ mod tests {
         ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
+        fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
 
         fn edit_table_span(
             &self, _: &mut String, _: TableAddress, _: crate::model::TableSpanEdit,

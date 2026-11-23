@@ -1,4 +1,5 @@
 use ::rhwp::model::{
+    document::Section,
     raw_provenance::{record_digest, section_model_digest},
     table::Table,
 };
@@ -10,9 +11,57 @@ use super::{body_table, EngineDocument};
 use crate::{EditDocumentError, TableAddress, TableStructureError};
 
 impl EngineDocument {
+    pub(crate) fn can_edit_table_span(
+        &self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+    ) -> bool {
+        self.table_span_plan(address, start, end).is_ok()
+    }
+
     pub(crate) fn edit_table_span(
         &mut self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
     ) -> Result<(), TableStructureError> {
+        let (mut expected_table, reflow_end, expected_section) = self.table_span_plan(address, start, end)?;
+        let expected_section = section_model_digest(&expected_section);
+        let document = self.core.document();
+        let section_index = address.anchor.section;
+        let neighbors = other_section_state(document, section_index);
+        let resources = document_resource_state(document);
+        let (row, col) = start;
+        self.atomic_edit(|core| {
+            let paragraph = address.anchor.paragraph;
+            let control = address.control;
+            match end {
+                Some((last_row, last_col)) => core.merge_table_cells_native(
+                    section_index, paragraph, control, row, col, last_row, last_col,
+                ),
+                None => core.split_table_cell_native(section_index, paragraph, control, row, col),
+            }.map_err(|_| EditDocumentError::EditFailed)?;
+
+            let document = core.document();
+            let mut section = copy_section_model(&document.sections[section_index]);
+            let mut table = take_table(&mut section, address).ok_or(EditDocumentError::EditFailed)?;
+            if !complete_grid(core, address, &table)? {
+                return Err(EditDocumentError::EditFailed);
+            }
+            clear_reflow_state(&mut expected_table, start, reflow_end);
+            clear_reflow_state(&mut table, start, reflow_end);
+            if record_digest(&table) != record_digest(&expected_table)
+                || section_model_digest(&section) != expected_section
+                || other_section_state(document, section_index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => TableStructureError::RecoveryFailed,
+            _ => TableStructureError::UpdateFailed,
+        })
+    }
+
+    fn table_span_plan(
+        &self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+    ) -> Result<(Table, (u16, u16), Section), TableStructureError> {
         use TableStructureError::{TableNotFound, UnsupportedContent, UpdateFailed};
 
         let table = body_table(&self.core, address).ok_or(TableNotFound)?;
@@ -70,40 +119,7 @@ impl EngineDocument {
             return Err(UnsupportedContent);
         }
         take_table(&mut expected_section, address).ok_or(TableNotFound)?;
-        let expected_section = section_model_digest(&expected_section);
-        let neighbors = other_section_state(document, section_index);
-        let resources = document_resource_state(document);
-
-        self.atomic_edit(|core| {
-            let paragraph = address.anchor.paragraph;
-            let control = address.control;
-            match end {
-                Some((last_row, last_col)) => core.merge_table_cells_native(
-                    section_index, paragraph, control, row, col, last_row, last_col,
-                ),
-                None => core.split_table_cell_native(section_index, paragraph, control, row, col),
-            }.map_err(|_| EditDocumentError::EditFailed)?;
-
-            let document = core.document();
-            let mut section = copy_section_model(&document.sections[section_index]);
-            let mut table = take_table(&mut section, address).ok_or(EditDocumentError::EditFailed)?;
-            if !complete_grid(core, address, &table)? {
-                return Err(EditDocumentError::EditFailed);
-            }
-            clear_reflow_state(&mut expected_table, start, reflow_end);
-            clear_reflow_state(&mut table, start, reflow_end);
-            if record_digest(&table) != record_digest(&expected_table)
-                || section_model_digest(&section) != expected_section
-                || other_section_state(document, section_index) != neighbors
-                || document_resource_state(document) != resources
-            {
-                return Err(EditDocumentError::EditFailed);
-            }
-            Ok(())
-        }).map_err(|error| match error {
-            EditDocumentError::RecoveryFailed => TableStructureError::RecoveryFailed,
-            _ => UpdateFailed,
-        })
+        Ok((expected_table, reflow_end, expected_section))
     }
 }
 

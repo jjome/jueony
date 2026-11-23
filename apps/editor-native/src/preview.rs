@@ -8,10 +8,13 @@ use jueony_editor_native::{
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
-    TableColumnSide, TableDimensions, TextPosition, TextRange, open,
+    TableAddress, TableColumnSide, TableDimensions, TableSpanEdit, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
+use jueony_editor_native::view_preferences::{
+    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
+};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -33,6 +36,9 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
+    cell_view: Option<CellViewFocus>,
+    merge_start: Option<(DocumentVersion, CellParagraph)>,
+    merged_cell: Option<(DocumentVersion, CellParagraph)>,
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
     page: Option<DocumentPage>,
@@ -57,6 +63,17 @@ pub struct TextDrag {
 enum PointerPosition {
     Body(TextPosition),
     Cell(CellTextPosition),
+    MergedCell,
+    CellView,
+}
+
+struct CellViewFocus {
+    version: DocumentVersion,
+    path: CellTablePath,
+    location: CellViewLocation,
+    page: u32,
+    caret: Option<BodyCaretRect>,
+    block: Vec<jueony_editor_native::PageRect>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,6 +94,9 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             cell_focus: None,
+            cell_view: None,
+            merge_start: None,
+            merged_cell: None,
             file: None,
             recovered_format: None,
             page: Some(page),
@@ -184,11 +204,29 @@ impl Preview {
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
-        if self.cell_focus.is_some() || self.selected_bytes()?.is_some() {
+        if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);
         }
         let snapshot = self.text_snapshot()?;
         Ok((snapshot.version, self.caret))
+    }
+
+    pub(crate) fn can_insert_page_break(&self) -> bool {
+        self.body_insertion().is_ok_and(|(version, at)| self.editor.can_insert_page_break(version, at))
+    }
+
+    pub(crate) fn insert_page_break(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("쪽을 나눌 본문 위치에 캐럿을 놓으세요.");
+            return false;
+        };
+        let result = self.editor.insert_page_break(version, at);
+        let changed = result.is_ok();
+        if changed {
+            self.cancel_pending_input();
+        }
+        self.apply_edit(result);
+        changed
     }
 
     pub(crate) fn picture_insertion(&self) -> Result<(DocumentVersion, TextPosition, SectionPageSetup), DocumentError> {
@@ -278,6 +316,7 @@ impl Preview {
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
         self.cancel_pending_input();
+        self.merged_cell = None;
         if let Some(cell) = self.cell_focus {
             let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
                 horizontal_span(cell.caret.byte, cell.anchor, text, direction, extend)
@@ -309,6 +348,19 @@ impl Preview {
         let anchor = if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
+        } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
+            self.publish_cell_view(CellViewFocus {
+                version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+            })?;
+            PointerPosition::CellView
+        } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
+            let caret = TextPosition { paragraph: region.table.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.merged_cell = Some((version, CellParagraph {
+                table: region.table, row: region.row, column: region.column, paragraph: 0,
+            }));
+            self.show_notice("병합 셀을 선택했습니다.");
+            PointerPosition::MergedCell
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;
@@ -327,6 +379,7 @@ impl Preview {
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
+            PointerPosition::MergedCell | PointerPosition::CellView => None,
         }.unwrap_or(false)
     }
 
@@ -341,12 +394,25 @@ impl Preview {
         self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
     }
 
+    fn nested_cell_hit(&self, x: f64, y: f64) -> Option<(CellTablePath, CellViewLocation, BodyCaretRect)> {
+        let page = self.page()?;
+        if !page.tables.iter().any(|rect| {
+            x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height
+        }) {
+            return None;
+        }
+        self.editor.cell_view_resolver(self.version).ok()?.hit(page.index, x, y)
+            .filter(|(path, _, _)| !path.owners().is_empty())
+    }
+
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let selection = BodySelection::between(caret, anchor, text).ok()?;
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
+        self.merged_cell = None;
+        self.cell_view = None;
         self.notice = None;
         self.cancel_pending_input();
         Some(changed)
@@ -354,6 +420,8 @@ impl Preview {
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
+        self.merged_cell = None;
+        self.cell_view = None;
         let range = text_span(caret.byte, Some(anchor), text).ok()?;
         let next = CellFocus { caret, anchor: range.map(|_| anchor) };
         let changed = self.cell_focus != Some(next);
@@ -366,6 +434,170 @@ impl Preview {
 
     pub(crate) fn cell_has_focus(&self) -> bool {
         self.cell_focus.is_some()
+    }
+
+    fn active_cell_view(&self) -> Option<&CellViewFocus> {
+        self.cell_view.as_ref().filter(|focus| focus.version == self.version && self.page().is_some_and(|page| page.index == focus.page))
+    }
+
+    pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
+
+    pub(crate) fn cell_view_overlay(&self) -> (Option<BodyCaretRect>, &[jueony_editor_native::PageRect]) {
+        self.active_cell_view().map_or((None, &[]), |focus| (focus.caret, focus.block.as_slice()))
+    }
+
+    fn publish_cell_view(&mut self, focus: CellViewFocus) -> Option<()> {
+        let page = document_page(&self.editor, self.version, focus.page).ok()?;
+        let anchor = TextPosition { paragraph: focus.path.root().anchor, byte: 0 };
+        self.set_pointer_selection(anchor, anchor)?;
+        self.page = Some(page);
+        self.cell_view = Some(focus);
+        Some(())
+    }
+
+    fn set_cell_view(&mut self, path: CellTablePath, location: CellViewLocation) -> Option<()> {
+        let version = self.version;
+        let resolver = self.editor.cell_view_resolver(version).ok()?;
+        if let CellViewLocation::Caret { cell, paragraph, byte } = location {
+            if path.owners().is_empty() {
+                let caret = CellTextPosition {
+                    paragraph: CellParagraph { table: path.root(), row: cell.row, column: cell.column, paragraph: paragraph as usize },
+                    byte: byte as usize,
+                };
+                let rect = self.editor.cell_caret_rect(version, caret).ok()?;
+                let page = document_page(&self.editor, version, rect.page_index).ok()?;
+                self.set_cell_selection(caret, caret.byte)?;
+                self.page = Some(page);
+                return Some(());
+            }
+        }
+        let (page, caret, block) = match location {
+            CellViewLocation::Caret { .. } => {
+                let caret = resolver.caret(&path, location)?;
+                (caret.page_index, Some(caret), Vec::new())
+            }
+            CellViewLocation::Block { anchor, focus } => {
+                let (page, bounds) = resolver.block(&path, anchor, focus)?;
+                (page, None, bounds)
+            }
+        };
+        self.publish_cell_view(CellViewFocus { version, path, location, page, caret, block })
+    }
+
+    pub(crate) fn toggle_cell_block(&mut self) -> bool {
+        let Some((path, location)) = self.cell_view_location() else { return false };
+        let location = match location {
+            CellViewLocation::Caret { cell, .. } => CellViewLocation::Block { anchor: cell, focus: cell },
+            CellViewLocation::Block { focus, .. } => CellViewLocation::Caret { cell: focus, paragraph: 0, byte: 0 },
+        };
+        self.set_cell_view(path, location).is_some()
+    }
+
+    pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
+        let Some(focus) = self.active_cell_view() else { return };
+        let path = focus.path.clone();
+        let next = match focus.location {
+            CellViewLocation::Block { anchor, focus } => {
+                let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
+                let Ok(column) = (i32::from(focus.column) + dx).try_into() else { return };
+                CellViewLocation::Block { anchor, focus: CellCoordinate { row, column } }
+            }
+            CellViewLocation::Caret { cell, paragraph, byte } => {
+                if dx == 0 { return; }
+                let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
+                let Some(text) = resolver.cell_paragraph(&path, cell, paragraph) else { return };
+                let byte = byte as usize;
+                let next = if dx < 0 {
+                    text.get(..byte).and_then(|prefix| prefix.char_indices().next_back().map(|(at, _)| at))
+                } else {
+                    text.get(byte..).and_then(|suffix| suffix.chars().next().map(|ch| byte + ch.len_utf8()))
+                };
+                let Some(byte) = next.and_then(|byte| byte.try_into().ok()) else { return };
+                CellViewLocation::Caret { cell, paragraph, byte }
+            }
+        };
+        self.set_cell_view(path, next);
+    }
+
+    fn cell_view_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
+        if let Some(focus) = self.active_cell_view() {
+            return Some((focus.path.clone(), focus.location));
+        }
+        let caret = self.cell_focus?.caret;
+        let address = caret.paragraph;
+        let path = CellTablePath::new(address.table, &[]).ok()?;
+        Some((path, CellViewLocation::Caret {
+            cell: CellCoordinate { row: address.row, column: address.column },
+            paragraph: address.paragraph.try_into().ok()?, byte: caret.byte.try_into().ok()?,
+        }))
+    }
+
+    pub(crate) fn capture_cell_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredCellSelection> {
+        if self.has_unsaved_changes() { return None; }
+        let (path, location) = self.cell_view_location()?;
+        let resolver = self.editor.cell_view_resolver(self.version).ok()?;
+        StoredCellSelection::capture(fingerprint, path, location, &resolver).ok()
+    }
+
+    pub(crate) fn restore_cell_view(&mut self, fingerprint: CellDocumentFingerprint, saved: &StoredCellSelection) {
+        let validated = self.editor.cell_view_resolver(self.version).ok().and_then(|resolver| {
+            saved.restore(fingerprint, &resolver).ok().map(|(path, location)| (path.clone(), location))
+        });
+        if let Some((path, location)) = validated {
+            self.set_cell_view(path, location);
+        }
+    }
+
+    pub(crate) fn mark_table_merge_start(&mut self) {
+        let Some(cell) = self.cell_focus else {
+            return self.show_notice("병합할 첫 셀을 선택하세요.");
+        };
+        self.merge_start = Some((self.version, cell.caret.paragraph));
+        self.show_notice("같은 표의 끝 셀을 선택한 뒤 셀 병합을 실행하세요.");
+    }
+
+    fn table_span_request(&self, split: bool) -> Option<(TableAddress, TableSpanEdit)> {
+        if split {
+            let (version, cell) = self.merged_cell?;
+            let visible = self.page.as_ref()?.merged_cells.iter().any(|region| {
+                region.table == cell.table && (region.row, region.column) == (cell.row, cell.column)
+            });
+            return (version == self.version && visible && self.caret.paragraph == cell.table.anchor
+                && self.cell_focus.is_none()).then_some((
+                    cell.table, TableSpanEdit::Split { cell: (cell.row, cell.column) },
+                ));
+        }
+        let (version, anchor) = self.merge_start?;
+        let focus = self.cell_focus?.caret.paragraph;
+        if version != self.version || anchor.table != focus.table
+            || (anchor.row, anchor.column) == (focus.row, focus.column) {
+            return None;
+        }
+        let start = (anchor.row.min(focus.row), anchor.column.min(focus.column));
+        let end = (anchor.row.max(focus.row), anchor.column.max(focus.column));
+        Some((focus.table, TableSpanEdit::Merge { start, end }))
+    }
+
+    pub(crate) fn can_edit_table_span(&self, split: bool) -> bool {
+        self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
+    }
+
+    pub(crate) fn edit_table_span(&mut self, split: bool) {
+        let Some((table, edit)) = self.table_span_request(split) else {
+            return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");
+        };
+        let Ok(version) = self.editor.edit_table_span(self.version, table, edit) else {
+            return self.show_notice("현재 표의 셀을 병합하거나 나눌 수 없습니다.");
+        };
+        self.merge_start = None;
+        let caret = TextPosition { paragraph: table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.merged_cell = match edit {
+            TableSpanEdit::Merge { start: (row, column), .. } => Some((
+                version, CellParagraph { table, row, column, paragraph: 0 },
+            )),
+            TableSpanEdit::Split { .. } => None,
+        };
     }
 
     pub(crate) fn move_table_cell(&mut self, backwards: bool) {
@@ -454,6 +686,9 @@ impl Preview {
     }
 
     fn active_selection(&self) -> Result<Option<Range<usize>>, DocumentError> {
+        if self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
         let snapshot = self.text_snapshot()?;
         text_span(snapshot.caret, snapshot.anchor, snapshot.text).map_err(|_| DocumentError::InvalidRange)
     }
@@ -666,7 +901,7 @@ impl Preview {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
-                ClipboardError::UnsupportedMultiline => "한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
+                ClipboardError::UnsupportedMultiline => "표 셀에는 한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
             });
         }
     }
@@ -684,11 +919,25 @@ impl Preview {
     }
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
-        if let Some(text) = read_paragraph(clipboard)? {
-            let at = self.active_byte();
-            let range = self.active_selection().map_err(|_| ClipboardError::InvalidText)?.unwrap_or(at..at);
-            self.cancel_pending_input();
-            self.replace(range, &text);
+        if self.cell_focus.is_some() {
+            if let Some(text) = read_paragraph(clipboard)? {
+                let at = self.active_byte();
+                let range = self.active_selection().map_err(|_| ClipboardError::InvalidText)?.unwrap_or(at..at);
+                self.cancel_pending_input();
+                self.replace(range, &text);
+            }
+            return Ok(());
+        }
+        if let Some(text) = clipboard.read()?.filter(|text| !text.is_empty()) {
+            if text.contains('\0') {
+                return Err(ClipboardError::InvalidText);
+            }
+            let anchor = self.selection.anchor().unwrap_or(self.caret);
+            let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
+            if result.is_ok() {
+                self.cancel_pending_input();
+            }
+            self.apply_edit(result);
         }
         Ok(())
     }
@@ -701,6 +950,9 @@ impl Preview {
     }
 
     pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
+        if self.cell_view_active() {
+            return;
+        }
         if !self.text_snapshot().is_ok_and(|snapshot| {
             snapshot.version == edit.expected && snapshot.paragraph == edit.paragraph
         }) {
@@ -771,6 +1023,37 @@ impl Preview {
 
     pub fn file_path(&self) -> Option<&Path> {
         self.file.as_deref()
+    }
+
+    pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {
+        self.editor.view_source(self.version)
+    }
+
+    pub(crate) fn capture_view_selection(
+        &self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+    ) -> Option<jueony_editor_native::view_preferences::StoredBodySelection> {
+        if self.has_unsaved_changes() || self.cell_focus.is_some() || self.cell_view_active() {
+            return None;
+        }
+        jueony_editor_native::view_preferences::StoredBodySelection::capture(
+            fingerprint, self.selection.anchor().unwrap_or(self.caret), self.caret,
+            |paragraph| self.editor.paragraph(self.version, paragraph).ok(),
+        ).ok()
+    }
+
+    pub(crate) fn restore_view_selection(
+        &mut self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+        selection: jueony_editor_native::view_preferences::StoredBodySelection,
+    ) {
+        let version = self.version;
+        let Ok((anchor, focus)) = selection.restore(fingerprint, |paragraph| self.editor.paragraph(version, paragraph).ok()) else {
+            return;
+        };
+        let Ok(rect) = self.editor.caret_rect(version, focus) else { return };
+        let Ok(page) = document_page(&self.editor, version, rect.page_index) else { return };
+        if self.version == version && self.set_pointer_selection(focus, anchor).is_some() {
+            self.page = Some(page);
+        }
     }
 
     pub fn preferred_format(&self) -> DocumentFormat {
@@ -1179,11 +1462,39 @@ mod tests {
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
         assert_eq!(preview.version.revision, before.revision + 2);
 
-        clipboard.text = Some("한글\r\n둘째".into());
-        let preserved = preview.version;
-        preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
-        assert_eq!(preview.version, preserved);
-        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
+    }
+
+    #[test]
+    fn body_clipboard_pastes_in_one_undo_step_and_rejects_unsupported_text_in_both_formats() {
+        let scratch = tempfile::tempdir().unwrap();
+        for extension in ["hwp", "hwpx"] {
+            let source = scratch.path().join(format!("source.{extension}"));
+            let mut preview = Preview::new().unwrap();
+            for character in "앞📝뒤".chars() {
+                assert!(preview.insert_character(character));
+            }
+            preview.save_new_file(source.clone()).unwrap();
+            let original = std::fs::read(&source).unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let start = TextPosition { byte: 3, ..START };
+            let end = TextPosition { byte: 7, ..START };
+            preview.set_pointer_selection(start, end).unwrap();
+            let before = preview.version;
+            let mut clipboard = TestClipboard { text: Some("거절\t문단\n둘".into()), reject_writes: false };
+            preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
+            assert_eq!(preview.version, before);
+            assert_eq!(preview.selection.anchor(), Some(end));
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "앞📝뒤");
+
+            clipboard.text = Some("한\r\n둘".into());
+            preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
+            assert_eq!(preview.version.revision, before.revision + 1);
+            assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "앞한");
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘뒤");
+            preview.restore_history(false);
+            assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "앞📝뒤");
+            assert_eq!(std::fs::read(source).unwrap(), original);
+        }
     }
 
     #[test]

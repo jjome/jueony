@@ -97,6 +97,17 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn paste_body(
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
+        _paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
+
+    fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
+
     fn split_paragraph(
         &self,
         document: &mut Self::Document,
@@ -175,6 +186,7 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
 
     /// Apply one table-span transaction. Errors preserve the document.
     fn edit_table_span(

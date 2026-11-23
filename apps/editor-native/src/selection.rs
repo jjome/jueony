@@ -14,6 +14,50 @@ pub struct BodySelection {
     anchor: Option<TextPosition>,
 }
 
+/// Inclusive paragraph endpoints, with half-open UTF-8 byte boundaries.
+#[derive(Debug, Eq, PartialEq)]
+pub struct BodySpan {
+    pub start: TextPosition,
+    pub end: TextPosition,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct BodyPaste {
+    pub span: BodySpan,
+    pub paragraphs: Vec<String>,
+    pub caret: TextPosition,
+}
+
+impl BodySpan {
+    /// Prepare the whole replacement before starting a document transaction.
+    /// The caller must recheck the snapshot version and apply the span as one edit.
+    /// Paragraphs contain only the inserted text, without the surrounding source text.
+    pub fn prepare_paste(
+        self, section: usize, source: &[&str], clipboard: &str,
+    ) -> Result<BodyPaste, InvalidSelection> {
+        let start = self.start;
+        let end = self.end;
+        if start.paragraph.section != section || end.paragraph.section != section
+            || (start.paragraph.index, start.byte) > (end.paragraph.index, end.byte)
+            || clipboard.is_empty() || clipboard.contains('\0')
+        {
+            return Err(InvalidSelection);
+        }
+        validate_boundary(start.byte, source.get(start.paragraph.index).ok_or(InvalidSelection)?)?;
+        validate_boundary(end.byte, source.get(end.paragraph.index).ok_or(InvalidSelection)?)?;
+        let normalized = clipboard.replace("\r\n", "\n").replace('\r', "\n");
+        let paragraphs: Vec<_> = normalized.split('\n').map(str::to_owned).collect();
+        let index = start.paragraph.index.checked_add(paragraphs.len() - 1).ok_or(InvalidSelection)?;
+        let byte = if paragraphs.len() == 1 {
+            start.byte.checked_add(paragraphs[0].len()).ok_or(InvalidSelection)?
+        } else {
+            paragraphs.last().unwrap().len()
+        };
+        let caret = TextPosition { paragraph: jueony_editor_native::Paragraph { section, index }, byte };
+        Ok(BodyPaste { span: self, paragraphs, caret })
+    }
+}
+
 impl BodySelection {
     pub fn between(caret: TextPosition, anchor: TextPosition, text: &str) -> Result<Self, InvalidSelection> {
         let selection = Self { anchor: (caret != anchor).then_some(anchor) };
@@ -23,6 +67,32 @@ impl BodySelection {
 
     pub fn anchor(self) -> Option<TextPosition> {
         self.anchor
+    }
+
+    pub fn between_paragraphs(
+        caret: TextPosition, caret_text: &str, anchor: TextPosition, anchor_text: &str,
+    ) -> Result<Self, InvalidSelection> {
+        if caret.paragraph.section != anchor.paragraph.section
+            || (caret.paragraph == anchor.paragraph && caret_text != anchor_text)
+        {
+            return Err(InvalidSelection);
+        }
+        validate_boundary(caret.byte, caret_text)?;
+        validate_boundary(anchor.byte, anchor_text)?;
+        Ok(Self { anchor: (caret != anchor).then_some(anchor) })
+    }
+
+    pub fn span(self, caret: TextPosition) -> Result<Option<BodySpan>, InvalidSelection> {
+        let Some(anchor) = self.anchor else { return Ok(None) };
+        if caret.paragraph.section != anchor.paragraph.section {
+            return Err(InvalidSelection);
+        }
+        let (start, end) = if (caret.paragraph.index, caret.byte) < (anchor.paragraph.index, anchor.byte) {
+            (caret, anchor)
+        } else {
+            (anchor, caret)
+        };
+        Ok((start != end).then_some(BodySpan { start, end }))
     }
 
     pub fn clear(&mut self) {
@@ -128,5 +198,32 @@ mod tests {
         assert_eq!(selected.horizontal(at(4), text, Direction::Left, true), Err(InvalidSelection));
         assert_eq!(selected.range(TextPosition { paragraph: Paragraph { index: 1, ..FIRST }, byte: 7 }, text), Err(InvalidSelection));
         assert_eq!(selected.anchor(), Some(at(3)));
+    }
+
+    #[test]
+    fn reverse_selection_across_a_paragraph_break_keeps_the_anchor() {
+        let caret = at(7);
+        let anchor = TextPosition { paragraph: Paragraph { index: 1, ..FIRST }, byte: 0 };
+        let selection = BodySelection::between_paragraphs(caret, "한📝", anchor, "글").unwrap();
+        assert_eq!(selection.anchor(), Some(anchor));
+        assert_eq!(selection.span(caret).unwrap(), Some(BodySpan { start: caret, end: anchor }));
+        let forward = BodySelection::between_paragraphs(anchor, "글", caret, "한📝").unwrap();
+        assert_eq!(forward.span(anchor), selection.span(caret));
+        assert!(BodySelection::between_paragraphs(at(4), "한📝", anchor, "글").is_err());
+    }
+
+    #[test]
+    fn paste_preflight_preserves_trailing_breaks_and_leaves_source_untouched() {
+        let original = ["한📝", "", "글자"];
+        let span = || BodySpan {
+            start: at(3),
+            end: TextPosition { paragraph: Paragraph { index: 2, ..FIRST }, byte: 3 },
+        };
+        let plan = span().prepare_paste(0, &original, "한\r\n📝\r").unwrap();
+        assert_eq!(plan.paragraphs, ["한", "📝", ""]);
+        assert_eq!(plan.caret, TextPosition { paragraph: Paragraph { index: 2, ..FIRST }, byte: 0 });
+        assert_eq!(span().prepare_paste(0, &original[..1], "한"), Err(InvalidSelection));
+        assert_eq!(span().prepare_paste(0, &original, "한\0글"), Err(InvalidSelection));
+        assert_eq!(original, ["한📝", "", "글자"]);
     }
 }

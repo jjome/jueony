@@ -15,6 +15,8 @@ mod comparison_text;
 #[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
+mod document_tabs;
+#[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]
 mod find_dialog;

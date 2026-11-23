@@ -21,6 +21,36 @@ pub struct Document {
     inner: rhwp::EngineDocument,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CellViewPosition {
+    pub root: TableAddress,
+    pub owners: Vec<NestedTableOwner>,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+    pub byte: usize,
+}
+
+impl Document {
+    pub fn view_cell_hit(&self, page: u32, x: f64, y: f64) -> Option<(CellViewPosition, CaretRect)> {
+        self.inner.view_cell_hit(page, x, y)
+    }
+
+    pub fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
+        self.inner.view_cell_caret(position)
+    }
+
+    pub fn view_table_regions(
+        &self, page: u32, root: TableAddress, owners: &[NestedTableOwner],
+    ) -> Vec<TableCellRegion> {
+        self.inner.view_table_regions(page, root, owners)
+    }
+
+    pub fn view_page_count(&self) -> u32 {
+        self.inner.view_page_count()
+    }
+}
+
 /// A reusable snapshot of the owning document's content and formatting.
 pub struct DocumentCheckpoint {
     inner: rhwp::EngineCheckpoint,
@@ -134,6 +164,15 @@ pub struct BodyCharacterFormat {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableAddress {
     pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+/// One step from a table through a cell paragraph to a nested table control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedTableOwner {
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
     pub control: usize,
 }
 
@@ -333,6 +372,8 @@ pub struct Page {
     pub tables: Vec<Rect>,
     /// Visible regions of unmerged cells in top-level body tables.
     pub table_cells: Vec<TableCellRegion>,
+    /// Visible direct merged cells for structure commands only.
+    pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded inline PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
 }
@@ -882,6 +923,12 @@ impl Document {
         self.inner.edit_table_span(table, cell, None)
     }
 
+    pub fn can_edit_table_span(
+        &self, table: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+    ) -> bool {
+        self.inner.can_edit_table_span(table, start, end)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.
@@ -942,6 +989,23 @@ impl Document {
         self.inner.cell_paragraph_text(paragraph)
     }
 
+    /// Tests for a cell origin in the exact table ownership path.
+    pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column).is_some()
+    }
+
+    /// Reads a plain cell paragraph for caret validation without editing the document.
+    pub fn cell_paragraph_text_at(
+        &self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16, paragraph: usize,
+    ) -> Result<&str, ReadDocumentError> {
+        self.inner.view_cell(root, owners, row, column)
+            .filter(|cell| cell.row_span == 1 && cell.col_span == 1)
+            .and_then(|cell| cell.paragraphs.get(paragraph))
+            .filter(|paragraph| paragraph.controls.is_empty())
+            .map(|paragraph| paragraph.text.as_str())
+            .ok_or(ReadDocumentError::ParagraphNotFound)
+    }
+
     pub fn read_cell_text(&self, range: CellTextRange) -> Result<String, ReadDocumentError> {
         self.cell_paragraph_text(range.paragraph)?
             .get(range.bytes)
@@ -961,6 +1025,16 @@ impl Document {
         self.inner.apply(edit)
     }
 
+    /// Splits a plain body paragraph at the UTF-8 caret and starts the new
+    /// paragraph on the next physical page. The resulting caret is at its start.
+    pub fn insert_page_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_page_break(at)
+    }
+
+    pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
+        self.inner.can_insert_page_break(at)
+    }
+
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
     /// paragraphs. Every range refers to the document before the first edit.
     /// The return value counts ranges whose text changed.
@@ -970,6 +1044,12 @@ impl Document {
         replacement: &str,
     ) -> Result<usize, EditDocumentError> {
         self.inner.replace_body_text_ranges(ranges, replacement)
+    }
+
+    pub fn paste_body(
+        &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.paste_body(start, end, paragraphs)
     }
 
     /// Set weight or slant in a plain body paragraph's UTF-8 range.

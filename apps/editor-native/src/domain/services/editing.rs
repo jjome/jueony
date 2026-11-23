@@ -11,6 +11,9 @@ use crate::model::{
 };
 use std::ops::Range;
 
+#[path = "body_paste.rs"]
+mod body_paste;
+
 const MAX_BODY_MATCHES: usize = 4096;
 
 pub(crate) struct Editing<E> {

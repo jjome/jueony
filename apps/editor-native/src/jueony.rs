@@ -99,6 +99,13 @@ impl Jueony {
         self.host.restore(version, Direction::Redo)
     }
 
+    /// Replace a contiguous body selection with plain clipboard text as one edit.
+    pub fn paste_body(
+        &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_body(version, anchor, caret, clipboard)
+    }
+
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
     }

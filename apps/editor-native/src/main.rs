@@ -9,6 +9,10 @@ mod preview;
 #[cfg(windows)]
 mod render;
 #[cfg(windows)]
+mod text_store;
+#[cfg(windows)]
+mod tsf;
+#[cfg(windows)]
 mod window;
 
 #[cfg(windows)]

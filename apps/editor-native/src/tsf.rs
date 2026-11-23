@@ -1,0 +1,765 @@
+#![allow(non_snake_case)]
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use jueony_editor_native::{DocumentVersion, Paragraph};
+use windows::Win32::Foundation::{
+    E_FAIL, E_INVALIDARG, E_NOTIMPL, E_POINTER, HWND, LPARAM, POINT, RECT, WPARAM,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
+    FORMATETC, IDataObject,
+};
+use windows::Win32::System::Ole::{CONNECT_E_ADVISELIMIT, CONNECT_E_NOCONNECTION};
+use windows::Win32::UI::TextServices::*;
+use windows::Win32::UI::WindowsAndMessaging::{
+    MSG, PostMessageW, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+};
+use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement};
+
+use crate::text_store::{ActiveEnd, Access, LockAction, Locks, ParagraphSnapshot, PendingEdit, Selection, StoreError, TextChange, TextStore};
+
+pub const TSF_UPDATE_MESSAGE: u32 = WM_APP + 31;
+const VIEW_COOKIE: u32 = 1;
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct CaretRect {
+    pub position: i32,
+    pub screen: RECT,
+    pub clipped: bool,
+}
+
+#[derive(Default, PartialEq)]
+struct ViewGeometry {
+    viewport: Option<RECT>,
+    carets: Vec<CaretRect>,
+}
+
+pub struct TsfSession {
+    document: ITfDocumentMgr,
+    context: ITfContext,
+    keystrokes: ITfKeystrokeMgr,
+    previous_focus: Option<ITfDocumentMgr>,
+    thread: ActivatedThread,
+    state: Rc<StoreState>,
+    _apartment: Apartment,
+}
+
+impl TsfSession {
+    pub fn new(hwnd: HWND, snapshot: ParagraphSnapshot<'_>) -> Result<Self> {
+        let projection = TextStore::new(snapshot).map_err(store_error)?;
+        let apartment = Apartment::initialize()?;
+        let manager: ITfThreadMgr = unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER)? };
+        let id = unsafe { manager.Activate()? };
+        let thread = ActivatedThread(manager);
+        let keystrokes = thread.0.cast::<ITfKeystrokeMgr>()?;
+        let document = unsafe { thread.0.CreateDocumentMgr()? };
+        let state = Rc::new(StoreState::new(hwnd, projection));
+        let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();
+        let mut context = None;
+        let mut cookie = 0;
+        unsafe {
+            document.CreateContext(id, 0, &store, &mut context, &mut cookie)?;
+        }
+        let context = context.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+        unsafe { document.Push(&context)? };
+        let previous_focus = match associate_focus(&thread.0, hwnd, Some(&document)) {
+            Ok(previous) => previous,
+            Err(error) => {
+                let _ = unsafe { document.Pop(TF_POPF_ALL) };
+                return Err(error);
+            }
+        };
+        Ok(Self { document, context, keystrokes, previous_focus, thread, state, _apartment: apartment })
+    }
+
+    pub fn route_key(&self, msg: &MSG) -> Result<bool> {
+        if msg.hwnd != self.state.hwnd {
+            return Ok(false);
+        }
+        unsafe {
+            let eaten = match msg.message {
+                WM_KEYDOWN | WM_SYSKEYDOWN => self.keystrokes.TestKeyDown(msg.wParam, msg.lParam)?.as_bool()
+                    && self.keystrokes.KeyDown(msg.wParam, msg.lParam)?.as_bool(),
+                WM_KEYUP | WM_SYSKEYUP => self.keystrokes.TestKeyUp(msg.wParam, msg.lParam)?.as_bool()
+                    && self.keystrokes.KeyUp(msg.wParam, msg.lParam)?.as_bool(),
+                _ => false,
+            };
+            Ok(eaten)
+        }
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.state.projection.borrow().is_composing()
+    }
+
+    pub fn lock_is_active(&self) -> bool {
+        self.state.holds(Access::Read)
+    }
+
+    #[cfg(test)]
+    pub fn staging_view(&self) -> (Vec<u16>, Selection) {
+        let projection = self.state.projection.borrow();
+        (projection.units(0, -1).unwrap_or_default().to_vec(), projection.selection())
+    }
+
+    /// Call when TSF_UPDATE_MESSAGE arrives. Commit the edit, then synchronize or reject it.
+    pub fn take_pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>> {
+        self.state.posted.set(false);
+        if self.state.holds(Access::Read) {
+            self.state.wake()?;
+            return Ok(None);
+        }
+        if !self.state.await_commit.get() {
+            return Ok(None);
+        }
+        let pending = self.state.projection.borrow().pending_edit(current, paragraph).map_err(store_error)?;
+        if pending.is_none() {
+            self.state.await_commit.set(false);
+        }
+        Ok(pending)
+    }
+
+    /// Acknowledge an edit using the current canonical text. A rejected or stale edit must call
+    /// this with the unchanged text and current version so that the session discards its staging.
+    pub fn synchronize(&self, snapshot: ParagraphSnapshot<'_>) -> Result<()> {
+        if self.state.holds(Access::Read) {
+            return Err(Error::from_hresult(TS_E_SYNCHRONOUS));
+        }
+        self.finish_composition()?;
+        let (change, selection_changed, paragraph_changed) = {
+            let mut projection = self.state.projection.borrow_mut();
+            let old_selection = projection.selection();
+            let paragraph_changed = projection.paragraph() != snapshot.paragraph;
+            let change = projection.synchronize(snapshot).map_err(store_error)?;
+            (change, projection.selection() != old_selection, paragraph_changed)
+        };
+        self.state.await_commit.set(false);
+        if change.is_some() || paragraph_changed {
+            self.state.geometry.borrow_mut().carets.clear();
+            self.state.geometry_changed.set(true);
+        }
+        if let Some(advice) = self.state.advice() {
+            unsafe {
+                if let Some(change) = change.filter(|_| advice.wants(TS_AS_TEXT_CHANGE)) {
+                    advice.sink.OnTextChange(TEXT_STORE_TEXT_CHANGE_FLAGS(0), &abi_change(change))?;
+                }
+                if selection_changed && advice.wants(TS_AS_SEL_CHANGE) {
+                    advice.sink.OnSelectionChange()?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn finish_composition(&self) -> Result<()> {
+        if self.is_composing() {
+            if self.state.holds(Access::Read) {
+                return Err(Error::from_hresult(TS_E_SYNCHRONOUS));
+            }
+            let services = self.context.cast::<ITfContextOwnerCompositionServices>()?;
+            unsafe { services.TerminateComposition(None::<&ITfCompositionView>)? };
+        }
+        Ok(())
+    }
+
+    /// The window provides fresh screen-space rectangles after drawing the current projection.
+    pub fn update_geometry(&self, viewport: RECT, carets: Vec<CaretRect>) -> Result<()> {
+        if viewport.left >= viewport.right || viewport.top >= viewport.bottom {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        }
+        {
+            let projection = self.state.projection.borrow();
+            for caret in &carets {
+                projection.query_insert(caret.position, caret.position, 0).map_err(store_error)?;
+                if caret.screen.left > caret.screen.right || caret.screen.top >= caret.screen.bottom
+                    || (!caret.clipped && !contains_rect(viewport, caret.screen)) {
+                    return Err(Error::from_hresult(E_INVALIDARG));
+                }
+            }
+        }
+        let new = ViewGeometry { viewport: Some(viewport), carets };
+        let mut state = self.state.geometry.borrow_mut();
+        if *state != new {
+            self.state.wake()?;
+            *state = new;
+            self.state.geometry_changed.set(true);
+        }
+        Ok(())
+    }
+
+    /// Run outside a TSF callback and after accepting or rejecting any returned edit.
+    pub fn flush_callbacks(&self) -> Result<()> {
+        if self.state.holds(Access::Read) || self.state.await_commit.get() {
+            return Ok(());
+        }
+        if self.state.geometry_changed.replace(false) {
+            if let Some(advice) = self.state.advice().filter(|advice| advice.wants(TS_AS_LAYOUT_CHANGE)) {
+                unsafe { advice.sink.OnLayoutChange(TS_LC_CHANGE, VIEW_COOKIE)? };
+            }
+        }
+        let access = self.state.locks.borrow_mut().grant_pending();
+        if let Some(access) = access {
+            let _ = self.state.grant(access_flags(access));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TsfSession {
+    fn drop(&mut self) {
+        let _ = associate_focus(&self.thread.0, self.state.hwnd, self.previous_focus.as_ref());
+        let _ = unsafe { self.document.Pop(TF_POPF_ALL) };
+    }
+}
+
+fn associate_focus(
+    manager: &ITfThreadMgr, hwnd: HWND, document: Option<&ITfDocumentMgr>,
+) -> Result<Option<ITfDocumentMgr>> {
+    // S_OK permits a null previous manager, which the generated non-optional wrapper rejects.
+    let mut previous = std::ptr::null_mut();
+    unsafe {
+        (Interface::vtable(manager).AssociateFocus)(
+            manager.as_raw(), hwnd, document.map_or(std::ptr::null_mut(), Interface::as_raw), &mut previous,
+        ).ok()?;
+        Ok((!previous.is_null()).then(|| ITfDocumentMgr::from_raw(previous)))
+    }
+}
+
+struct Apartment;
+
+impl Apartment {
+    fn initialize() -> Result<Self> {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+        Ok(Self)
+    }
+}
+
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+struct ActivatedThread(ITfThreadMgr);
+
+impl Drop for ActivatedThread {
+    fn drop(&mut self) {
+        let _ = unsafe { self.0.Deactivate() };
+    }
+}
+
+#[derive(Clone)]
+struct AdvisedSink {
+    identity: IUnknown,
+    sink: ITextStoreACPSink,
+    mask: u32,
+}
+
+impl AdvisedSink {
+    fn wants(&self, mask: u32) -> bool {
+        self.mask & mask != 0
+    }
+}
+
+struct StoreState {
+    hwnd: HWND,
+    projection: RefCell<TextStore>,
+    locks: RefCell<Locks>,
+    sink: RefCell<Option<AdvisedSink>>,
+    await_commit: Cell<bool>,
+    posted: Cell<bool>,
+    geometry_changed: Cell<bool>,
+    geometry: RefCell<ViewGeometry>,
+}
+
+impl StoreState {
+    fn new(hwnd: HWND, projection: TextStore) -> Self {
+        Self {
+            hwnd,
+            projection: RefCell::new(projection),
+            locks: RefCell::new(Locks::default()),
+            sink: RefCell::new(None),
+            await_commit: Cell::new(false),
+            posted: Cell::new(false),
+            geometry_changed: Cell::new(false),
+            geometry: RefCell::new(ViewGeometry::default()),
+        }
+    }
+
+    fn advice(&self) -> Option<AdvisedSink> {
+        self.sink.borrow().clone()
+    }
+
+    fn holds(&self, access: Access) -> bool {
+        self.locks.borrow().holds(access)
+    }
+
+    fn require(&self, access: Access) -> Result<()> {
+        if self.holds(access) { Ok(()) } else { Err(Error::from_hresult(TS_E_NOLOCK)) }
+    }
+
+    fn wake(&self) -> Result<()> {
+        if !self.posted.get() {
+            unsafe { PostMessageW(Some(self.hwnd), TSF_UPDATE_MESSAGE, WPARAM(0), LPARAM(0))? };
+            self.posted.set(true);
+        }
+        Ok(())
+    }
+
+    fn grant(&self, flags: TEXT_STORE_LOCK_FLAGS) -> HRESULT {
+        // Do not hold a RefCell borrow across this call. The sink enters the store under the lock.
+        let result = self.advice().map_or(E_FAIL, |advice| unsafe {
+            (Interface::vtable(&advice.sink).OnLockGranted)(advice.sink.as_raw(), flags)
+        });
+        self.locks.borrow_mut().release();
+        if self.locks.borrow().has_pending() || self.await_commit.get() {
+            let _ = self.wake();
+        }
+        result
+    }
+
+    fn signal_text_change(&self) {
+        if !self.projection.borrow().is_composing() {
+            self.await_commit.set(true);
+        }
+        self.geometry.borrow_mut().carets.clear();
+    }
+}
+
+#[implement(ITextStoreACP, ITfContextOwnerCompositionSink)]
+struct ComStore {
+    state: Rc<StoreState>,
+}
+
+fn store_error(error: StoreError) -> Error {
+    let code = match error {
+        StoreError::InvalidPosition => TS_E_INVALIDPOS,
+        StoreError::InvalidText => E_INVALIDARG,
+        StoreError::StaleVersion => E_FAIL,
+    };
+    Error::new(code, format!("TSF projection {error:?}"))
+}
+
+fn access_flags(access: Access) -> TEXT_STORE_LOCK_FLAGS {
+    match access { Access::Read => TS_LF_READ, Access::ReadWrite => TS_LF_READWRITE }
+}
+
+fn abi_change(change: TextChange) -> TS_TEXTCHANGE {
+    TS_TEXTCHANGE { acpStart: change.start, acpOldEnd: change.old_end, acpNewEnd: change.new_end }
+}
+
+fn verify_view(view: u32) -> Result<()> {
+    if view == VIEW_COOKIE { Ok(()) } else { Err(Error::from_hresult(E_INVALIDARG)) }
+}
+
+fn contains_rect(outer: RECT, inner: RECT) -> bool {
+    inner.left >= outer.left && inner.top >= outer.top
+        && inner.right <= outer.right && inner.bottom <= outer.bottom
+}
+
+unsafe fn write<T>(out: *mut T, value: T) -> Result<()> {
+    if out.is_null() {
+        return Err(Error::from_hresult(E_POINTER));
+    }
+    unsafe { out.write(value) };
+    Ok(())
+}
+
+fn read_text(text: &PCWSTR, length: u32) -> Result<&[u16]> {
+    if length == 0 {
+        return Ok(&[]);
+    }
+    if text.is_null() || length as usize > isize::MAX as usize / size_of::<u16>() {
+        return Err(Error::from_hresult(E_POINTER));
+    }
+    // TSF guarantees that the declared span remains readable for this callback.
+    Ok(unsafe { std::slice::from_raw_parts(text.0, length as usize) })
+}
+
+impl ITextStoreACP_Impl for ComStore_Impl {
+    fn AdviseSink(&self, iid: *const GUID, target: Ref<IUnknown>, mask: u32) -> Result<()> {
+        if unsafe { iid.as_ref() } != Some(&ITextStoreACPSink::IID) {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        }
+        let identity: IUnknown = target.ok()?.cast()?;
+        let sink: ITextStoreACPSink = identity.cast()?;
+        let mut slot = self.state.sink.borrow_mut();
+        if slot.as_ref().is_some_and(|advice| advice.identity != identity) {
+            return Err(Error::from_hresult(CONNECT_E_ADVISELIMIT));
+        }
+        *slot = Some(AdvisedSink { identity, sink, mask });
+        Ok(())
+    }
+
+    fn UnadviseSink(&self, target: Ref<IUnknown>) -> Result<()> {
+        let identity: IUnknown = target.ok()?.cast()?;
+        let mut slot = self.state.sink.borrow_mut();
+        if slot.as_ref().is_none_or(|advice| advice.identity != identity) {
+            return Err(Error::from_hresult(CONNECT_E_NOCONNECTION));
+        }
+        *slot = None;
+        Ok(())
+    }
+
+    fn RequestLock(&self, flags: u32) -> Result<HRESULT> {
+        if self.state.sink.borrow().is_none() {
+            return Err(Error::from_hresult(E_FAIL));
+        }
+        let access = match TEXT_STORE_LOCK_FLAGS(flags & !TS_LF_SYNC) {
+            TS_LF_READ => Access::Read,
+            TS_LF_READWRITE => Access::ReadWrite,
+            _ => return Err(Error::from_hresult(E_INVALIDARG)),
+        };
+        let action = self.state.locks.borrow_mut().request(access, flags & TS_LF_SYNC != 0, self.state.await_commit.get());
+        match action {
+            LockAction::Grant => Ok(self.state.grant(TEXT_STORE_LOCK_FLAGS(flags))),
+            LockAction::Queue => {
+                self.state.wake()?;
+                Ok(TS_S_ASYNC)
+            }
+            LockAction::DenySync => Ok(TS_E_SYNCHRONOUS),
+        }
+    }
+
+    fn GetStatus(&self) -> Result<TS_STATUS> {
+        Ok(TS_STATUS { dwDynamicFlags: 0, dwStaticFlags: TS_SS_NOHIDDENTEXT })
+    }
+
+    fn QueryInsert(&self, start: i32, end: i32, length: u32, result_start: *mut i32, result_end: *mut i32) -> Result<()> {
+        let change = self.state.projection.borrow().query_insert(start, end, length).map_err(store_error)?;
+        unsafe { write(result_start, change.start)?; write(result_end, change.new_end) }
+    }
+
+    fn GetSelection(&self, index: u32, count: u32, output: *mut TS_SELECTION_ACP, fetched: *mut u32) -> Result<()> {
+        self.state.require(Access::Read)?;
+        if count == 0 || (index != 0 && index != TS_DEFAULT_SELECTION) {
+            return unsafe { write(fetched, 0) };
+        }
+        let sel = self.state.projection.borrow().selection();
+        let active = match sel.active {
+            ActiveEnd::Start => TS_AE_START,
+            ActiveEnd::End => TS_AE_END,
+            ActiveEnd::Unspecified => TS_AE_NONE,
+        };
+        unsafe {
+            write(output, TS_SELECTION_ACP {
+                acpStart: sel.start,
+                acpEnd: sel.end,
+                style: TS_SELECTIONSTYLE { ase: active, fInterimChar: BOOL::from(sel.interim) },
+            })?;
+            write(fetched, 1)
+        }
+    }
+
+    fn SetSelection(&self, count: u32, selection: *const TS_SELECTION_ACP) -> Result<()> {
+        self.state.require(Access::ReadWrite)?;
+        if count != 1 {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        }
+        let selection = unsafe { selection.as_ref() }.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+        let active = match selection.style.ase {
+            TS_AE_START => ActiveEnd::Start,
+            TS_AE_END => ActiveEnd::End,
+            TS_AE_NONE => ActiveEnd::Unspecified,
+            _ => return Err(Error::from_hresult(E_INVALIDARG)),
+        };
+        self.state.wake()?;
+        self.state.projection.borrow_mut().set_selection(Selection {
+            start: selection.acpStart,
+            end: selection.acpEnd,
+            active,
+            interim: selection.style.fInterimChar.as_bool(),
+        }).map_err(store_error)
+    }
+
+    fn GetText(&self, start: i32, end: i32, plain: PWSTR, capacity: u32, plain_count: *mut u32,
+               runs: *mut TS_RUNINFO, run_capacity: u32, run_count: *mut u32, next: *mut i32) -> Result<()> {
+        self.state.require(Access::Read)?;
+        if plain_count.is_null() || run_count.is_null() || next.is_null()
+            || (capacity > 0 && plain.is_null()) || (run_capacity > 0 && runs.is_null()) {
+            return Err(Error::from_hresult(E_POINTER));
+        }
+        let store = self.state.projection.borrow();
+        let units = store.units(start, end).map_err(store_error)?;
+        let copied = units.len().min(capacity as usize);
+        let described = if capacity == 0 { units.len() } else { copied };
+        let has_run = run_capacity > 0 && described > 0;
+        unsafe {
+            if copied > 0 {
+                std::ptr::copy_nonoverlapping(units.as_ptr(), plain.0, copied);
+            }
+            if has_run {
+                runs.write(TS_RUNINFO { uCount: described as u32, r#type: TS_RT_PLAIN });
+            }
+            plain_count.write(copied as u32);
+            run_count.write(u32::from(has_run));
+            next.write(start + if has_run { described as i32 } else { copied as i32 });
+        }
+        Ok(())
+    }
+
+    fn SetText(&self, _flags: u32, start: i32, end: i32, text: &PCWSTR, length: u32) -> Result<TS_TEXTCHANGE> {
+        self.state.require(Access::ReadWrite)?;
+        let replacement = read_text(text, length)?;
+        self.state.wake()?;
+        let change = self.state.projection.borrow_mut().replace(start, end, replacement).map_err(store_error)?;
+        self.state.signal_text_change();
+        Ok(abi_change(change))
+    }
+
+    fn GetFormattedText(&self, _start: i32, _end: i32) -> Result<IDataObject> {
+        Err(Error::from_hresult(E_NOTIMPL))
+    }
+
+    fn GetEmbedded(&self, _position: i32, _service: *const GUID, _iid: *const GUID) -> Result<IUnknown> {
+        Err(Error::from_hresult(TS_E_NOOBJECT))
+    }
+
+    fn QueryInsertEmbedded(&self, _service: *const GUID, _format: *const FORMATETC) -> Result<BOOL> {
+        Ok(BOOL(0))
+    }
+
+    fn InsertEmbedded(&self, _flags: u32, _start: i32, _end: i32, _data: Ref<IDataObject>) -> Result<TS_TEXTCHANGE> {
+        Err(Error::from_hresult(E_NOTIMPL))
+    }
+
+    fn InsertTextAtSelection(&self, flags: u32, text: &PCWSTR, length: u32, start: *mut i32,
+                             end: *mut i32, change: *mut TS_TEXTCHANGE) -> Result<()> {
+        let query = flags & TS_IAS_QUERYONLY != 0;
+        let no_query = flags & TS_IAS_NOQUERY != 0;
+        if query && no_query || flags & !(TS_IAS_QUERYONLY | TS_IAS_NOQUERY) != 0 {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        }
+        self.state.require(if query { Access::Read } else { Access::ReadWrite })?;
+        if (!no_query && (start.is_null() || end.is_null())) || (!query && change.is_null()) {
+            return Err(Error::from_hresult(E_POINTER));
+        }
+        let range = self.state.projection.borrow().selection();
+        let result = if query {
+            abi_change(self.state.projection.borrow().query_insert(range.start, range.end, length).map_err(store_error)?)
+        } else {
+            self.SetText(0, range.start, range.end, text, length)?
+        };
+        unsafe {
+            if !no_query {
+                write(start, result.acpStart)?;
+                write(end, result.acpNewEnd)?;
+            }
+            if !query {
+                write(change, result)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn InsertEmbeddedAtSelection(&self, _flags: u32, _data: Ref<IDataObject>, _start: *mut i32,
+                                 _end: *mut i32, _change: *mut TS_TEXTCHANGE) -> Result<()> {
+        Err(Error::from_hresult(E_NOTIMPL))
+    }
+
+    fn RequestSupportedAttrs(&self, _flags: u32, _count: u32, _attributes: *const GUID) -> Result<()> { Ok(()) }
+
+    fn RequestAttrsAtPosition(&self, position: i32, _count: u32, _attributes: *const GUID, _flags: u32) -> Result<()> {
+        self.state.projection.borrow().units(position, position).map_err(store_error)?;
+        Ok(())
+    }
+
+    fn RequestAttrsTransitioningAtPosition(&self, position: i32, count: u32, attributes: *const GUID, flags: u32) -> Result<()> {
+        self.RequestAttrsAtPosition(position, count, attributes, flags)
+    }
+
+    fn FindNextAttrTransition(&self, start: i32, halt: i32, _count: u32, _attributes: *const GUID,
+                              _flags: u32, next: *mut i32, found: *mut BOOL, offset: *mut i32) -> Result<()> {
+        let store = self.state.projection.borrow();
+        store.units(start.min(halt), start.max(halt)).map_err(store_error)?;
+        unsafe { write(next, halt)?; write(found, BOOL(0))?; write(offset, 0) }
+    }
+
+    fn RetrieveRequestedAttrs(&self, _count: u32, _values: *mut TS_ATTRVAL, fetched: *mut u32) -> Result<()> {
+        unsafe { write(fetched, 0) }
+    }
+
+    fn GetEndACP(&self) -> Result<i32> {
+        self.state.require(Access::Read)?;
+        Ok(self.state.projection.borrow().end())
+    }
+
+    fn GetActiveView(&self) -> Result<u32> { Ok(VIEW_COOKIE) }
+
+    fn GetACPFromPoint(&self, view: u32, point: *const POINT, flags: u32) -> Result<i32> {
+        verify_view(view)?;
+        self.state.require(Access::Read)?;
+        let point = unsafe { point.as_ref() }.ok_or_else(|| Error::from_hresult(E_POINTER))?;
+        let geometry = self.state.geometry.borrow();
+        let viewport = geometry.viewport.ok_or_else(|| Error::from_hresult(TS_E_NOLAYOUT))?;
+        if flags & GXFPF_NEAREST == 0
+            && (point.x < viewport.left || point.x >= viewport.right || point.y < viewport.top || point.y >= viewport.bottom) {
+            return Err(Error::from_hresult(TS_E_INVALIDPOINT));
+        }
+        geometry.carets.iter().filter(|caret| !caret.clipped).min_by_key(|caret| {
+            (i64::from(caret.screen.left) - i64::from(point.x)).abs()
+                + (i64::from(caret.screen.top) - i64::from(point.y)).abs()
+        }).map(|caret| caret.position).ok_or_else(|| Error::from_hresult(TS_E_NOLAYOUT))
+    }
+
+    fn GetTextExt(&self, view: u32, start: i32, end: i32, rect: *mut RECT, clipped: *mut BOOL) -> Result<()> {
+        verify_view(view)?;
+        self.state.require(Access::Read)?;
+        self.state.projection.borrow().units(start, end).map_err(store_error)?;
+        let geometry = self.state.geometry.borrow();
+        if !geometry.carets.iter().any(|caret| caret.position == start)
+            || !geometry.carets.iter().any(|caret| caret.position == end) {
+            return Err(Error::from_hresult(TS_E_NOLAYOUT));
+        }
+        let mut range = geometry.carets.iter().filter(|caret| (start..=end).contains(&caret.position));
+        let first = range.next().ok_or_else(|| Error::from_hresult(TS_E_NOLAYOUT))?;
+        let mut bounds = first.screen;
+        let mut any_clipped = first.clipped;
+        for caret in range {
+            bounds.left = bounds.left.min(caret.screen.left);
+            bounds.top = bounds.top.min(caret.screen.top);
+            bounds.right = bounds.right.max(caret.screen.right);
+            bounds.bottom = bounds.bottom.max(caret.screen.bottom);
+            any_clipped |= caret.clipped;
+        }
+        unsafe { write(rect, bounds)?; write(clipped, BOOL::from(any_clipped)) }
+    }
+
+    fn GetScreenExt(&self, view: u32) -> Result<RECT> {
+        verify_view(view)?;
+        self.state.geometry.borrow().viewport.ok_or_else(|| Error::from_hresult(TS_E_NOLAYOUT))
+    }
+
+    fn GetWnd(&self, view: u32) -> Result<HWND> {
+        verify_view(view)?;
+        Ok(self.state.hwnd)
+    }
+}
+
+impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
+    fn OnStartComposition(&self, _view: Ref<ITfCompositionView>) -> Result<BOOL> {
+        self.state.wake()?;
+        Ok(BOOL::from(self.state.projection.borrow_mut().begin_composition()))
+    }
+
+    fn OnUpdateComposition(&self, _view: Ref<ITfCompositionView>, _new_range: Ref<ITfRange>) -> Result<()> {
+        self.state.wake()
+    }
+
+    fn OnEndComposition(&self, _view: Ref<ITfCompositionView>) -> Result<()> {
+        self.state.wake()?;
+        self.state.projection.borrow_mut().end_composition();
+        self.state.await_commit.set(true);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::open;
+    use windows::Win32::Foundation::S_OK;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WS_CHILD,
+    };
+    use windows::core::w;
+
+    const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+
+    fn korean_snapshot(version: DocumentVersion) -> ParagraphSnapshot<'static> {
+        ParagraphSnapshot { version, paragraph: FIRST, text: "한", caret: 3 }
+    }
+
+    struct TestWindow(HWND);
+
+    impl TestWindow {
+        fn new() -> Result<Self> {
+            unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(), w!("STATIC"), w!(""), WS_CHILD,
+                    0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None,
+                ).map(Self)
+            }
+        }
+    }
+
+    impl Drop for TestWindow {
+        fn drop(&mut self) {
+            let _ = unsafe { DestroyWindow(self.0) };
+        }
+    }
+
+    #[test]
+    fn the_windows_tsf_manager_accepts_the_context() {
+        let window = TestWindow::new().unwrap();
+        let version = open().create_document().unwrap();
+        let session = TsfSession::new(window.0, korean_snapshot(version)).unwrap();
+        assert_eq!(unsafe { session.document.GetTop().unwrap() }, session.context);
+        assert!(!session.is_composing());
+        assert_eq!(session.staging_view().0, vec![0xd55c]);
+        assert_eq!(session.take_pending_edit(version, FIRST).unwrap(), None);
+    }
+
+    #[implement(ITextStoreACPSink)]
+    struct LockProbe {
+        store: ITextStoreACP,
+        grants: Rc<Cell<u32>>,
+    }
+
+    impl ITextStoreACPSink_Impl for LockProbe_Impl {
+        fn OnTextChange(&self, _flags: TEXT_STORE_TEXT_CHANGE_FLAGS, _change: *const TS_TEXTCHANGE) -> Result<()> { Ok(()) }
+        fn OnSelectionChange(&self) -> Result<()> { Ok(()) }
+        fn OnLayoutChange(&self, _code: TsLayoutCode, _view: u32) -> Result<()> { Ok(()) }
+        fn OnStatusChange(&self, _flags: u32) -> Result<()> { Ok(()) }
+        fn OnAttrsChange(&self, _start: i32, _end: i32, _count: u32, _attributes: *const GUID) -> Result<()> { Ok(()) }
+        fn OnStartEditTransaction(&self) -> Result<()> { Ok(()) }
+        fn OnEndEditTransaction(&self) -> Result<()> { Ok(()) }
+
+        fn OnLockGranted(&self, flags: TEXT_STORE_LOCK_FLAGS) -> Result<()> {
+            let write = flags.0 & TS_LF_READWRITE.0 == TS_LF_READWRITE.0;
+            let end = unsafe { self.store.GetEndACP()? };
+            if !write {
+                let status = unsafe { self.store.RequestLock(TS_LF_READWRITE.0)? };
+                if status != TS_S_ASYNC {
+                    return Err(Error::from_hresult(E_FAIL));
+                }
+            } else {
+                unsafe { self.store.SetText(0, end, end, &[0xac00])? };
+            }
+            self.grants.set(self.grants.get() + 1);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_com_sink_reenters_for_an_async_write_and_the_composition_stays_staged() {
+        let window = TestWindow::new().unwrap();
+        let version = open().create_document().unwrap();
+        let projection = TextStore::new(korean_snapshot(version)).unwrap();
+        let state = Rc::new(StoreState::new(window.0, projection));
+        let store: ITextStoreACP = ComStore { state: Rc::clone(&state) }.into();
+        let composition = store.cast::<ITfContextOwnerCompositionSink>().unwrap();
+        let grants = Rc::new(Cell::new(0));
+        let sink: ITextStoreACPSink = LockProbe { store: store.clone(), grants: Rc::clone(&grants) }.into();
+        unsafe {
+            store.AdviseSink(&ITextStoreACPSink::IID, &sink, TS_AS_TEXT_CHANGE).unwrap();
+            assert!(composition.OnStartComposition(None::<&ITfCompositionView>).unwrap().as_bool());
+            assert_eq!(store.RequestLock(TS_LF_READ.0 | TS_LF_SYNC).unwrap(), S_OK);
+            assert_eq!(grants.get(), 1);
+        }
+        let access = state.locks.borrow_mut().grant_pending().unwrap();
+        assert_eq!(access, Access::ReadWrite);
+        assert_eq!(state.grant(access_flags(access)), S_OK);
+        assert_eq!(grants.get(), 2);
+        assert!(state.projection.borrow().pending_edit(version, FIRST).unwrap().is_none());
+        unsafe {
+            composition.OnEndComposition(None::<&ITfCompositionView>).unwrap();
+            store.UnadviseSink(&sink).unwrap();
+        }
+        assert_eq!(state.projection.borrow().pending_edit(version, FIRST).unwrap(), Some(PendingEdit {
+            expected: version, paragraph: FIRST, bytes: 3..3, replacement: "가".into(), caret: 6,
+        }));
+    }
+}

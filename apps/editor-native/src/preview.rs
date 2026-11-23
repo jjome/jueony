@@ -8,6 +8,7 @@ use jueony_editor_native::{
 
 use crate::file_dialog::document_format;
 use crate::page::Sheet;
+use crate::text_store::{ParagraphSnapshot, PendingEdit};
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
@@ -53,6 +54,37 @@ impl Preview {
 
     pub fn notice(&self) -> Option<&'static str> {
         self.notice
+    }
+
+    pub fn paragraph_snapshot(&self) -> Result<ParagraphSnapshot<'_>, DocumentError> {
+        let paragraph = self.caret.paragraph;
+        Ok(ParagraphSnapshot {
+            version: self.version,
+            paragraph,
+            text: self.editor.paragraph(self.version, paragraph)?,
+            caret: self.caret.byte,
+        })
+    }
+
+    pub fn apply_tsf_edit(&mut self, edit: PendingEdit) {
+        if edit.expected != self.version || edit.paragraph != self.caret.paragraph {
+            self.notice_tsf_error();
+            return;
+        }
+        let request = ReplaceText {
+            version: edit.expected,
+            range: TextRange { paragraph: edit.paragraph, bytes: edit.bytes },
+            replacement: &edit.replacement,
+        };
+        let result = self.editor.replace_text(request).map(|version| EditReceipt {
+            version,
+            caret: TextPosition { paragraph: edit.paragraph, byte: edit.caret },
+        });
+        self.apply_edit(result);
+    }
+
+    pub fn notice_tsf_error(&mut self) {
+        self.notice = Some("한글 조합 입력을 처리하지 못했습니다.");
     }
 
     pub fn has_unsaved_changes(&self) -> bool {

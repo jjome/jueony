@@ -11,8 +11,9 @@
 | 의도 | 의사 코드 | 구현 |
 | --- | --- | --- |
 | 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | `run`, `Window::create`, `draw_initial_frame` |
-| 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. `WM_CHAR`는 첫 문단의 입력으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
+| 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. 키 메시지는 TSF가 먼저 살피고, 조합 외 `WM_CHAR`는 현재 문단으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
+| 조합을 마친 뒤 파일이나 이력을 바꾼다 | 현재 조합을 끝내고 문단 버전을 검증해 적용한다. 파일 창과 이력을 다룬 뒤 현재 문단을 TSF에 동기화한다. | `WindowState::drain_tsf`, `run_file_command` |
 | 저장 선택과 변경 확인을 마친다 | 대화상자가 메시지를 처리하는 동안 한 파일 명령만 진행한다. 파일 열기 또는 닫기 전에 미저장 변경을 확인한다. 저장이 취소되거나 실패하면 열린 문서를 유지한다. | `WindowState::run_file_command`, `save_file`, `confirm_document_change` |
 | 메시지 수명에 맞게 자원을 정리한다 | 창이 해제될 때 Win32 슬롯을 비운다. 소유자는 마지막 메시지까지 상태를 유지하고 창과 클래스를 정리한다. | `WM_NCDESTROY`, `Drop for Window` |
 
-표시, 확정 문자 메시지, 창 크기 변경, UI Automation의 최상위 창 탐색은 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. TSF 조합과 선택, 접근성의 문서 본문 요소, 실제 다중 모니터 DPI 이동 검증은 후속 작업이다. [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)
+표시, 확정 문자 메시지, 창 크기 변경, UI Automation의 최상위 창 탐색, TSF 문단 동기화는 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. 실제 한글 IME 조합과 캐럿 좌표, 접근성의 문서 본문 요소, 다중 모니터 DPI 이동은 별도 검증한다. [TSF 어댑터](tsf.md) · [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)

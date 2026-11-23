@@ -4,10 +4,12 @@ use std::os::windows::ffi::OsStrExt;
 
 use jueony_editor_native::FileError;
 use windows::Win32::Foundation::{
-    E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
-use windows::Win32::Graphics::Gdi::{BeginPaint, EndPaint, InvalidateRect, PAINTSTRUCT, UpdateWindow};
+use windows::Win32::Graphics::Gdi::{
+    BeginPaint, ClientToScreen, EndPaint, InvalidateRect, PAINTSTRUCT, UpdateWindow,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
@@ -31,9 +33,10 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     file_dialog,
-    page::{Sheet, View},
+    page::{STATUS_HEIGHT, Sheet, View},
     preview::Preview,
     render::{Frame, Renderer},
+    tsf::{TSF_UPDATE_MESSAGE, TsfSession},
 };
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
@@ -52,6 +55,7 @@ enum FileCommand {
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
+    tsf: RefCell<Option<TsfSession>>,
     view: Cell<View>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
@@ -76,6 +80,9 @@ pub fn run() -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
+                    if window.state.route_tsf_key(&message) {
+                        continue;
+                    }
                     let _ = TranslateMessage(&message);
                     DispatchMessageW(&message);
                 }
@@ -99,6 +106,7 @@ impl Window {
         let state = Box::new(WindowState {
             renderer: RefCell::new(Renderer::new()?),
             preview: RefCell::new(preview),
+            tsf: RefCell::new(None),
             view: Cell::new(View::fit()),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
@@ -132,7 +140,10 @@ impl Window {
                 Some((&raw const *state).cast::<c_void>()),
             );
             match hwnd {
-                Ok(hwnd) => Ok(Self { hwnd, instance, state }),
+                Ok(hwnd) => {
+                    state.attach_tsf(hwnd);
+                    Ok(Self { hwnd, instance, state })
+                }
                 Err(error) => {
                     let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
                     Err(error)
@@ -213,9 +224,11 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
+        TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
+            state.detach_tsf();
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
@@ -225,6 +238,101 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
+    fn attach_tsf(&self, hwnd: HWND) {
+        let mut preview = self.preview.borrow_mut();
+        let session = preview.paragraph_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
+        if session.is_none() {
+            preview.notice_tsf_error();
+        }
+        *self.tsf.borrow_mut() = session;
+    }
+
+    fn detach_tsf(&self) {
+        let session = self.tsf.try_borrow_mut().ok().and_then(|mut stored| stored.take());
+        drop(session);
+    }
+
+    fn route_tsf_key(&self, message: &MSG) -> bool {
+        !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
+            tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
+        })
+    }
+
+    fn tsf_is_composing(&self) -> bool {
+        self.tsf.try_borrow().ok().is_some_and(|tsf| {
+            tsf.as_ref().is_some_and(TsfSession::is_composing)
+        })
+    }
+
+    fn sync_tsf(&self, preview: &mut Preview, tsf: &TsfSession) -> bool {
+        let synced = preview.paragraph_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
+        if !synced {
+            preview.notice_tsf_error();
+        }
+        synced
+    }
+
+    fn sync_active_tsf(&self, preview: &mut Preview) {
+        if let Ok(tsf) = self.tsf.try_borrow() {
+            if let Some(tsf) = tsf.as_ref() {
+                self.sync_tsf(preview, tsf);
+            }
+        }
+    }
+
+    fn tsf_update(&self, hwnd: HWND) {
+        if !self.file_prompt.get() {
+            self.drain_tsf(hwnd, false);
+        }
+    }
+
+    fn drain_tsf(&self, hwnd: HWND, finish_composition: bool) -> bool {
+        let Ok(tsf) = self.tsf.try_borrow() else { return false };
+        let Some(tsf) = tsf.as_ref() else { return true };
+        if tsf.lock_is_active() {
+            return false;
+        }
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return false };
+        if finish_composition && (tsf.finish_composition().is_err() || tsf.is_composing()) {
+            preview.notice_tsf_error();
+            invalidate(hwnd);
+            return false;
+        }
+        let (version, paragraph) = match preview.paragraph_snapshot() {
+            Ok(snapshot) => (snapshot.version, snapshot.paragraph),
+            Err(_) => {
+                preview.notice_tsf_error();
+                invalidate(hwnd);
+                return false;
+            }
+        };
+        let synchronized = match tsf.take_pending_edit(version, paragraph) {
+            Ok(None) => true,
+            Ok(Some(edit)) => {
+                preview.apply_tsf_edit(edit);
+                invalidate(hwnd);
+                self.sync_tsf(&mut preview, tsf)
+            }
+            Err(_) => {
+                preview.notice_tsf_error();
+                invalidate(hwnd);
+                self.sync_tsf(&mut preview, tsf)
+            }
+        };
+        drop(preview);
+        synchronized && tsf.flush_callbacks().is_ok()
+    }
+
+    fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32) {
+        let Some(viewport) = viewport_in_screen(hwnd, size, dpi) else { return };
+        if let Ok(tsf) = self.tsf.try_borrow() {
+            if let Some(tsf) = tsf.as_ref() {
+                // A page's precise caret rectangles are published only when the engine supplies them.
+                let _ = tsf.update_geometry(viewport, Vec::new());
+            }
+        }
+    }
+
     fn paint(&self, hwnd: HWND) {
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
@@ -243,6 +351,7 @@ impl WindowState {
                     Ok(()) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
+                        self.publish_tsf_viewport(hwnd, size, dpi);
                     }
                     Err(error) => self.paint_error.set(Some(error.code())),
                 }
@@ -265,11 +374,12 @@ impl WindowState {
     }
 
     fn character(&self, hwnd: HWND, input: WPARAM) {
-        if self.file_prompt.get() {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             if preview.committed_unit(input.0 as u16) {
+                self.sync_active_tsf(&mut preview);
                 invalidate(hwnd);
             }
         }
@@ -292,9 +402,10 @@ impl WindowState {
             return true;
         }
         if control && (key == VK_Z.0 || key == VK_Y.0) {
-            if !self.file_prompt.get() {
+            if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
                     preview.restore_history(key == VK_Y.0 || pressed(VK_SHIFT.0));
+                    self.sync_active_tsf(&mut preview);
                     invalidate(hwnd);
                 }
             }
@@ -326,6 +437,10 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
+        if !self.drain_tsf(hwnd, true) {
+            self.file_prompt.set(false);
+            return;
+        }
         match command {
             FileCommand::Open => self.open_file(hwnd),
             FileCommand::Save => { self.save_file(hwnd, false); }
@@ -336,6 +451,9 @@ impl WindowState {
             FileCommand::Close => {}
         }
         self.file_prompt.set(false);
+        if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            self.tsf_update(hwnd);
+        }
     }
 
     fn open_file(&self, hwnd: HWND) {
@@ -350,6 +468,7 @@ impl WindowState {
         let result = self.preview.borrow_mut().open_file(path);
         match result {
             Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(View::fit());
                 self.refresh_file_view(hwnd);
             }
@@ -469,6 +588,21 @@ fn client_size(hwnd: HWND) -> Option<D2D_SIZE_U> {
     })
 }
 
+fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32) -> Option<RECT> {
+    let mut origin = POINT::default();
+    if !unsafe { ClientToScreen(hwnd, &mut origin) }.as_bool() {
+        return None;
+    }
+    let width = i32::try_from(size.width).ok()?;
+    let height = i32::try_from(size.height).ok()? - (STATUS_HEIGHT * dpi as f32 / 96.0).ceil() as i32;
+    (width > 0 && height > 0).then_some(RECT {
+        left: origin.x,
+        top: origin.y,
+        right: origin.x.checked_add(width)?,
+        bottom: origin.y.checked_add(height)?,
+    })
+}
+
 fn dpi(hwnd: HWND) -> u32 {
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 { 96 } else { dpi }
@@ -494,6 +628,7 @@ mod tests {
     fn direct2d_draws_and_ui_automation_finds_the_native_window() {
         configure_dpi().unwrap();
         let window = Window::create().unwrap();
+        assert!(window.state.tsf.borrow().is_some());
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
 
@@ -512,6 +647,9 @@ mod tests {
         let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
             .map(|run| run.text.as_str()).collect();
         assert_eq!(visible, "한📝글둘");
+        let staging = window.state.tsf.borrow().as_ref().unwrap().staging_view();
+        assert_eq!(String::from_utf16(&staging.0).unwrap(), "둘");
+        assert_eq!(staging.1, crate::text_store::Selection::caret(1));
 
         let before = client_size(window.hwnd).unwrap();
         unsafe {

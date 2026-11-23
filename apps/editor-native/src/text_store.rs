@@ -1,0 +1,376 @@
+use std::ops::Range;
+
+use jueony_editor_native::{DocumentVersion, Paragraph};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoreError {
+    InvalidPosition,
+    InvalidText,
+    StaleVersion,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ActiveEnd {
+    Start,
+    End,
+    Unspecified,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Selection {
+    pub start: i32,
+    pub end: i32,
+    pub active: ActiveEnd,
+    pub interim: bool,
+}
+
+impl Selection {
+    pub fn caret(at: i32) -> Self {
+        Self { start: at, end: at, active: ActiveEnd::End, interim: false }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextChange {
+    pub start: i32,
+    pub old_end: i32,
+    pub new_end: i32,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct PendingEdit {
+    pub expected: DocumentVersion,
+    pub paragraph: Paragraph,
+    pub bytes: Range<usize>,
+    pub replacement: String,
+    pub caret: usize,
+}
+
+#[derive(Clone, Copy)]
+pub struct ParagraphSnapshot<'a> {
+    pub version: DocumentVersion,
+    pub paragraph: Paragraph,
+    pub text: &'a str,
+    pub caret: usize,
+}
+
+impl ParagraphSnapshot<'_> {
+    fn caret_acp(self) -> Result<i32, StoreError> {
+        let prefix = self.text.get(..self.caret).ok_or(StoreError::InvalidPosition)?;
+        i32::try_from(prefix.encode_utf16().count()).map_err(|_| StoreError::InvalidPosition)
+    }
+}
+
+pub struct TextStore {
+    version: DocumentVersion,
+    paragraph: Paragraph,
+    committed: String,
+    units: Vec<u16>,
+    selection: Selection,
+    composing: bool,
+}
+
+impl TextStore {
+    pub fn new(snapshot: ParagraphSnapshot<'_>) -> Result<Self, StoreError> {
+        let units = project(snapshot.text)?;
+        let caret = snapshot.caret_acp()?;
+        Ok(Self {
+            version: snapshot.version,
+            paragraph: snapshot.paragraph,
+            committed: snapshot.text.to_owned(),
+            units,
+            selection: Selection::caret(caret),
+            composing: false,
+        })
+    }
+
+    pub fn end(&self) -> i32 {
+        self.units.len() as i32
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    pub fn paragraph(&self) -> Paragraph {
+        self.paragraph
+    }
+
+    pub fn set_selection(&mut self, selection: Selection) -> Result<(), StoreError> {
+        self.edit_range(selection.start, selection.end)?;
+        self.selection = selection;
+        Ok(())
+    }
+
+    pub fn units(&self, start: i32, end: i32) -> Result<&[u16], StoreError> {
+        let end = if end == -1 { self.end() } else { end };
+        let range = self.index_range(start, end)?;
+        Ok(&self.units[range])
+    }
+
+    pub fn query_insert(&self, start: i32, end: i32, units: u32) -> Result<TextChange, StoreError> {
+        let range = self.edit_range(start, end)?;
+        let retained = self.units.len() - range.len();
+        let staged_len = retained.checked_add(units as usize).ok_or(StoreError::InvalidPosition)?;
+        i32::try_from(staged_len).map_err(|_| StoreError::InvalidPosition)?;
+        let new_end = i32::try_from(range.start + units as usize).map_err(|_| StoreError::InvalidPosition)?;
+        Ok(TextChange { start, old_end: end, new_end })
+    }
+
+    pub fn replace(&mut self, start: i32, end: i32, replacement: &[u16]) -> Result<TextChange, StoreError> {
+        let count = u32::try_from(replacement.len()).map_err(|_| StoreError::InvalidPosition)?;
+        let change = self.query_insert(start, end, count)?;
+        if char::decode_utf16(replacement.iter().copied()).any(|unit| unit.is_err()) {
+            return Err(StoreError::InvalidText);
+        }
+        self.units.splice(start as usize..end as usize, replacement.iter().copied());
+        self.selection = Selection::caret(change.new_end);
+        Ok(change)
+    }
+
+    pub fn begin_composition(&mut self) -> bool {
+        !std::mem::replace(&mut self.composing, true)
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.composing
+    }
+
+    pub fn end_composition(&mut self) {
+        self.composing = false;
+    }
+
+    pub fn pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>, StoreError> {
+        if self.version != current || self.paragraph != paragraph {
+            return Err(StoreError::StaleVersion);
+        }
+        if self.is_composing() {
+            return Ok(None);
+        }
+        let staged = String::from_utf16(&self.units).map_err(|_| StoreError::InvalidText)?;
+        if staged == self.committed {
+            return Ok(None);
+        }
+        let start = equal_prefix(&self.committed, &staged);
+        let suffix = equal_suffix(&self.committed[start..], &staged[start..]);
+        let caret_acp = if self.selection.active == ActiveEnd::Start { self.selection.start } else { self.selection.end };
+        Ok(Some(PendingEdit {
+            expected: current,
+            paragraph,
+            bytes: start..self.committed.len() - suffix,
+            replacement: staged[start..staged.len() - suffix].to_owned(),
+            caret: byte_at_acp(&staged, caret_acp)?,
+        }))
+    }
+
+    pub fn synchronize(&mut self, snapshot: ParagraphSnapshot<'_>) -> Result<Option<TextChange>, StoreError> {
+        let units = project(snapshot.text)?;
+        let caret = snapshot.caret_acp()?;
+        let change = (self.units != units).then_some(TextChange {
+            start: 0,
+            old_end: self.end(),
+            new_end: units.len() as i32,
+        });
+        self.units = units;
+        self.committed.clear();
+        self.committed.push_str(snapshot.text);
+        self.version = snapshot.version;
+        self.paragraph = snapshot.paragraph;
+        self.end_composition();
+        self.selection = Selection::caret(caret);
+        Ok(change)
+    }
+
+    fn index_range(&self, start: i32, end: i32) -> Result<Range<usize>, StoreError> {
+        if start < 0 || start > end || end > self.end() {
+            return Err(StoreError::InvalidPosition);
+        }
+        Ok(start as usize..end as usize)
+    }
+
+    fn edit_range(&self, start: i32, end: i32) -> Result<Range<usize>, StoreError> {
+        let range = self.index_range(start, end)?;
+        if !self.is_scalar_boundary(range.start) || !self.is_scalar_boundary(range.end) {
+            return Err(StoreError::InvalidPosition);
+        }
+        Ok(range)
+    }
+
+    fn is_scalar_boundary(&self, index: usize) -> bool {
+        self.units.get(index).is_none_or(|unit| !(0xdc00..=0xdfff).contains(unit))
+    }
+}
+
+fn project(text: &str) -> Result<Vec<u16>, StoreError> {
+    let units: Vec<_> = text.encode_utf16().collect();
+    i32::try_from(units.len()).map_err(|_| StoreError::InvalidPosition)?;
+    Ok(units)
+}
+
+fn byte_at_acp(text: &str, acp: i32) -> Result<usize, StoreError> {
+    let mut units = 0;
+    for (byte, character) in text.char_indices() {
+        if units == acp {
+            return Ok(byte);
+        }
+        units += character.len_utf16() as i32;
+    }
+    if units == acp { Ok(text.len()) } else { Err(StoreError::InvalidPosition) }
+}
+
+fn equal_prefix(a: &str, b: &str) -> usize {
+    a.chars().zip(b.chars()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum()
+}
+
+fn equal_suffix(a: &str, b: &str) -> usize {
+    a.chars().rev().zip(b.chars().rev()).take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum()
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum Access {
+    Read,
+    ReadWrite,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LockAction {
+    Grant,
+    Queue,
+    DenySync,
+}
+
+#[derive(Default)]
+pub struct Locks {
+    held: Option<Access>,
+    pending: Option<Access>,
+}
+
+impl Locks {
+    pub fn holds(&self, minimum: Access) -> bool {
+        self.held.is_some_and(|access| access >= minimum)
+    }
+
+    pub fn request(&mut self, access: Access, synchronous: bool, application_busy: bool) -> LockAction {
+        if self.held.is_none() && !application_busy && (synchronous || self.pending.is_none()) {
+            self.held = Some(access);
+            self.pending = None;
+            LockAction::Grant
+        } else if synchronous {
+            LockAction::DenySync
+        } else {
+            self.pending = self.pending.max(Some(access));
+            LockAction::Queue
+        }
+    }
+
+    pub fn grant_pending(&mut self) -> Option<Access> {
+        if self.held.is_some() {
+            return None;
+        }
+        let access = self.pending.take()?;
+        self.held = Some(access);
+        Some(access)
+    }
+
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{ReplaceText, TextRange, open};
+
+    const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
+
+    fn snapshot(version: DocumentVersion, text: &str) -> ParagraphSnapshot<'_> {
+        ParagraphSnapshot { version, paragraph: FIRST, text, caret: text.len() }
+    }
+
+    #[test]
+    fn acp_reads_utf16_and_commits_a_scalar_bounded_span_at_composition_end() {
+        let version = open().create_document().unwrap();
+        let mut text = TextStore::new(snapshot(version, "한📝글")).unwrap();
+        assert_eq!(text.end(), 4);
+        assert_eq!(text.units(2, 3).unwrap(), &[0xdcdd]);
+        assert_eq!(text.replace(2, 3, &[]), Err(StoreError::InvalidPosition));
+        assert!(text.begin_composition());
+        assert!(!text.begin_composition());
+        assert_eq!(text.replace(1, 3, &[0xd800]), Err(StoreError::InvalidText));
+        let replacement: Vec<_> = "가".encode_utf16().collect();
+        text.replace(1, 3, &replacement).unwrap();
+        assert!(text.pending_edit(version, FIRST).unwrap().is_none());
+        text.end_composition();
+        assert_eq!(text.pending_edit(version, FIRST).unwrap(), Some(PendingEdit {
+            expected: version, paragraph: FIRST, bytes: 3..7, replacement: "가".into(), caret: 6,
+        }));
+        let other_paragraph = Paragraph { section: 0, index: 1 };
+        assert_eq!(text.pending_edit(version, other_paragraph), Err(StoreError::StaleVersion));
+        let stale = DocumentVersion { revision: version.revision + 1, ..version };
+        assert_eq!(text.pending_edit(stale, FIRST), Err(StoreError::StaleVersion));
+        assert!(text.synchronize(snapshot(stale, "한가글")).unwrap().is_none());
+        assert!(text.pending_edit(stale, FIRST).unwrap().is_none());
+        assert!(text.synchronize(ParagraphSnapshot { paragraph: other_paragraph, caret: 3, ..snapshot(stale, "한가글") }).unwrap().is_none());
+        assert_eq!(text.selection(), Selection::caret(1));
+        assert!(text.pending_edit(stale, other_paragraph).unwrap().is_none());
+    }
+
+    #[test]
+    fn composition_cancel_preserves_text_and_selection() {
+        let version = open().create_document().unwrap();
+        let mut text = TextStore::new(snapshot(version, "한")).unwrap();
+        assert!(text.begin_composition());
+        text.replace(1, 1, &[0x3131]).unwrap();
+        assert_eq!(text.synchronize(snapshot(version, "한")).unwrap(), Some(TextChange { start: 0, old_end: 2, new_end: 1 }));
+        assert_eq!(text.selection(), Selection::caret(1));
+        assert!(text.pending_edit(version, FIRST).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_completed_composition_is_a_single_undoable_document_change() {
+        let mut editor = open();
+        let original = editor.create_document().unwrap();
+        let mut store = TextStore::new(snapshot(original, editor.paragraph(original, FIRST).unwrap())).unwrap();
+        assert!(store.begin_composition());
+        store.replace(0, 0, &[0x314e]).unwrap();
+        store.replace(0, 1, &[0xd558]).unwrap();
+        store.replace(0, 1, &[0xd55c]).unwrap();
+        assert!(store.pending_edit(original, FIRST).unwrap().is_none());
+        assert_eq!(editor.paragraph(original, FIRST).unwrap(), "");
+        store.end_composition();
+        let edit = store.pending_edit(original, FIRST).unwrap().unwrap();
+        let committed = editor.replace_text(ReplaceText {
+            version: edit.expected,
+            range: TextRange { paragraph: edit.paragraph, bytes: edit.bytes },
+            replacement: &edit.replacement,
+        }).unwrap();
+        assert_eq!(editor.paragraph(committed, FIRST).unwrap(), "한");
+        store.synchronize(snapshot(committed, "한")).unwrap();
+        assert!(store.pending_edit(committed, FIRST).unwrap().is_none());
+        let restored = editor.undo(committed).unwrap();
+        assert_eq!(editor.paragraph(restored, FIRST).unwrap(), "");
+    }
+
+    #[test]
+    fn queued_lock_upgrades_without_interrupting_the_current_read() {
+        let mut locks = Locks::default();
+        assert_eq!(locks.request(Access::Read, true, false), LockAction::Grant);
+        assert!(locks.holds(Access::Read));
+        assert!(!locks.holds(Access::ReadWrite));
+        assert_eq!(locks.request(Access::Read, false, false), LockAction::Queue);
+        assert_eq!(locks.request(Access::ReadWrite, false, false), LockAction::Queue);
+        assert_eq!(locks.request(Access::Read, true, false), LockAction::DenySync);
+        assert_eq!(locks.grant_pending(), None);
+        locks.release();
+        assert!(locks.has_pending());
+        assert_eq!(locks.request(Access::Read, false, false), LockAction::Queue);
+        assert_eq!(locks.grant_pending(), Some(Access::ReadWrite));
+        locks.release();
+        assert!(!locks.has_pending());
+    }
+}

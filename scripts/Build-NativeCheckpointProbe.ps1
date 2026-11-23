@@ -62,6 +62,9 @@ $artifacts = @{
 foreach ($name in 'tempfile', 'serde', 'serde_json', 'windows_core', 'windows_numerics', 'windows', 'zeroize') {
     $artifacts[$name] = Resolve-Crate $name
 }
+if (Select-String -LiteralPath "$source/engine/rhwp-wrap/Cargo.toml" -Pattern '^serde_json\s*=') {
+    $linkWrapper += @('--extern', "serde_json=$($artifacts.serde_json)")
+}
 $externs = foreach ($name in ($artifacts.Keys | Where-Object { $_ -ne 'rhwp' } | Sort-Object)) {
     '--extern'; "$name=$($artifacts[$name])"
 }

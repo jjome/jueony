@@ -560,6 +560,7 @@ impl WindowState {
             MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
@@ -1497,6 +1498,20 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         self.run_edit_key(hwnd, |preview| {
             if preview.insert_section_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
+    fn merge_body_section(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 합치세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.merge_current_body_section() {
                 let mut view = self.view.get();
                 view.reset_scroll();
                 self.view.set(view);
@@ -2532,6 +2547,10 @@ mod window_performance_test;
 #[cfg(test)]
 #[path = "window_section_break_test.rs"]
 mod window_section_break_test;
+
+#[cfg(test)]
+#[path = "window_section_merge_test.rs"]
+mod window_section_merge_test;
 
 #[cfg(test)]
 mod tests {

@@ -167,6 +167,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn merge_section_boundary(
+        &self, document: &mut Self::Document, right_section: usize,
+    ) -> Result<TextPosition, DocumentError>;
+
     fn insert_table(
         &self,
         document: &mut Self::Document,

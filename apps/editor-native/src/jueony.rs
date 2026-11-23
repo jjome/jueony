@@ -156,6 +156,12 @@ impl Jueony {
         self.host.insert_section_break(version, at)
     }
 
+    /// Merges the current body section into its preceding section.
+    /// The receipt points to the join in the preceding section.
+    pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
+        self.host.merge_section_boundary(version, right_section)
+    }
+
     pub fn insert_table(
         &mut self,
         version: DocumentVersion,

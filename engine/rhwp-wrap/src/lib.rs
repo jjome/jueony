@@ -1101,6 +1101,12 @@ impl Document {
         self.inner.insert_page_break(at)
     }
 
+    /// Merges an eligible body section into its preceding section.
+    /// The preceding section's settings are kept and the caret is at the join.
+    pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.merge_section_boundary(right_section)
+    }
+
     pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
         self.inner.can_insert_page_break(at)
     }

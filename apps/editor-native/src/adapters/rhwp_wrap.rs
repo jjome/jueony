@@ -370,6 +370,10 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn merge_section_boundary(&self, document: &mut Document, right_section: usize) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;
         let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {

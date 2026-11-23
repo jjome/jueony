@@ -90,6 +90,7 @@ pub(crate) enum MenuCommand {
     FontOther,
     FontSymbol,
     FontUser,
+    MergeBodySection = 1508,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -148,9 +149,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
-        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
+        (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),

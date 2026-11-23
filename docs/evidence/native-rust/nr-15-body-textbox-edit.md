@@ -9,4 +9,6 @@ cargo test --offline --locked --jobs 2 --manifest-path engine/rhwp-wrap/Cargo.to
 git diff --check
 ```
 
-[PNG 검증](nr-15-picture-selection-resize.md)과 같은 Rust 1.93.1·검증된 Windows GNU 엔진 캐시를 링크한 `rustc --test --crate-name rhwp_wrap engine/rhwp-wrap/src/lib.rs`의 `rhwp::objects::tests` 필터에서 2건 통과했다. HWP와 HWPX 각각에서 그룹과 별도 도형, 본문이 있는 문서를 열고 글상자 안의 보조 평면 문자 한 개를 한글과 다른 보조 평면 문자로 교체했다. 같은 형식으로 저장·재열기 후 소유자 주소, 새 글상자 문자열, 본문과 개체 목록을 확인했다. 두 형식에서 잘못된 범위·그룹 주소 오류 후 출력이 바이트 단위로 동일했다. 편집 후 검증 실패를 강제로 발생시키는 시험과 실제 한글 앱 비교는 남아 있다.
+[PNG 검증](nr-15-picture-selection-resize.md)과 같은 Rust 1.93.1·검증된 Windows GNU 엔진 캐시를 링크한 `rustc --test --crate-name rhwp_wrap engine/rhwp-wrap/src/lib.rs`의 `rhwp::objects::tests` 필터에서 2건 통과했다. HWP와 HWPX 각각에서 그룹과 별도 도형, 본문이 있는 문서를 열고 글상자 안의 보조 평면 문자 한 개를 한글과 다른 보조 평면 문자로 교체했다. 같은 형식으로 저장·재열기 후 소유자 주소, 새 글상자 문자열, 본문과 개체 목록을 확인했다. 두 형식에서 잘못된 범위·그룹 주소 오류 후 출력이 바이트 단위로 동일했다.
+
+같은 테스트에서 엔진 쓰기 직후 새 텍스트를 확인하고 보존 검사 실패를 주입했다. HWP/HWPX 각각에서 `EditFailed`가 반환되고 편집 전 저장 바이트와 조회 텍스트가 복구됐다. 복구 후 같은 주소의 정상 편집과 저장·재열기도 통과했다. 실제 한글 앱 비교는 남아 있다.

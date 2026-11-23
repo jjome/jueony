@@ -61,6 +61,11 @@ impl EngineDocument {
             let document = core.document();
             let actual = &document.sections[section];
             let updated = text_box_paragraph(&actual.paragraphs[host_index], owner.control, paragraph)?;
+            #[cfg(test)]
+            if let Some(expected) = tests::FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()) {
+                assert_eq!(updated.text, expected);
+                return Err(EditDocumentError::EditFailed);
+            }
             let updated_styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
             if updated.text != text || updated_styles.get(..start) != styles.get(..start)
                 || updated_styles.get(new_end..) != styles.get(start + count..)
@@ -164,6 +169,12 @@ mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
 
+    thread_local! {
+        pub(super) static FAIL_AFTER_TEXT_CHANGE: std::cell::Cell<Option<String>> = const {
+            std::cell::Cell::new(None)
+        };
+    }
+
     #[test]
     fn edits_only_the_addressed_text_box_in_both_formats() {
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
@@ -196,6 +207,14 @@ mod tests {
             assert_eq!(document.replace_body_text_box_text(owner, 0, 1..2, "x"), Err(EditDocumentError::InvalidRange));
             let wrong = objects.iter().find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
             assert_eq!(document.replace_body_text_box_text(wrong, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("앞🙂뒤"));
+            FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.set(Some("앞한글𐐷뒤".into())));
+            assert_eq!(
+                document.replace_body_text_box_text(owner, 0, "앞".len().."앞🙂".len(), "한글𐐷"),
+                Err(EditDocumentError::EditFailed)
+            );
+            assert!(FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()).is_none());
             assert_eq!(document.encode(format).unwrap(), before);
             assert_eq!(document.body_text_box_text(owner, 0), Ok("앞🙂뒤"));
             assert_eq!(document.replace_body_text_box_text(owner, 0, "앞".len().."앞🙂".len(), "한글𐐷"), Ok(true));

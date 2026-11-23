@@ -467,6 +467,8 @@ impl WindowState {
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
+            MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
+            MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
@@ -1296,6 +1298,14 @@ impl WindowState {
             return;
         }
         self.run_edit_key(hwnd, |preview| preview.toggle_character_format(command));
+    }
+
+    fn edit_table_row(&self, hwnd: HWND, below: bool) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 표에 행을 넣으세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| preview.insert_table_row(below));
     }
 
     fn navigate_document_page(&self, hwnd: HWND, direction: PageDirection) {
@@ -2253,6 +2263,25 @@ mod tests {
         assert_eq!(snapshot.paragraph, DocumentSourceLocation::Cell(cell));
         assert_eq!(snapshot.text, "셀😀한끝");
         assert_eq!(snapshot.version, version);
+        drop(preview);
+
+        let command = |menu: MenuCommand| unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), Some(LPARAM(0)))
+        };
+        command(MenuCommand::InsertRowAbove);
+        {
+            let preview = window.state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(snapshot.paragraph, DocumentSourceLocation::Cell(CellParagraph { row: 1, ..cell }));
+            assert_eq!(snapshot.text, "셀😀한끝");
+            assert_eq!(preview.page().unwrap().table_cells.len(), 6);
+        }
+        command(MenuCommand::InsertRowBelow);
+        assert_eq!(window.state.preview.borrow().page().unwrap().table_cells.len(), 8);
+        command(MenuCommand::Undo);
+        let preview = window.state.preview.borrow();
+        assert_eq!(preview.page().unwrap().table_cells.len(), 6);
+        assert!(!preview.cell_has_focus());
     }
 
     fn verify_page_setup_command(window: &Window) {

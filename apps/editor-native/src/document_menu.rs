@@ -47,6 +47,8 @@ pub(crate) enum MenuCommand {
     InsertTable,
     MacroReplace,
     CompareBody,
+    InsertRowAbove,
+    InsertRowBelow,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -79,6 +81,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
+        (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),

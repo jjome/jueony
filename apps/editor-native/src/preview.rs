@@ -321,6 +321,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn insert_table_row(&mut self, below: bool) {
+        let Some(caret) = self.cell_focus.map(|cell| cell.caret) else {
+            return self.show_notice("행을 넣을 표 셀을 선택하세요.");
+        };
+        let address = caret.paragraph;
+        let Some(next_row) = address.row.checked_add(1) else {
+            return self.show_notice("표 행을 더 넣을 수 없습니다.");
+        };
+        let row = if below { next_row } else { address.row };
+        let Ok(receipt) = self.editor.insert_table_row(self.version, address.table, row) else {
+            return self.show_notice("현재 표에 행을 넣을 수 없습니다.");
+        };
+        let paragraph = CellParagraph {
+            table: receipt.table, row: if below { address.row } else { next_row }, ..address
+        };
+        let caret = CellTextPosition { paragraph, ..caret };
+        if self.editor.cell_caret_rect(receipt.version, caret).is_ok() {
+            self.publish_cell_caret(receipt.version, caret);
+        } else {
+            let caret = TextPosition { paragraph: receipt.table.anchor, byte: 0 };
+            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+        }
+        self.show_notice("표에 빈 행을 넣었습니다.");
+    }
+
     fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {
         if self.cell_focus.is_some() {
             return Ok(None);
@@ -901,14 +926,8 @@ impl Preview {
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
         match result {
             Ok(version) => {
-                if let Some(mut at) = self.cell_focus.map(|cell| cell.caret) {
-                    if let Ok(text) = self.editor.cell_paragraph(version, at.paragraph) {
-                        at.byte = text.floor_char_boundary(at.byte.min(text.len()));
-                        if self.editor.cell_caret_rect(version, at).is_ok() {
-                            self.publish_cell_caret(version, at);
-                            return;
-                        }
-                    }
+                if self.restore_cell_focus(version).is_some() {
+                    return;
                 }
                 let caret = self.adjusted_caret(version);
                 self.apply_edit(Ok(EditReceipt { version, caret }));
@@ -916,6 +935,27 @@ impl Preview {
             Err(DocumentError::HistoryUnavailable) => self.show_notice("이동할 편집 이력이 없습니다."),
             Err(_) => self.show_notice("편집 이력을 적용할 수 없습니다."),
         }
+    }
+
+    fn restore_cell_focus(&mut self, version: DocumentVersion) -> Option<()> {
+        let mut caret = self.cell_focus?.caret;
+        let previous = self.page.as_ref()?;
+        let table = caret.paragraph.table;
+        let text = self.editor.cell_paragraph(version, caret.paragraph).ok()?;
+        caret.byte = text.floor_char_boundary(caret.byte.min(text.len()));
+        let geometry = self.editor.cell_caret_rect(version, caret).ok()?;
+        let page = document_page(&self.editor, version, geometry.page_index).ok()?;
+        let previous_cells = previous.table_cells.iter().filter(|cell| cell.table == table).map(|cell| (cell.row, cell.column));
+        let next_cells = page.table_cells.iter().filter(|cell| cell.table == table).map(|cell| (cell.row, cell.column));
+        // A structural undo must not leave focus on a numeric address that now names a different cell.
+        if previous.index != page.index || !previous_cells.eq(next_cells) {
+            return None;
+        }
+        self.version = version;
+        self.cell_focus = Some(CellFocus { caret, anchor: None });
+        self.page = Some(page);
+        self.notice = None;
+        Some(())
     }
 
     fn adjusted_caret(&self, version: DocumentVersion) -> TextPosition {

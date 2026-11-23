@@ -452,6 +452,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
+    pub(crate) fn adjacent_body_note(
+        &self, document: &EngineDocument<E>, from: crate::note_editing::BodyNoteAddress, forward: bool,
+    ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.engine.adjacent_body_note(&document.document, from, forward)
+    }
+
     pub(crate) fn body_note_return_position(
         &self, document: &EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

@@ -964,6 +964,14 @@ impl Document {
         self.inner.body_notes(anchor)
     }
 
+    /// Find the next or previous body-owned note of the same kind in document order.
+    /// The destination is its first paragraph. Navigation stops at document boundaries.
+    pub fn adjacent_body_note(
+        &self, from: BodyNoteAddress, forward: bool,
+    ) -> Result<Option<BodyNoteAddress>, BodyNoteError> {
+        self.inner.adjacent_body_note(from, forward)
+    }
+
     pub fn body_note_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
         self.inner.body_note_text(address)
     }

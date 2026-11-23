@@ -264,6 +264,13 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
+    /// Navigate between body-owned notes of the same kind without changing the document version.
+    pub fn adjacent_body_note(
+        &self, version: DocumentVersion, from: crate::note_editing::BodyNoteAddress, forward: bool,
+    ) -> Result<Option<crate::note_editing::BodyNoteAddress>, DocumentError> {
+        self.host.adjacent_body_note(version, from, forward)
+    }
+
     pub fn body_note_return_position(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<TextPosition, DocumentError> {

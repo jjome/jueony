@@ -9,3 +9,5 @@
 본문 여러 범위의 일괄 교체는 원래 바이트 위치를 기준으로 처리하고 실제 변경 건수를 반환한다. 겹치는 범위나 표 문단 범위를 사전에 거절한다. 이후 범위의 편집을 강제로 실패시켜 앞 변경을 되돌리고 HWP·HWPX 원래 바이트가 유지됨을 확인했다. 실제 두 형식 재열기를 포함한 단위 검사 8개와 통합 검사 2개가 통과했다. `build/rhwp-wrap/body-replacements-qa`의 `unit.log` SHA-256은 `64485ff79212f9fba02534005c73232b92045c38d0c062e3f2e1dccaeff93ac4`이고 `integration.log` SHA-256은 `dfa34baf95e7c2a38b39340360a9e51961009dadd618d534e0d14eb3d4cce098`다. [본문 일괄 교체 통합 검사](../../../engine/rhwp-wrap/tests/body_replacements.rs)
 
 앱의 일반 본문 찾기에서 오래된 버전과 빈 검색어를 거절하고, 검색 결과 상한을 알린다. Windows 라이브러리 상한 검사와 HWP·HWPX 재열기 통합 검사에서 한글과 이모지의 비중첩 UTF-8 범위 순서를 확인했다. 로그는 `build/rhwp-wrap/test-editor-native-integration.log`다. [앱 본문 찾기 통합 검사](../../../apps/editor-native/tests/native_body_search.rs)
+
+앱의 모두 바꾸기에서 두 문단의 한글·이모지 범위를 한 변경으로 교체하고, 단일 Undo와 Redo로 되돌리고 다시 적용했다. 오래된 버전과 줄바꿈 삽입을 거절하고, 같은 검색어·교체어와 불일치에서 버전이 유지되는 것도 확인했다. 두 형식 저장·재열기를 포함한 Windows 통합 검사 2개가 통과했다. `build/rhwp-wrap/test-editor-body-replacement.log` SHA-256은 `e4a25999b732f9e25ca7621d46e1df80a8da3ee412378d72fb69a03952fba1bd`다.

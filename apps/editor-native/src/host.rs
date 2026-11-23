@@ -6,7 +6,8 @@ use crate::file_storage::pdf_file::write_new_pdf;
 use crate::file_storage::{FileBinding, FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
+    DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
     Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::collections::HashMap;
@@ -75,6 +76,16 @@ impl Host {
 
     pub(crate) fn find_body_text(&self, version: DocumentVersion, needle: &str) -> Result<BodyTextMatches, DocumentError> {
         self.editing.find_body_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn replace_all_body_text(
+        &mut self,
+        version: DocumentVersion,
+        needle: &str,
+        replacement: &str,
+    ) -> Result<BodyReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_all_body_text(doc, version, needle, replacement)
     }
 
     pub(crate) fn replace(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {

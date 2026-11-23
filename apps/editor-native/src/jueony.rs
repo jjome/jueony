@@ -3,7 +3,8 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
+    DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -37,6 +38,16 @@ impl Jueony {
     /// Returns up to 4,096 case-sensitive, nonoverlapping matches in editable body order.
     pub fn find_body_text(&self, version: DocumentVersion, needle: &str) -> Result<BodyTextMatches, DocumentError> {
         self.host.find_body_text(version, needle)
+    }
+
+    /// Replaces all literal editable-body matches in one undoable edit.
+    pub fn replace_all_body_text(
+        &mut self,
+        version: DocumentVersion,
+        needle: &str,
+        replacement: &str,
+    ) -> Result<BodyReplacementReceipt, DocumentError> {
+        self.host.replace_all_body_text(version, needle, replacement)
     }
 
     pub fn replace_text(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {

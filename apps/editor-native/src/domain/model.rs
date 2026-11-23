@@ -120,6 +120,12 @@ pub struct BodyTextMatches {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyReplacementReceipt {
+    pub version: DocumentVersion,
+    pub replaced: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FontWeight {
     Regular,
     Bold,

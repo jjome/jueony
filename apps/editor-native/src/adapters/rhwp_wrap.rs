@@ -297,4 +297,17 @@ impl DocumentEngine for RhwpWrap {
             entry.text,
         ))
     }
+
+    fn replace_body_ranges(
+        &self,
+        document: &mut Document,
+        ranges: &[TextRange],
+        replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let original_ranges: Vec<_> = ranges.iter().map(|range| rhwp_wrap::TextRange {
+            paragraph: body_paragraph(range.paragraph),
+            bytes: range.bytes.clone(),
+        }).collect();
+        document.replace_body_text_ranges(&original_ranges, replacement).map_err(edit_error)
+    }
 }

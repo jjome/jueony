@@ -15,6 +15,7 @@ pub enum DocumentError {
     DocumentNotFound,
     StaleVersion,
     InvalidRange,
+    TooManyMatches,
     InvalidPageRange,
     InvalidPoint,
     Unsupported,
@@ -59,6 +60,14 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         replacement: &str,
     ) -> Result<(), DocumentError>;
+
+    // Disjoint ranges refer to the original document. On failure all ranges retain their text.
+    fn replace_body_ranges(
+        &self,
+        document: &mut Self::Document,
+        ranges: &[TextRange],
+        replacement: &str,
+    ) -> Result<usize, DocumentError>;
 
     fn split_paragraph(
         &self,

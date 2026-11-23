@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
     EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -75,6 +75,36 @@ impl<E: DocumentEngine> Editing<E> {
         let has_more = ranges.len() > MAX_BODY_MATCHES;
         ranges.truncate(MAX_BODY_MATCHES);
         Ok(BodyTextMatches { version: document.version(), ranges, has_more })
+    }
+
+    pub(crate) fn replace_all_body_text(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        needle: &str,
+        replacement: &str,
+    ) -> Result<BodyReplacementReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if needle.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        if needle == replacement {
+            return Ok(BodyReplacementReceipt { version, replaced: 0 });
+        }
+        let found = self.find_body_text(document, needle)?;
+        if found.has_more {
+            return Err(DocumentError::TooManyMatches);
+        }
+        if found.ranges.is_empty() {
+            return Ok(BodyReplacementReceipt { version, replaced: 0 });
+        }
+        let (version, replaced) = self.record_optional_change(document, |engine, document| {
+            let count = engine.replace_body_ranges(document, &found.ranges, replacement)?;
+            Ok((count, count != 0))
+        })?;
+        Ok(BodyReplacementReceipt { version, replaced })
     }
 
     pub(crate) fn replace(
@@ -387,6 +417,10 @@ mod tests {
         fn editable_body_paragraphs<'a>(&self, document: &'a String) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
             std::iter::once((FIRST_PARAGRAPH, document.as_str()))
         }
+
+        fn replace_body_ranges(&self, _: &mut String, _: &[TextRange], _: &str) -> Result<usize, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
     }
 
     fn replace(version: DocumentVersion, bytes: Range<usize>, replacement: &str) -> ReplaceText<'_> {
@@ -405,6 +439,12 @@ mod tests {
         assert!(matches.has_more);
         assert_eq!(matches.ranges.len(), MAX_BODY_MATCHES);
         assert_eq!(matches.ranges.last().unwrap().bytes.end, MAX_BODY_MATCHES * "한".len());
+        assert_eq!(
+            editing.replace_all_body_text(&mut document, version, "한", "다"),
+            Err(DocumentError::TooManyMatches),
+        );
+        assert_eq!(document.version(), version);
+        assert_eq!(editing.paragraph(&document, FIRST_PARAGRAPH).unwrap(), text);
     }
 
     #[test]

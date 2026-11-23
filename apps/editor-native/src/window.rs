@@ -6,8 +6,10 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, SectionPageSetup, TextPosition};
-use jueony_editor_native::model_runtime::{ApiKey, ProviderId};
+use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::workspaces::WorkspaceStore;
+use sha2::{Digest, Sha256};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -65,6 +67,8 @@ use crate::{
     profile_directory::{ProfileArea, ProfileDirectory},
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
+    reference_review_dialog::confirm_reference_transfer,
+    reference_selection_dialog::{SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
@@ -126,6 +130,7 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 enum ModelCommand {
     Prompt,
     Rewrite,
+    WithReference,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -457,6 +462,7 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::GeminiGenerateContent),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::HyperClovaChatCompletions),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, self.last_provider.get()),
+            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, self.last_provider.get()),
         }
         true
     }
@@ -520,7 +526,7 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
         let edit = match command {
-            ModelCommand::Prompt => None,
+            ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_edit();
                 match captured {
@@ -528,6 +534,15 @@ impl WindowState {
                     Err(error) => return self.set_notice(hwnd, error.to_string()),
                 }
             }
+        };
+        let source = if command == ModelCommand::WithReference {
+            match open_reference_source(hwnd) {
+                Ok(Some(source)) => Some(source),
+                Ok(None) => return,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else {
+            None
         };
         let (preferred, key) = {
             let preferences = self.model_preferences.borrow();
@@ -579,11 +594,24 @@ impl WindowState {
                 None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
+        let references = if let Some((mut store, source)) = source {
+            match approve_reference_request(hwnd, &mut store, &source, &selection) {
+                Ok(Some(data)) => Some(data),
+                Ok(None) => return self.set_notice(hwnd, "참고 자료 전송을 취소했습니다."),
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else {
+            None
+        };
         if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        match ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)) {
+        let worker = match references {
+            Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, Arc::clone(&key), data),
+            None => ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)),
+        };
+        match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit }));
                 self.last_provider.set(provider);
@@ -1562,6 +1590,42 @@ fn file_error_message(error: FileError) -> &'static str {
     }
 }
 
+fn open_reference_source(hwnd: HWND) -> std::result::Result<
+    Option<(WorkspaceStore, SelectedWorkspaceCitation)>, Box<dyn std::error::Error>,
+> {
+    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+    let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
+    let store = WorkspaceStore::open(&directory)?;
+    let selected = select_workspace_citation(hwnd, &store, WorkspaceStore::read_linked_document)?;
+    Ok(selected.map(|source| (store, source)))
+}
+
+fn approve_reference_request(
+    hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
+) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
+    let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;
+    let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
+    check_reference_source(store, source)?;
+    let data = approved.into_data(&source.index, store.state().active_workspace(), model)?;
+    Ok(Some(ModelReferenceData::from_approved(data)))
+}
+
+fn check_reference_source(
+    store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    store.refresh()?;
+    let state = store.state();
+    if state.active_workspace() != Some(source.workspace) || state.revision() != source.workspace_revision {
+        return Err("참고 자료를 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
+    }
+    let bytes = store.read_linked_document(source.workspace, source.folder, &source.relative_path)?;
+    let digest: [u8; 32] = Sha256::digest(bytes).into();
+    if digest != source.source_sha256 {
+        return Err("검토하는 동안 참고 문서가 바뀌었습니다. 인용문을 다시 선택하세요.".into());
+    }
+    Ok(())
+}
+
 fn invalidate(hwnd: HWND) {
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
@@ -1637,6 +1701,51 @@ mod tests {
     };
 
     use crate::text_store::{ActiveEnd, Selection};
+
+    #[test]
+    fn approved_workspace_source_is_rechecked_for_external_changes() {
+        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
+        use jueony_editor_native::reference_index::ReferenceIndex;
+        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = scratch.path().join("profile");
+        let root = scratch.path().join("linked");
+        std::fs::create_dir(&profile).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        let mut store = WorkspaceStore::open(&profile).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "품질 검증" }).unwrap() else {
+            panic!("create workspace");
+        };
+        let folder = store.attach_folder(workspace, &root).unwrap();
+        let name = "공식 자료 📝.HWPX";
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "확인할 근거 일부만",
+        }).unwrap();
+        let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(root.join(name), &bytes).unwrap();
+        let mut index = ReferenceIndex::new(workspace).unwrap();
+        let document = index.attach(workspace, name.into(), &editor, version).unwrap();
+        let citation = index.find(workspace, &[document], "근거").unwrap().citations.pop().unwrap();
+        let source = SelectedWorkspaceCitation {
+            workspace, workspace_revision: store.state().revision(), folder,
+            relative_path: FolderRelativePath::parse(std::path::Path::new(name)).unwrap(),
+            source_sha256: Sha256::digest(&bytes).into(), index, citation,
+        };
+        check_reference_source(&mut store, &source).unwrap();
+        std::fs::write(root.join(name), b"another process replaced the file").unwrap();
+        assert!(check_reference_source(&mut store, &source).unwrap_err().to_string().contains("참고 문서"));
+        std::fs::write(root.join(name), &bytes).unwrap();
+
+        let mut another_process_state = WorkspaceStore::open(&profile).unwrap();
+        another_process_state.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        assert!(check_reference_source(&mut store, &source).unwrap_err().to_string().contains("업무 상태"));
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
+    }
 
     #[test]
     fn pdf_export_requires_both_shortcut_modifiers() {

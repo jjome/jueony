@@ -40,6 +40,7 @@ pub(crate) enum MenuCommand {
     ModelRewrite,
     PageSetup,
     InsertPng,
+    ModelWithReference,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -85,6 +86,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
+        (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
 

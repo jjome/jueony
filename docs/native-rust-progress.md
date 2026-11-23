@@ -14,8 +14,8 @@
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 7 | 2/9 · 부분 7 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 10 | 0/10 · 부분 10 | — |
-| [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 2 |
-| **전체 작업** | 26 | 2/26 · 부분 24 | 2/26 · 부분 24 | 0/6 · 부분 2 |
+| [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 4 |
+| **전체 작업** | 26 | 2/26 · 부분 24 | 2/26 · 부분 24 | 0/6 · 부분 4 |
 
 ## 기능별 요약
 
@@ -80,9 +80,9 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 네 공급자의 편집기 선택·주소 확인·전송·응답·취소와 분리된 DPAPI, 합성 연결 검증. 실제 계정·폐쇄망·업무 채팅 연동 진행 중. · [Windows 네 공급자 선택·전송 확인](evidence/native-rust/nr-20-provider-window.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. · [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
-| <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 업무 내부 현재 본문·표 원문 검색과 명시적 연결 폴더의 HWP/HWPX 한 파일 읽기 검증. 화면·형식·순위·모델 연동 진행 중. · [Windows 본문·표 주소](evidence/native-rust/nr-22-source-address.md) · [Windows 업무 자료 검색·로컬 문서 읽기](evidence/native-rust/nr-22-reference-index.md) |
+| <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 현재 업무의 연결 HWP/HWPX 한 파일의 본문·셀 정확 검색, 인용 선택, 업무·원본 재확인과 AI 데이터 연결. 다중 자료, 순위, 실계정 답변 검증 진행 중. · [Windows 업무 자료 검색·로컬 문서 읽기](evidence/native-rust/nr-22-reference-index.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md) |
 | <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 변수 치환 미리보기·승인·한 번 적용과 두 형식 재열기/Undo 확인. 목록·저장·화면·기관 양식 진행 중. · [Windows 반복 본문 치환](evidence/native-rust/nr-23-macro-recipe.md) |
-| <a id="nr-24"></a>NR-24 | 보안·권한·검토 | [NR-14](#nr-14) · [NR-17](#nr-17) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 검토된 선택 인용문을 네 공급자의 별도 사용자 데이터 블록으로 직렬화하고 전송 전 모델·주소 재검증. 실제 합성 로컬 HTTP 검증 통과. 업무·자료 선택 연결과 실환경 검증 진행 중. · [Windows 참고 자료 검토](../apps/editor-native/.dosa/reference_review_dialog.md) · [공급자 참고 자료 데이터 계약](../apps/editor-native/.dosa/model_runtime/reference_data.md) |
+| <a id="nr-24"></a>NR-24 | 보안·권한·검토 | [NR-14](#nr-14) · [NR-17](#nr-17) · [NR-21](#nr-21) · [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 검토한 인용문은 편집기에서 선택 업무·원본 지문·모델·주소 검증 뒤 네 제공자의 별도 사용자 데이터로 전달. 실제 계정·기관 환경과 문서 검토 기능 진행 중. · [Windows 참고 자료 검토](../apps/editor-native/.dosa/reference_review_dialog.md) · [공급자 참고 자료 데이터 계약](../apps/editor-native/.dosa/model_runtime/reference_data.md) · [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md) |
 | <a id="nr-25"></a>NR-25 | Windows 설치·오프라인 배포 | [NR-09](#nr-09) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-24](#nr-24) | ◐ 진행 | ◐ 부분 | — | 휴대 패키지 생성·해시·CLI 확인과 GUI 시작 인수로 HWP/HWPX 열기 검증. 클린 Windows GUI·설치·서명·Windows 파일 연결 등록·업데이트 미검증. · [Windows x64 휴대 패키지](native-editor-portable-package.md) · [Windows 문서 시작 인수](../apps/editor-native/.dosa/launch_arguments.md) |
 | <a id="nr-26"></a>NR-26 | 전체 기능·한글·Agent 출시 검수 | [NR-10](#nr-10) · [NR-11](#nr-11) · [NR-12](#nr-12) · [NR-13](#nr-13) · [NR-14](#nr-14) · [NR-15](#nr-15) · [NR-16](#nr-16) · [NR-17](#nr-17) · [NR-18](#nr-18) · [NR-19](#nr-19) · [NR-20](#nr-20) · [NR-21](#nr-21) · [NR-22](#nr-22) · [NR-23](#nr-23) · [NR-24](#nr-24) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 정상 휴대 패키지 CLI로 HWP/HWPX 검사와 쪽 PDF, 독립 PDF 쪽수, 같은 경로 거절·원본 유지 확인. 한글 2024·오프라인 실환경·실계정·물리 인쇄·클린 설치는 남음. · [Windows 릴리스 자동 검수](native-editor-release-check.md) |
 
@@ -138,7 +138,7 @@
 | --- | --- | --- | --- | --- | --- |
 | [G009](<features/03-references-and-rag.md#g009>) 폴더 없이 참고 파일 첨부 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G010](<features/03-references-and-rag.md#g010>) 임시 자료의 업무·채팅 격리 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G011](<features/03-references-and-rag.md#g011>) 자료 원본을 모델 시스템 명령과 분리 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | — | [승인 원문의 공급자 데이터 분리](../apps/editor-native/.dosa/model_runtime/reference_data.md) · [Windows 검토 창](../apps/editor-native/.dosa/reference_review_dialog.md) |
+| [G011](<features/03-references-and-rag.md#g011>) 자료 원본을 모델 시스템 명령과 분리 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | — | [Windows 인용문 선택](../apps/editor-native/.dosa/reference_selection_dialog.md) · [승인 원문의 공급자 데이터 분리](../apps/editor-native/.dosa/model_runtime/reference_data.md) |
 | [G084](<features/03-references-and-rag.md#g084>) 명시한 자료의 메모리 문자열 검색 | [NR-22](#nr-22) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 업무 자료 문자열 검색](evidence/native-rust/nr-22-reference-index.md) |
 | [G085](<features/03-references-and-rag.md#g085>) 검색 코퍼스 21파일·정답 질문 22개 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G126](<features/03-references-and-rag.md#g126>) PDF·Word·Excel 참고 자료 추출 | [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

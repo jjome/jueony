@@ -1,0 +1,639 @@
+use std::{cell::{Cell, RefCell}, fmt, path::Path};
+
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentSourceLocation, open,
+    reference_index::{Citation, ReferenceError, ReferenceId, ReferenceIndex},
+    workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
+};
+use sha2::{Digest, Sha256};
+use windows::{
+    Win32::{
+        Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            Controls::EM_SETLIMITTEXT,
+            Input::KeyboardAndMouse::EnableWindow,
+            WindowsAndMessaging::{
+                BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
+                DialogBoxIndirectParamW, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+                ES_READONLY, ES_WANTRETURN, EndDialog, GetDlgItem, GetWindowLongPtrW,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+                LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
+                LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER,
+                WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+            },
+        },
+    },
+    core::{Error, PCWSTR},
+};
+
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const CHOOSE: u16 = IDOK.0 as u16;
+const STATUS: u16 = 100;
+const WORKSPACE: u16 = 101;
+const ROOTS: u16 = 102;
+const FILES: u16 = 103;
+const FOLDER_PATH: u16 = 104;
+const PARENT: u16 = 105;
+const OPEN_FOLDER: u16 = 106;
+const QUERY: u16 = 107;
+const SEARCH: u16 = 108;
+const MATCHES: u16 = 109;
+const EXCERPT: u16 = 110;
+const SOURCE: u16 = 111;
+const FAILED: isize = 3;
+const MAX_QUERY_BYTES: usize = 4 * 1024;
+const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
+
+pub(crate) struct SelectedWorkspaceCitation {
+    pub(crate) workspace: WorkspaceId,
+    pub(crate) workspace_revision: u64,
+    pub(crate) folder: FolderId,
+    pub(crate) relative_path: FolderRelativePath,
+    pub(crate) source_sha256: [u8; 32],
+    pub(crate) index: ReferenceIndex,
+    pub(crate) citation: Citation,
+}
+
+#[derive(Debug)]
+pub(crate) enum ReferenceSelectionDialogError {
+    InvalidOwner,
+    NoWorkspace,
+    WrongFormat,
+    Read(LinkedFolderError),
+    Document(DocumentError),
+    Reference(ReferenceError),
+    Windows(Error),
+}
+
+impl fmt::Display for ReferenceSelectionDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidOwner | Self::Windows(_) => output.write_str("참고 자료 선택 창을 열 수 없습니다."),
+            Self::NoWorkspace => output.write_str("참고 자료를 검색할 업무를 먼저 선택하세요."),
+            Self::WrongFormat => output.write_str("선택한 파일의 확장자와 HWP 또는 HWPX 형식을 확인하세요."),
+            Self::Read(error) => write!(output, "{error}"),
+            Self::Document(DocumentError::ProtectedDocument) => {
+                output.write_str("보호된 참고 문서에서 원문을 검색할 수 없습니다.")
+            }
+            Self::Document(_) => output.write_str("선택한 참고 문서를 읽을 수 없습니다."),
+            Self::Reference(error) => write!(output, "{error}"),
+        }
+    }
+}
+
+impl std::error::Error for ReferenceSelectionDialogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(error) => Some(error),
+            Self::Reference(error) => Some(error),
+            Self::Windows(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// The caller supplies the current workspace snapshot and permission-preserving linked file reader.
+pub(crate) fn select_workspace_citation(
+    owner: HWND,
+    store: &WorkspaceStore,
+    load_file: impl FnOnce(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError>,
+) -> Result<Option<SelectedWorkspaceCitation>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::*;
+
+    validate_owner(owner)?;
+    let snapshot = store.state();
+    let workspace = snapshot.active_workspace().and_then(|id| snapshot.workspace(id)).ok_or(NoWorkspace)?;
+    let browser = DialogState::new(Stage::Browse(Browser {
+        store,
+        workspace: workspace.id(),
+        roots: workspace.linked_folders().iter().map(|root| root.id()).collect(),
+        cursor: RefCell::new(None),
+        selected: RefCell::new(None),
+    }));
+    if !run_dialog(owner, &browser, "연결된 참고 문서 선택", 274, &BROWSER_CONTROLS)? {
+        return Ok(None);
+    }
+    let Stage::Browse(browser) = browser.stage else { unreachable!() };
+    let (folder, relative_path) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
+    let label = relative_path.as_path().file_name().and_then(|name| name.to_str()).ok_or(WrongFormat)?;
+    let bytes = load_file(store, workspace.id(), folder, &relative_path).map_err(Read)?;
+    if path_format(relative_path.as_path()).zip(bytes_format(&bytes)).is_none_or(|(name, actual)| name != actual) {
+        return Err(WrongFormat);
+    }
+    let source_sha256 = Sha256::digest(&bytes).into();
+    let mut editor = open();
+    let document = editor.open_document(&bytes).map_err(Document)?;
+    let mut index = ReferenceIndex::new(workspace.id()).map_err(Reference)?;
+    let reference = index.attach(workspace.id(), label.to_owned(), &editor, document).map_err(Reference)?;
+    drop(editor);
+    drop(bytes);
+    let search = DialogState::new(Stage::Search(Search {
+        index: &index,
+        workspace: workspace.id(),
+        reference,
+        label,
+        results: RefCell::new(None),
+        selected: RefCell::new(None),
+    }));
+    if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &SEARCH_CONTROLS)? {
+        return Ok(None);
+    }
+    let Stage::Search(search) = search.stage else { unreachable!() };
+    let citation = search.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
+    Ok(Some(SelectedWorkspaceCitation {
+        workspace: workspace.id(),
+        workspace_revision: snapshot.revision(),
+        folder,
+        relative_path,
+        source_sha256,
+        index,
+        citation,
+    }))
+}
+
+fn path_format(path: &Path) -> Option<DocumentFormat> {
+    let extension = path.extension()?.to_str()?;
+    if extension.eq_ignore_ascii_case("hwp") {
+        Some(DocumentFormat::Hwp)
+    } else if extension.eq_ignore_ascii_case("hwpx") {
+        Some(DocumentFormat::Hwpx)
+    } else {
+        None
+    }
+}
+
+fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
+    if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+        Some(DocumentFormat::Hwp)
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        Some(DocumentFormat::Hwpx)
+    } else {
+        None
+    }
+}
+
+struct Browser<'a> {
+    store: &'a WorkspaceStore,
+    workspace: WorkspaceId,
+    roots: Vec<FolderId>,
+    cursor: RefCell<Option<FolderCursor>>,
+    selected: RefCell<Option<(FolderId, FolderRelativePath)>>,
+}
+
+struct FolderCursor {
+    root: FolderId,
+    relative: FolderRelativePath,
+    entries: Vec<FolderEntry>,
+}
+
+impl Browser<'_> {
+    fn initialize(&self, window: HWND) -> windows::core::Result<()> {
+        let workspace = self.store.state().workspace(self.workspace).ok_or_else(display_error)?;
+        set_text(window, WORKSPACE, &format!("현재 업무  {}", visible_text(workspace.name())))?;
+        set_rows(window, ROOTS, workspace.linked_folders().iter().map(|root| display_path(root.directory())))?;
+        if let Some(root) = self.roots.first().copied() {
+            send(window, ROOTS, LB_SETCURSEL, Some(WPARAM(0)), None)?;
+            self.list(window, root, FolderRelativePath::root())
+        } else {
+            set_buttons(window, [(PARENT, false), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+            set_text(window, STATUS, "현재 업무에 연결된 폴더가 없습니다.")
+        }
+    }
+
+    fn list(&self, window: HWND, root: FolderId, relative: FolderRelativePath) -> windows::core::Result<()> {
+        let (entries, notice) = match self.store.list_folder(self.workspace, root, &relative) {
+            Ok(listing) => {
+                let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
+                    entry.kind == FolderEntryKind::Directory || path_format(entry.path.as_path()).is_some()
+                }).collect();
+                let notice = if entries.is_empty() {
+                    "이 폴더에 탐색할 폴더나 HWP·HWPX 파일이 없습니다.".to_owned()
+                } else if listing.skipped > 0 {
+                    format!("표시할 수 없는 항목 {}개를 건너뛰었습니다.", listing.skipped)
+                } else {
+                    String::new()
+                };
+                (entries, notice)
+            }
+            Err(error) => (Vec::new(), error.to_string()),
+        };
+        let folder = self.store.state().linked_folder(self.workspace, root).ok_or_else(display_error)?;
+        let shown_path = display_path(&folder.directory().join(relative.as_path()));
+        set_text(window, FOLDER_PATH, &shown_path)?;
+        set_rows(window, FILES, entries.iter().map(|entry| {
+            let name = display_path(Path::new(entry.path.as_path().file_name().unwrap_or_default()));
+            if entry.kind == FolderEntryKind::Directory { format!("[폴더] {name}") } else { name }
+        }))?;
+        let has_parent = !relative.as_path().as_os_str().is_empty();
+        self.cursor.replace(Some(FolderCursor { root, relative, entries }));
+        set_buttons(window, [(PARENT, has_parent), (OPEN_FOLDER, false), (CHOOSE, false)])?;
+        set_text(window, STATUS, &notice)
+    }
+
+    fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == ROOTS && notification == LBN_SELCHANGE {
+            if let Some(root) = selected_row(window, ROOTS)?.and_then(|row| self.roots.get(row).copied()) {
+                self.list(window, root, FolderRelativePath::root())?;
+            }
+            return Ok(false);
+        }
+        let held = self.cursor.borrow();
+        let Some(cursor) = held.as_ref() else { return Ok(false) };
+        let entry = selected_row(window, FILES)?.and_then(|row| cursor.entries.get(row));
+        if id == FILES && notification == LBN_SELCHANGE {
+            let kind = entry.map(|item| item.kind);
+            set_buttons(window, [
+                (OPEN_FOLDER, kind == Some(FolderEntryKind::Directory)),
+                (CHOOSE, kind == Some(FolderEntryKind::File)),
+            ])?;
+            return Ok(false);
+        }
+        if notification != 0 {
+            return Ok(false);
+        }
+        if id == CHOOSE {
+            if let Some(entry) = entry.filter(|entry| entry.kind == FolderEntryKind::File) {
+                self.selected.replace(Some((cursor.root, entry.path.clone())));
+                return Ok(true);
+            }
+            set_text(window, STATUS, "검색할 HWP 또는 HWPX 파일 하나를 선택하세요.")?;
+            return Ok(false);
+        }
+        let relative = match id {
+            PARENT => cursor.relative.as_path().parent().and_then(|path| FolderRelativePath::parse(path).ok()),
+            OPEN_FOLDER => entry.filter(|item| item.kind == FolderEntryKind::Directory).map(|item| item.path.clone()),
+            _ => None,
+        };
+        let root = cursor.root;
+        drop(held);
+        if let Some(relative) = relative {
+            self.list(window, root, relative)?;
+        }
+        Ok(false)
+    }
+}
+
+struct Search<'a> {
+    index: &'a ReferenceIndex,
+    workspace: WorkspaceId,
+    reference: ReferenceId,
+    label: &'a str,
+    results: RefCell<Option<SearchResults>>,
+    selected: RefCell<Option<Citation>>,
+}
+
+struct SearchResults {
+    query: String,
+    citations: Vec<Citation>,
+}
+
+impl Search<'_> {
+    fn initialize(&self, window: HWND) -> windows::core::Result<()> {
+        set_text(window, SOURCE, &visible_text(self.label))?;
+        send(window, QUERY, EM_SETLIMITTEXT, Some(WPARAM(MAX_QUERY_BYTES)), None)?;
+        set_buttons(window, [(CHOOSE, false)])
+    }
+
+    fn reset(&self, window: HWND) -> windows::core::Result<()> {
+        self.results.replace(None);
+        set_rows(window, MATCHES, std::iter::empty())?;
+        set_text(window, EXCERPT, "")?;
+        set_buttons(window, [(CHOOSE, false)])
+    }
+
+    fn find(&self, window: HWND) -> windows::core::Result<()> {
+        self.reset(window)?;
+        let Some(query) = read_query(window)? else {
+            return set_text(window, STATUS, "검색어를 UTF-8 4 KiB 이하로 입력하세요.");
+        };
+        match self.index.find(self.workspace, &[self.reference], &query) {
+            Ok(matches) => {
+                let count = matches.citations.len();
+                let status = if count == 0 {
+                    "선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
+                } else if matches.has_more {
+                    format!("처음 {count}개를 표시합니다. 검색어를 더 구체적으로 입력할 수 있습니다.")
+                } else {
+                    format!("검색 결과 {count}개")
+                };
+                set_rows(window, MATCHES, matches.citations.iter().map(citation_location))?;
+                self.results.replace(Some(SearchResults { query, citations: matches.citations }));
+                set_text(window, STATUS, &status)
+            }
+            Err(error) => set_text(window, STATUS, &error.to_string()),
+        }
+    }
+
+    fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == QUERY && notification == EN_CHANGE {
+            self.reset(window)?;
+            set_text(window, STATUS, "검색할 원문을 입력한 뒤 찾기를 누르세요.")?;
+        } else if id == SEARCH && notification == 0 {
+            self.find(window)?;
+        } else if (id == MATCHES && notification == LBN_SELCHANGE) || (id == CHOOSE && notification == 0) {
+            let query = read_query(window)?;
+            let row = selected_row(window, MATCHES)?;
+            let results = self.results.borrow();
+            let selected = results.as_ref().filter(|results| query.as_ref() == Some(&results.query))
+                .and_then(|results| row.and_then(|row| results.citations.get(row)));
+            let Some(citation) = selected else {
+                set_buttons(window, [(CHOOSE, false)])?;
+                set_text(window, EXCERPT, "")?;
+                return Ok(false);
+            };
+            match self.index.read(self.workspace, citation) {
+                Ok((_, excerpt)) => {
+                    set_text(window, EXCERPT, &visible_text(excerpt))?;
+                    set_buttons(window, [(CHOOSE, true)])?;
+                    if id == CHOOSE {
+                        self.selected.replace(Some(citation.clone()));
+                        return Ok(true);
+                    }
+                }
+                Err(error) => set_text(window, STATUS, &error.to_string())?,
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn citation_location(citation: &Citation) -> String {
+    let location = match citation.location() {
+        DocumentSourceLocation::Body(paragraph) => {
+            format!("{}구역 본문 {}번째 문단", paragraph.section + 1, paragraph.index + 1)
+        }
+        DocumentSourceLocation::Cell(cell) => format!(
+            "{}구역 {}번째 문단의 표 {} · 행 {} · 열 {} · 셀 문단 {}",
+            cell.table.anchor.section + 1, cell.table.anchor.index + 1, cell.table.control + 1,
+            usize::from(cell.row) + 1, usize::from(cell.column) + 1, cell.paragraph + 1,
+        ),
+    };
+    let range = citation.bytes();
+    format!("{location} · UTF-8 {}..{}", range.start, range.end)
+}
+
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    visible_text(text.strip_prefix(r"\\?\").unwrap_or(&text))
+}
+
+fn visible_text(value: &str) -> String {
+    use fmt::Write;
+
+    let mut display = String::with_capacity(value.len());
+    for character in value.chars() {
+        if character.is_control() || matches!(character,
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{206f}'
+        ) {
+            let _ = write!(display, "〈U+{:04X}〉", character as u32);
+        } else {
+            display.push(character);
+        }
+    }
+    display
+}
+
+enum Stage<'a> {
+    Browse(Browser<'a>),
+    Search(Search<'a>),
+}
+
+struct DialogState<'a> {
+    stage: Stage<'a>,
+    busy: Cell<bool>,
+    failure: RefCell<Option<Error>>,
+}
+
+impl<'a> DialogState<'a> {
+    fn new(stage: Stage<'a>) -> Self {
+        Self { stage, busy: Cell::new(false), failure: RefCell::new(None) }
+    }
+}
+
+fn validate_owner(owner: HWND) -> Result<(), ReferenceSelectionDialogError> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+
+    let mut pid = 0;
+    let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut pid)) };
+    if thread == 0 || thread != unsafe { GetCurrentThreadId() } || pid != std::process::id() {
+        return Err(ReferenceSelectionDialogError::InvalidOwner);
+    }
+    Ok(())
+}
+
+fn run_dialog(
+    owner: HWND,
+    state: &DialogState<'_>,
+    title: &str,
+    height: u16,
+    controls: &[Control],
+) -> Result<bool, ReferenceSelectionDialogError> {
+    validate_owner(owner)?;
+    let template = dialog_template(title, height, controls);
+    let instance = unsafe { GetModuleHandleW(None) }.map_err(ReferenceSelectionDialogError::Windows)?;
+    // The template and the stage's borrowed state outlive this synchronous modal call.
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((state as *const DialogState<'_>) as isize),
+        )
+    };
+    if let Some(error) = state.failure.take() {
+        return Err(ReferenceSelectionDialogError::Windows(error));
+    }
+    match result {
+        value if value == CANCEL as isize => Ok(false),
+        value if value == CHOOSE as isize => Ok(true),
+        _ => Err(ReferenceSelectionDialogError::Windows(Error::from_thread())),
+    }
+}
+
+unsafe extern "system" fn dialog_proc(
+    window: HWND, message: u32, word: WPARAM, parameter: LPARAM,
+) -> isize {
+    if message == WM_INITDIALOG {
+        let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
+        unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
+        let result = match &state.stage {
+            Stage::Browse(browser) => browser.initialize(window),
+            Stage::Search(search) => search.initialize(window),
+        };
+        if let Err(error) = result {
+            fail_dialog(window, state, error);
+        }
+        return 1;
+    }
+    let id = word.0 as u16;
+    if message == WM_CLOSE || (message == WM_COMMAND && id == CANCEL) {
+        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message != WM_COMMAND {
+        return 0;
+    }
+    let source = unsafe { GetDlgItem(Some(window), i32::from(id)) };
+    if !source.is_ok_and(|control| control.0 as isize == parameter.0) {
+        return 0;
+    }
+    let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+    let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    if state.busy.replace(true) {
+        return 1;
+    }
+    let notification = ((word.0 >> 16) & 0xffff) as u32;
+    let result = match &state.stage {
+        Stage::Browse(browser) => browser.handle(window, id, notification),
+        Stage::Search(search) => search.handle(window, id, notification),
+    };
+    state.busy.set(false);
+    match result {
+        Ok(true) => {
+            if let Err(error) = unsafe { EndDialog(window, CHOOSE as isize) } {
+                fail_dialog(window, state, error);
+            }
+        }
+        Ok(false) => {}
+        Err(error) => fail_dialog(window, state, error),
+    }
+    1
+}
+
+fn fail_dialog(window: HWND, state: &DialogState<'_>, error: Error) {
+    state.failure.replace(Some(error));
+    let _ = unsafe { EndDialog(window, FAILED) };
+}
+
+fn display_error() -> Error {
+    Error::new(E_FAIL, "참고 자료 목록을 표시할 수 없습니다.")
+}
+
+fn control(window: HWND, id: u16) -> windows::core::Result<HWND> {
+    unsafe { GetDlgItem(Some(window), i32::from(id)) }
+}
+
+fn send(
+    window: HWND, id: u16, message: u32, word: Option<WPARAM>, parameter: Option<LPARAM>,
+) -> windows::core::Result<isize> {
+    Ok(unsafe { SendMessageW(control(window, id)?, message, word, parameter) }.0)
+}
+
+fn set_buttons<const N: usize>(window: HWND, items: [(u16, bool); N]) -> windows::core::Result<()> {
+    for (id, enabled) in items {
+        let _ = unsafe { EnableWindow(control(window, id)?, enabled) };
+    }
+    Ok(())
+}
+
+fn set_rows(window: HWND, id: u16, rows: impl Iterator<Item = String>) -> windows::core::Result<()> {
+    let list = control(window, id)?;
+    unsafe { SendMessageW(list, LB_RESETCONTENT, None, None) };
+    for (index, name) in rows.enumerate() {
+        let units: Vec<_> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        let inserted = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(units.as_ptr() as isize))) };
+        if inserted.0 != index as isize {
+            return Err(display_error());
+        }
+    }
+    Ok(())
+}
+
+fn selected_row(window: HWND, id: u16) -> windows::core::Result<Option<usize>> {
+    Ok(usize::try_from(send(window, id, LB_GETCURSEL, None, None)?).ok())
+}
+
+fn set_text(window: HWND, id: u16, text: &str) -> windows::core::Result<()> {
+    let units: Vec<_> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(units.as_ptr())) }
+}
+
+fn read_query(window: HWND) -> windows::core::Result<Option<String>> {
+    let edit = control(window, QUERY)?;
+    let length = unsafe { GetWindowTextLengthW(edit) } as usize;
+    if length > MAX_QUERY_BYTES {
+        return Ok(None);
+    }
+    let mut units = vec![0; length + 1];
+    let read = unsafe { GetWindowTextW(edit, &mut units) };
+    let query = String::from_utf16(&units[..length]).ok().filter(|text| {
+        read as usize == length && units[length] == 0 && text.len() <= MAX_QUERY_BYTES && !text.trim().is_empty()
+    });
+    Ok(query)
+}
+
+type Control = (u16, u16, [u16; 4], u32, &'static str);
+
+const BUTTON: u16 = 0x0080;
+const EDIT: u16 = 0x0081;
+const STATIC: u16 = 0x0082;
+const LIST: u16 = 0x0083;
+const LABEL: u16 = u16::MAX;
+const TABS: u32 = WS_TABSTOP.0;
+const LIST_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0 | (LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
+const FIELD: u32 = TABS | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
+const TEXT_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0
+    | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32;
+
+const BROWSER_CONTROLS: [Control; 11] = [
+    (CANCEL, BUTTON, [312, 248, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
+    (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
+    (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더"),
+    (ROOTS, LIST, [12, 43, 142, 142], LIST_BOX, ""),
+    (LABEL, STATIC, [164, 30, 222, 10], 0, "폴더 및 HWP·HWPX 파일"),
+    (FILES, LIST, [164, 43, 222, 142], LIST_BOX, ""),
+    (FOLDER_PATH, EDIT, [12, 191, 374, 14], FIELD | ES_READONLY as u32, ""),
+    (PARENT, BUTTON, [12, 214, 76, 15], TABS, "상위 폴더"),
+    (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
+    (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
+    (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "이 파일 검색"),
+];
+
+const SEARCH_CONTROLS: [Control; 12] = [
+    (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
+    (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
+    (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
+    (LABEL, STATIC, [12, 45, 298, 10], 0, "찾을 문자열"),
+    (QUERY, EDIT, [12, 58, 298, 15], FIELD, ""),
+    (SEARCH, BUTTON, [318, 58, 68, 15], TABS, "찾기"),
+    (LABEL, STATIC, [12, 83, 374, 10], 0, "검색 결과의 문서 위치"),
+    (MATCHES, LIST, [12, 96, 374, 83], LIST_BOX, ""),
+    (LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),
+    (EXCERPT, EDIT, [12, 198, 374, 51], TEXT_BOX, ""),
+    (STATUS, STATIC, [12, 254, 372, 13], 0, ""),
+    (CHOOSE, BUTTON, [220, 269, 86, 16], TABS, "이 인용문 선택"),
+];
+
+fn dialog_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_SETFONT | DS_MODALFRAME | DS_CENTER) as u32;
+    let mut units = Vec::new();
+    dword(&mut units, style);
+    dword(&mut units, 0);
+    units.extend([controls.len() as u16, 0, 0, 398, height, 0, 0]);
+    wide(&mut units, title);
+    units.push(9);
+    wide(&mut units, "Segoe UI");
+    for (id, class, geometry, style, text) in controls {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        dword(&mut units, WS_CHILD.0 | WS_VISIBLE.0 | style);
+        dword(&mut units, 0);
+        units.extend(geometry);
+        units.extend([*id, 0xffff, *class]);
+        wide(&mut units, text);
+        units.push(0);
+    }
+    units.chunks(2).map(|pair| {
+        u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)
+    }).collect()
+}
+
+fn dword(units: &mut Vec<u16>, number: u32) {
+    units.extend([number as u16, (number >> 16) as u16]);
+}
+
+fn wide(units: &mut Vec<u16>, text: &str) {
+    units.extend(text.encode_utf16());
+    units.push(0);
+}

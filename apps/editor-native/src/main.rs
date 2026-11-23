@@ -49,6 +49,8 @@ mod recovery_prompt;
 #[cfg(windows)]
 mod reference_review_dialog;
 #[cfg(windows)]
+mod reference_selection_dialog;
+#[cfg(windows)]
 mod render;
 #[cfg(windows)]
 mod selection;

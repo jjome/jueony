@@ -1,6 +1,6 @@
 use jueony_editor_native::model_runtime::{
     AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationOutcome, GenerationRequest,
-    HyperClovaChatCompletions, ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId,
+    HyperClovaChatCompletions, ModelFailure, ModelReferenceData, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId,
     ProviderPort, model_credentials::CredentialStore,
 };
 use crate::profile_directory::{ProfileArea, ProfileDirectory};
@@ -57,12 +57,24 @@ impl ModelJob {
         consent: NetworkConsent,
         key: Arc<ApiKey>,
     ) -> io::Result<Self> {
+        Self::spawn_request(selection, prompt, consent, key, None)
+    }
+
+    pub(crate) fn spawn_with_references(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: ModelReferenceData,
+    ) -> io::Result<Self> {
+        Self::spawn_request(selection, prompt, consent, key, Some(references))
+    }
+
+    fn spawn_request(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+    ) -> io::Result<Self> {
         match selection.provider() {
-            ProviderId::OpenAiResponses => Self::spawn_with(OpenAiResponses::new(), selection, prompt, consent, key),
-            ProviderId::AnthropicMessages => Self::spawn_with(AnthropicMessages::new(), selection, prompt, consent, key),
-            ProviderId::GeminiGenerateContent => Self::spawn_with(GeminiGenerateContent::new(), selection, prompt, consent, key),
+            ProviderId::OpenAiResponses => Self::spawn_with(OpenAiResponses::new(), selection, prompt, consent, key, references),
+            ProviderId::AnthropicMessages => Self::spawn_with(AnthropicMessages::new(), selection, prompt, consent, key, references),
+            ProviderId::GeminiGenerateContent => Self::spawn_with(GeminiGenerateContent::new(), selection, prompt, consent, key, references),
             ProviderId::HyperClovaChatCompletions => {
-                Self::spawn_with(HyperClovaChatCompletions::new(), selection, prompt, consent, key)
+                Self::spawn_with(HyperClovaChatCompletions::new(), selection, prompt, consent, key, references)
             }
         }
     }
@@ -73,12 +85,16 @@ impl ModelJob {
         prompt: String,
         consent: NetworkConsent,
         key: Arc<ApiKey>,
+        references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
         let cancellation = Cancellation::default();
         let interrupt = cancellation.clone();
         let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
-            provider.generate(request, &key, &interrupt, REQUEST_TIMEOUT)
+            match references {
+                Some(data) => provider.generate_with_references(request, data, &key, &interrupt, REQUEST_TIMEOUT),
+                None => provider.generate(request, &key, &interrupt, REQUEST_TIMEOUT),
+            }
         })?;
         Ok(Self { cancellation, thread })
     }
@@ -125,7 +141,7 @@ mod tests {
         let consent = NetworkConsent::from_user_approval(&model);
         let key = Arc::new(ApiKey::new("synthetic-key".into()).unwrap());
         let result = ModelJob::spawn_with(
-            SyntheticProvider(thread::current().id()), model, "사용자가 입력한 문장".into(), consent, key,
+            SyntheticProvider(thread::current().id()), model, "사용자가 입력한 문장".into(), consent, key, None,
         ).unwrap().finish().unwrap().unwrap();
         assert_eq!(result.text, "합성 결과");
     }

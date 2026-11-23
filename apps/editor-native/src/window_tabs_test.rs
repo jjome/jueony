@@ -1,0 +1,243 @@
+use super::*;
+use std::ffi::c_void;
+use std::ptr::null;
+use std::time::Duration;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
+use windows::Win32::UI::Controls::{TCM_GETCURSEL, TCM_GETITEMRECT, WC_TABCONTROLW};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
+use windows::Win32::UI::WindowsAndMessaging::{
+    FindWindowExW, GetWindowTextLengthW, GetWindowTextW, IDCANCEL, PM_REMOVE, PeekMessageW,
+    SW_SHOWNOACTIVATE, SendMessageW,
+};
+
+const CANCEL_TIMER_ID: usize = 112;
+
+#[test]
+fn native_document_tabs_isolate_document_state() {
+    windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+        mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+    windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    configure_dpi().unwrap();
+    let (address, result) = std::thread::spawn(|| {
+        let name: Vec<_> = format!("Jueony-Tabs-{}", std::process::id()).encode_utf16().chain([0]).collect();
+        // Read and write desktop objects and allow test windows and menus.
+        let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
+        assert!(!desktop.is_invalid(), "{}", Error::from_thread());
+        (desktop.0.addr(), std::panic::catch_unwind(|| exercise_tabs(desktop.0.addr())))
+    }).join().unwrap();
+    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn exercise_tabs(desktop: usize) {
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    assert!(state.tab_height.get() > 0);
+
+    let scratch = tempfile::tempdir().unwrap();
+    let recovery = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::Recovery).unwrap();
+    state.recovery.replace(Some(AutoRecovery::new(recovery.clone())));
+    let first = scratch.path().join("첫 탭.hwpx");
+    let second = scratch.path().join("둘째 탭.hwpx");
+    let mut editor = jueony_editor_native::open();
+    for path in [&first, &second] {
+        let document = editor.create_document().unwrap();
+        editor.save_new_file(document, path.clone()).unwrap();
+    }
+    state.open_document_path(hwnd, first.clone());
+    write_text(hwnd, "첫📝");
+    command(hwnd, MenuCommand::ActualSize);
+    shortcut(state, hwnd, VK_LEFT.0, false, true);
+    let first_selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+    assert_ne!(first_selection.start, first_selection.end);
+    assert!(state.create_document_tab(hwnd, Some(second.clone())));
+    write_text(hwnd, "둘");
+    assert_scope(&window, desktop, &second, "둘", 1);
+    verify_recovery(&window, &recovery);
+
+    shortcut(state, hwnd, VK_T.0, true, false);
+    assert!(state.preview.borrow().file_path().is_none());
+    assert_eq!(tab_index(hwnd), 2);
+    shortcut(state, hwnd, VK_TAB.0, true, false);
+    assert_scope(&window, desktop, &first, "첫📝", 0);
+    shortcut(state, hwnd, VK_TAB.0, true, true);
+    assert!(state.preview.borrow().file_path().is_none());
+    assert_eq!(tab_index(hwnd), 2);
+    shortcut(state, hwnd, VK_W.0, true, false);
+    assert_scope(&window, desktop, &second, "둘", 1);
+
+    shortcut(state, hwnd, VK_TAB.0, true, false);
+    assert_scope(&window, desktop, &first, "첫📝", 0);
+    assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, first_selection);
+    assert!(!state.view.get().page(1100.0, 850.0, state.preview.borrow().sheet()).fit);
+    shortcut(state, hwnd, VK_TAB.0, true, true);
+    assert_scope(&window, desktop, &second, "둘", 1);
+    assert!(state.view.get().page(1100.0, 850.0, state.preview.borrow().sheet()).fit);
+
+    let strip = strip(hwnd);
+    let mut rect = RECT::default();
+    assert_ne!(unsafe { SendMessageW(strip, TCM_GETITEMRECT, Some(WPARAM(0)),
+        Some(LPARAM(std::ptr::from_mut(&mut rect).expose_provenance() as isize))) }.0, 0);
+    let point = LPARAM((((rect.top + rect.bottom) / 2) << 16 | ((rect.left + rect.right) / 2)) as isize);
+    unsafe {
+        SendMessageW(strip, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(strip, WM_LBUTTONUP, None, Some(point));
+    }
+    assert_scope(&window, desktop, &first, "첫📝", 0);
+
+    assert!(state.preview.borrow().has_unsaved_changes());
+    cancel_next_confirmation(hwnd);
+    command(hwnd, MenuCommand::CloseTab);
+    assert!(unsafe { KillTimer(Some(hwnd), CANCEL_TIMER_ID) }.is_err(), "close confirmation did not open");
+    assert_scope(&window, desktop, &first, "첫📝", 0);
+    command(hwnd, MenuCommand::Undo);
+    command(hwnd, MenuCommand::Undo);
+    assert_scope(&window, desktop, &first, "", 0);
+    shortcut(state, hwnd, VK_TAB.0, true, false);
+    assert_scope(&window, desktop, &second, "둘", 1);
+    let first_bytes = std::fs::read(&first).unwrap();
+    let second_bytes = std::fs::read(&second).unwrap();
+    command(hwnd, MenuCommand::Save);
+    assert_eq!(std::fs::read(&first).unwrap(), first_bytes);
+    assert_ne!(std::fs::read(&second).unwrap(), second_bytes);
+    command(hwnd, MenuCommand::CloseTab);
+    assert_scope(&window, desktop, &first, "", 0);
+    shortcut(state, hwnd, VK_TAB.0, true, false);
+    assert_scope(&window, desktop, &first, "", 0);
+}
+
+fn verify_recovery(window: &Window, profile: &ProfileDirectory) {
+    use jueony_editor_native::{DraftRecovery, Paragraph};
+
+    let state = &window.state;
+    let now = Instant::now();
+    let poll = |now| {
+        state.poll_background_tabs(now);
+        let mut recovery = state.recovery.borrow_mut();
+        let preview = state.preview.borrow();
+        recovery.as_mut().unwrap().poll(now, preview.dirty_version(), |version| preview.recovery_snapshot(version));
+    };
+    poll(now);
+    poll(now + Duration::from_secs(4));
+    let directory = profile.ensure().unwrap();
+    let store = DraftRecovery::open(&directory).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let drafts = loop {
+        let drafts = store.drafts().unwrap();
+        if drafts.len() == 2 {
+            break drafts;
+        }
+        assert!(Instant::now() < deadline, "two separate recovery entries did not appear");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let restored: std::collections::BTreeSet<_> = drafts.iter().map(|id| {
+        let mut editor = jueony_editor_native::open();
+        let version = store.read(id).unwrap().unwrap().restore(&mut editor).unwrap();
+        editor.paragraph(version, Paragraph { section: 0, index: 0 }).unwrap().to_owned()
+    }).collect();
+    assert_eq!(restored, ["둘".to_owned(), "첫📝".to_owned()].into());
+}
+
+fn assert_scope(window: &Window, desktop: usize, path: &std::path::Path, text: &str, index: isize) {
+    let state = &window.state;
+    assert_eq!(state.preview.borrow().file_path(), Some(path));
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, text);
+    assert_eq!(tab_index(window.hwnd), index);
+    assert_eq!(String::from_utf16(&state.tsf.borrow().as_ref().unwrap().staging_view().0).unwrap(), text);
+    state.first_frame.set(false);
+    invalidate(window.hwnd);
+    window.draw_initial_frame().unwrap();
+    let (viewport, _) = state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+    let mut origin = POINT::default();
+    assert!(unsafe { ClientToScreen(window.hwnd, &mut origin) }.as_bool());
+    assert_eq!(viewport.unwrap().top, origin.y + state.tab_height.get() as i32);
+    let page = state.accessibility.borrow().as_ref().unwrap().hwnd();
+    let mut value = vec![0; unsafe { GetWindowTextLengthW(page) } as usize + 1];
+    let len = unsafe { GetWindowTextW(page, &mut value) } as usize;
+    assert_eq!(String::from_utf16(&value[..len]).unwrap(), text);
+    assert_eq!(automation_value(desktop, page), text);
+}
+
+fn automation_value(desktop: usize, page: HWND) -> String {
+    windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+    let address = page.0.addr();
+    let reader = std::thread::spawn(move || unsafe {
+        assert!(SetThreadDesktop(HANDLE(desktop as *mut c_void)).as_bool());
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        let value = {
+            let client: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap();
+            let element = client.ElementFromHandle(HWND(std::ptr::without_provenance_mut(address))).unwrap();
+            let pattern: IUIAutomationValuePattern = element.GetCurrentPatternAs(UIA_ValuePatternId).unwrap();
+            assert!(pattern.CurrentIsReadOnly().unwrap().as_bool());
+            pattern.CurrentValue().unwrap().to_string()
+        };
+        CoUninitialize();
+        value
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !reader.is_finished() {
+        assert!(Instant::now() < deadline, "UI Automation timed out");
+        let mut message = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    reader.join().unwrap()
+}
+
+fn strip(hwnd: HWND) -> HWND {
+    unsafe { FindWindowExW(Some(hwnd), None, WC_TABCONTROLW, PCWSTR::null()) }.unwrap()
+}
+
+fn tab_index(hwnd: HWND) -> isize {
+    unsafe { SendMessageW(strip(hwnd), TCM_GETCURSEL, None, None) }.0
+}
+
+fn write_text(hwnd: HWND, text: &str) {
+    for unit in text.encode_utf16() {
+        unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+    }
+}
+
+fn command(hwnd: HWND, command: MenuCommand) {
+    unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+}
+
+fn shortcut(state: &WindowState, hwnd: HWND, key: u16, control: bool, shift: bool) {
+    let mut saved = [0; 256];
+    unsafe { GetKeyboardState(&mut saved).unwrap() };
+    let mut keys = saved;
+    keys[VK_CONTROL.0 as usize] = if control { 0x80 } else { 0 };
+    keys[VK_SHIFT.0 as usize] = if shift { 0x80 } else { 0 };
+    let message = MSG { hwnd, message: WM_KEYDOWN, wParam: WPARAM(key.into()), lParam: LPARAM(1), ..MSG::default() };
+    unsafe {
+        SetKeyboardState(&keys).unwrap();
+        let handled = control && state.route_tsf_key(&message);
+        if !handled {
+            DispatchMessageW(&message);
+        }
+        SetKeyboardState(&saved).unwrap();
+        assert!(!handled);
+    }
+}
+
+fn cancel_next_confirmation(owner: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+    unsafe extern "system" fn cancel(owner: HWND, _: u32, id: usize, _: u32) {
+        if let Ok(popup) = unsafe { FindWindowExW(None, None, w!("#32770"), w!("Jueony")) } {
+            unsafe {
+                let _ = KillTimer(Some(owner), id);
+                let _ = PostMessageW(Some(popup), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0));
+            }
+        }
+    }
+    assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(cancel)) }, 0);
+}

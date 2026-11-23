@@ -28,7 +28,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
     VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
-    VK_SUBTRACT, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
+    VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -40,9 +40,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_INITMENUPOPUP, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
-    WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_SETFOCUS,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
 };
+
+#[path = "window_tabs.rs"]
+mod window_tabs;
+use window_tabs::WindowTabs;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_tabs_test.rs"]
+mod window_tabs_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -105,6 +112,9 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 enum FileCommand {
     New,
     Open,
+    NewTab,
+    OpenInNewTab,
+    CloseTab,
     OpenRecent(usize),
     Save,
     SaveNew,
@@ -131,6 +141,8 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
     }
     match key {
         key if key == VK_N.0 && !shift => Some(FileCommand::New),
+        key if key == VK_T.0 && !shift => Some(FileCommand::NewTab),
+        key if key == VK_W.0 && !shift => Some(FileCommand::CloseTab),
         key if key == VK_O.0 => Some(FileCommand::Open),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
@@ -222,6 +234,8 @@ struct WindowState {
     tsf: RefCell<Option<TsfSession>>,
     view: Cell<View>,
     startup_view: Cell<View>,
+    tabs: RefCell<Option<WindowTabs>>,
+    tab_height: Cell<u32>,
     view_profile: RefCell<Option<ProfileDirectory>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
@@ -251,6 +265,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
     window.state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
     if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences) {
         window.state.load_view_profile(profile);
+    }
+    if let Err(error) = window.state.enable_document_tabs(window.hwnd) {
+        window.state.set_notice(window.hwnd, error.to_string());
     }
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
@@ -305,6 +322,8 @@ impl Window {
             tsf: RefCell::new(None),
             view: Cell::new(View::fit()),
             startup_view: Cell::new(View::fit()),
+            tabs: RefCell::new(None),
+            tab_height: Cell::new(0),
             view_profile: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
@@ -338,7 +357,7 @@ impl Window {
                 WINDOW_EX_STYLE::default(),
                 WINDOW_CLASS,
                 w!("Jueony"),
-                WS_OVERLAPPEDWINDOW,
+                WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
                 1050,
@@ -414,7 +433,11 @@ unsafe extern "system" fn window_proc(
 
     match message {
         WM_PAINT => state.paint(hwnd),
-        WM_SIZE | WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
+        WM_SIZE => {
+            state.resize_document_tabs(hwnd);
+            invalidate(hwnd);
+        }
+        WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
             state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
@@ -444,6 +467,7 @@ unsafe extern "system" fn window_proc(
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
+            state.resize_document_tabs(hwnd);
             invalidate(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
@@ -451,6 +475,7 @@ unsafe extern "system" fn window_proc(
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
+        WM_NOTIFY if unsafe { state.document_tab_notification(hwnd, wparam, lparam) } => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
@@ -490,6 +515,9 @@ impl WindowState {
         match command {
             MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
             MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
+            MenuCommand::NewTab => self.run_file_command(hwnd, FileCommand::NewTab),
+            MenuCommand::OpenInNewTab => self.run_file_command(hwnd, FileCommand::OpenInNewTab),
+            MenuCommand::CloseTab => self.run_file_command(hwnd, FileCommand::CloseTab),
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
@@ -829,10 +857,12 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return;
         }
+        let now = Instant::now();
+        self.poll_background_tabs(now);
         let Ok(mut recovery) = self.recovery.try_borrow_mut() else { return };
         let Some(recovery) = recovery.as_mut() else { return };
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
-        let state = recovery.poll(Instant::now(), preview.dirty_version(), |version| {
+        let state = recovery.poll(now, preview.dirty_version(), |version| {
             preview.recovery_snapshot(version)
         });
         match state {
@@ -871,7 +901,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
-                || (key == VK_TAB.0 && !control && self.cell_has_focus() && !self.tsf_is_composing())
+                || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
                 return false;
             }
@@ -1063,14 +1093,21 @@ impl WindowState {
             }
         };
         drop(preview);
-        synchronized && tsf.flush_callbacks().is_ok()
+        synchronized && tsf.flush_callbacks().is_ok() && (!finish_composition || tsf.document_change_ready())
     }
 
     fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, carets: Vec<DrawnCaret>) {
         if let Ok(tsf) = self.tsf.try_borrow() {
             if let Some(tsf) = tsf.as_ref() {
-                if let Some(viewport) = viewport_in_screen(hwnd, size, dpi) {
-                    let screen = carets.into_iter().filter_map(|caret| screen_caret(caret, viewport, dpi)).collect();
+                if let Some((client, viewport)) = viewport_in_screen(hwnd, size, dpi).and_then(|client| {
+                    let top = client.top.checked_add(i32::try_from(self.tab_height.get()).ok()?)?;
+                    (top < client.bottom).then_some((client, RECT { top, ..client }))
+                }) {
+                    let screen = carets.into_iter().filter_map(|caret| {
+                        let mut caret = screen_caret(caret, client, dpi)?;
+                        caret.clipped |= caret.screen.top < viewport.top;
+                        Some(caret)
+                    }).collect();
                     if tsf.update_geometry(viewport, screen).is_err() {
                         let _ = tsf.clear_geometry();
                     }
@@ -1126,7 +1163,7 @@ impl WindowState {
                     anchor,
                     preedit: preedit.as_ref(),
                 };
-                match renderer.draw(hwnd, size, dpi, &frame) {
+                match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
@@ -1218,7 +1255,7 @@ impl WindowState {
         let size = client_size(hwnd)?;
         let mut preview = self.preview.try_borrow_mut().ok()?;
         let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
-            .on_page((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet())?;
+            .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
         let selected = select(&mut preview, x, y)?;
         self.sync_active_tsf(&mut preview);
         invalidate(hwnd);
@@ -1247,6 +1284,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_TAB.0 && control {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.cycle_document_tab(hwnd, shift);
+            }
+            return true;
+        }
         if key == VK_TAB.0 && !control && self.cell_has_focus() {
             if !self.tsf_is_composing() {
                 self.cancel_text_drag(hwnd);
@@ -1430,6 +1473,9 @@ impl WindowState {
         match command {
             FileCommand::New => self.new_document(hwnd),
             FileCommand::Open => self.open_file(hwnd),
+            FileCommand::NewTab => self.add_document_tab(hwnd, false),
+            FileCommand::OpenInNewTab => self.add_document_tab(hwnd, true),
+            FileCommand::CloseTab => self.close_active_tab(hwnd),
             FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
@@ -1447,7 +1493,7 @@ impl WindowState {
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
-            FileCommand::Close if self.confirm_document_change(hwnd) => {
+            FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
             FileCommand::Close => {}
@@ -2016,6 +2062,7 @@ impl WindowState {
         });
         let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));
         let _ = unsafe { SetWindowTextW(hwnd, text) };
+        self.update_tab_name();
         invalidate(hwnd);
     }
 
@@ -2026,7 +2073,7 @@ impl WindowState {
             change(
                 &mut view,
                 size.width as f32 * scale,
-                size.height as f32 * scale,
+                size.height.saturating_sub(self.tab_height.get()) as f32 * scale,
                 preview.sheet(),
             );
             self.view.set(view);

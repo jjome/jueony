@@ -49,7 +49,7 @@ impl ProviderPort for OpenAiResponses {
             "stream": false,
             "max_output_tokens": MAX_OUTPUT_TOKENS,
         })).map_err(|_| ModelFailure::InvalidPrompt)?;
-        let response = post_json(self.endpoint, key, payload, &budget)?;
+        let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })

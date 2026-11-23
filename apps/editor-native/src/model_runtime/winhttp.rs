@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::HashMap,
     ffi::c_void,
     mem::size_of,
@@ -34,7 +35,7 @@ use windows::{
 };
 use zeroize::Zeroizing;
 
-use super::{ApiKey, ModelFailure, ProviderId, RequestBudget};
+use super::{ApiKey, ModelFailure, ModelSelection, ProviderId, RequestBudget};
 
 const READ_CHUNK: usize = 8192;
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -44,6 +45,7 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 pub(super) enum Endpoint {
     OpenAi,
     Anthropic,
+    Gemini,
     #[cfg(all(test, feature = "model-loopback-tests"))]
     Loopback(ProviderId, u16),
 }
@@ -53,6 +55,7 @@ impl Endpoint {
         match self {
             Self::OpenAi => (w!("api.openai.com"), 443, WINHTTP_FLAG_SECURE),
             Self::Anthropic => (w!("api.anthropic.com"), 443, WINHTTP_FLAG_SECURE),
+            Self::Gemini => (w!("generativelanguage.googleapis.com"), 443, WINHTTP_FLAG_SECURE),
             #[cfg(all(test, feature = "model-loopback-tests"))]
             Self::Loopback(_, port) => (w!("127.0.0.1"), port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
         }
@@ -62,26 +65,35 @@ impl Endpoint {
         match self {
             Self::OpenAi => ProviderId::OpenAiResponses,
             Self::Anthropic => ProviderId::AnthropicMessages,
+            Self::Gemini => ProviderId::GeminiGenerateContent,
             #[cfg(all(test, feature = "model-loopback-tests"))]
             Self::Loopback(provider, _) => provider,
         }
     }
 
-    fn path(self) -> PCWSTR {
+    fn path(self, selection: &ModelSelection) -> Result<Cow<'static, str>, ModelFailure> {
+        if self.provider() != selection.provider() {
+            return Err(ModelFailure::InvalidModel);
+        }
         match self.provider() {
-            ProviderId::OpenAiResponses => w!("/v1/responses"),
-            ProviderId::AnthropicMessages => w!("/v1/messages"),
+            ProviderId::OpenAiResponses => Ok(Cow::Borrowed("/v1/responses")),
+            ProviderId::AnthropicMessages => Ok(Cow::Borrowed("/v1/messages")),
+            ProviderId::GeminiGenerateContent => Ok(Cow::Owned(format!(
+                "/v1beta/models/{}:generateContent", selection.name(),
+            ))),
         }
     }
 }
 
 pub(super) fn post_json(
     endpoint: Endpoint,
+    selection: &ModelSelection,
     key: &ApiKey,
     body: Vec<u8>,
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
+    let path: Vec<_> = endpoint.path(selection)?.encode_utf16().chain(std::iter::once(0)).collect();
     let session = Handle::new(unsafe {
         WinHttpOpen(w!("Jueony Native"), WINHTTP_ACCESS_TYPE_NO_PROXY,
             PCWSTR::null(), PCWSTR::null(), WINHTTP_FLAG_ASYNC)
@@ -92,7 +104,7 @@ pub(super) fn post_json(
     let (host, port, flags) = endpoint.connection();
     let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), host, port, 0) })?;
     let request = Handle::new(unsafe {
-        WinHttpOpenRequest(connection.raw(), w!("POST"), endpoint.path(), PCWSTR::null(),
+        WinHttpOpenRequest(connection.raw(), w!("POST"), PCWSTR(path.as_ptr()), PCWSTR::null(),
             PCWSTR::null(), ptr::null(), flags)
     })?;
     request.set_option(WINHTTP_OPTION_REDIRECT_POLICY, &WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes())?;
@@ -140,6 +152,7 @@ fn add_headers(request: &Handle, provider: ProviderId, key: &ApiKey) -> Result<(
     let authentication = match provider {
         ProviderId::OpenAiResponses => "Authorization: Bearer ",
         ProviderId::AnthropicMessages => "x-api-key: ",
+        ProviderId::GeminiGenerateContent => "x-goog-api-key: ",
     };
     headers.extend(authentication.encode_utf16());
     headers.extend(key.expose().encode_utf16());

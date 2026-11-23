@@ -78,7 +78,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | OpenAI 요청 창과 Claude Messages 제공자, 서로 분리된 DPAPI 키와 합성 연결 검증. Claude 창·실계정·나머지 제공자 진행 중. · [Windows OpenAI 제공자·DPAPI·요청 창](evidence/native-rust/nr-20-openai-runtime.md) · [Windows Claude 제공자](evidence/native-rust/nr-20-claude-runtime.md) |
+| <a id="nr-20"></a>NR-20 | 모델 제공자·인증·실계정 연결 | [NR-03](#nr-03) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | ◐ 부분 | OpenAI·Claude·Gemini 제공자와 각 DPAPI 슬롯의 합성 연결 검증. Claude/Gemini 선택 화면·실계정·HyperCLOVA 진행 중. · [Windows OpenAI 요청 창](evidence/native-rust/nr-20-openai-runtime.md) · [Windows Claude 제공자](evidence/native-rust/nr-20-claude-runtime.md) · [Windows Gemini 제공자](evidence/native-rust/nr-20-gemini-runtime.md) |
 | <a id="nr-21"></a>NR-21 | Agent 도구 실행·승인·되돌리기 | [NR-03](#nr-03) · [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ◐ 부분 | 본문 선택의 별도 전송 확인과 변경 전후 승인, 단일 Undo 및 오래된 버전 거절. 실계정과 다중 도구 실행 진행 중. · [Windows AI 편집 승인·되돌리기](evidence/native-rust/nr-21-agent-review.md) |
 | <a id="nr-22"></a>NR-22 | 자료 첨부·검색·인용·RAG | [NR-18](#nr-18) · [NR-20](#nr-20) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | 명시한 업무·자료의 본문·표 문자열 검색과 갱신 뒤 인용 만료 검증. 화면·형식 확대·순위·모델 연동 진행 중. · [Windows 본문·표 주소](evidence/native-rust/nr-22-source-address.md) · [Windows 업무 자료 문자열 검색](evidence/native-rust/nr-22-reference-index.md) |
 | <a id="nr-23"></a>NR-23 | 반복 작업·매크로·기관 양식 | [NR-18](#nr-18) · [NR-21](#nr-21) · [NR-22](#nr-22) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |

@@ -150,6 +150,10 @@ impl Slot {
                 filename: "anthropic-messages.dpapi",
                 entropy: b"Jueony.Native.ModelCredential.AnthropicMessages.v1",
             },
+            ProviderId::GeminiGenerateContent => Self {
+                filename: "gemini-generate-content.dpapi",
+                entropy: b"Jueony.Native.ModelCredential.GeminiGenerateContent.v1",
+            },
         }
     }
 }
@@ -333,6 +337,37 @@ mod tests {
         assert!(store.delete(claude).unwrap());
         assert!(store.get(claude).unwrap().is_none());
         assert_eq!(fs::read(openai_file).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn gemini_slot_rejects_cross_provider_decrypt_and_preserves_existing_slots() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let claude = ProviderId::AnthropicMessages;
+        let gemini = ProviderId::GeminiGenerateContent;
+        let old_slots = [PROVIDER, claude].map(|provider| {
+            store.set(provider, &key(ORIGINAL)).unwrap();
+            let slot = Slot::for_provider(provider);
+            let path = scratch.path().join(slot.filename);
+            let existing = fs::read(&path).unwrap();
+            (slot, path, existing)
+        });
+
+        store.set(gemini, &key(UPDATED)).unwrap();
+        let gemini_file = scratch.path().join("gemini-generate-content.dpapi");
+        let ciphertext = fs::read(&gemini_file).unwrap();
+        assert!(!ciphertext.windows(UPDATED.len()).any(|bytes| bytes == UPDATED.as_bytes()));
+        assert_eq!(store.get(gemini).unwrap().unwrap().expose(), UPDATED);
+        for (old_slot, path, original) in &old_slots {
+            assert_eq!(fs::read(path).unwrap(), *original);
+            let mut wrong_slot = File::open(&gemini_file).unwrap();
+            assert!(matches!(read_key(&mut wrong_slot, *old_slot), Err(CredentialError::DecryptFailed(_))));
+        }
+        assert!(store.delete(gemini).unwrap());
+        assert!(store.get(gemini).unwrap().is_none());
+        for (_, path, original) in old_slots {
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
     }
 
     #[test]

@@ -9,8 +9,9 @@ use std::{
 use serde_json::{Value, json};
 
 use super::{
-    AnthropicMessages, ApiKey, Cancellation, GenerationRequest, ModelFailure, ModelSelection,
-    NetworkConsent, OpenAiResponses, ProviderId, ProviderPort, winhttp::active_test_requests,
+    AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationRequest,
+    ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
+    winhttp::active_test_requests,
 };
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
@@ -33,6 +34,7 @@ fn selected_model_bearer_and_korean_prompt_cross_real_winhttp() {
         assert_eq!(request.authorization.as_deref(), Some("Bearer synthetic-local-test-secret"));
         assert_eq!(request.anthropic_key, None);
         assert_eq!(request.anthropic_version, None);
+        assert_eq!(request.google_key, None);
         assert_eq!(request.content_type.as_deref(), Some("application/json"));
         assert_eq!(request.body, json!({
             "model": "synthetic-model-v2", "input": "보낼 문장 \"검토\"\n둘째 줄",
@@ -68,6 +70,7 @@ fn claude_messages_sends_exact_model_prompt_version_and_key_over_winhttp() {
         assert!(request.authorization.is_none());
         assert_eq!(request.anthropic_key.as_deref(), Some(FAKE_KEY));
         assert_eq!(request.anthropic_version.as_deref(), Some("2026-10-21"));
+        assert!(request.google_key.is_none());
         assert_eq!(request.content_type.as_deref(), Some("application/json"));
         assert_eq!(request.body, json!({
             "model": model_id,
@@ -83,6 +86,66 @@ fn claude_messages_sends_exact_model_prompt_version_and_key_over_winhttp() {
     assert_eq!(outcome.selection, model);
     assert_eq!(outcome.text, "한글 Claude 응답");
     assert!(!format!("{outcome:?}").contains("한글 Claude 응답"));
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn gemini_uses_only_the_exact_validated_model_route_and_google_key_header() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let response = json!({
+        "candidates": [{
+            "finishReason":"STOP",
+            "content":{"role":"model","parts":[
+                {"thought":true,"text":"hidden thought"},
+                {"text":"Gemini "},{"text":"한글 응답"}
+            ]},
+        }],
+    }).to_string();
+    let prompt = "보낼 문장 \"한글\"\n둘째 줄 🧭";
+    let model_id = "Gemini-3.8-synthetic_v2";
+    let (port, server) = mock(move |request, mut stream| {
+        assert_eq!(
+            request.line,
+            "POST /v1beta/models/Gemini-3.8-synthetic_v2:generateContent HTTP/1.1"
+        );
+        assert_eq!(request.google_key.as_deref(), Some(FAKE_KEY));
+        assert!(request.authorization.is_none());
+        assert!(request.anthropic_key.is_none());
+        assert!(request.anthropic_version.is_none());
+        assert_eq!(request.content_type.as_deref(), Some("application/json"));
+        assert_eq!(request.body, json!({
+            "contents": [{"role":"user","parts":[{"text":prompt}]}],
+            "generationConfig": {"candidateCount":1,"maxOutputTokens":2048}
+        }));
+        reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+    });
+    let model = ModelSelection::gemini(model_id.to_owned()).unwrap();
+    let outcome = generate(port, &model, prompt, &Cancellation::default(), TIMEOUT).unwrap();
+    server.join().unwrap();
+    assert_eq!(outcome.selection, model);
+    assert_eq!(outcome.text, "Gemini 한글 응답");
+    assert!(!format!("{outcome:?}").contains("Gemini 한글 응답"));
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn gemini_wire_filters_safety_empty_and_truncated_results() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = ModelSelection::gemini("gemini-synthetic-safety".to_owned()).unwrap();
+    for (body, expected) in [
+        (r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#, ModelFailure::Refused),
+        (r#"{"candidates":[{"finishReason":"SPII"}]}"#, ModelFailure::Refused),
+        (r#"{"candidates":[{"finishReason":"CONTINUATION"}]}"#, ModelFailure::Incomplete),
+        (r#"{"candidates":[]}"#, ModelFailure::EmptyResponse),
+    ] {
+        let (port, server) = mock(move |_, mut stream| {
+            reply(&mut stream, "200 OK", "", body.as_bytes()).unwrap();
+        });
+        assert_eq!(generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err(), expected);
+        server.join().unwrap();
+    }
     assert_released();
 }
 
@@ -236,8 +299,12 @@ fn selected(name: &str) -> ModelSelection {
     ModelSelection::openai(name.to_owned()).unwrap()
 }
 
-fn test_models() -> [ModelSelection; 2] {
-    [selected("openai-synthetic"), ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap()]
+fn test_models() -> [ModelSelection; 3] {
+    [
+        selected("openai-synthetic"),
+        ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+        ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+    ]
 }
 
 fn key() -> ApiKey {
@@ -256,6 +323,7 @@ fn generate(
     match selection.provider() {
         ProviderId::OpenAiResponses => OpenAiResponses::loopback(port).generate(request, &key(), cancellation, timeout),
         ProviderId::AnthropicMessages => AnthropicMessages::loopback(port).generate(request, &key(), cancellation, timeout),
+        ProviderId::GeminiGenerateContent => GeminiGenerateContent::loopback(port).generate(request, &key(), cancellation, timeout),
     }
 }
 
@@ -272,6 +340,7 @@ struct ObservedRequest {
     authorization: Option<String>,
     anthropic_key: Option<String>,
     anthropic_version: Option<String>,
+    google_key: Option<String>,
     content_type: Option<String>,
     body: Value,
 }
@@ -310,6 +379,7 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
     let mut authorization = None;
     let mut anthropic_key = None;
     let mut anthropic_version = None;
+    let mut google_key = None;
     let mut content_type = None;
     let mut length = 0_usize;
     loop {
@@ -326,6 +396,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
             anthropic_key = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("anthropic-version") {
             anthropic_version = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("x-goog-api-key") {
+            google_key = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-type") {
             content_type = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-length") {
@@ -340,6 +412,7 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
         authorization,
         anthropic_key,
         anthropic_version,
+        google_key,
         content_type,
         body: serde_json::from_slice(&body).unwrap(),
     }

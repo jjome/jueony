@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 mod anthropic;
 #[cfg(windows)]
+mod gemini;
+#[cfg(windows)]
 mod openai;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
@@ -17,6 +19,8 @@ pub mod model_credentials;
 mod winhttp;
 #[cfg(windows)]
 pub use anthropic::AnthropicMessages;
+#[cfg(windows)]
+pub use gemini::GeminiGenerateContent;
 #[cfg(windows)]
 pub use openai::OpenAiResponses;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -29,11 +33,12 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(120);
 pub enum ProviderId {
     OpenAiResponses,
     AnthropicMessages,
+    GeminiGenerateContent,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModelSelection {
-    pub(crate) provider: ProviderId,
+    provider: ProviderId,
     name: String,
 }
 
@@ -46,10 +51,22 @@ impl ModelSelection {
         Self::for_provider(ProviderId::AnthropicMessages, name)
     }
 
+    /// Uses a bare Gemini model name as one path segment.
+    pub fn gemini(name: String) -> Result<Self, ModelFailure> {
+        Self::for_provider(ProviderId::GeminiGenerateContent, name)
+    }
+
     fn for_provider(provider: ProviderId, name: String) -> Result<Self, ModelFailure> {
-        if name.is_empty() || name.len() > 200
-            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte))
-        {
+        if name.is_empty() || name.len() > 200 {
+            return Err(ModelFailure::InvalidModel);
+        }
+        let valid = match provider {
+            ProviderId::GeminiGenerateContent => name.split(['-', '_', '.']).all(|segment| {
+                !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            }),
+            _ => name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte)),
+        };
+        if !valid {
             return Err(ModelFailure::InvalidModel);
         }
         Ok(Self { provider, name })
@@ -164,6 +181,7 @@ pub enum ModelFailure {
     HttpStatus(u16),
     Transport(u32),
     ResponseTooLarge,
+    EmptyResponse,
     InvalidResponse,
     Incomplete,
     Refused,
@@ -185,6 +203,7 @@ impl fmt::Display for ModelFailure {
             HttpStatus(code) => write!(output, "모델 제공자가 HTTP {code}로 응답했습니다."),
             Transport(code) => write!(output, "모델 제공자에 연결할 수 없습니다. ({code})"),
             ResponseTooLarge => output.write_str("모델 응답이 허용 크기를 초과했습니다."),
+            EmptyResponse => output.write_str("모델 응답에 표시할 문장이 없습니다."),
             InvalidResponse => output.write_str("모델 응답을 해석할 수 없습니다."),
             Incomplete => output.write_str("모델 응답이 완료되지 않았습니다."),
             Refused => output.write_str("모델이 응답을 거절했습니다."),

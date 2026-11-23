@@ -48,7 +48,7 @@ fn body_spacing_moves_next_paragraph_and_roundtrips() {
         window.draw_initial_frame().unwrap();
         assert_eq!(MenuCommand::ParagraphStyle as u16, 1509);
         assert_eq!(MenuCommand::ParagraphFirstLineIndent as u16, 1510);
-        assert_eq!(MenuCommand::ParagraphSpacingAfter as u16, 1511);
+        assert_eq!(MenuCommand::ParagraphSpacingAfter as u16, 1512);
 
         let scratch = tempfile::tempdir().unwrap();
         let mut editor = jueony_editor_native::open();

@@ -94,12 +94,14 @@ mod tests {
             let selected = selection();
             assert_eq!((selected.start, selected.end), (1, 4));
             let capture = state.preview.borrow().capture_body_style_selection().unwrap();
+            assert_eq!(capture.current, original_id);
             let (index, (chosen, _)) = capture.declarations.iter().enumerate()
                 .find(|(_, (id, name))| *id != original_id && name == "본문").unwrap();
             assert!(index < 9);
             let chosen = *chosen;
 
             let verify_files = |editor: &mut jueony_editor_native::Jueony, label: &str, expected| {
+                let mut glyph_widths = Vec::new();
                 for extension in ["hwp", "hwpx"] {
                     let output = scratch.path().join(format!("{label}.{extension}"));
                     state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
@@ -110,12 +112,17 @@ mod tests {
                     assert_eq!(editor.body_underline_at(reopened, at(3)), Ok(BodyUnderline::Off));
                     assert_eq!(editor.body_underline_at(reopened, at(6)), Ok(BodyUnderline::Single));
                     assert_eq!(editor.body_underline_at(reopened, at(10)), Ok(BodyUnderline::Off));
+                    let layout = editor.page_layout(reopened, 0..1).unwrap();
+                    let glyph = layout.pages[0].text.iter()
+                        .find(|run| run.text == "📝" && run.underline == BodyUnderline::Single).unwrap();
+                    glyph_widths.push(glyph.bounds.width);
                 }
+                glyph_widths
             };
             operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
             assert_eq!(revision(), before);
             assert_eq!(selection(), selected);
-            verify_files(&mut editor, "before", original_id);
+            let original_widths = verify_files(&mut editor, "before", original_id);
             let key = Some(b'1' + index as u8);
             operate_popup_with(hwnd, MenuCommand::ParagraphStyle, key, Some(move_selection));
             assert_eq!(revision(), before);
@@ -126,11 +133,29 @@ mod tests {
             operate_popup(hwnd, MenuCommand::ParagraphStyle, key);
             assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
             assert_eq!(selection(), selected);
-            verify_files(&mut editor, "styled", chosen);
+            assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, chosen);
+            let styled_widths = verify_files(&mut editor, "styled", chosen);
+            for (&before, &styled) in original_widths.iter().zip(&styled_widths) {
+                assert!(before > 0.0 && (before - styled).abs() < 0.1);
+            }
             send_command(hwnd, MenuCommand::Undo);
             verify_files(&mut editor, "undone", original_id);
             send_command(hwnd, MenuCommand::Redo);
             verify_files(&mut editor, "redone", chosen);
+            let fresh = scratch.path().join("reopened.hwpx");
+            std::fs::copy(scratch.path().join("redone.hwpx"), &fresh).unwrap();
+            state.open_document_path(hwnd, fresh);
+            for _ in 0..3 {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            for _ in 0..2 {
+                shortcut(state, hwnd, VK_LEFT.0, false, true);
+            }
+            let reopened = state.preview.borrow();
+            assert_eq!(reopened.capture_body_style_selection().unwrap().current, chosen);
+            let glyph = reopened.page().unwrap().text.iter()
+                .find(|run| run.text == "📝" && run.underline == BodyUnderline::Single).unwrap();
+            assert!((glyph.bounds.width - styled_widths[1]).abs() < 0.1);
             assert!(std::fs::read(input).unwrap() == bytes);
         });
     }

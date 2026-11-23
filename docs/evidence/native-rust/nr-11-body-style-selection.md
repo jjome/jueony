@@ -28,3 +28,9 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 `build/rhwp-wrap/style-selection-windows-tests.exe body_style_selection --nocapture` **1건 통과**. Windows Preview에서 `앞한📝끝`의 `한📝`을 선택해 저장된 `본문` 스타일을 적용했다. 캐럿과 선택 앵커, 직접 가운데 정렬, 이모지에만 적용된 밑줄이 유지됐다. 두 형식 모두 저장·재열기 뒤 같은 스타일 ID와 직접 서식을 확인했다. 이전 버전, 달라진 선택, 잘못된 ID를 거절했고 동일 값과 Undo/Redo도 확인했다.
 
 메뉴 연결 뒤 `build/rhwp-wrap/style-entry-wrapper-tests.exe paragraph_alignment --nocapture` **7건 통과**. 격리된 데스크톱에서 `build/rhwp-wrap/style-entry-windows-tests.exe --nocapture --test-threads=1 body_style font_menu win32_menu_ids_match_only_genuine_menu_commands` **5건 통과**. 실제 `WM_COMMAND`로 팝업을 열어 닫았을 때 리비전과 TSF 선택이 유지됐다. 팝업 타이머에서 선택만 이동시킨 후 접근 키로 스타일을 고르면 편집이 거절됐다. 정상 선택에서는 캐럿 방향과 선택 범위가 유지되고 리비전이 한 번 증가했다. 편집 전후 및 Win32 Undo/Redo 직후 HWP와 HWPX를 각각 저장·재열기해 스타일 연결, 직접 가운데 정렬과 이모지 밑줄을 확인했다. 입력 파일 바이트도 유지됐다.
+
+## 07:09 현재 스타일 표시와 형식 전환
+
+통합 명령은 구역 합치기 `1508`, 문단 스타일 `1509`, 첫 줄 들여쓰기 `1510`, 다단 `1511`, 문단 뒤 간격 `1512`다. 기존 글꼴 슬롯 `1501`~`1507`은 유지된다.
+
+격리 데스크톱에서 `build/rhwp-wrap/style-view-win32-tests.exe --nocapture --test-threads=1 body_style font_menu native_paragraph_tab_dialog native_section_default_tab_dialog body_spacing_moves win32_menu_ids_match_only_genuine_menu_commands` **9건 통과**. Win32 메뉴에서 현재 스타일 한 항목만 체크됐다. HWP 입력의 스타일을 메뉴에서 바꾸고 HWPX를 다른 경로에 저장해 실제 HWND에서 다시 열었다. 그 HWND에서 선택을 복원했을 때 현재 스타일 ID와 밑줄 친 보조 평면 문자의 렌더링 폭을 확인했다. HWP와 HWPX 저장본 각각에서 변경 전후의 해당 글자 폭은 0.1px 이내로 같았다. 취소와 달라진 선택, 글꼴·문단 탭·구역 기본 탭 회귀도 통과했다.

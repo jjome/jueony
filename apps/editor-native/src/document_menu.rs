@@ -94,7 +94,7 @@ pub(crate) enum MenuCommand {
     MergeBodySection = 1508,
     ParagraphStyle = 1509,
     ParagraphFirstLineIndent = 1510,
-    ParagraphSpacingAfter = 1511,
+    ParagraphSpacingAfter = 1512,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];

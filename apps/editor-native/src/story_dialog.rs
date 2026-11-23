@@ -32,8 +32,8 @@ pub(crate) enum StoryDialogError {
 impl fmt::Display for StoryDialogError {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         output.write_str(match self {
-            Self::InvalidOwner | Self::Windows(_) => "머리말·꼬리말 창을 열 수 없습니다.",
-            Self::InvalidText => "한 줄의 머리말·꼬리말만 편집할 수 있습니다.",
+            Self::InvalidOwner | Self::Windows(_) => "텍스트 편집 창을 열 수 없습니다.",
+            Self::InvalidText => "한 줄의 텍스트만 편집할 수 있습니다.",
         })
     }
 }
@@ -49,11 +49,15 @@ pub(crate) fn edit_story_text(
 ) -> Result<Option<String>, StoryDialogError> {
     let title = match kind { HeaderFooterKind::Header => "머리말 편집", HeaderFooterKind::Footer => "꼬리말 편집" };
     let label = match pages {
-        HeaderFooterPages::All => "현재 구역의 모든 쪽에 적용",
-        HeaderFooterPages::Even => "현재 구역의 짝수 쪽에 적용",
-        HeaderFooterPages::Odd => "현재 구역의 홀수 쪽에 적용",
+        HeaderFooterPages::All => "모든 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Even => "짝수 쪽에 적용되는 원본 선언 편집",
+        HeaderFooterPages::Odd => "홀수 쪽에 적용되는 원본 선언 편집",
     };
     edit_single_line(owner, title, label, original)
+}
+
+pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<String>, StoryDialogError> {
+    edit_single_line(owner, "개체 캡션 마지막 문단 편집", "선택한 본문 표 또는 그림에 적용", original)
 }
 
 pub(crate) fn edit_single_line(
@@ -144,6 +148,21 @@ fn valid_text(value: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) unsafe extern "system" fn apply_sample_story(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("가새 머리말📝다"), APPLY);
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) unsafe extern "system" fn apply_sample_footer(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("꼬리 새📝로"), APPLY);
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) unsafe extern "system" fn cancel_sample_story(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("취소할 한글📝"), CANCEL);
+}
+
+#[cfg(test)]
+fn apply_sample_story_text(owner: HWND, timer: usize, replacement: PCWSTR, button: u16) {
     use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetWindow, KillTimer, PostQuitMessage};
 
     thread_local! { static ATTEMPTS: Cell<u32> = const { Cell::new(0) }; }
@@ -162,8 +181,8 @@ pub(crate) unsafe extern "system" fn apply_sample_story(owner: HWND, _: u32, tim
     };
     let _ = unsafe { KillTimer(Some(owner), timer) };
     unsafe {
-        let _ = SetDlgItemTextW(dialog, EDIT.into(), w!("가새 머리말📝다"));
-        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(APPLY.into())), Some(LPARAM(0)));
+        let _ = SetDlgItemTextW(dialog, EDIT.into(), replacement);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.into())), Some(LPARAM(0)));
         let state = GetWindowLongPtrW(dialog, STATE) as *const DialogState;
         if state.as_ref().is_some_and(|state| state.applied.borrow().is_none()) {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(CANCEL.into())), Some(LPARAM(0)));

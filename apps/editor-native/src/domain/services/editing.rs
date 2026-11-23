@@ -1,6 +1,8 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
-use crate::model::{DocumentId, DocumentVersion, PageLayout, Paragraph, ReplaceText};
+use crate::model::{
+    DocumentId, DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition,
+};
 use std::ops::Range;
 
 pub(crate) struct Editing<E> {
@@ -69,12 +71,55 @@ impl<E: DocumentEngine> Editing<E> {
         if text[request.range.bytes.clone()] == *request.replacement {
             return Ok(document.version());
         }
+        self.record_change(document, |engine, document| {
+            engine.replace(document, request.range, request.replacement)
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn split_paragraph(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.paragraph(document, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.split_paragraph(document, at)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn join_paragraphs(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        first: Paragraph,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.join_paragraphs(document, first)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
+    fn record_change<Outcome>(
+        &self,
+        document: &mut EngineDocument<E>,
+        change: impl FnOnce(&E, &mut E::Document) -> Result<Outcome, DocumentError>,
+    ) -> Result<(DocumentVersion, Outcome), DocumentError> {
         let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
         let previous = self.engine.checkpoint(&mut document.document)?;
-        self.engine.replace(&mut document.document, request.range, request.replacement)?;
+        let result = change(&self.engine, &mut document.document)?;
         document.history.record_edit(previous);
         document.version = next;
-        Ok(next)
+        Ok((next, result))
     }
 
     pub(crate) fn restore(
@@ -152,6 +197,14 @@ mod tests {
             }
             doc.replace_range(range.bytes, value);
             Ok(())
+        }
+
+        fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn join_paragraphs(&self, _: &mut String, _: Paragraph) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
         }
 
         fn encode(&self, doc: &String, _: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

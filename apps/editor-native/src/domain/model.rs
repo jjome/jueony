@@ -31,6 +31,18 @@ pub struct Paragraph {
     pub index: usize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextPosition {
+    pub paragraph: Paragraph,
+    pub byte: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EditReceipt {
+    pub version: DocumentVersion,
+    pub caret: TextPosition,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TextRange {
     pub paragraph: Paragraph,

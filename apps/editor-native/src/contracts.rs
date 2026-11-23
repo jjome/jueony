@@ -1,4 +1,4 @@
-use crate::model::{PageLayout, Paragraph, TextRange};
+use crate::model::{PageLayout, Paragraph, TextPosition, TextRange};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,6 +50,18 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         replacement: &str,
     ) -> Result<(), DocumentError>;
+
+    fn split_paragraph(
+        &self,
+        document: &mut Self::Document,
+        at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn join_paragraphs(
+        &self,
+        document: &mut Self::Document,
+        first: Paragraph,
+    ) -> Result<TextPosition, DocumentError>;
 
     fn encode(
         &self,

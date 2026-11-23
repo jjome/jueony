@@ -8,7 +8,7 @@ NR-06,HWP·HWPX 저장·재열기,PARTIAL,PARTIAL,NA,[Windows 편집기·저장 
 NR-07,PDF·미리보기·인쇄,PLANNED,NOT_RUN,NA,,
 NR-08,새 문서 한글 2024 비교,PLANNED,NOT_RUN,NA,,
 NR-09,네이티브 성능 실측,PLANNED,NOT_RUN,NA,,
-NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단 경계 검사](evidence/native-rust/nr-10-paragraph-wrapper.md),래퍼의 본문 문단 나누기·합치기 및 HWP/HWPX 왕복 검증. 앱 명령과 찾기·클립보드 확장 대기.
+NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md),래퍼와 앱의 문단 나누기·합치기 및 HWP/HWPX 왕복 검증. Windows 키 연결과 찾기·클립보드 확장 진행 중.
 NR-11,글자·문단 서식과 스타일,PLANNED,NOT_RUN,NA,,
 NR-12,표 병합·분할·계산·쪽 나눔,PLANNED,NOT_RUN,NA,,
 NR-13,구역·다단·용지·바탕쪽,PLANNED,NOT_RUN,NA,,

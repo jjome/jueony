@@ -1,5 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
-use crate::model::{DocumentPage, PageLayout, PageRect, PageTextRun, Paragraph, TextRange};
+use crate::model::{
+    DocumentPage, PageLayout, PageRect, PageTextRun, Paragraph, TextPosition, TextRange,
+};
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
     LayoutDocumentError, PageRange, ReadDocumentError,
@@ -17,6 +19,31 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
 
 fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+}
+
+fn edit_error(error: EditDocumentError) -> DocumentError {
+    match error {
+        EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
+            DocumentError::InvalidRange
+        }
+        EditDocumentError::UnsupportedContent | EditDocumentError::InvalidTableSize => {
+            DocumentError::Unsupported
+        }
+        EditDocumentError::EditFailed | EditDocumentError::RecoveryFailed => {
+            DocumentError::EngineFailure
+        }
+    }
+}
+
+fn returned_caret(edit: rhwp_wrap::AppliedEdit) -> Result<TextPosition, DocumentError> {
+    let caret = edit.insertion_end.ok_or(DocumentError::EngineFailure)?;
+    Ok(TextPosition {
+        paragraph: Paragraph {
+            section: caret.paragraph.section,
+            index: caret.paragraph.paragraph,
+        },
+        byte: caret.byte,
+    })
 }
 
 impl DocumentEngine for RhwpWrap {
@@ -69,17 +96,28 @@ impl DocumentEngine for RhwpWrap {
         document
             .apply(DocumentEdit::ReplaceText { range, replacement })
             .map(|_| ())
-            .map_err(|error| match error {
-                EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
-                    DocumentError::InvalidRange
-                }
-                EditDocumentError::UnsupportedContent | EditDocumentError::InvalidTableSize => {
-                    DocumentError::Unsupported
-                }
-                EditDocumentError::EditFailed | EditDocumentError::RecoveryFailed => {
-                    DocumentError::EngineFailure
-                }
-            })
+            .map_err(edit_error)
+    }
+
+    fn split_paragraph(
+        &self,
+        document: &mut Document,
+        at: TextPosition,
+    ) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph),
+            byte: at.byte,
+        };
+        returned_caret(document.apply(DocumentEdit::SplitParagraph { at }).map_err(edit_error)?)
+    }
+
+    fn join_paragraphs(
+        &self,
+        document: &mut Document,
+        first: Paragraph,
+    ) -> Result<TextPosition, DocumentError> {
+        let first = body_paragraph(first);
+        returned_caret(document.apply(DocumentEdit::JoinParagraphs { first }).map_err(edit_error)?)
     }
 
     fn encode(&self, document: &Document, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

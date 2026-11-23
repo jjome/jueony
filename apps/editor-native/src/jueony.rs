@@ -2,7 +2,7 @@ use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
-use crate::model::{DocumentVersion, PageLayout, Paragraph, ReplaceText};
+use crate::model::{DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition};
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -41,6 +41,14 @@ impl Jueony {
 
     pub fn redo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Redo)
+    }
+
+    pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.split_paragraph(version, at)
+    }
+
+    pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
+        self.host.join_paragraphs(version, first)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

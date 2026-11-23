@@ -4,7 +4,7 @@ use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::{FileBinding, FileError, SaveReceipt};
 use crate::history::Direction;
-use crate::model::{DocumentId, DocumentVersion, PageLayout, Paragraph, ReplaceText};
+use crate::model::{DocumentId, DocumentVersion, EditReceipt, PageLayout, Paragraph, ReplaceText, TextPosition};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -81,6 +81,24 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.restore(doc, version, direction)
+    }
+
+    pub(crate) fn split_paragraph(
+        &mut self,
+        version: DocumentVersion,
+        at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.split_paragraph(doc, version, at)
+    }
+
+    pub(crate) fn join_paragraphs(
+        &mut self,
+        version: DocumentVersion,
+        first: Paragraph,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.join_paragraphs(doc, version, first)
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

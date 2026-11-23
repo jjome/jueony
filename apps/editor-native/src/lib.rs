@@ -20,6 +20,6 @@ pub use contracts::{DocumentError, DocumentFormat};
 pub use file_storage::{FileError, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use model::{
-    DocumentId, DocumentPage, DocumentVersion, PageLayout, PageRect, PageTextRun, Paragraph,
-    ReplaceText, TextRange,
+    DocumentId, DocumentPage, DocumentVersion, EditReceipt, PageLayout, PageRect, PageTextRun,
+    Paragraph, ReplaceText, TextPosition, TextRange,
 };

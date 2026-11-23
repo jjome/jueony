@@ -1,21 +1,33 @@
 use std::cell::{Cell, UnsafeCell};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Controls::Dialogs::{
     COMMON_DLG_ERRORS, CommDlgExtendedError, FINDMSGSTRINGW, FINDREPLACEW, FR_DIALOGTERM, FR_DOWN,
     FR_ENABLEHOOK, FR_FINDNEXT, FR_HIDEMATCHCASE, FR_HIDEWHOLEWORD, FR_MATCHCASE, FR_REPLACE,
     FR_REPLACEALL, FindTextW, ReplaceTextW,
 };
-use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, edt1, edt2};
+use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, chx1, edt1, edt2};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetDlgItem, GetWindowTextLengthW, IsWindow, RegisterWindowMessageW,
-    SendMessageW, WM_INITDIALOG,
+    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBS_DROPDOWNLIST, CreateWindowExW, DestroyWindow,
+    GetDlgItem, GetWindowRect, GetWindowTextLengthW, HMENU, IsWindow, RegisterWindowMessageW,
+    SendMessageW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_GETFONT, WM_INITDIALOG, WM_SETFONT,
+    WS_CHILD, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
-use windows::core::{Error, PWSTR, Result};
+use windows::core::{Error, PWSTR, Result, w};
 
 const MAX_FIELD_UNITS: usize = 4096;
 const FIELD_CAPACITY: usize = MAX_FIELD_UNITS + 1;
 type Field = [u16; FIELD_CAPACITY];
+const SCOPE_CONTROL: i32 = 1901;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum FindScope {
+    #[default]
+    Body,
+    DirectCells,
+    NestedCells,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FindDialogMode {
@@ -43,6 +55,7 @@ pub(crate) enum FindDialogError {
     InvalidSeed,
     RegisterMessage(Error),
     Create(COMMON_DLG_ERRORS),
+    ScopeControl(Error),
 }
 
 impl std::fmt::Display for FindDialogError {
@@ -51,6 +64,7 @@ impl std::fmt::Display for FindDialogError {
             Self::InvalidSeed => write!(out, "찾기 대화상자의 초기 문구가 올바르지 않습니다."),
             Self::RegisterMessage(error) => write!(out, "찾기 메시지를 등록하지 못했습니다. {error}"),
             Self::Create(error) => write!(out, "찾기 대화상자를 열지 못했습니다. ({:#x})", error.0),
+            Self::ScopeControl(error) => write!(out, "찾기 범위를 표시하지 못했습니다. {error}"),
         }
     }
 }
@@ -111,7 +125,9 @@ impl FindDialog {
         if window.0.is_null() {
             return Err(FindDialogError::Create(unsafe { CommDlgExtendedError() }));
         }
-        Ok(Self { mode, message, window: Cell::new(Some(window)), storage: Some(storage) })
+        let dialog = Self { mode, message, window: Cell::new(Some(window)), storage: Some(storage) };
+        unsafe { GetDlgItem(Some(window), SCOPE_CONTROL) }.map_err(FindDialogError::ScopeControl)?;
+        Ok(dialog)
     }
 
     pub(crate) fn mode(&self) -> FindDialogMode {
@@ -120,6 +136,21 @@ impl FindDialog {
 
     pub(crate) fn window(&self) -> Option<HWND> {
         self.window.get()
+    }
+
+    pub(crate) fn scope(&self) -> FindScope {
+        let control = self.window().and_then(|window| unsafe { GetDlgItem(Some(window), SCOPE_CONTROL) }.ok());
+        match control.map(|control| unsafe { SendMessageW(control, CB_GETCURSEL, None, None).0 }) {
+            Some(1) => FindScope::DirectCells,
+            Some(2) => FindScope::NestedCells,
+            _ => FindScope::Body,
+        }
+    }
+
+    pub(crate) fn set_scope(&self, scope: FindScope) {
+        if let Some(control) = self.window().and_then(|window| unsafe { GetDlgItem(Some(window), SCOPE_CONTROL) }.ok()) {
+            unsafe { SendMessageW(control, CB_SETCURSEL, Some(WPARAM(scope as usize)), None) };
+        }
     }
 
     pub(crate) fn notification(&self, message: u32, data: LPARAM) -> Option<FindDialogEvent> {
@@ -214,8 +245,36 @@ unsafe extern "system" fn limit_edit_fields(
                 unsafe { SendMessageW(edit, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_UNITS)), None) };
             }
         }
+        let _ = add_scope_control(window);
     }
     0
+}
+
+fn add_scope_control(window: HWND) -> Result<()> {
+    let hidden = unsafe { GetDlgItem(Some(window), chx1 as i32) }?;
+    let mut rect = RECT::default();
+    unsafe { GetWindowRect(hidden, &mut rect)? };
+    let mut origin = POINT { x: rect.left, y: rect.top };
+    if !unsafe { ScreenToClient(window, &mut origin) }.as_bool() {
+        return Err(Error::from_thread());
+    }
+    let control = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(), w!("COMBOBOX"), w!(""),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
+            origin.x, origin.y, rect.right - rect.left, (rect.bottom - rect.top) * 6,
+            Some(window), Some(HMENU(SCOPE_CONTROL as usize as *mut _)), None, None,
+        )
+    }?;
+    unsafe {
+        let font = SendMessageW(window, WM_GETFONT, None, None);
+        SendMessageW(control, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        for label in [w!("본문"), w!("표 셀"), w!("중첩 표 셀")] {
+            SendMessageW(control, CB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize)));
+        }
+        SendMessageW(control, CB_SETCURSEL, Some(WPARAM(0)), None);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

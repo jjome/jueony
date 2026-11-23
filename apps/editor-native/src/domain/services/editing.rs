@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
@@ -13,6 +14,10 @@ use std::ops::Range;
 
 #[path = "body_paste.rs"]
 mod body_paste;
+#[path = "cell_find.rs"]
+pub(crate) mod cell_find;
+#[path = "nested_cell_find.rs"]
+pub(crate) mod nested_cell_find;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -42,6 +47,24 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    pub(crate) fn paragraph_tabs(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphTabs, DocumentError> {
+        self.engine.paragraph_tabs(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_tabs(doc, paragraph, tabs).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_alignment(
@@ -531,6 +554,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_default_tab_spacing(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_default_tab_spacing(&document.document, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_default_tab_spacing(document, section, spacing)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -639,6 +680,14 @@ mod tests {
         }
 
         fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_default_tab_spacing(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

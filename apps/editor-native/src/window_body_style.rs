@@ -60,7 +60,8 @@ mod tests {
             let state = &window.state;
             let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
             window.draw_initial_frame().unwrap();
-            assert_eq!(MenuCommand::ParagraphStyle as u16, 1508);
+            assert_eq!(MenuCommand::MergeBodySection as u16, 1508);
+            assert_eq!(MenuCommand::ParagraphStyle as u16, 1509);
 
             let scratch = tempfile::tempdir().unwrap();
             let mut editor = jueony_editor_native::open();

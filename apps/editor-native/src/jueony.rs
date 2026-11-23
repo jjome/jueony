@@ -29,6 +29,11 @@ impl Jueony {
         Arc::clone(&self.identity)
     }
 
+    /// Binds a pending review to this editor instance.
+    pub fn review_identity(&self) -> Arc<()> {
+        self.host_identity()
+    }
+
     pub fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.host.create_document()
     }
@@ -105,6 +110,13 @@ impl Jueony {
 
     pub fn replace_text(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace(request)
+    }
+
+    /// Applies disjoint body replacements anchored to one revision as one undoable edit.
+    pub fn replace_text_batch(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_batch(version, requests)
     }
 
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {

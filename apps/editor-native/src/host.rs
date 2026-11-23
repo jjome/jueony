@@ -140,6 +140,13 @@ impl Host {
         self.editing.replace(doc, request)
     }
 
+    pub(crate) fn replace_batch(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_batch(doc, version, requests)
+    }
+
     pub(crate) fn restore(
         &mut self,
         version: DocumentVersion,

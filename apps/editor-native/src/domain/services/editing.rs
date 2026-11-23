@@ -192,6 +192,53 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn replace_batch(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        mut requests: Vec<ReplaceText<'_>>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() || requests.iter().any(|request| request.version != version) {
+            return Err(DocumentError::StaleVersion);
+        }
+        requests.sort_by_key(|request| {
+            let range = &request.range;
+            (range.paragraph.section, range.paragraph.index, range.bytes.start)
+        });
+        if requests.windows(2).any(|pair| {
+            let left = &pair[0].range;
+            let right = &pair[1].range;
+            left.paragraph == right.paragraph
+                && (left.bytes.start == right.bytes.start || left.bytes.end > right.bytes.start)
+        }) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let mut changes = Vec::new();
+        for request in requests {
+            let text = self.paragraph(document, request.range.paragraph)?;
+            let before = text.get(request.range.bytes.clone()).ok_or(DocumentError::InvalidRange)?;
+            if before != request.replacement {
+                changes.push(request);
+            }
+        }
+        if changes.is_empty() {
+            return Ok(version);
+        }
+
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        // Right-to-left keeps the remaining UTF-8 offsets anchored to the reviewed revision.
+        for request in changes.into_iter().rev() {
+            if let Err(error) = self.engine.replace(&mut document.document, request.range, request.replacement) {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        }
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok(next)
+    }
+
     pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
         self.engine.can_insert_page_break(&document.document, at)
     }

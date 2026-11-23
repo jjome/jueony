@@ -170,6 +170,13 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Apply a merge or split as one versioned Undo entry.
+    pub fn edit_table_span(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_table_span(version, table, edit)
+    }
+
     /// Inserts one blank column on the requested side of the selected column.
     /// On success this records one versioned edit and preserves the original column widths.
     pub fn insert_table_column(

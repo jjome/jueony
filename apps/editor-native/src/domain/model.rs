@@ -126,6 +126,12 @@ pub enum TableColumnSide {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableSpanEdit {
+    Merge { start: (u16, u16), end: (u16, u16) },
+    Split { cell: (u16, u16) },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableColumnReceipt {
     pub version: DocumentVersion,
     pub table: TableAddress,

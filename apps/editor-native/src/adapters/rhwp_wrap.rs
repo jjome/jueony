@@ -307,6 +307,23 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn edit_table_span(
+        &self, document: &mut Document, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<(), DocumentError> {
+        use crate::model::TableSpanEdit;
+        use rhwp_wrap::TableStructureError::*;
+
+        let table = engine_table(table);
+        match edit {
+            TableSpanEdit::Merge { start, end } => document.merge_table_cells(table, start, end),
+            TableSpanEdit::Split { cell } => document.split_table_cell(table, cell),
+        }.map_err(|error| match error {
+            TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+            UnsupportedContent => DocumentError::Unsupported,
+            UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+        })
+    }
+
     fn insert_table_column(
         &self,
         document: &mut Document,

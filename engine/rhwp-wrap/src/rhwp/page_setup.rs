@@ -151,7 +151,7 @@ fn apply_expected_setup(expected: &mut Section, setup: SectionPageSetup) -> Stri
         bottom=bottom, header=header, footer=footer, gutter=gutter)
 }
 
-fn matches_updated_section(mut expected: Section, actual: &Section, rewrapped: bool) -> bool {
+pub(super) fn matches_updated_section(mut expected: Section, actual: &Section, rewrapped: bool) -> bool {
     if rewrapped {
         for (expected, actual) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
             if !actual.text.is_empty() && actual.line_segs.is_empty() {

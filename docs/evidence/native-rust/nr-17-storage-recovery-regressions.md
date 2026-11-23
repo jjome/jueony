@@ -26,7 +26,7 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 | 명시 AUTO | 손실 없음 | `MetadataReduced` · `docInfo/paraShape/0/textDir` |
 | 확장 번호 매기기 8~10단계 | 손실 없음 | `MetadataReduced` · `docInfo/numbering/0/extendedLevels8To10` |
 
-회귀는 `rhwp-wrap`에서 `ContentLoss`를 확인한다. 현재 편집기 API는 같은 실패를 `DocumentError::EngineFailure`로 반환한다. 회귀는 출력 파일 부재, 원본 바이트 일치, 기존 HWPX 저장 경로 유지도 확인한다. 캐시 의존성에 링크한 Windows 회귀에서 세 사례가 모두 통과했다. 실행 로그는 `build/nr-17/conversion-loss-final.log`, 세부 직렬화 보고는 `build/nr-17/serializer-report.log`에 있다. 여러 겹침 개체의 페이지 간 배치와 독립 한글 검수는 별도 범위다.
+회귀는 `rhwp-wrap`에서 `ContentLoss`를 확인한다. 편집기 API는 인코딩·복구본 캡처에서 `DocumentError::ContentLoss`, 다른 이름으로 저장에서 `FileError::Document(DocumentError::ContentLoss)`를 반환한다. 직렬화 자체가 실패하면 `EngineFailure`를 반환한다. 회귀는 새 출력 파일 부재, 원본 바이트 일치, 기존 HWPX 저장 경로 유지, 이미 존재하는 대상의 `TargetExists`와 대상 바이트 보존도 확인한다. 현재 앱 라이브러리 소스를 Windows GNU 캐시 의존성과 빌드해 세 사례가 모두 통과했다. 실행 로그는 `build/nr-17/native_conversion_loss.log`, 세부 직렬화 보고는 `build/nr-17/serializer-report.log`에 있다. 여러 겹침 개체의 페이지 간 배치와 독립 한글 검수는 별도 범위다.
 
 ## 재현
 

@@ -46,9 +46,10 @@ fn merged_floating_table_survives_recovery_and_format_specific_loss_protects_the
         let version = opened.open_file(source.clone()).unwrap();
         verify_table(&opened, version);
         if !supported {
+            assert_eq!(opened.encode_document(version, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
             assert!(matches!(
                 DraftSnapshot::capture(&opened, version, DocumentFormat::Hwp),
-                Err(DocumentError::EngineFailure)
+                Err(DocumentError::ContentLoss)
             ));
         }
         let draft = DraftSnapshot::capture(&opened, version, DocumentFormat::Hwpx).unwrap();
@@ -70,9 +71,13 @@ fn merged_floating_table_survives_recovery_and_format_specific_loss_protects_the
             let converted_version = verify.open_file(converted).unwrap();
             verify_table(&verify, converted_version);
         } else {
-            assert_eq!(converted_result, Err(FileError::Document(DocumentError::EngineFailure)));
+            assert_eq!(converted_result, Err(FileError::Document(DocumentError::ContentLoss)));
             assert!(!converted.exists());
             assert_eq!(fs::read(&native_path).unwrap(), native_bytes);
+            let occupied = dir.path().join(format!("{name}-occupied.hwp"));
+            fs::write(&occupied, b"existing target").unwrap();
+            assert_eq!(restored.save_new_file(version, occupied.clone()), Err(FileError::TargetExists));
+            assert_eq!(fs::read(occupied).unwrap(), b"existing target");
             assert_eq!(restored.save_document(version).unwrap().path, native_path);
             let reopened = rhwp_wrap::open_document(&fs::read(&native_path).unwrap()).unwrap();
             assert!(matches!(reopened.encode(EngineFormat::Hwp), Err(EncodeDocumentError::ContentLoss)));

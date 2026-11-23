@@ -9,32 +9,9 @@ impl EngineDocument {
     pub(crate) fn fill_table_formulas(
         &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
     ) -> Result<usize, TableCalculationError> {
-        use TableCalculationError::{Edit, InvalidFormula, InvalidTarget};
+        use TableCalculationError::{Edit, InvalidTarget};
 
-        let table = body_table(&self.core, first.table).ok_or(InvalidTarget)?;
-        let rows = i32::from(table.row_count);
-        let columns = i32::from(table.col_count);
-        let dr = i32::from(through.0) - i32::from(first.row);
-        let dc = i32::from(through.1) - i32::from(first.column);
-        if first.paragraph != 0 || (dr != 0 && dc != 0) || !(1..=200).contains(&(i64::from(rows) * i64::from(columns)))
-            || first.row >= table.row_count || through.0 >= table.row_count
-            || first.column >= table.col_count || through.1 >= table.col_count
-        {
-            return Err(InvalidTarget);
-        }
-        let plan: Vec<_> = (0..=dr.abs().max(dc.abs())).map(|index| {
-            let row_offset = dr.signum() * index;
-            let column_offset = dc.signum() * index;
-            let target = CellParagraph {
-                row: (i32::from(first.row) + row_offset) as u16,
-                column: (i32::from(first.column) + column_offset) as u16,
-                ..first
-            };
-            let formula = shift_references(template, row_offset, column_offset, rows, columns)
-                .ok_or(InvalidFormula)?;
-            Ok((target, formula))
-        }).collect::<Result<_, TableCalculationError>>()?;
-
+        let plan = self.formula_fill_plan(first, through, template)?;
         let address = first.table;
         let anchor = address.anchor;
         let document = self.core.document();
@@ -75,6 +52,44 @@ impl EngineDocument {
             }
             Ok(plan.len())
         }).map_err(Edit)
+    }
+    pub(crate) fn preview_table_formulas(
+        &self, first: CellParagraph, through: (u16, u16), template: &str,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        self.formula_fill_plan(first, through, template)?.into_iter().map(|(target, formula)| {
+            resolve_fill_cell(&self.core, target).map_err(TableCalculationError::Edit)?;
+            Ok(formula)
+        }).collect()
+    }
+
+    fn formula_fill_plan(
+        &self, first: CellParagraph, through: (u16, u16), template: &str,
+    ) -> Result<Vec<(CellParagraph, String)>, TableCalculationError> {
+        use TableCalculationError::{InvalidFormula, InvalidTarget};
+
+        let table = body_table(&self.core, first.table).ok_or(InvalidTarget)?;
+        let rows = i32::from(table.row_count);
+        let columns = i32::from(table.col_count);
+        let dr = i32::from(through.0) - i32::from(first.row);
+        let dc = i32::from(through.1) - i32::from(first.column);
+        if first.paragraph != 0 || (dr != 0 && dc != 0) || !(1..=200).contains(&(i64::from(rows) * i64::from(columns)))
+            || first.row >= table.row_count || through.0 >= table.row_count
+            || first.column >= table.col_count || through.1 >= table.col_count
+        {
+            return Err(InvalidTarget);
+        }
+        (0..=dr.abs().max(dc.abs())).map(|index| {
+            let row_offset = dr.signum() * index;
+            let column_offset = dc.signum() * index;
+            let target = CellParagraph {
+                row: (i32::from(first.row) + row_offset) as u16,
+                column: (i32::from(first.column) + column_offset) as u16,
+                ..first
+            };
+            let formula = shift_references(template, row_offset, column_offset, rows, columns)
+                .ok_or(InvalidFormula)?;
+            Ok((target, formula))
+        }).collect()
     }
 }
 

@@ -153,6 +153,9 @@ fn page_structure_survives_recovery_and_disk_save_for_both_formats() {
 const NESTED: &[u8] = include_bytes!("fixtures/nr17-multipage-nested.hwpx");
 const NESTED_AUTO: &[u8] = include_bytes!("fixtures/nr17-multipage-nested-auto.hwpx");
 const NESTED_TEXT: &str = "중첩 셀 🧩";
+const OVERLAP: &[u8] = include_bytes!("fixtures/nr17-page-overlap.hwpx");
+const OVERLAP_AUTO: &[u8] = include_bytes!("fixtures/nr17-page-overlap-auto.hwpx");
+const OVERLAP_SHA256: &str = "03ea6061e0bc8f0c215c7f109e4e04bfb347c4ba8d3b700b9b450dd322951c61";
 const NESTED_SHA256: &str = "3286a72ab5a64a52be064c443adbdb77b5775e156d1ffa22a4a68512a453aa0b";
 
 fn reopen_structure(path: &Path) -> Vec<PageStructure> {
@@ -305,4 +308,100 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     ));
     assert_eq!(reopen_structure(&copy), expected);
     assert_eq!(fs::read(source).unwrap(), saved_source);
+}
+
+fn assert_page_overlap(structure: &[PageStructure]) {
+    assert_eq!(structure.len(), 2);
+    let page = &structure[0];
+    assert!(page.text.contains("경계 표 A") && page.text.contains("경계 표 B"));
+    let [left, right] = page.tables.as_slice() else {
+        panic!("expected two overlapping table frames on the first page: {:?}", page.tables);
+    };
+    let overlaps = |axis: usize| {
+        left[axis].max(right[axis]) < (left[axis] + left[axis + 2]).min(right[axis] + right[axis + 2])
+    };
+    assert!(overlaps(0) && overlaps(1), "{left:?}, {right:?}");
+    let bottom = page.size[1] + page.size[3];
+    assert!(left[1] < bottom && left[1] + left[3] > bottom);
+    assert!(right[1] < bottom && right[1] + right[3] > bottom);
+    assert!(left[0] + left[2] <= page.size[2] && right[0] + right[2] <= page.size[2]);
+    assert!(!structure[1].text.contains("경계 표"));
+    assert_eq!(structure[1].tables.len(), 1);
+}
+
+#[test]
+fn page_crossing_overlaps_preserve_frame_ownership_in_both_formats() {
+    let scratch = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let mut author = open();
+    let authored = author.open_document(OVERLAP).unwrap();
+    let expected = document_structure(&author, authored);
+    assert_page_overlap(&expected);
+    let fingerprint = Sha256::digest(serde_json::to_vec(&expected).unwrap());
+    assert_eq!(format!("{fingerprint:x}"), OVERLAP_SHA256);
+    eprintln!("Page-crossing overlap SHA-256 {fingerprint:x}");
+
+    for (format, extension, other, other_extension) in [
+        (DocumentFormat::Hwp, "hwp", DocumentFormat::Hwpx, "hwpx"),
+        (DocumentFormat::Hwpx, "hwpx", DocumentFormat::Hwp, "hwp"),
+    ] {
+        let input = if format == DocumentFormat::Hwpx {
+            OVERLAP.to_vec()
+        } else {
+            author.encode_document(authored, format).unwrap()
+        };
+        let source = scratch.path().join(format!("overlap-source.{extension}"));
+        fs::write(&source, &input).unwrap();
+        let mut editor = open();
+        let opened = editor.open_file(source.clone()).unwrap();
+        assert_eq!(document_structure(&editor, opened), expected, "{format:?} input");
+        let snapshot = DraftSnapshot::capture(&editor, opened, format).unwrap();
+        let id = store.publish(None, &snapshot).unwrap();
+        let restored = DraftRecovery::open(scratch.path()).unwrap().read(&id).unwrap().unwrap()
+            .restore(&mut editor).unwrap();
+        assert_eq!(document_structure(&editor, restored), expected, "{format:?} recovery");
+        assert_eq!(editor.save_document(restored), Err(FileError::NoFileBinding));
+
+        for (output_format, ext) in [(format, extension), (other, other_extension)] {
+            let target = scratch.path().join(format!("overlap-copy-{extension}.{ext}"));
+            assert_eq!(editor.save_new_file(restored, target.clone()).unwrap().format, output_format);
+            assert_eq!(editor.save_document(restored).unwrap().path, target);
+            assert_eq!(reopen_structure(&target), expected, "{format:?} to {output_format:?}");
+        }
+        assert_eq!(fs::read(source).unwrap(), input);
+    }
+}
+
+#[test]
+fn page_crossing_overlap_with_metadata_loss_keeps_the_source_and_existing_target() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("overlap-auto.hwpx");
+    let target = scratch.path().join("overlap-auto.hwp");
+    fs::write(&source, OVERLAP_AUTO).unwrap();
+    let source_hash = Sha256::digest(OVERLAP_AUTO);
+    let mut editor = open();
+    let opened = editor.open_file(source.clone()).unwrap();
+    let expected = document_structure(&editor, opened);
+    assert_page_overlap(&expected);
+    assert_eq!(editor.save_new_file(opened, target.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
+    assert!(!target.exists());
+    assert!(matches!(DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwp), Err(DocumentError::ContentLoss)));
+
+    let existing = b"existing target bytes";
+    fs::write(&target, existing).unwrap();
+    assert_eq!(editor.save_new_file(opened, target.clone()), Err(FileError::TargetExists));
+    assert_eq!(editor.view_source(opened).unwrap(), (
+        source.canonicalize().unwrap(), DocumentContentFingerprint::of(OVERLAP_AUTO),
+    ));
+    let snapshot = DraftSnapshot::capture(&editor, opened, DocumentFormat::Hwpx).unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let id = store.publish(None, &snapshot).unwrap();
+    let restored = store.read(&id).unwrap().unwrap().restore(&mut editor).unwrap();
+    assert_eq!(document_structure(&editor, restored), expected);
+    let copy = scratch.path().join("overlap-retry.hwpx");
+    editor.save_new_file(restored, copy.clone()).unwrap();
+    assert_eq!(editor.save_document(restored).unwrap().path, copy);
+    assert_eq!(reopen_structure(&copy), expected);
+    assert_eq!(Sha256::digest(fs::read(source).unwrap()), source_hash);
+    assert_eq!(Sha256::digest(fs::read(target).unwrap()), Sha256::digest(existing));
 }

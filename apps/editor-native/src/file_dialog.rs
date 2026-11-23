@@ -67,11 +67,15 @@ fn configured_open_dialog() -> Result<IFileOpenDialog, FileDialogError> {
 
 pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
-    let dialog = configured_input_dialog("이전 업무 파일 선택", &[COMDLG_FILTERSPEC {
+    let dialog = configured_workspace_export_dialog()?;
+    selected_filesystem_path(&dialog, owner)
+}
+
+fn configured_workspace_export_dialog() -> Result<IFileOpenDialog, FileDialogError> {
+    configured_input_dialog("이전 업무 파일 선택", &[COMDLG_FILTERSPEC {
         pszName: w!("업무 내보내기 (*.json)"),
         pszSpec: w!("*.json"),
-    }])?;
-    selected_filesystem_path(&dialog, owner)
+    }])
 }
 
 fn configured_input_dialog(title: &str, filters: &[COMDLG_FILTERSPEC]) -> Result<IFileOpenDialog, FileDialogError> {

@@ -18,8 +18,12 @@ mod mcp;
 mod docx_copy;
 
 #[cfg(windows)]
+#[path = "jueony_pdf_copy/mod.rs"]
+mod pdf_copy;
+
+#[cfg(windows)]
 mod cli {
-    use super::{docx_copy, mcp};
+    use super::{docx_copy, mcp, pdf_copy};
     use std::{
         ffi::OsString,
         fmt,
@@ -47,6 +51,8 @@ mod cli {
         "  jueony-doc mcp <absolute-document-root>\n",
         "  jueony-doc review-docx <source.docx>\n",
         "  jueony-doc import-docx --accept-text-loss <source.docx> <new-target.hwpx> <reviewed-sha256>\n",
+        "  jueony-doc review-pdf <source.pdf>\n",
+        "  jueony-doc import-pdf --accept-text-loss <source.pdf> <new-target.hwpx> <reviewed-plan-sha256>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
@@ -129,6 +135,8 @@ mod cli {
         Help,
         ReplaceCopy(ApprovedReplacement<'a>),
         ReviewDocx(&'a Path),
+        ReviewPdf(&'a Path),
+        ImportPdf { source: &'a Path, target: &'a Path, digest: &'a str },
         ImportDocx { source: &'a Path, target: &'a Path, digest: &'a str },
         Inspect { source: &'a Path, pages: Option<Pages> },
         Audit { source: &'a Path, pages: Pages },
@@ -143,17 +151,23 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy" || verb == "review-docx" || verb == "import-docx")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy" || verb == "review-docx" || verb == "import-docx" || verb == "review-pdf" || verb == "import-pdf")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
             }
             match (verb.to_str(), arguments) {
                 (Some("review-docx"), [source]) => Ok(Self::ReviewDocx(Path::new(source))),
-                (Some("import-docx"), [accept, source, target, digest]) if accept == "--accept-text-loss" => {
+                (Some("review-pdf"), [source]) => Ok(Self::ReviewPdf(Path::new(source))),
+                (Some("import-docx" | "import-pdf"), [accept, source, target, digest]) if accept == "--accept-text-loss" => {
                     let digest = digest.to_str().filter(|value| value.len() == 64
                         && value.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(CliError::Usage)?;
-                    Ok(Self::ImportDocx { source: Path::new(source), target: Path::new(target), digest })
+                    let (source, target) = (Path::new(source), Path::new(target));
+                    if verb == "import-pdf" {
+                        Ok(Self::ImportPdf { source, target, digest })
+                    } else {
+                        Ok(Self::ImportDocx { source, target, digest })
+                    }
                 }
                 (Some("replace-copy"), args) => ApprovedReplacement::parse(args).map(Self::ReplaceCopy),
                 (Some("inspect"), [source]) => {
@@ -182,7 +196,7 @@ mod cli {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(super) enum CliError {
         ApprovalCancelled,
-        Docx(&'static str),
+        Import(&'static str),
         Usage,
         InvalidRange,
         OutsidePages(u32),
@@ -215,7 +229,7 @@ mod cli {
     impl fmt::Display for CliError {
         fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
-                Self::Docx(message) => output.write_str(message),
+                Self::Import(message) => output.write_str(message),
                 Self::ApprovalCancelled => output.write_str("Local approval was cancelled."),
                 Self::Usage => output.write_str("Expected a valid subcommand and argument count."),
                 Self::InvalidRange => output.write_str("Use a positive page number or range such as 2-4."),
@@ -268,6 +282,8 @@ mod cli {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
+            Command::ReviewPdf(source) => pdf_copy::review(source)?,
+            Command::ImportPdf { source, target, digest } => pdf_copy::save(source, target, digest)?,
             Command::ReviewDocx(source) => docx_copy::review(source)?,
             Command::ImportDocx { source, target, digest } => docx_copy::save(source, target, digest)?,
             Command::ReplaceCopy(approved) => replace_copy(approved)?,

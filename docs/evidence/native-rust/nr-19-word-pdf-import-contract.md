@@ -31,4 +31,15 @@ jueony-doc review-docx <source.docx>
 jueony-doc import-docx --accept-text-loss <source.docx> <new-target.hwpx> <reviewed-sha256>
 ```
 
-먼저 `review-docx`를 실행해 `losses`, 문단 수와 원본 SHA-256을 확인한다. 사용자가 이 손실을 수용하면 검토한 SHA-256과 함께 `import-docx`를 실행한다. DOCX 본문의 유니코드 문단과 빈 문단을 유지하고, 표 안의 문단은 읽힌 XML 순서대로 평탄화한다. 이번 구현의 한도는 원본 16 MiB, 본문 128 KiB, 문단 256개다. 탭·줄 나눔 같은 제어 문자가 추출되면 사본을 만들기 전에 거절한다. PDF 가져오기와 제어 문자의 HWPX 표현은 후속 범위다.
+먼저 `review-docx`를 실행해 `losses`, 문단 수와 원본 SHA-256을 확인한다. 사용자가 이 손실을 수용하면 검토한 SHA-256과 함께 `import-docx`를 실행한다. DOCX 본문의 유니코드 문단과 빈 문단을 유지하고, 표 안의 문단은 읽힌 XML 순서대로 평탄화한다. 이번 구현의 한도는 원본 16 MiB, 본문 128 KiB, 문단 256개다. 탭·줄 나눔 같은 제어 문자가 추출되면 사본을 만들기 전에 거절한다. 제어 문자의 HWPX 표현은 후속 범위다.
+
+## 현재 PDF 명령
+
+```text
+jueony-doc review-pdf <source.pdf>
+jueony-doc import-pdf --accept-text-loss <source.pdf> <new-target.hwpx> <reviewed-plan-sha256>
+```
+
+`JUEONY_PDFTOTEXT`에 설치된 신뢰할 수 있는 Poppler 실행 파일의 절대 경로를 지정한다. 검토 결과에는 원본 SHA-256, 추출 텍스트와 쪽 경계를 원본 해시에 결합한 계획 SHA-256, 추출 쪽 수, 비어 있는 쪽 번호와 손실 목록이 포함된다. 저장 전에 같은 원본을 다시 읽어 같은 계획인지 확인한다.
+
+추출된 한 줄은 한 문단이 되고, 다음 원본 쪽은 새 쪽에서 시작한다. 혼합 문서의 텍스트 없는 쪽은 빈 쪽으로 유지한다. 글이 길면 출력에서 추가 쪽으로 넘어갈 수 있다. OCR, 시각적 배치, 그림과 양식 구조는 재현하지 않는다. 전체가 텍스트 없는 PDF, 지원하지 않는 제어 문자, 원본 32 MiB·추출 64쪽·256줄·128 KiB 초과 입력을 거절한다.

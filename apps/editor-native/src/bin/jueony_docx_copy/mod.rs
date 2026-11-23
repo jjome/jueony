@@ -21,33 +21,18 @@ struct Reviewed {
 
 impl Reviewed {
     fn load(source: &Path) -> Result<Self, CliError> {
-        let source = file_path(source, CliError::InvalidSource)?;
-        if !extension(&source, "docx") {
-            return Err(CliError::Docx("The source must be a .docx file."));
-        }
-        let file = OpenOptions::new().read(true).share_mode(1).custom_flags(0x0020_0000)
-            .open(source).map_err(|_| CliError::Docx("Cannot open the DOCX source."))?;
-        let metadata = file.metadata().map_err(|_| CliError::Docx("Cannot inspect the DOCX source."))?;
-        if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
-            return Err(CliError::Docx("Use an ordinary file for the DOCX source."));
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_SOURCE as u64 + 1).read_to_end(&mut bytes)
-            .map_err(|_| CliError::Docx("Cannot read the DOCX source."))?;
-        if bytes.len() > MAX_SOURCE {
-            return Err(CliError::Docx("DOCX source exceeds 16 MiB."));
-        }
+        let bytes = read_source(source, "docx", MAX_SOURCE)?;
         validate_package(&bytes)?;
         let paragraphs = jueony_editor_native::temporary_references::extract_docx_paragraphs(&bytes)
-            .map_err(|_| CliError::Docx("Unsupported or malformed DOCX document."))?;
+            .map_err(|_| CliError::Import("Unsupported or malformed DOCX document."))?;
         if paragraphs.len() > MAX_PARAGRAPHS || paragraphs.iter().map(String::len).sum::<usize>() > MAX_TEXT {
-            return Err(CliError::Docx("DOCX exceeds the supported paragraph or text limit."));
+            return Err(CliError::Import("DOCX exceeds the supported paragraph or text limit."));
         }
         if !paragraphs.iter().any(|text| !text.trim().is_empty()) {
-            return Err(CliError::Docx("The DOCX contains no supported body text."));
+            return Err(CliError::Import("The DOCX contains no supported body text."));
         }
         if paragraphs.iter().any(|text| text.chars().any(char::is_control)) {
-            return Err(CliError::Docx("DOCX text contains tabs, line breaks or other unsupported controls."));
+            return Err(CliError::Import("DOCX text contains tabs, line breaks or other unsupported controls."));
         }
         Ok(Self { hash: format!("{:x}", Sha256::digest(&bytes)), paragraphs })
     }
@@ -60,10 +45,30 @@ impl Reviewed {
     }
 }
 
+pub(super) fn read_source(source: &Path, format: &str, limit: usize) -> Result<Vec<u8>, CliError> {
+    let source = file_path(source, CliError::InvalidSource)?;
+    if !extension(&source, format) {
+        return Err(CliError::Import("The source extension does not match the import format."));
+    }
+    let file = OpenOptions::new().read(true).share_mode(1).custom_flags(0x0020_0000)
+        .open(source).map_err(|_| CliError::Import("Cannot open the import source."))?;
+    let metadata = file.metadata().map_err(|_| CliError::Import("Cannot inspect the import source."))?;
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+        return Err(CliError::Import("Use an ordinary file for the import source."));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)
+        .map_err(|_| CliError::Import("Cannot read the import source."))?;
+    if bytes.len() > limit {
+        return Err(CliError::Import("The source exceeds the import byte limit."));
+    }
+    Ok(bytes)
+}
+
 fn validate_package(bytes: &[u8]) -> Result<(), CliError> {
     const TYPES_NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
     const DOCX_MAIN: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-    const INVALID: CliError = CliError::Docx("The ZIP is not a supported non-macro DOCX package.");
+    const INVALID: CliError = CliError::Import("The ZIP is not a supported non-macro DOCX package.");
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| INVALID)?;
     if archive.file_names().any(|name| name.to_ascii_lowercase().ends_with("/vbaproject.bin")) {
         return Err(INVALID);
@@ -88,7 +93,7 @@ fn validate_package(bytes: &[u8]) -> Result<(), CliError> {
     Ok(())
 }
 
-fn extension(path: &Path, expected: &str) -> bool {
+pub(super) fn extension(path: &Path, expected: &str) -> bool {
     path.extension().is_some_and(|value| value.eq_ignore_ascii_case(expected))
 }
 
@@ -99,7 +104,7 @@ pub(super) fn review(source: &Path) -> Result<Value, CliError> {
 pub(super) fn save(source: &Path, target: &Path, approved: &str) -> Result<Value, CliError> {
     let target = file_path(target, CliError::InvalidDocumentTarget)?;
     if !extension(&target, "hwpx") {
-        return Err(CliError::Docx("The new target must have the .hwpx extension."));
+        return Err(CliError::Import("The new target must have the .hwpx extension."));
     }
     let reviewed = Reviewed::load(source)?;
     if !reviewed.hash.eq_ignore_ascii_case(approved) {

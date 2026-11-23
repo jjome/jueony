@@ -1,0 +1,272 @@
+use super::*;
+use std::fs;
+use std::process::Command;
+
+use serde_json::{Value, json};
+use crate::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+
+fn new_workspace(directory: &Path, name: &str) -> WorkspaceId {
+    let mut store = WorkspaceStore::open(directory).unwrap();
+    match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
+        WorkspaceChange::WorkspaceCreated(id) => id,
+        _ => panic!("expected workspace creation"),
+    }
+}
+
+#[test]
+fn independent_workspaces_preserve_only_exact_named_definitions() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let first = new_workspace(scratch.path(), "첫 업무");
+    let second = new_workspace(scratch.path(), "둘째 업무");
+    let store = MacroStore::open(&profile).unwrap();
+    assert!(store.list(first).unwrap().is_empty());
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
+
+    let named = "정기 서식 📝";
+    let needle = "${old}";
+    let replacement = "  ${new} = $${literal}  ";
+    let selected = store.save(first, named, needle, replacement).unwrap();
+    let other = store.save(second, named, "고유 찾기", "").unwrap();
+    let snapshot = store.workspace_path(first, "json").unwrap();
+    let first_bytes = fs::read(&snapshot).unwrap();
+    let decoded: Value = serde_json::from_slice(&first_bytes).unwrap();
+    assert_eq!(decoded, json!({
+        "schema": 1, "workspace": first, "definitions": [{
+            "name": named, "needle_template": needle, "replacement_template": replacement,
+        }],
+    }));
+    assert!(store.save(first, named, needle, replacement).unwrap() == selected);
+    assert!(matches!(store.save(first, named, "어떤 문구", ""), Err(MacroStoreError::NameInUse)));
+    assert_eq!(fs::read(&snapshot).unwrap(), first_bytes);
+
+    let reopened = MacroStore::open(&profile).unwrap();
+    let entries = reopened.list(first).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].workspace(), first);
+    assert_eq!(entries[0].name(), named);
+    assert_eq!(entries[0].needle_template(), needle);
+    assert_eq!(entries[0].replacement_template(), replacement);
+    assert!(reopened.list(second).unwrap() == vec![other.clone()]);
+    assert!(matches!(reopened.remove(second, &selected), Err(MacroStoreError::WrongWorkspace)));
+    assert!(reopened.remove(first, &selected).unwrap());
+    assert!(!reopened.remove(first, &selected).unwrap());
+
+    let newer = reopened.save(first, named, "다시 저장", "새 값").unwrap();
+    assert!(matches!(store.remove(first, &selected), Err(MacroStoreError::ChangedDefinition)));
+    assert!(store.list(first).unwrap() == vec![newer]);
+    assert!(store.list(second).unwrap() == vec![other]);
+}
+
+#[test]
+fn invalid_inputs_do_not_create_files_and_definition_counts_are_bounded() {
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "정의 업무");
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let store = MacroStore::open(&profile).unwrap();
+    let zero: WorkspaceId = serde_json::from_str("0").unwrap();
+    assert!(matches!(store.list(zero), Err(MacroStoreError::InvalidWorkspace)));
+    for invalid in ["", " ", " trailing ", "bad\nname", &"a".repeat(MAX_NAME_BYTES + 1)] {
+        assert!(matches!(store.save(workspace, invalid, "x", "y"), Err(MacroStoreError::InvalidName)));
+    }
+    assert!(matches!(store.save(workspace, "올바른 이름", "${bad name}", ""),
+        Err(MacroStoreError::InvalidDefinition(MacroRecipeError::InvalidTemplate))));
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 0);
+
+    let definitions: Vec<_> = (0..MAX_DEFINITIONS).map(|index| Entry {
+        name: format!("{index:03}"), needle_template: "찾기".into(), replacement_template: String::new(),
+    }).collect();
+    let full = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions }).unwrap();
+    let path = store.workspace_path(workspace, "json").unwrap();
+    fs::write(&path, &full).unwrap();
+    assert_eq!(store.list(workspace).unwrap().len(), MAX_DEFINITIONS);
+    assert!(matches!(store.save(workspace, "초과", "a", "b"), Err(MacroStoreError::TooLarge)));
+    assert_eq!(fs::read(&path).unwrap(), full);
+    let selected = store.list(workspace).unwrap().remove(0);
+    assert!(store.remove(workspace, &selected).unwrap());
+    store.save(workspace, "새 정의", "a", "b").unwrap();
+    assert_eq!(store.list(workspace).unwrap().len(), MAX_DEFINITIONS);
+}
+
+#[test]
+fn malformed_foreign_and_future_snapshots_remain_untouched() {
+    let scratch = tempfile::tempdir().unwrap();
+    let first = new_workspace(scratch.path(), "첫 업무");
+    let second = new_workspace(scratch.path(), "둘째 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let selected = store.save(first, "정의", "첫 문구", "${new}").unwrap();
+    let path = store.workspace_path(first, "json").unwrap();
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+
+    let mut foreign = original.clone();
+    foreign["workspace"] = json!(second);
+    let mut duplicate = original.clone();
+    duplicate["definitions"].as_array_mut().unwrap().push(original["definitions"][0].clone());
+    let mut unsafe_field = original.clone();
+    unsafe_field["definitions"][0]["variables"] = json!({"new":"synthetic binding"});
+    let mut bad_template = original.clone();
+    bad_template["definitions"][0]["needle_template"] = json!("${bad name}");
+    let mut missing_workspace = original;
+    missing_workspace.as_object_mut().unwrap().remove("workspace");
+    let mut bad_inputs = vec![b"[bad JSON".to_vec()];
+    bad_inputs.extend([foreign, duplicate, unsafe_field, bad_template, missing_workspace].iter().map(|value| {
+        serde_json::to_vec(value).unwrap()
+    }));
+    for bytes in bad_inputs {
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(store.list(first), Err(MacroStoreError::CorruptSnapshot)));
+        assert!(matches!(store.save(first, "정의2", "A", "B"), Err(MacroStoreError::CorruptSnapshot)));
+        assert!(matches!(store.remove(first, &selected), Err(MacroStoreError::CorruptSnapshot)));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    fs::write(&path, br#"{"schema":2,"future":[]}"#).unwrap();
+    assert!(matches!(store.list(first), Err(MacroStoreError::UnsupportedSchema(2))));
+    let oversized_length = MAX_SNAPSHOT_BYTES as u64 + 1;
+    File::create(&path).unwrap().set_len(oversized_length).unwrap();
+    assert!(matches!(store.save(first, "확인", "A", "B"), Err(MacroStoreError::TooLarge)));
+    assert_eq!(fs::metadata(path).unwrap().len(), oversized_length);
+    let other = store.save(second, "다른 업무", "여기", "").unwrap();
+    assert!(store.list(second).unwrap() == vec![other]);
+}
+
+#[test]
+fn failed_windows_replacement_preserves_bytes_and_retry_succeeds() {
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "임시 업무");
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let store = MacroStore::open(&profile).unwrap();
+    let first = store.save(workspace, "첫 정의", "a", "b").unwrap();
+    let path = store.workspace_path(workspace, "json").unwrap();
+    let previous = fs::read(&path).unwrap();
+    let blocker = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE).open(&path).unwrap();
+    assert!(matches!(store.save(workspace, "둘째 정의", "c", "d"),
+        Err(MacroStoreError::Io(error)) if matches!(error.raw_os_error(), Some(5 | 32))));
+    assert!(store.list(workspace).unwrap() == vec![first]);
+    assert_eq!(fs::read(&path).unwrap(), previous);
+    assert_eq!(fs::read_dir(&profile).unwrap().count(), 2);
+    drop(blocker);
+
+    let pinned = snapshot_bytes(&path).unwrap().unwrap();
+    store.save(workspace, "둘째 정의", "c", "d").unwrap();
+    let latest = fs::read(&path).unwrap();
+    assert!(matches!(store.publish(&path, Some(&pinned), workspace, &[]), Err(MacroStoreError::ChangedSnapshot)));
+    assert_eq!(fs::read(path).unwrap(), latest);
+    assert_eq!(store.list(workspace).unwrap().len(), 2);
+}
+
+const CHILD_ROOT: &str = "JUEONY_MACRO_TEST_ROOT";
+const CHILD_MODE: &str = "JUEONY_MACRO_TEST_MODE";
+const PREFIX: &str = "jueony-macro-store-";
+
+#[test]
+fn writer_gate_is_per_workspace_across_windows_processes() {
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let root = PathBuf::from(root).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_str().unwrap().starts_with(PREFIX));
+        let workspaces = WorkspaceStore::open(&root).unwrap();
+        let workspaces = workspaces.state().workspaces();
+        let first = workspaces[0].id();
+        let other = workspaces[1].id();
+        let store = MacroStore::open(&root).unwrap();
+        assert_eq!(store.list(first).unwrap().len(), 1);
+        match std::env::var(CHILD_MODE).as_deref() {
+            Ok("busy") => {
+                assert!(matches!(store.save(first, "같은 업무", "a", "b"), Err(MacroStoreError::Busy)));
+                store.save(other, "다른 업무", "c", "d").unwrap();
+            }
+            Ok("retry") => { store.save(first, "같은 업무", "a", "b").unwrap(); }
+            _ => panic!("unknown macro-store child mode"),
+        }
+        return;
+    }
+
+    let scratch = tempfile::Builder::new().prefix(PREFIX).tempdir().unwrap();
+    let first = new_workspace(scratch.path(), "첫 업무");
+    let second = new_workspace(scratch.path(), "둘째 업무");
+    let store = MacroStore::open(scratch.path()).unwrap();
+    store.save(first, "기존 정의", "기존", "").unwrap();
+    let exclusive = lock_writers(&store.workspace_path(first, "lock").unwrap()).unwrap();
+    let run = |mode: &str| {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "macro_store::tests::writer_gate_is_per_workspace_across_windows_processes"])
+            .env(CHILD_ROOT, scratch.path()).env(CHILD_MODE, mode).output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    };
+    run("busy");
+    assert_eq!(store.list(first).unwrap().len(), 1);
+    assert_eq!(store.list(second).unwrap().len(), 1);
+    drop(exclusive);
+    run("retry");
+    assert_eq!(store.list(first).unwrap().len(), 2);
+    assert_eq!(store.list(second).unwrap().len(), 1);
+}
+
+#[test]
+#[ignore = "requires permission to create a Windows junction in the temporary fixture"]
+fn reparse_directory_snapshot_and_gate_do_not_redirect_reads_or_writes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let workspace = new_workspace(scratch.path(), "재분석 확인 업무");
+    let profile = scratch.path().join("profile");
+    let previous = scratch.path().join("previous");
+    let outside = scratch.path().join("outside");
+    for directory in [&profile, &outside] {
+        fs::create_dir(directory).unwrap();
+    }
+    let marker = outside.join("synthetic.txt");
+    fs::write(&marker, b"stay outside").unwrap();
+    let store = MacroStore::open(&profile).unwrap();
+    let saved = store.save(workspace, "기존 정의", "a", "b").unwrap();
+    let path = store.workspace_path(workspace, "json").unwrap();
+    let lock = store.workspace_path(workspace, "lock").unwrap();
+    let original = fs::read(&path).unwrap();
+
+    fs::rename(&profile, &previous).unwrap();
+    junction_to(&profile, &outside);
+    assert!(matches!(MacroStore::open(&profile), Err(MacroStoreError::InvalidDirectory)));
+    assert!(matches!(store.list(workspace), Err(MacroStoreError::InvalidDirectory)));
+    assert!(matches!(store.save(workspace, "잘못된 경로", "c", "d"), Err(MacroStoreError::InvalidDirectory)));
+    assert_eq!(fs::read(previous.join(path.file_name().unwrap())).unwrap(), original);
+    fs::remove_dir(&profile).unwrap();
+    fs::rename(&previous, &profile).unwrap();
+    assert!(store.list(workspace).unwrap() == vec![saved]);
+
+    fs::remove_file(&path).unwrap();
+    junction_to(&path, &outside);
+    assert!(matches!(store.list(workspace), Err(MacroStoreError::InvalidEntry)));
+    assert!(matches!(store.save(workspace, "잘못된 파일", "c", "d"), Err(MacroStoreError::InvalidEntry)));
+    assert_ne!(fs::symlink_metadata(&path).unwrap().file_attributes() & REPARSE_POINT, 0);
+    fs::remove_dir(&path).unwrap();
+
+    fs::remove_file(&lock).unwrap();
+    junction_to(&lock, &outside);
+    assert!(store.save(workspace, "잠금 연결", "c", "d").is_err());
+    assert_ne!(fs::symlink_metadata(&lock).unwrap().file_attributes() & REPARSE_POINT, 0);
+    assert!(!path.exists());
+    fs::remove_dir(&lock).unwrap();
+
+    // A file symlink may need broader Windows privileges than a directory junction.
+    match std::os::windows::fs::symlink_file(&marker, &path) {
+        Ok(()) => {
+            assert!(matches!(store.list(workspace), Err(MacroStoreError::InvalidEntry)));
+            assert!(matches!(store.save(workspace, "연결 파일", "c", "d"), Err(MacroStoreError::InvalidEntry)));
+            fs::remove_file(&path).unwrap();
+        }
+        Err(error) if matches!(error.raw_os_error(), Some(5 | 1314)) => {
+            eprintln!("Windows file symlink permission unavailable; actual junction fixtures passed");
+        }
+        Err(error) => panic!("failed to set up file symlink fixture: {error}"),
+    }
+    assert_eq!(fs::read(&marker).unwrap(), b"stay outside");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+}
+
+fn junction_to(junction: &Path, target: &Path) {
+    let output = Command::new("cmd.exe").args(["/d", "/c", "mklink", "/J"])
+        .arg(junction).arg(target).output().unwrap();
+    assert!(output.status.success(), "junction creation: {}", String::from_utf8_lossy(&output.stderr));
+}

@@ -14,6 +14,7 @@ const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_LIST_DIRECTORY: u32 = 0x0001;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 const FILE_SHARE_READ: u32 = 0x0001;
+const FILE_SHARE_WRITE: u32 = 0x0002;
 
 const MAX_PATH_COMPONENTS: usize = 128;
 const MAX_PATH_UNITS: usize = 32_766;
@@ -236,26 +237,34 @@ impl std::error::Error for LinkedFolderError {
     }
 }
 
-pub(super) struct CheckedDirectory {
+pub(crate) struct CheckedDirectory {
     path: PathBuf,
     ancestors: Vec<File>,
 }
 
 impl CheckedDirectory {
-    pub(super) fn open(path: &Path) -> Result<Self, LinkedFolderError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, LinkedFolderError> {
+        Self::open_shared(path, FILE_SHARE_READ)
+    }
+
+    pub(crate) fn open_for_store(path: &Path) -> Result<Self, LinkedFolderError> {
+        Self::open_shared(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
+    }
+
+    fn open_shared(path: &Path, share_mode: u32) -> Result<Self, LinkedFolderError> {
         let (mut path, components) = absolute_parts(path).ok_or(LinkedFolderError::InvalidRoot)?;
         let mut ancestors = Vec::with_capacity(components.len().max(1));
         if components.is_empty() {
-            ancestors.push(open_directory(&path)?);
+            ancestors.push(open_directory(&path, share_mode)?);
         }
         for component in components {
             path.push(component);
-            ancestors.push(open_directory(&path)?);
+            ancestors.push(open_directory(&path, share_mode)?);
         }
         Ok(Self { path, ancestors })
     }
 
-    pub(super) fn canonical_path(&self) -> Result<PathBuf, LinkedFolderError> {
+    pub(crate) fn canonical_path(&self) -> Result<PathBuf, LinkedFolderError> {
         let path = fs::canonicalize(&self.path)?;
         if absolute_parts(&path).is_none() {
             return Err(LinkedFolderError::InvalidRoot);
@@ -264,12 +273,12 @@ impl CheckedDirectory {
     }
 }
 
-fn open_directory(path: &Path) -> Result<File, LinkedFolderError> {
+fn open_directory(path: &Path, share_mode: u32) -> Result<File, LinkedFolderError> {
     // Open the component itself. Keep directory handles live so the components cannot be
     // renamed or replaced through an ordinary open between validation and enumeration.
     let file = OpenOptions::new()
         .access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(share_mode)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .open(path)?;
     let metadata = file.metadata()?;

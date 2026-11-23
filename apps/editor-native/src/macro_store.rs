@@ -1,0 +1,320 @@
+use std::fmt;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError};
+use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
+
+const SCHEMA: u32 = 1;
+const MAX_NAME_BYTES: usize = 512;
+const MAX_DEFINITIONS: usize = 128;
+const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+const REPARSE_POINT: u32 = 0x400;
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+const SHARE_READ: u32 = 1;
+const SHARE_WRITE: u32 = 2;
+const SHARE_DELETE: u32 = 4;
+
+#[derive(Debug)]
+pub enum MacroStoreError {
+    InvalidDirectory,
+    InvalidEntry,
+    InvalidWorkspace,
+    InvalidName,
+    InvalidDefinition(MacroRecipeError),
+    NameInUse,
+    WrongWorkspace,
+    ChangedDefinition,
+    UnsupportedSchema(u32),
+    CorruptSnapshot,
+    TooLarge,
+    Busy,
+    ChangedSnapshot,
+    Io(io::Error),
+}
+
+impl fmt::Display for MacroStoreError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use MacroStoreError::*;
+        output.write_str(match self {
+            InvalidDirectory | InvalidEntry => "반복 치환 정의의 저장 폴더나 파일을 확인하세요.",
+            InvalidWorkspace | WrongWorkspace => "반복 치환 정의를 관리할 업무를 확인하세요.",
+            InvalidName => "앞뒤 공백이나 제어 문자 없이 정의 이름을 입력하세요.",
+            InvalidDefinition(error) => return write!(output, "{error}"),
+            NameInUse => "이 업무에 같은 이름의 반복 치환 정의가 있습니다.",
+            ChangedDefinition => "선택한 정의가 바뀌었습니다. 목록을 다시 확인하세요.",
+            UnsupportedSchema(_) => "이 버전의 반복 치환 정의를 열 수 없습니다.",
+            CorruptSnapshot => "저장된 반복 치환 정의를 확인할 수 없습니다.",
+            TooLarge => "반복 치환 정의의 개수 또는 저장 크기 제한을 초과했습니다.",
+            Busy => "다른 창에서 이 업무의 반복 치환 정의를 저장하고 있습니다.",
+            ChangedSnapshot => "저장하는 동안 반복 치환 정의 목록이 변경되었습니다.",
+            Io(_) => "반복 치환 정의를 읽거나 저장할 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for MacroStoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::InvalidDefinition(error) => Some(error),
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for MacroStoreError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<LinkedFolderError> for MacroStoreError {
+    fn from(error: LinkedFolderError) -> Self {
+        match error {
+            LinkedFolderError::Io(error) => Self::Io(error),
+            _ => Self::InvalidDirectory,
+        }
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct MacroDefinition {
+    workspace: WorkspaceId,
+    entry: Entry,
+}
+
+impl MacroDefinition {
+    pub fn workspace(&self) -> WorkspaceId {
+        self.workspace
+    }
+
+    pub fn name(&self) -> &str {
+        &self.entry.name
+    }
+
+    pub fn needle_template(&self) -> &str {
+        &self.entry.needle_template
+    }
+
+    pub fn replacement_template(&self) -> &str {
+        &self.entry.replacement_template
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    name: String,
+    needle_template: String,
+    replacement_template: String,
+}
+
+#[derive(Deserialize)]
+struct SnapshotHeader {
+    schema: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot<D> {
+    schema: u32,
+    workspace: WorkspaceId,
+    definitions: D,
+}
+
+pub struct MacroStore {
+    directory: PathBuf,
+}
+
+impl MacroStore {
+    /// Uses an existing caller-owned local profile directory without creating state.
+    pub fn open(directory: &Path) -> Result<Self, MacroStoreError> {
+        let checked = CheckedDirectory::open_for_store(directory)?;
+        let directory = checked.canonical_path()?;
+        if directory.parent().is_none() {
+            return Err(MacroStoreError::InvalidDirectory);
+        }
+        Ok(Self { directory })
+    }
+
+    /// Reads just this workspace's validated definitions in exact name order.
+    pub fn list(&self, workspace: WorkspaceId) -> Result<Vec<MacroDefinition>, MacroStoreError> {
+        let path = self.workspace_path(workspace, "json")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let bytes = snapshot_bytes(&path)?;
+        Ok(decode_snapshot(bytes.as_deref(), workspace)?.into_iter()
+            .map(|entry| MacroDefinition { workspace, entry }).collect())
+    }
+
+    /// Stores templates with no variable bindings. A name can only be reused with identical templates.
+    pub fn save(
+        &self, workspace: WorkspaceId, name: &str, needle_template: &str, replacement_template: &str,
+    ) -> Result<MacroDefinition, MacroStoreError> {
+        if !valid_name(name) {
+            return Err(MacroStoreError::InvalidName);
+        }
+        BodyReplacementRecipe::new(needle_template, replacement_template).map_err(MacroStoreError::InvalidDefinition)?;
+        self.update(workspace, |definitions| {
+            let insertion = match definitions.binary_search_by(|entry| entry.name.as_str().cmp(name)) {
+                Ok(index) => {
+                    let entry = &definitions[index];
+                    if entry.needle_template != needle_template || entry.replacement_template != replacement_template {
+                        return Err(MacroStoreError::NameInUse);
+                    }
+                    return Ok((MacroDefinition { workspace, entry: entry.clone() }, false));
+                }
+                Err(index) => index,
+            };
+            if definitions.len() == MAX_DEFINITIONS {
+                return Err(MacroStoreError::TooLarge);
+            }
+            let entry = Entry { name: name.into(), needle_template: needle_template.into(),
+                replacement_template: replacement_template.into() };
+            definitions.insert(insertion, entry.clone());
+            Ok((MacroDefinition { workspace, entry }, true))
+        })
+    }
+
+    /// Removes the exact selected definition if it is still present in this workspace.
+    pub fn remove(&self, workspace: WorkspaceId, selected: &MacroDefinition) -> Result<bool, MacroStoreError> {
+        if selected.workspace() != workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        self.update(workspace, |definitions| {
+            let Ok(index) = definitions.binary_search_by(|entry| entry.name.as_str().cmp(selected.name())) else {
+                return Ok((false, false));
+            };
+            if definitions[index] != selected.entry {
+                return Err(MacroStoreError::ChangedDefinition);
+            }
+            definitions.remove(index);
+            Ok((true, true))
+        })
+    }
+
+    fn update<T>(
+        &self, workspace: WorkspaceId,
+        edit: impl FnOnce(&mut Vec<Entry>) -> Result<(T, bool), MacroStoreError>,
+    ) -> Result<T, MacroStoreError> {
+        let path = self.workspace_path(workspace, "json")?;
+        let lock = self.workspace_path(workspace, "lock")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _writer = lock_writers(&lock)?;
+        let previous = snapshot_bytes(&path)?;
+        let mut definitions = decode_snapshot(previous.as_deref(), workspace)?;
+        let (result, changed) = edit(&mut definitions)?;
+        if changed {
+            self.publish(&path, previous.as_deref(), workspace, &definitions)?;
+        }
+        Ok(result)
+    }
+
+    fn publish(
+        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, definitions: &[Entry],
+    ) -> Result<(), MacroStoreError> {
+        let data = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions })
+            .map_err(|_| MacroStoreError::CorruptSnapshot)?;
+        if data.len() > MAX_SNAPSHOT_BYTES {
+            return Err(MacroStoreError::TooLarge);
+        }
+        let mut staged = NamedTempFile::new_in(&self.directory)?;
+        let file = staged.as_file_mut();
+        file.write_all(&data)?;
+        file.sync_all()?;
+        file.seek(SeekFrom::Start(0))?;
+        if decode_snapshot(Some(&read_bounded(file)?), workspace)?.as_slice() != definitions {
+            return Err(MacroStoreError::CorruptSnapshot);
+        }
+        if snapshot_bytes(path)?.as_deref() != previous {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+        // Cooperating writers are serialized by the gate throughout the replacement.
+        match previous {
+            Some(_) => staged.persist(path),
+            None => staged.persist_noclobber(path),
+        }.map_err(|error| error.error)?;
+        Ok(())
+    }
+
+    fn workspace_path(&self, workspace: WorkspaceId, extension: &str) -> Result<PathBuf, MacroStoreError> {
+        let id = workspace.get();
+        if id == 0 {
+            return Err(MacroStoreError::InvalidWorkspace);
+        }
+        Ok(self.directory.join(format!("macro-definitions-{id}.{extension}")))
+    }
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_NAME_BYTES && name.trim() == name && !name.chars().any(char::is_control)
+}
+
+fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Entry>, MacroStoreError> {
+    let Some(bytes) = bytes else { return Ok(Vec::new()) };
+    let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+    if header.schema != SCHEMA {
+        return Err(MacroStoreError::UnsupportedSchema(header.schema));
+    }
+    let saved: Snapshot<Vec<Entry>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
+    if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
+        || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
+        || saved.definitions.iter().any(|entry| {
+            !valid_name(&entry.name) || BodyReplacementRecipe::new(&entry.needle_template, &entry.replacement_template).is_err()
+        })
+    {
+        return Err(MacroStoreError::CorruptSnapshot);
+    }
+    Ok(saved.definitions)
+}
+
+fn lock_writers(path: &Path) -> Result<File, MacroStoreError> {
+    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .share_mode(SHARE_READ | SHARE_WRITE).custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)?;
+    verify_regular(&lock)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(MacroStoreError::Busy),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+fn snapshot_bytes(path: &Path) -> Result<Option<Vec<u8>>, MacroStoreError> {
+    match OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_DELETE)
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(path)
+    {
+        Ok(file) => {
+            verify_regular(&file)?;
+            read_bounded(file).map(Some)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn verify_regular(file: &File) -> Result<(), MacroStoreError> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 {
+        return Err(MacroStoreError::InvalidEntry);
+    }
+    Ok(())
+}
+
+fn read_bounded(file: impl Read) -> Result<Vec<u8>, MacroStoreError> {
+    let mut data = Vec::new();
+    file.take(MAX_SNAPSHOT_BYTES as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_SNAPSHOT_BYTES {
+        return Err(MacroStoreError::TooLarge);
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+#[path = "macro_store_tests.rs"]
+mod tests;

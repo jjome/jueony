@@ -1,4 +1,5 @@
 mod linked_folders;
+pub(crate) use linked_folders::CheckedDirectory;
 mod model;
 mod store;
 

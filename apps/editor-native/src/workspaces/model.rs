@@ -16,6 +16,12 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 #[serde(transparent)]
 pub struct WorkspaceId(u64);
 
+impl WorkspaceId {
+    pub(crate) fn get(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ThreadId(u64);

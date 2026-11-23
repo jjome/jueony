@@ -12,6 +12,8 @@ mod host;
 mod history;
 mod jueony;
 pub mod macro_recipe;
+#[cfg(windows)]
+pub mod macro_store;
 #[path = "domain/model.rs"]
 mod model;
 #[cfg(windows)]

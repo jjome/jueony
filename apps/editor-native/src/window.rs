@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
@@ -35,8 +35,8 @@ use crate::{
     file_dialog,
     page::{STATUS_HEIGHT, Sheet, View},
     preview::Preview,
-    render::{Frame, Renderer},
-    tsf::{TSF_UPDATE_MESSAGE, TsfSession},
+    render::{DrawnCaret, Frame, Renderer, TextCaret},
+    tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
 };
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
@@ -195,7 +195,7 @@ unsafe extern "system" fn window_proc(
 
     match message {
         WM_PAINT => state.paint(hwnd),
-        WM_SIZE | WM_SETFOCUS => invalidate(hwnd),
+        WM_SIZE | WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
@@ -283,6 +283,12 @@ impl WindowState {
     fn tsf_update(&self, hwnd: HWND) {
         if !self.file_prompt.get() {
             self.drain_tsf(hwnd, false);
+            let redraw = self.tsf.try_borrow().ok().is_some_and(|tsf| {
+                tsf.as_ref().is_some_and(TsfSession::take_redraw)
+            });
+            if redraw {
+                invalidate(hwnd);
+            }
         }
     }
 
@@ -323,12 +329,17 @@ impl WindowState {
         synchronized && tsf.flush_callbacks().is_ok()
     }
 
-    fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32) {
-        let Some(viewport) = viewport_in_screen(hwnd, size, dpi) else { return };
+    fn publish_tsf_viewport(&self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, carets: Vec<DrawnCaret>) {
         if let Ok(tsf) = self.tsf.try_borrow() {
             if let Some(tsf) = tsf.as_ref() {
-                // A page's precise caret rectangles are published only when the engine supplies them.
-                let _ = tsf.update_geometry(viewport, Vec::new());
+                if let Some(viewport) = viewport_in_screen(hwnd, size, dpi) {
+                    let screen = carets.into_iter().filter_map(|caret| screen_caret(caret, viewport, dpi)).collect();
+                    if tsf.update_geometry(viewport, screen).is_err() {
+                        let _ = tsf.clear_geometry();
+                    }
+                } else {
+                    let _ = tsf.clear_geometry();
+                }
             }
         }
     }
@@ -340,24 +351,56 @@ impl WindowState {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
+                let snapshot = preview.paragraph_snapshot().ok();
+                let composing = self.tsf_is_composing();
+                let preedit = self.tsf.try_borrow().ok().and_then(|tsf| tsf.as_ref()?.appended_preedit())
+                    .filter(|transient| snapshot.is_some_and(|snapshot| {
+                        snapshot.version == transient.expected && snapshot.paragraph == transient.paragraph
+                    }));
+                let caret = snapshot.and_then(|snapshot| {
+                    if composing && preedit.is_none() {
+                        return None;
+                    }
+                    let byte = preedit.as_ref().map_or(snapshot.caret, |transient| transient.anchor);
+                    let position = snapshot.text.get(..byte)?.encode_utf16().count();
+                    Some(TextCaret {
+                        position: i32::try_from(position).ok()?,
+                        source: preview.body_caret_at(byte).ok()?,
+                    })
+                });
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
                     document_page: preview.page(),
                     notice: preview.notice(),
                     focused,
+                    caret,
+                    preedit: preedit.as_ref(),
                 };
                 match renderer.draw(hwnd, size, dpi, &frame) {
-                    Ok(()) => {
+                    Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        self.publish_tsf_viewport(hwnd, size, dpi);
+                        self.publish_tsf_viewport(hwnd, size, dpi, carets);
                     }
-                    Err(error) => self.paint_error.set(Some(error.code())),
+                    Err(error) => {
+                        self.paint_error.set(Some(error.code()));
+                        self.clear_tsf_viewport();
+                    }
                 }
             }
+        } else {
+            self.clear_tsf_viewport();
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
+    }
+
+    fn clear_tsf_viewport(&self) {
+        if let Ok(tsf) = self.tsf.try_borrow() {
+            if let Some(tsf) = tsf.as_ref() {
+                let _ = tsf.clear_geometry();
+            }
+        }
     }
 
     fn wheel(&self, hwnd: HWND, input: WPARAM) {
@@ -603,6 +646,20 @@ fn viewport_in_screen(hwnd: HWND, size: D2D_SIZE_U, dpi: u32) -> Option<RECT> {
     })
 }
 
+fn screen_caret(caret: DrawnCaret, viewport: RECT, dpi: u32) -> Option<CaretRect> {
+    let to_pixel = |origin: i32, dip: f32| {
+        let absolute = f64::from(origin) + (f64::from(dip) * f64::from(dpi) / 96.0).round();
+        (absolute >= f64::from(i32::MIN) && absolute <= f64::from(i32::MAX)).then_some(absolute as i32)
+    };
+    let left = to_pixel(viewport.left, caret.bounds.left)?;
+    let top = to_pixel(viewport.top, caret.bounds.top)?;
+    let right = to_pixel(viewport.left, caret.bounds.right)?.max(left.checked_add(1)?);
+    let bottom = to_pixel(viewport.top, caret.bounds.bottom)?.max(top.checked_add(1)?);
+    let screen = RECT { left, top, right, bottom };
+    let clipped = left < viewport.left || top < viewport.top || right > viewport.right || bottom > viewport.bottom;
+    Some(CaretRect { position: caret.position, screen, clipped })
+}
+
 fn dpi(hwnd: HWND) -> u32 {
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     if dpi == 0 { 96 } else { dpi }
@@ -631,6 +688,9 @@ mod tests {
         assert!(window.state.tsf.borrow().is_some());
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         window.draw_initial_frame().unwrap();
+        let (_, first_carets) = window.state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+        assert_eq!(first_carets.len(), 1);
+        assert_eq!(first_carets[0].position, 0);
 
         for unit in "한📝글".encode_utf16() {
             unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
@@ -657,8 +717,16 @@ mod tests {
         }
         .unwrap();
         assert_ne!(client_size(window.hwnd).unwrap(), before);
+        let mut zoomed = window.state.view.get();
+        zoomed.actual_size();
+        window.state.view.set(zoomed);
         window.state.first_frame.set(false);
         window.draw_initial_frame().unwrap();
+        let (viewport, zoomed_carets) = window.state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+        assert!(viewport.is_some());
+        assert_eq!(zoomed_carets.len(), 1);
+        assert_eq!(zoomed_carets[0].position, 1);
+        assert_ne!(zoomed_carets[0].screen, first_carets[0].screen);
 
         // UI Automation queries are routed from an MTA thread while the window thread pumps RPC.
         let hwnd = window.hwnd.0.addr();
@@ -679,6 +747,25 @@ mod tests {
         assert_eq!(name, "Jueony");
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
+    }
+
+    #[test]
+    fn maps_drawn_carets_at_150_percent_with_a_negative_monitor_origin() {
+        use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+        let viewport = RECT { left: -320, top: 27, right: 640, bottom: 400 };
+        let painted = DrawnCaret {
+            position: 4,
+            bounds: D2D_RECT_F { left: 12.0, top: 25.0, right: 13.0, bottom: 42.0 },
+        };
+        let mapped = screen_caret(painted, viewport, 144).unwrap();
+        assert_eq!(mapped.position, 4);
+        assert_eq!(mapped.screen, RECT { left: -302, top: 65, right: -300, bottom: 90 });
+        assert!(!mapped.clipped);
+        let with_scroll = DrawnCaret {
+            bounds: D2D_RECT_F { top: -25.0, bottom: -8.0, ..painted.bounds },
+            ..painted
+        };
+        assert!(screen_caret(with_scroll, viewport, 144).unwrap().clipped);
     }
 
     fn query_automation(hwnd: usize) -> Result<(String, bool, usize)> {

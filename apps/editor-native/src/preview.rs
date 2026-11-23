@@ -2,7 +2,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, FileError, Jueony,
+    BodyCaretRect, DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, FileError, Jueony,
     Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
@@ -64,6 +64,10 @@ impl Preview {
             text: self.editor.paragraph(self.version, paragraph)?,
             caret: self.caret.byte,
         })
+    }
+
+    pub fn body_caret_at(&self, byte: usize) -> Result<BodyCaretRect, DocumentError> {
+        self.editor.caret_rect(self.version, TextPosition { byte, ..self.caret })
     }
 
     pub fn apply_tsf_edit(&mut self, edit: PendingEdit) {

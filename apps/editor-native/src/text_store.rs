@@ -46,6 +46,15 @@ pub struct PendingEdit {
     pub caret: usize,
 }
 
+pub struct Preedit {
+    pub expected: DocumentVersion,
+    pub paragraph: Paragraph,
+    pub anchor: usize,
+    pub acp_start: i32,
+    pub caret: i32,
+    pub text: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct ParagraphSnapshot<'a> {
     pub version: DocumentVersion,
@@ -136,6 +145,25 @@ impl TextStore {
         self.composing
     }
 
+    pub fn appended_preedit(&self) -> Option<Preedit> {
+        if !self.is_composing() {
+            return None;
+        }
+        let staged = String::from_utf16(&self.units).ok()?;
+        let appended = staged.strip_prefix(&self.committed)?.to_owned();
+        if appended.is_empty() {
+            return None;
+        }
+        Some(Preedit {
+            expected: self.version,
+            paragraph: self.paragraph,
+            anchor: self.committed.len(),
+            acp_start: self.committed.encode_utf16().count() as i32,
+            caret: self.caret(),
+            text: appended,
+        })
+    }
+
     pub fn end_composition(&mut self) {
         self.composing = false;
     }
@@ -153,14 +181,17 @@ impl TextStore {
         }
         let start = equal_prefix(&self.committed, &staged);
         let suffix = equal_suffix(&self.committed[start..], &staged[start..]);
-        let caret_acp = if self.selection.active == ActiveEnd::Start { self.selection.start } else { self.selection.end };
         Ok(Some(PendingEdit {
             expected: current,
             paragraph,
             bytes: start..self.committed.len() - suffix,
             replacement: staged[start..staged.len() - suffix].to_owned(),
-            caret: byte_at_acp(&staged, caret_acp)?,
+            caret: byte_at_acp(&staged, self.caret())?,
         }))
+    }
+
+    fn caret(&self) -> i32 {
+        if self.selection.active == ActiveEnd::Start { self.selection.start } else { self.selection.end }
     }
 
     pub fn synchronize(&mut self, snapshot: ParagraphSnapshot<'_>) -> Result<Option<TextChange>, StoreError> {
@@ -340,9 +371,12 @@ mod tests {
         store.replace(0, 0, &[0x314e]).unwrap();
         store.replace(0, 1, &[0xd558]).unwrap();
         store.replace(0, 1, &[0xd55c]).unwrap();
+        let staged = store.appended_preedit().unwrap();
+        assert_eq!((staged.anchor, staged.acp_start, staged.caret, staged.text.as_str()), (0, 0, 1, "한"));
         assert!(store.pending_edit(original, FIRST).unwrap().is_none());
         assert_eq!(editor.paragraph(original, FIRST).unwrap(), "");
         store.end_composition();
+        assert!(store.appended_preedit().is_none());
         let edit = store.pending_edit(original, FIRST).unwrap().unwrap();
         let committed = editor.replace_text(ReplaceText {
             version: edit.expected,

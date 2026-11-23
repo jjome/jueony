@@ -1,4 +1,4 @@
-use jueony_editor_native::{DocumentPage, PageRect, PageTextRun};
+use jueony_editor_native::{BodyCaretRect, DocumentPage, PageRect, PageTextRun};
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
@@ -10,15 +10,27 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS, DWRITE_MEASURING_MODE_NATURAL,
     DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
-    IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_TEXT_METRICS, IDWriteTextFormat, IDWriteTextLayout,
 };
 use windows::core::{PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
+use crate::text_store::Preedit;
+
+pub struct TextCaret {
+    pub position: i32,
+    pub source: BodyCaretRect,
+}
+
+#[derive(Clone, Copy)]
+pub struct DrawnCaret {
+    pub position: i32,
+    pub bounds: D2D_RECT_F,
+}
 
 pub struct Frame<'a> {
     pub view: View,
@@ -26,6 +38,8 @@ pub struct Frame<'a> {
     pub document_page: Option<&'a DocumentPage>,
     pub notice: Option<&'static str>,
     pub focused: bool,
+    pub caret: Option<TextCaret>,
+    pub preedit: Option<&'a Preedit>,
 }
 
 pub struct Renderer {
@@ -60,7 +74,7 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<()> {
+    pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
         match self.draw_once(hwnd, size, dpi, frame) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
                 self.surface = None;
@@ -70,7 +84,7 @@ impl Renderer {
         }
     }
 
-    fn draw_once(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<()> {
+    fn draw_once(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
             self.surface = Some(Surface::new(&self.factory, hwnd, size, dpi)?);
         }
@@ -139,11 +153,24 @@ impl Surface {
         write: &IDWriteFactory,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
-    ) -> Result<()> {
+    ) -> Result<Vec<DrawnCaret>> {
         unsafe {
             let size = self.target.GetSize();
             let page = frame.view.page(size.width, size.height, frame.sheet);
             let paper = page_rect(&page);
+            let body_caret = frame.caret.as_ref().and_then(|caret| {
+                let shown_page = frame.document_page?.index;
+                page_body_caret(&page, shown_page, caret)
+            });
+            let composition = if let (Some(preedit), Some(anchor)) = (frame.preedit, body_caret) {
+                CompositionLayout::new(write, &paper, preedit, anchor.bounds)?
+            } else {
+                None
+            };
+            let carets = composition.as_ref().map_or_else(
+                || body_caret.into_iter().collect::<Vec<_>>(),
+                |overlay| overlay.carets.clone(),
+            );
             let spans = frame.document_page.map_or_else(
                 || Ok(Vec::new()),
                 |document| document.text.iter().filter(|run| !run.text.is_empty())
@@ -195,6 +222,20 @@ impl Surface {
                     );
                 }
             }
+            if let Some(composition) = &composition {
+                self.target.DrawTextLayout(
+                    composition.origin, &composition.layout, &self.text,
+                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+                self.target.FillRectangle(&composition.underline, &self.focus);
+            }
+            let active = frame.preedit.map(|preedit| preedit.caret)
+                .or_else(|| body_caret.map(|caret| caret.position));
+            if frame.focused {
+                if let Some(caret) = carets.iter().find(|caret| Some(caret.position) == active) {
+                    self.target.FillRectangle(&caret.bounds, &self.text);
+                }
+            }
             self.target.PopAxisAlignedClip();
             self.target.FillRectangle(&status, &self.status);
             self.target.DrawText(
@@ -205,9 +246,82 @@ impl Surface {
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 DWRITE_MEASURING_MODE_NATURAL,
             );
-            self.target.EndDraw(None, None)
+            self.target.EndDraw(None, None)?;
+            Ok(carets)
         }
     }
+}
+
+fn page_body_caret(page: &Page, shown_page: u32, caret: &TextCaret) -> Option<DrawnCaret> {
+    let source = caret.source;
+    if source.page_index != shown_page || ![source.x, source.y, source.height].iter().all(|value| value.is_finite()) {
+        return None;
+    }
+    let x = page.left + source.x as f32 * page.zoom;
+    let y = page.top + source.y as f32 * page.zoom;
+    let height = source.height as f32 * page.zoom;
+    caret_bounds(&page_rect(page), x, y, height)
+        .map(|bounds| DrawnCaret { position: caret.position, bounds })
+}
+
+fn caret_bounds(paper: &D2D_RECT_F, x: f32, y: f32, height: f32) -> Option<D2D_RECT_F> {
+    let bottom = y + height;
+    if !x.is_finite() || !y.is_finite() || !bottom.is_finite()
+        || height <= 0.0 || x < paper.left || x >= paper.right || y < paper.top || bottom > paper.bottom {
+        return None;
+    }
+    Some(D2D_RECT_F { left: x, top: y, right: (x + 1.0).min(paper.right), bottom })
+}
+
+struct CompositionLayout {
+    layout: IDWriteTextLayout,
+    origin: Vector2,
+    underline: D2D_RECT_F,
+    carets: Vec<DrawnCaret>,
+}
+
+impl CompositionLayout {
+    fn new(write: &IDWriteFactory, paper: &D2D_RECT_F, preedit: &Preedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
+        let text: Vec<_> = preedit.text.encode_utf16().collect();
+        let origin = Vector2::new(anchor.left, anchor.top);
+        let width = paper.right - origin.X;
+        let height = paper.bottom - origin.Y;
+        let font_size = ((anchor.bottom - anchor.top) * 0.8).max(1.0);
+        let layout = native_text_layout(write, &text, w!("Segoe UI"), font_size, width, height)?;
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        unsafe { layout.GetMetrics(&mut metrics)? };
+        if metrics.widthIncludingTrailingWhitespace > width || metrics.height > height {
+            return Ok(None);
+        }
+        let mut carets = Vec::new();
+        let mut offset = 0;
+        let mut last = 0;
+        for character in preedit.text.chars() {
+            if let Some(bounds) = composition_hit(&layout, paper, origin, offset, false)? {
+                carets.push(DrawnCaret { position: preedit.acp_start + offset as i32, bounds });
+            }
+            last = offset;
+            offset += character.len_utf16() as u32;
+        }
+        if let Some(bounds) = composition_hit(&layout, paper, origin, last, true)? {
+            carets.push(DrawnCaret { position: preedit.acp_start + offset as i32, bounds });
+        }
+        let y = (origin.Y + metrics.height).min(paper.bottom);
+        let underline = D2D_RECT_F {
+            left: origin.X, top: (y - 1.0).max(origin.Y),
+            right: origin.X + metrics.widthIncludingTrailingWhitespace, bottom: y,
+        };
+        Ok(Some(Self { layout, origin, underline, carets }))
+    }
+}
+
+fn composition_hit(
+    layout: &IDWriteTextLayout, paper: &D2D_RECT_F, origin: Vector2, position: u32, trailing: bool,
+) -> Result<Option<D2D_RECT_F>> {
+    let (mut x, mut y) = (0.0, 0.0);
+    let mut hit = DWRITE_HIT_TEST_METRICS::default();
+    unsafe { layout.HitTestTextPosition(position, trailing, &mut x, &mut y, &mut hit)? };
+    Ok(caret_bounds(paper, origin.X + x, origin.Y + y, hit.height))
 }
 
 struct TextSpan {
@@ -222,19 +336,11 @@ impl TextSpan {
         let text: Vec<_> = run.text.encode_utf16().collect();
         let size = (run.font_size as f32 * page.zoom).max(1.0);
         unsafe {
-            let format = write.CreateTextFormat(
-                PCWSTR(family.as_ptr()),
-                None::<&IDWriteFontCollection>,
-                DWRITE_FONT_WEIGHT_NORMAL,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                size,
-                w!("ko-KR"),
-            )?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            let layout = write.CreateTextLayout(
+            let layout = native_text_layout(
+                write,
                 &text,
-                &format,
+                PCWSTR(family.as_ptr()),
+                size,
                 (page.right - page.left).max(1.0),
                 (page.bottom - page.top).max(1.0),
             )?;
@@ -247,6 +353,19 @@ impl TextSpan {
             );
             Ok(Self { layout, origin })
         }
+    }
+}
+
+fn native_text_layout(
+    write: &IDWriteFactory, text: &[u16], family: PCWSTR, size: f32, width: f32, height: f32,
+) -> Result<IDWriteTextLayout> {
+    unsafe {
+        let format = write.CreateTextFormat(
+            family, None::<&IDWriteFontCollection>, DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ko-KR"),
+        )?;
+        format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        write.CreateTextLayout(text, &format, width, height)
     }
 }
 
@@ -276,5 +395,22 @@ const fn rgb(red: u8, green: u8, blue: u8) -> D2D1_COLOR_F {
         g: green as f32 / 255.0,
         b: blue as f32 / 255.0,
         a: 1.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suppresses_body_carets_beyond_the_rendered_page() {
+        let page = View::fit().page(800.0, 600.0, Sheet::A4);
+        let source = BodyCaretRect { page_index: 0, x: 25.0, y: 25.0, height: 16.0 };
+        assert!(page_body_caret(&page, 0, &TextCaret { position: 0, source }).is_some());
+        assert!(page_body_caret(&page, 1, &TextCaret { position: 0, source }).is_none());
+        assert!(page_body_caret(&page, 0, &TextCaret {
+            position: 0,
+            source: BodyCaretRect { y: -2.0, ..source },
+        }).is_none());
     }
 }

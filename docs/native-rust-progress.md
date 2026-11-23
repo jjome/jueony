@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 21 · 검증 1/246 · 부분 21 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 22 · 검증 1/246 · 부분 22 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -32,7 +32,7 @@
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 | 0/9 | 0/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#native-feature-objects) | 18 | 0/1 | 0/1 | — | [NR-15](#nr-15) |
-| [화면·메뉴·작업 창·단축키](#native-feature-ui) | 30 | 0/11 | 0/11 | 0/1 | [NR-16](#nr-16) |
+| [화면·메뉴·작업 창·단축키](#native-feature-ui) | 30 | 0/11 · 부분 1 | 0/11 · 부분 1 | 0/1 | [NR-16](#nr-16) |
 | [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#native-feature-security) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#native-feature-tools) | 23 | 0/3 | 0/3 | — | [NR-19](#nr-19) |
@@ -50,7 +50,7 @@
 | <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | 고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. · [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ◐ 진행 | ◐ 부분 | — | 실제 Win32·Direct2D 첫 화면·창 크기 변경·UI Automation 창 확인. 다중 DPI 및 장치 복구 실측 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ◐ 진행 | ◐ 부분 | — | 공개 편집·저장 바이트 왕복과 이력 단축키 연결. 선택 복원과 특수 영역 적용 진행 중. · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
-| <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 실제 두벌식과 엔진 본문 캐럿의 앱 좌표를 검증. Windows 화면 변환·선택·셀 IME 진행 중. · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) · [실제 Windows 두벌식 조합](evidence/native-rust/nr-04-tsf-korean-ime-windows.md) · [Windows 본문 캐럿 좌표](evidence/native-rust/nr-04-native-caret-geometry.md) |
+| <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 실제 두벌식 조합과 100% 화면 캐럿·ACP 좌표 확인. 선택·클립보드·셀 입력 및 DPI 실측 진행 중. · [실제 Windows 두벌식 조합](evidence/native-rust/nr-04-tsf-korean-ime-windows.md) · [Windows 본문 캐럿 좌표](evidence/native-rust/nr-04-native-caret-geometry.md) · [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 표 명령·셀 주소 및 두 형식 표시 영역 확인. Windows 마우스 셀 선택과 다중 쪽 보기 연결 진행 중. · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 셀 위치 검사](evidence/native-rust/nr-05-table-cell-regions.md) |
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ☑ 완료 | ☑ 완료 | — | 첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ◐ 진행 | ◐ 부분 | — | 선택 쪽 래퍼 PDF·한글 추출과 공개 앱 PDF 저장 검증. 창 내보내기·출력 비교·인쇄 진행 중. · [Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
@@ -208,7 +208,7 @@
 | [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | [A003](<features/06-editing-and-selection.md#a003>) 본문 범위 교체 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) |
 | [A004](<features/06-editing-and-selection.md#a004>) 본문 범위 삭제 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | [실제 Windows 두벌식 조합](evidence/native-rust/nr-04-tsf-korean-ime-windows.md) · [Windows 본문 캐럿 좌표](evidence/native-rust/nr-04-native-caret-geometry.md) |
+| [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | [실제 Windows 두벌식 조합](evidence/native-rust/nr-04-tsf-korean-ime-windows.md) · [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) |
 | [G110](<features/06-editing-and-selection.md#g110>) 본문 경계 선택과 기본 서식 단축키 | [NR-04](#nr-04) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G023](<features/06-editing-and-selection.md#g023>) 특수 공백·하이픈 입력 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G024](<features/06-editing-and-selection.md#g024>) 본문 책갈피와 탐색 이력 | [NR-10](#nr-10) · [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -378,7 +378,7 @@
 | [N019](<features/12-ui-and-shortcuts.md#n019>) 한글의 모든 리본·빠른 메뉴·문맥 메뉴 비교 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N020](<features/12-ui-and-shortcuts.md#n020>) 한글 대화상자 활성화 오류 재현·해결 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N021](<features/12-ui-and-shortcuts.md#n021>) 본문/표/특수 영역 전체 단축키 매트릭스 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
-| [N023](<features/12-ui-and-shortcuts.md#n023>) 큰 DPI·배율·좁은 화면 전체 환경 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N023](<features/12-ui-and-shortcuts.md#n023>) 큰 DPI·배율·좁은 화면 전체 환경 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) |
 
 </details>
 

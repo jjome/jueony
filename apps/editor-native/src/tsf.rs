@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, Error, GUID, HRESULT, IUnknown, Interface, PCWSTR, PWSTR, Ref, Result, implement};
 
-use crate::text_store::{ActiveEnd, Access, LockAction, Locks, ParagraphSnapshot, PendingEdit, Selection, StoreError, TextChange, TextStore};
+use crate::text_store::{ActiveEnd, Access, LockAction, Locks, ParagraphSnapshot, PendingEdit, Preedit, Selection, StoreError, TextChange, TextStore};
 
 pub const TSF_UPDATE_MESSAGE: u32 = WM_APP + 31;
 const VIEW_COOKIE: u32 = 1;
@@ -96,6 +96,14 @@ impl TsfSession {
 
     pub fn lock_is_active(&self) -> bool {
         self.state.holds(Access::Read)
+    }
+
+    pub fn appended_preedit(&self) -> Option<Preedit> {
+        self.state.projection.borrow().appended_preedit()
+    }
+
+    pub fn take_redraw(&self) -> bool {
+        self.state.redraw.replace(false)
     }
 
     #[cfg(test)]
@@ -189,6 +197,22 @@ impl TsfSession {
         Ok(())
     }
 
+    pub fn clear_geometry(&self) -> Result<()> {
+        let mut state = self.state.geometry.borrow_mut();
+        if state.viewport.is_some() {
+            self.state.wake()?;
+            *state = ViewGeometry::default();
+            self.state.geometry_changed.set(true);
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn geometry_snapshot(&self) -> (Option<RECT>, Vec<CaretRect>) {
+        let geometry = self.state.geometry.borrow();
+        (geometry.viewport, geometry.carets.clone())
+    }
+
     /// Run outside a TSF callback and after accepting or rejecting any returned edit.
     pub fn flush_callbacks(&self) -> Result<()> {
         if self.state.holds(Access::Read) || self.state.await_commit.get() {
@@ -271,6 +295,7 @@ struct StoreState {
     await_commit: Cell<bool>,
     posted: Cell<bool>,
     geometry_changed: Cell<bool>,
+    redraw: Cell<bool>,
     geometry: RefCell<ViewGeometry>,
 }
 
@@ -284,6 +309,7 @@ impl StoreState {
             await_commit: Cell::new(false),
             posted: Cell::new(false),
             geometry_changed: Cell::new(false),
+            redraw: Cell::new(false),
             geometry: RefCell::new(ViewGeometry::default()),
         }
     }
@@ -325,6 +351,7 @@ impl StoreState {
             self.await_commit.set(true);
         }
         self.geometry.borrow_mut().carets.clear();
+        self.redraw.set(true);
     }
 }
 
@@ -357,6 +384,14 @@ fn verify_view(view: u32) -> Result<()> {
 fn contains_rect(outer: RECT, inner: RECT) -> bool {
     inner.left >= outer.left && inner.top >= outer.top
         && inner.right <= outer.right && inner.bottom <= outer.bottom
+}
+
+fn intersect_rect(a: RECT, b: RECT) -> Option<RECT> {
+    let clipped = RECT {
+        left: a.left.max(b.left), top: a.top.max(b.top),
+        right: a.right.min(b.right), bottom: a.bottom.min(b.bottom),
+    };
+    (clipped.left < clipped.right && clipped.top < clipped.bottom).then_some(clipped)
 }
 
 unsafe fn write<T>(out: *mut T, value: T) -> Result<()> {
@@ -471,7 +506,9 @@ impl ITextStoreACP_Impl for ComStore_Impl {
             end: selection.acpEnd,
             active,
             interim: selection.style.fInterimChar.as_bool(),
-        }).map_err(store_error)
+        }).map_err(store_error)?;
+        self.state.redraw.set(true);
+        Ok(())
     }
 
     fn GetText(&self, start: i32, end: i32, plain: PWSTR, capacity: u32, plain_count: *mut u32,
@@ -624,7 +661,12 @@ impl ITextStoreACP_Impl for ComStore_Impl {
             bounds.bottom = bounds.bottom.max(caret.screen.bottom);
             any_clipped |= caret.clipped;
         }
-        unsafe { write(rect, bounds)?; write(clipped, BOOL::from(any_clipped)) }
+        let viewport = geometry.viewport.ok_or_else(|| Error::from_hresult(TS_E_NOLAYOUT))?;
+        let visible = intersect_rect(viewport, bounds);
+        unsafe {
+            write(rect, visible.unwrap_or_default())?;
+            write(clipped, BOOL::from(any_clipped || visible != Some(bounds)))
+        }
     }
 
     fn GetScreenExt(&self, view: u32) -> Result<RECT> {
@@ -641,10 +683,12 @@ impl ITextStoreACP_Impl for ComStore_Impl {
 impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
     fn OnStartComposition(&self, _view: Ref<ITfCompositionView>) -> Result<BOOL> {
         self.state.wake()?;
+        self.state.redraw.set(true);
         Ok(BOOL::from(self.state.projection.borrow_mut().begin_composition()))
     }
 
     fn OnUpdateComposition(&self, _view: Ref<ITfCompositionView>, _new_range: Ref<ITfRange>) -> Result<()> {
+        self.state.redraw.set(true);
         self.state.wake()
     }
 
@@ -652,6 +696,7 @@ impl ITfContextOwnerCompositionSink_Impl for ComStore_Impl {
         self.state.wake()?;
         self.state.projection.borrow_mut().end_composition();
         self.state.await_commit.set(true);
+        self.state.redraw.set(true);
         Ok(())
     }
 }

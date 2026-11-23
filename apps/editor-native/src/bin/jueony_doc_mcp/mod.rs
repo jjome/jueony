@@ -241,6 +241,69 @@ mod tests {
     use std::{cell::Cell, fs};
 
     #[test]
+    fn approved_complex_copy_keeps_readonly_source_and_concurrent_target() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = Root::open(folder.path()).unwrap();
+        let fixture = include_bytes!("../../../tests/fixtures/nr17-multipage-nested.hwpx");
+        let source = folder.path().join("complex.hwpx");
+        fs::write(&source, fixture).unwrap();
+        let permissions = fs::metadata(&source).unwrap().permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&source, readonly).unwrap();
+        let mut editor = open();
+        let version = editor.open_file(source.clone()).unwrap();
+        // Select an ordinary body paragraph, since the fixture also has protected control anchors.
+        let (paragraph, expected, replacement) = (0..32).find_map(|index| {
+            let mut probe = open();
+            let document = probe.open_document(fixture).unwrap();
+            let paragraph = Paragraph { section: 0, index };
+            let expected = probe.paragraph(document, paragraph).ok()?.to_owned();
+            if expected.is_empty() || expected.chars().any(char::is_control) {
+                return None;
+            }
+            let replacement = format!("가{}", &expected[expected.chars().next()?.len_utf8()..]);
+            if replacement == expected { return None; }
+            probe.replace_text(ReplaceText {
+                version: document, range: TextRange { paragraph, bytes: 0..expected.len() },
+                replacement: &replacement,
+            }).ok()?;
+            Some((paragraph, expected, replacement))
+        }).expect("complex fixture should include editable body text");
+        let reviewed = |target: &str| Proposal {
+            source: "complex.hwpx".into(), target: target.into(),
+            source_sha256: format!("{:x}", Sha256::digest(fixture)),
+            section: 0, paragraph: paragraph.index, expected: expected.clone(), replacement: replacement.clone(),
+        };
+        let taken = folder.path().join("claimed.hwpx");
+        let result = root.copy(reviewed("claimed.hwpx"), |_| {
+            assert!(fs::OpenOptions::new().write(true).open(&source).is_err());
+            fs::write(&taken, b"concurrent").unwrap();
+            true
+        });
+        assert!(result.unwrap_err().contains("TargetExists"));
+        assert_eq!(fs::read(&taken).unwrap(), b"concurrent");
+        let approved = root.copy(reviewed("copy.hwpx"), |_| true).unwrap();
+        let copy_path = folder.path().join("copy.hwpx");
+        let saved = fs::read(&copy_path).unwrap();
+        assert_eq!(approved["outputSha256"], format!("{:x}", Sha256::digest(&saved)));
+        assert!(!fs::metadata(&copy_path).unwrap().permissions().readonly());
+        let copy = editor.open_file(copy_path).unwrap();
+        assert_eq!(editor.paragraph(copy, paragraph).unwrap(), replacement);
+        let original_pages = editor.page_layout(version, 0..2).unwrap().pages;
+        let copy_pages = editor.page_layout(copy, 0..2).unwrap().pages;
+        assert_eq!(original_pages.len(), 2);
+        assert_eq!(copy_pages.len(), 2);
+        for (before, after) in original_pages.iter().zip(&copy_pages) {
+            assert_eq!(before.pictures, after.pictures);
+            assert_eq!(before.tables, after.tables);
+        }
+        assert_eq!(fs::read(&source).unwrap(), fixture);
+        assert!(fs::metadata(&source).unwrap().permissions().readonly());
+        fs::set_permissions(source, permissions).unwrap();
+    }
+
+    #[test]
     fn stdio_requires_local_approval_and_preserves_files() {
         let folder = tempfile::tempdir().unwrap();
         let root = Root::open(folder.path()).unwrap();

@@ -253,13 +253,49 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
-    /// Apply a merge or split as one versioned Undo entry.
+    /// Resolve a template for each selected cell and store the formulas in one versioned edit.
+    pub fn fill_table_formulas(
+        &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.fill_table_formulas(version, request)
+    }
+
+    /// Read the destination dates for the specified selection and interval.
+    pub fn preview_table_dates(
+        &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_dates(version, seed, through, step)
+    }
+
+    /// Read proposed integer values after the first two cells, in selection order.
+    pub fn preview_table_integers(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_integers(version, first, through)
+    }
+
+    /// Fill an integer series in one versioned edit, using the first two cells as seeds.
+    pub fn fill_table_integers(
+        &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        self.host.fill_table_integers(version, first, through)
+    }
+
+    /// Apply a manual calculation or date fill at the supplied document revision.
+    pub fn edit_table_values(
+        &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        self.host.edit_table_values(version, edit)
+    }
+
+    /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
         self.host.can_edit_table_span(version, table, edit)
     }
 
+    /// Apply a merge or split as one versioned Undo entry.
     pub fn edit_table_span(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -435,6 +471,12 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_default_tab_spacing(version, section, spacing)
+    }
+
+    pub(crate) fn project_table_cells(
+        &self, version: DocumentVersion, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        self.host.project_table_cells(version, pages)
     }
 
     pub fn section_page_setup(

@@ -1,3 +1,4 @@
+use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -86,7 +87,7 @@ use crate::{
         ApprovedModelRequest, confirm_macro_edit, confirm_model_request,
         show_document_comparison, show_model_response,
     },
-    model_job::{ModelJob, load_saved_key, provider_label, remember_key},
+    model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
     n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
@@ -101,8 +102,8 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::confirm_reference_transfer,
-    reference_selection_dialog::{SelectedWorkspaceCitation, select_workspace_citation},
+    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
@@ -558,6 +559,10 @@ impl WindowState {
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
+            MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
+            MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
             MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
@@ -722,8 +727,13 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
+                let instruction = if provider == ProviderId::OpenAiResponses {
+                    "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
+                } else {
+                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
+                };
                 let prompt = format!(
-                    "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
+                    "{instruction}\n\n{}",
                     edit.selected_text(),
                 );
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
@@ -778,7 +788,7 @@ impl WindowState {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references);
+        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, edit.is_some());
         match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
@@ -806,10 +816,17 @@ impl WindowState {
         let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
-        match worker.finish() {
-            Ok(Ok(result)) => match edit {
+        let cancellation = worker.cancellation();
+        let result = worker.finish();
+        match result {
+            _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
+                Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::Text(result))) => match edit {
                 Some(edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
-                    // The existing rewrite provider returns a literal paragraph for the one selected slot.
+                    // Text-only rewrite providers return a literal paragraph for the selected slot.
                     id: "rewrite".to_owned(), name: REPLACE_BODY_TOOL.to_owned(), slot: 0,
                     replacement: result.text,
                 }]),
@@ -1488,8 +1505,45 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+        let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
+        for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
+            command.set_available(menu, date_available);
+        }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         true
+    }
+
+    fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
+        let (title, selection_help) = match kind {
+            TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "YYYY-MM-DD 날짜로 시작하는 한 행 또는 열과 날짜 범위를 확인하세요."),
+        };
+        if self.tsf_is_composing() || self.file_prompt.get() {
+            return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let proposal = self.preview.borrow().preview_table_fill(kind);
+        let proposal = match proposal {
+            Ok(proposal) => proposal,
+            Err(_) => return self.set_notice(hwnd, selection_help),
+        };
+        let count = proposal.values.len();
+        let sample = proposal.values.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let suffix = if count > 8 { ", …" } else { "" };
+        let question: Vec<_> = format!("대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title,
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        if confirmed && !self.tsf_is_composing() && !self.file_prompt.get() {
+            self.run_edit_key(hwnd, |preview| match preview.apply_table_fill(proposal) {
+                Ok(()) => preview.show_notice("셀 채우기를 적용했습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
+            });
+        }
     }
 
     fn run_table_span_command(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
@@ -2271,12 +2325,25 @@ fn file_error_message(error: FileError) -> &'static str {
 }
 
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
-    Option<(WorkspaceStore, SelectedWorkspaceCitation)>, Box<dyn std::error::Error>,
+    Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_pdf_source() {
+        return select_reference_from_directory(hwnd, &directory, Some(pdf_tool));
+    }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
-    let store = WorkspaceStore::open(&directory)?;
-    let selected = select_workspace_citation(hwnd, &store, WorkspaceStore::read_linked_document)?;
+    select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
+}
+
+fn select_reference_from_directory(
+    hwnd: HWND, directory: &Path, pdf_tool: Option<PathBuf>,
+) -> std::result::Result<Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>> {
+    let mut store = WorkspaceStore::open(directory)?;
+    let pdf = pdf_tool.as_deref().map(|path| {
+        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
+    }).transpose()?;
+    let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document)?;
     Ok(selected.map(|source| (store, source)))
 }
 
@@ -2298,8 +2365,15 @@ fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<Api
 fn spawn_window_model(
     selection: ModelSelection, prompt: String,
     consent: jueony_editor_native::model_runtime::NetworkConsent,
-    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    if rewrite && selection.provider() == ProviderId::OpenAiResponses {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
+        }
+        return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
+    }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {
         return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
@@ -2332,8 +2406,16 @@ fn current_macro_workspace(
 }
 
 fn approve_reference_request(
-    hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation, model: &ModelSelection,
+    hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
 ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
+    let source = match source {
+        SelectedReference::Native(source) => source,
+        SelectedReference::Pdf { references, citation } => {
+            let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
+        }
+    };
     let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;
     let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
     check_reference_source(store, source)?;

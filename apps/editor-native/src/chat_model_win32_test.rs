@@ -141,6 +141,7 @@ fn chat_record_win32_model_selection_and_stale_review() {
     let (selection, consent) = chat.confirm(approved.selection).unwrap();
     let output = ModelJob::spawn_with(DummyProvider, selection, approved.prompt, consent,
         Arc::new(ApiKey::new("synthetic-only".into()).unwrap()), None).unwrap().finish().unwrap().unwrap();
+    let crate::model_job::ModelOutput::Text(output) = output else { panic!("expected text output") };
     assert_eq!(output.selection.provider(), gemini);
     assert_eq!(output.text, "합성 응답");
 

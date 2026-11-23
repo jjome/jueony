@@ -23,7 +23,11 @@ pub mod model_runtime;
 #[cfg(windows)]
 pub mod reference_index;
 #[cfg(windows)]
+pub mod pdf_reference;
+#[cfg(windows)]
 pub mod reference_transfer;
+#[cfg(windows)]
+pub mod temporary_references;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
@@ -49,5 +53,5 @@ pub use model::{
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
-    TableDimensions, TableRowReceipt, TableSpanEdit, TextPosition, TextRange,
+    TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };

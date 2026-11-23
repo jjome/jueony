@@ -11,7 +11,12 @@ use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-type ModelResult = Result<GenerationOutcome, ModelFailure>;
+pub(crate) enum ModelOutput {
+    Text(GenerationOutcome),
+    OpenAiRewrite(Vec<u8>),
+}
+
+type ModelResult = Result<ModelOutput, ModelFailure>;
 
 pub(crate) fn provider_label(provider: ProviderId) -> &'static str {
     match provider {
@@ -51,6 +56,24 @@ pub(crate) struct ModelJob {
 }
 
 impl ModelJob {
+    pub(crate) fn spawn_openai_rewrite(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        Self::spawn_openai_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            OpenAiResponses::new().generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
+        })
+    }
+
+    pub(crate) fn spawn_openai_rewrite_with(
+        selection: ModelSelection, prompt: String, consent: NetworkConsent,
+        complete: impl FnOnce(GenerationRequest<'_>, &Cancellation) -> Result<Vec<u8>, ModelFailure> + Send + 'static,
+    ) -> io::Result<Self> {
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            complete(request, cancellation).map(ModelOutput::OpenAiRewrite)
+        })
+    }
+
     pub(crate) fn spawn(
         selection: ModelSelection,
         prompt: String,
@@ -87,20 +110,28 @@ impl ModelJob {
         key: Arc<ApiKey>,
         references: Option<ModelReferenceData>,
     ) -> io::Result<Self> {
-        let cancellation = Cancellation::default();
-        let interrupt = cancellation.clone();
-        let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || {
+        Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             match references {
-                Some(data) => provider.generate_with_references(request, data, &key, &interrupt, REQUEST_TIMEOUT),
-                None => provider.generate(request, &key, &interrupt, REQUEST_TIMEOUT),
-            }
-        })?;
+                Some(data) => provider.generate_with_references(request, data, &key, cancellation, REQUEST_TIMEOUT),
+                None => provider.generate(request, &key, cancellation, REQUEST_TIMEOUT),
+            }.map(ModelOutput::Text)
+        })
+    }
+
+    fn start(job: impl FnOnce(&Cancellation) -> ModelResult + Send + 'static) -> io::Result<Self> {
+        let cancellation = Cancellation::default();
+        let interrupt = cancellation.clone();
+        let thread = thread::Builder::new().name("jueony-model-request".into()).spawn(move || job(&interrupt))?;
         Ok(Self { cancellation, thread })
     }
 
     pub(crate) fn cancel(&self) {
         self.cancellation.cancel();
+    }
+
+    pub(crate) fn cancellation(&self) -> Cancellation {
+        self.cancellation.clone()
     }
 
     pub(crate) fn is_finished(&self) -> bool {
@@ -125,7 +156,7 @@ mod tests {
             _: &ApiKey,
             _: &Cancellation,
             timeout: Duration,
-        ) -> ModelResult {
+        ) -> Result<GenerationOutcome, ModelFailure> {
             assert_ne!(thread::current().id(), self.0);
             assert_eq!(request.selection.name(), "synthetic-model");
             assert_eq!(request.prompt, "사용자가 입력한 문장");
@@ -143,6 +174,7 @@ mod tests {
         let result = ModelJob::spawn_with(
             SyntheticProvider(thread::current().id()), model, "사용자가 입력한 문장".into(), consent, key, None,
         ).unwrap().finish().unwrap().unwrap();
+        let ModelOutput::Text(result) = result else { panic!("expected text output") };
         assert_eq!(result.text, "합성 결과");
     }
 

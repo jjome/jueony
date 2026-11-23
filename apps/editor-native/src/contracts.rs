@@ -22,6 +22,8 @@ pub enum DocumentError {
     InvalidPageRange,
     InvalidPageGeometry,
     InvalidTableWidth,
+    InvalidTableFormula,
+    InvalidTableDate,
     InvalidPoint,
     Unsupported,
     InvalidDocument,
@@ -243,6 +245,26 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn fill_table_formulas(
+        &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError>;
+
+    fn preview_table_dates(
+        &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn preview_table_integers(
+        &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn fill_table_integers(
+        &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError>;
+
+    /// Return the value result and whether the document changed. Errors preserve the document.
+    fn edit_table_values(
+        &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
 
     /// Apply one table-span transaction. Errors preserve the document.
@@ -298,6 +320,12 @@ pub(crate) trait DocumentEngine {
         document: &Self::Document,
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError>;
+
+    fn project_table_cells(
+        &self, _document: &Self::Document, _pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 

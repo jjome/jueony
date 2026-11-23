@@ -341,6 +341,15 @@ mod tests {
                 }
             }
         }
+        for (id, command) in [
+            (1016, MenuCommand::Find),
+            (1017, MenuCommand::Replace),
+            (1070, MenuCommand::CalculateTableCell),
+            (1500, MenuCommand::InsertSectionBreak),
+        ] {
+            assert!(ids.contains(&id));
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));
+        }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());
         let recent_paths = [PathBuf::from(r"C:\회의 A&B\보고서.hwp"), PathBuf::from(r"D:\초안\보고서.hwpx")];
         populate_recent_menu(recent, &recent_paths).unwrap();

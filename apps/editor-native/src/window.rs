@@ -70,6 +70,9 @@ mod window_model_agent_test;
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_g019_test.rs"]
+mod g019_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
@@ -967,9 +970,11 @@ impl WindowState {
                 return false;
             }
         }
-        !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
-            tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
-        })
+        !self.file_prompt.get()
+            && self.preview.try_borrow().is_ok_and(|preview| !preview.has_body_span())
+            && self.tsf.try_borrow().ok().is_some_and(|tsf| {
+                tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
+            })
     }
 
     fn cell_has_focus(&self) -> bool {
@@ -1247,7 +1252,11 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
-                    search: preview.cell_search_fragments(),
+                    search: if preview.has_body_span() {
+                        preview.body_span_fragments()
+                    } else {
+                        preview.cell_search_fragments()
+                    },
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {

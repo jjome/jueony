@@ -69,6 +69,7 @@ use crate::{
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::select_printer,
+    print_preview::show_print_preview,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
     profile_directory::{ProfileArea, ProfileDirectory},
@@ -108,6 +109,7 @@ enum FileCommand {
     InsertTable,
     ExportPdf,
     Print,
+    PrintPreview,
     Recover,
     ChatHistory,
     MacroReplace,
@@ -478,6 +480,7 @@ impl WindowState {
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
+            MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
@@ -1368,6 +1371,7 @@ impl WindowState {
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
+            FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::CompareBody => self.compare_document(hwnd),
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
@@ -1790,6 +1794,23 @@ impl WindowState {
                 let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
                 show_file_error(hwnd, &format!("인쇄 작업을 시작할 수 없습니다. {error}"));
             }
+        }
+    }
+
+    fn preview_print(&self, hwnd: HWND) {
+        let content = {
+            let preview = self.preview.borrow();
+            preview.page_count().and_then(|count| {
+                let range = 0..count;
+                preview.print_pdf(range.clone()).map(|pdf| (pdf, range))
+            })
+        };
+        let (pdf, range) = match content {
+            Ok(content) => content,
+            Err(_) => return self.set_notice(hwnd, "인쇄 미리보기를 위한 문서 쪽을 만들 수 없습니다."),
+        };
+        if let Err(error) = show_print_preview(hwnd, pdf, range) {
+            self.set_notice(hwnd, error.to_string());
         }
     }
 

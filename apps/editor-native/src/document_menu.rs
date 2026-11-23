@@ -52,6 +52,7 @@ pub(crate) enum MenuCommand {
     MacroLibrary,
     EditHeader,
     EditFooter,
+    PrintPreview,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -66,6 +67,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
+        (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),

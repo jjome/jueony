@@ -45,6 +45,8 @@ mod preview;
 #[cfg(windows)]
 mod print_dialog;
 #[cfg(windows)]
+mod print_preview;
+#[cfg(windows)]
 mod print_raster;
 #[cfg(windows)]
 mod print_sink;

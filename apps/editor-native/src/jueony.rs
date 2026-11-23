@@ -3,7 +3,7 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, PageLayout, Paragraph,
+    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentVersion, EditReceipt, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -82,6 +82,11 @@ impl Jueony {
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
+    }
+
+    /// Returns actual engine geometry for a valid body position at the current version.
+    pub fn caret_rect(&self, version: DocumentVersion, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
+        self.host.caret_rect(version, at)
     }
 
     /// Renders the specified zero-based, half-open page range at the requested version.

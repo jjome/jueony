@@ -1,6 +1,6 @@
 use crate::model::{
-    CellParagraph, CellTextPosition, CellTextRange, PageLayout, Paragraph, TableAddress,
-    TextPosition, TextRange,
+    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, PageLayout, Paragraph,
+    TableAddress, TextPosition, TextRange,
 };
 use std::ops::Range;
 
@@ -107,4 +107,6 @@ pub(crate) trait DocumentEngine {
     ) -> Result<PageLayout, DocumentError>;
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
+
+    fn caret_rect(&self, document: &Self::Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError>;
 }

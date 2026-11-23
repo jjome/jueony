@@ -37,6 +37,15 @@ pub struct TextPosition {
     pub byte: usize,
 }
 
+/// Zero-based page and caret coordinates in page-local device-independent pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyCaretRect {
+    pub page_index: u32,
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EditReceipt {
     pub version: DocumentVersion,

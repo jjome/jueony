@@ -128,6 +128,16 @@ pub struct Rect {
     pub height: f64,
 }
 
+/// A body caret in page-local device-independent pixels (1/96 inch).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaretRect {
+    /// Zero-based page index.
+    pub page_index: u32,
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
     pub index: u32,
@@ -178,6 +188,14 @@ pub enum EditDocumentError {
 pub enum LayoutDocumentError {
     InvalidPageRange,
     LayoutFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaretRectError {
+    ParagraphNotFound,
+    InvalidPosition,
+    UnsupportedContent,
+    GeometryUnavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +251,12 @@ document_error!(EditDocumentError,
 document_error!(LayoutDocumentError,
     LayoutDocumentError::InvalidPageRange => "Invalid page range",
     LayoutDocumentError::LayoutFailed => "Could not lay out the document",
+);
+document_error!(CaretRectError,
+    CaretRectError::ParagraphNotFound => "Body paragraph not found",
+    CaretRectError::InvalidPosition => "Caret position must be a UTF-8 boundary within the paragraph",
+    CaretRectError::UnsupportedContent => "This body paragraph has unsupported caret positions",
+    CaretRectError::GeometryUnavailable => "Could not resolve caret geometry",
 );
 document_error!(PdfExportError,
     PdfExportError::InvalidPageRange => "PDF export requires a non-empty range of existing pages",
@@ -320,6 +344,11 @@ impl Document {
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
+    }
+
+    /// Look up the caret for a committed UTF-8 position in a plain body paragraph.
+    pub fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
+        self.inner.caret_rect(position)
     }
 
     /// Return a print-profile PDF for a non-empty range without writing an output file.

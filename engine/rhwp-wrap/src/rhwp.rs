@@ -10,9 +10,10 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use crate::{
-    AppliedCellEdit, AppliedEdit, BodyParagraph, CellParagraph, CellTextPosition, CellTextRange,
-    CheckpointError, CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError,
-    EncodeDocumentError, LayoutDocumentError, NewDocument, OpenDocumentError, Page, PageLayout,
+    AppliedCellEdit, AppliedEdit, BodyParagraph, CaretRect, CaretRectError, CellParagraph,
+    CellTextPosition, CellTextRange, CheckpointError, CreateDocumentError, DocumentEdit,
+    DocumentFormat, EditDocumentError, EncodeDocumentError, LayoutDocumentError, NewDocument,
+    OpenDocumentError, Page, PageLayout,
     PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress, TextPosition,
     TextRange,
 };
@@ -380,6 +381,30 @@ impl EngineDocument {
         Ok(PageLayout { total_pages, pages })
     }
 
+    pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
+        let target = position.paragraph;
+        let paragraph = editable_paragraph(&self.core, target).map_err(|error| match error {
+            EditDocumentError::ParagraphNotFound => CaretRectError::ParagraphNotFound,
+            _ => CaretRectError::UnsupportedContent,
+        })?;
+        if has_unmapped_annotations(paragraph) {
+            return Err(CaretRectError::UnsupportedContent);
+        }
+        let scalar_offset = paragraph
+            .text
+            .get(..position.byte)
+            .ok_or(CaretRectError::InvalidPosition)?
+            .chars()
+            .count();
+        let response = self
+            .core
+            .get_cursor_rect_native(target.section, target.paragraph, scalar_offset)
+            .map_err(|_| CaretRectError::GeometryUnavailable)?;
+        parse_body_caret_rect(&response)
+            .filter(|rect| rect.page_index < self.core.page_count())
+            .ok_or(CaretRectError::GeometryUnavailable)
+    }
+
     pub(super) fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
         if range.0.is_empty() || range.0.end > self.core.page_count() {
             return Err(PdfExportError::InvalidPageRange);
@@ -406,6 +431,37 @@ impl EngineDocument {
         }
         Ok(document.into_bytes())
     }
+}
+
+fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
+    // The pinned body query emits exactly four ordered scalar fields. Keep this
+    // decoding at the adapter boundary and fail closed on a schema change.
+    let mut fields = response
+        .trim()
+        .strip_prefix('{')?
+        .strip_suffix('}')?
+        .split(',');
+    let page_index = caret_field(fields.next()?, "\"pageIndex\"")?;
+    let x: f64 = caret_field(fields.next()?, "\"x\"")?;
+    let y: f64 = caret_field(fields.next()?, "\"y\"")?;
+    let height: f64 = caret_field(fields.next()?, "\"height\"")?;
+    if fields.next().is_some()
+        || !x.is_finite()
+        || !y.is_finite()
+        || !height.is_finite()
+        || height <= 0.0
+    {
+        return None;
+    }
+    Some(CaretRect { page_index, x, y, height })
+}
+
+fn caret_field<T: std::str::FromStr>(field: &str, expected_name: &str) -> Option<T> {
+    let (name, value) = field.split_once(':')?;
+    if name.trim() != expected_name {
+        return None;
+    }
+    value.trim().parse().ok()
 }
 
 fn pdf_page_tree_count(bytes: &[u8]) -> Option<usize> {

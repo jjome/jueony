@@ -1,6 +1,6 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    CellParagraph, CellTextPosition, CellTextRange, DocumentPage, PageLayout, PageRect,
+    BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, DocumentPage, PageLayout, PageRect,
     PageTextRun, Paragraph, TableAddress, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -207,5 +207,15 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::PdfExportError::InvalidPageRange => DocumentError::InvalidPageRange,
             rhwp_wrap::PdfExportError::RenderFailed => DocumentError::EngineFailure,
         })
+    }
+
+    fn caret_rect(&self, document: &Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        let rect = document.caret_rect(at).map_err(|error| match error {
+            rhwp_wrap::CaretRectError::ParagraphNotFound | rhwp_wrap::CaretRectError::InvalidPosition => DocumentError::InvalidRange,
+            rhwp_wrap::CaretRectError::UnsupportedContent => DocumentError::Unsupported,
+            rhwp_wrap::CaretRectError::GeometryUnavailable => DocumentError::EngineFailure,
+        })?;
+        Ok(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
     }
 }

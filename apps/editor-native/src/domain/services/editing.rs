@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
+    BodyCaretRect, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
     Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
 };
 use std::ops::Range;
@@ -223,6 +223,10 @@ impl<E: DocumentEngine> Editing<E> {
     ) -> Result<Vec<u8>, DocumentError> {
         self.engine.pdf(&document.document, pages)
     }
+
+    pub(crate) fn caret_rect(&self, document: &EngineDocument<E>, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
+        self.engine.caret_rect(&document.document, at)
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +304,10 @@ mod tests {
         }
 
         fn pdf(&self, _: &String, _: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn caret_rect(&self, _: &String, _: TextPosition) -> Result<BodyCaretRect, DocumentError> {
             Err(DocumentError::Unsupported)
         }
     }

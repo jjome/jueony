@@ -24,6 +24,8 @@
 
 `pdf_bytes`는 현재 문서 버전에서 지정한 쪽의 PDF 바이트를 반환한다. `export_new_pdf`는 새 PDF 경로에 쓰고 읽기 검증을 마치면 출력 버전과 경로를 반환한다. HWP·HWPX 편집 문서와 저장 바인딩은 계속 같은 버전을 사용한다. [PDF 저장 어댑터](adapters/pdf_file.md) · [출력 통합 테스트](../tests/native_pdf_flow.rs)
 
+`caret_rect`는 지정한 버전과 본문 UTF-8 위치에 해당하는 실제 엔진 캐럿의 쪽 번호와 쪽 안의 DIP 좌표를 반환한다. 현재 버전이 달라졌거나 지원 범위 밖이면 오류를 반환한다. DPI·확대와 화면 좌표 변환은 표시·입력 경계가 맡는다. [캐럿 통합 테스트](../tests/native_caret_flow.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

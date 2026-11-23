@@ -1,12 +1,14 @@
 mod cell_geometry;
 mod body_paste;
 mod header_footer;
+mod page_break;
 mod page_setup;
 mod paragraph_alignment;
 mod pictures;
 mod preservation;
 mod sources;
 mod table_rows;
+mod table_spans;
 mod table_columns;
 mod table_creation;
 
@@ -532,7 +534,8 @@ impl EngineDocument {
         let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
-            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), pictures: Vec::new(),
+            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            pictures: Vec::new(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -1085,7 +1088,21 @@ fn collect_table_cells(
         let RenderNodeType::TableCell(cell) = &child.node_type else {
             continue;
         };
-        if !child.visible || child.editor_only || cell.row_span != 1 || cell.col_span != 1 {
+        if !child.visible || child.editor_only {
+            continue;
+        }
+        if cell.row_span != 1 || cell.col_span != 1 {
+            let Some(index) = model.cell_index_at(cell.row, cell.col) else { continue };
+            let Some(source) = model.cells.get(index) else { continue };
+            if cell.page_fragment || source.cell_protect() || (source.row, source.col) != (cell.row, cell.col)
+                || (source.row_span, source.col_span) != (cell.row_span, cell.col_span)
+                || cell.model_cell_index.is_some_and(|candidate| candidate as usize != index)
+            {
+                continue;
+            }
+            if let Some(bounds) = intersect_rects(page_rect(child.bbox), clip) {
+                page.merged_cells.push(TableCellRegion { table, row: cell.row, column: cell.col, bounds });
+            }
             continue;
         }
         let Ok((model_index, _)) = unmerged_cell(model, cell.row, cell.col) else {

@@ -3,7 +3,7 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
         AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, HMENU,
-        MF_BYPOSITION, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
+        EnableMenuItem, MF_BYCOMMAND, MF_BYPOSITION, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
     },
 };
 use windows::core::{PCWSTR, Result, w};
@@ -70,6 +70,10 @@ pub(crate) enum MenuCommand {
     NewTab,
     OpenInNewTab,
     CloseTab,
+    InsertPageBreak,
+    MarkMergeStart,
+    MergeTableCells,
+    SplitTableCell,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -116,8 +120,12 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
+        (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
+        (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::SplitTableCell, w!("셀 나누기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
@@ -152,6 +160,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
 ];
 
 impl MenuCommand {
+    pub(crate) fn set_available(self, menu: HMENU, available: bool) {
+        let flags = MF_BYCOMMAND | if available { MF_ENABLED } else { MF_GRAYED };
+        let _ = unsafe { EnableMenuItem(menu, self as u32, flags) };
+    }
+
     pub(crate) fn from_window_message(wparam: WPARAM, lparam: LPARAM) -> Option<Self> {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;

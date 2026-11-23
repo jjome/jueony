@@ -111,6 +111,14 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_insert_page_break(version, at)
+    }
+
+    pub fn insert_page_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.insert_page_break(version, at)
+    }
+
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
     }
@@ -180,6 +188,19 @@ impl Jueony {
         row: u16,
     ) -> Result<TableRowReceipt, DocumentError> {
         self.host.insert_table_row(version, table, row)
+    }
+
+    /// Apply a merge or split as one versioned Undo entry.
+    pub fn can_edit_table_span(
+        &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.host.can_edit_table_span(version, table, edit)
+    }
+
+    pub fn edit_table_span(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.edit_table_span(version, table, edit)
     }
 
     /// Inserts one blank column on the requested side of the selected column.

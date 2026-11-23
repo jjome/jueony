@@ -15,7 +15,7 @@ pub struct GeminiGenerateContent {
 
 impl GeminiGenerateContent {
     pub fn new() -> Self {
-        Self { endpoint: Endpoint::Gemini }
+        Self { endpoint: Endpoint::Official(ProviderId::GeminiGenerateContent) }
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]

@@ -11,6 +11,8 @@ mod anthropic;
 #[cfg(windows)]
 mod gemini;
 #[cfg(windows)]
+mod hyperclova;
+#[cfg(windows)]
 mod openai;
 #[cfg(windows)]
 #[path = "../model_credentials.rs"]
@@ -21,6 +23,8 @@ mod winhttp;
 pub use anthropic::AnthropicMessages;
 #[cfg(windows)]
 pub use gemini::GeminiGenerateContent;
+#[cfg(windows)]
+pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
 pub use openai::OpenAiResponses;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -34,6 +38,7 @@ pub enum ProviderId {
     OpenAiResponses,
     AnthropicMessages,
     GeminiGenerateContent,
+    HyperClovaChatCompletions,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -56,6 +61,11 @@ impl ModelSelection {
         Self::for_provider(ProviderId::GeminiGenerateContent, name)
     }
 
+    /// Uses an exact built-in CLOVA Studio Chat Completions v3 model ID.
+    pub fn hyperclova(name: String) -> Result<Self, ModelFailure> {
+        Self::for_provider(ProviderId::HyperClovaChatCompletions, name)
+    }
+
     fn for_provider(provider: ProviderId, name: String) -> Result<Self, ModelFailure> {
         if name.is_empty() || name.len() > 200 {
             return Err(ModelFailure::InvalidModel);
@@ -64,6 +74,7 @@ impl ModelSelection {
             ProviderId::GeminiGenerateContent => name.split(['-', '_', '.']).all(|segment| {
                 !segment.is_empty() && segment.bytes().all(|byte| byte.is_ascii_alphanumeric())
             }),
+            ProviderId::HyperClovaChatCompletions => matches!(name.as_str(), "HCX-005" | "HCX-007" | "HCX-DASH-002"),
             _ => name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.:".contains(&byte)),
         };
         if !valid {
@@ -78,6 +89,12 @@ impl ModelSelection {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Returns the official WinHTTP request destination for UI consent.
+    #[cfg(windows)]
+    pub fn destination(&self) -> String {
+        winhttp::Endpoint::destination(self)
     }
 }
 
@@ -179,6 +196,7 @@ pub enum ModelFailure {
     Authentication,
     RateLimited,
     HttpStatus(u16),
+    ProviderStatus(u32),
     Transport(u32),
     ResponseTooLarge,
     EmptyResponse,
@@ -201,6 +219,7 @@ impl fmt::Display for ModelFailure {
             Authentication => output.write_str("모델 연결의 인증 또는 권한을 확인하세요."),
             RateLimited => output.write_str("모델의 요청 한도에 도달했습니다."),
             HttpStatus(code) => write!(output, "모델 제공자가 HTTP {code}로 응답했습니다."),
+            ProviderStatus(code) => write!(output, "모델 제공자가 상태 코드 {code}로 응답했습니다."),
             Transport(code) => write!(output, "모델 제공자에 연결할 수 없습니다. ({code})"),
             ResponseTooLarge => output.write_str("모델 응답이 허용 크기를 초과했습니다."),
             EmptyResponse => output.write_str("모델 응답에 표시할 문장이 없습니다."),

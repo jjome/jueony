@@ -1,0 +1,214 @@
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::{
+    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
+    ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
+};
+
+const MAX_OUTPUT_TOKENS: u32 = 2048;
+
+/// Uses the first-party CLOVA Studio Chat Completions v3 API and its single Bearer key.
+pub struct HyperClovaChatCompletions {
+    endpoint: Endpoint,
+}
+
+impl HyperClovaChatCompletions {
+    pub fn new() -> Self {
+        Self { endpoint: Endpoint::Official(ProviderId::HyperClovaChatCompletions) }
+    }
+
+    #[cfg(all(test, feature = "model-loopback-tests"))]
+    pub(super) fn loopback(port: u16) -> Self {
+        Self { endpoint: Endpoint::Loopback(ProviderId::HyperClovaChatCompletions, port) }
+    }
+}
+
+impl Default for HyperClovaChatCompletions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProviderPort for HyperClovaChatCompletions {
+    fn generate(
+        &self,
+        request: GenerationRequest<'_>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::HyperClovaChatCompletions)?;
+        let mut payload = json!({
+            "messages": [{ "role": "user", "content": request.prompt }],
+            "includeAiFilters": true,
+        });
+        match request.selection.name() {
+            "HCX-005" | "HCX-DASH-002" => payload["maxTokens"] = MAX_OUTPUT_TOKENS.into(),
+            "HCX-007" => {
+                payload["maxCompletionTokens"] = MAX_OUTPUT_TOKENS.into();
+                payload["thinking"] = json!({ "effort": "none" });
+            }
+            _ => return Err(ModelFailure::InvalidModel),
+        }
+        let payload = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
+        let text = decode_text(&response)?;
+        budget.remaining()?;
+        Ok(GenerationOutcome { selection: request.selection.clone(), text })
+    }
+}
+
+fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
+    if bytes.is_empty() {
+        return Err(ModelFailure::EmptyResponse);
+    }
+    let response: Value = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+    let code = response["status"]["code"].as_str().ok_or(ModelFailure::InvalidResponse)?;
+    check_status(code)?;
+    let result = &response["result"];
+    if let Some(filters) = result.get("aiFilter") {
+        check_ai_filters(filters)?;
+    }
+    match result["finishReason"].as_str() {
+        Some("stop") => {}
+        Some("length") => return Err(ModelFailure::Incomplete),
+        _ => return Err(ModelFailure::InvalidResponse),
+    }
+    let message = &result["message"];
+    if message["role"] != "assistant"
+        || !matches!(&message["toolCalls"], Value::Null)
+            && !message["toolCalls"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Err(ModelFailure::InvalidResponse);
+    }
+    let text = message["content"].as_str().ok_or(ModelFailure::InvalidResponse)?;
+    if text.trim().is_empty() {
+        return Err(ModelFailure::EmptyResponse);
+    }
+    Ok(text.to_owned())
+}
+
+fn check_status(code: &str) -> Result<(), ModelFailure> {
+    if code.len() != 5 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(ModelFailure::InvalidResponse);
+    }
+    let code: u32 = code.parse().map_err(|_| ModelFailure::InvalidResponse)?;
+    match code {
+        20000 => Ok(()),
+        20400 => Err(ModelFailure::EmptyResponse),
+        40003 | 40004 => Err(ModelFailure::InvalidPrompt),
+        40080 | 40082 | 40084 => Err(ModelFailure::InvalidModel),
+        40100..=40199 | 40300..=40399 => Err(ModelFailure::Authentication),
+        42900..=42999 => Err(ModelFailure::RateLimited),
+        code => Err(ModelFailure::ProviderStatus(code)),
+    }
+}
+
+fn check_ai_filters(filters: &Value) -> Result<(), ModelFailure> {
+    let filters = filters.as_array().ok_or(ModelFailure::InvalidResponse)?;
+    for filter in filters {
+        match (filter["result"].as_str(), filter["score"].as_str()) {
+            (Some("OK"), Some("0")) => return Err(ModelFailure::Refused),
+            (Some("OK"), Some("1" | "2")) => {}
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use super::*;
+    use crate::model_runtime::{ModelSelection, NetworkConsent};
+
+    #[test]
+    fn accepts_only_documented_v3_built_in_models() {
+        for name in ["HCX-005", "HCX-007", "HCX-DASH-002"] {
+            let model = ModelSelection::hyperclova(name.to_owned()).unwrap();
+            assert_eq!(model.name(), name);
+            assert_eq!(model.provider(), ProviderId::HyperClovaChatCompletions);
+            assert_eq!(model.destination(), format!("https://clovastudio.stream.ntruss.com/v3/chat-completions/{name}"));
+        }
+        for name in ["hcx-005", "HCX-003", "HCX-007 ", "testapp/HCX-007", "HCX-005?key=x", "HCX%2D005"] {
+            assert_eq!(ModelSelection::hyperclova(name.to_owned()), Err(ModelFailure::InvalidModel));
+        }
+    }
+
+    #[test]
+    fn preflight_rejects_legacy_or_different_model_grants_and_cancelled_calls() {
+        let runtime = HyperClovaChatCompletions::new();
+        let selected = ModelSelection::hyperclova("HCX-007".to_owned()).unwrap();
+        let other = ModelSelection::hyperclova("HCX-005".to_owned()).unwrap();
+        let same_name = ModelSelection::openai("HCX-007".to_owned()).unwrap();
+        let timeout = Duration::from_secs(1);
+        let key = ApiKey::new("nv-synthetic-credential".to_owned()).unwrap();
+        let cancellation = Cancellation::default();
+        for wrong in [other, same_name.clone()] {
+            let grant = NetworkConsent::from_user_approval(&wrong);
+            let request = GenerationRequest { selection: &selected, prompt: "한글", consent: Some(&grant) };
+            assert_eq!(
+                runtime.generate(request, &key, &cancellation, timeout).unwrap_err(),
+                ModelFailure::ConsentRequired
+            );
+        }
+        let grant = NetworkConsent::from_user_approval(&same_name);
+        let request = GenerationRequest { selection: &same_name, prompt: "한글", consent: Some(&grant) };
+        assert_eq!(
+            runtime.generate(request, &key, &cancellation, timeout).unwrap_err(),
+            ModelFailure::InvalidModel
+        );
+        let grant = NetworkConsent::from_user_approval(&selected);
+        let request = GenerationRequest { selection: &selected, prompt: "한글", consent: Some(&grant) };
+        cancellation.cancel();
+        assert_eq!(
+            runtime.generate(request, &key, &cancellation, timeout).unwrap_err(),
+            ModelFailure::Cancelled
+        );
+    }
+
+    #[test]
+    fn returns_only_complete_text_and_distinguishes_status_filters_and_tools() {
+        let response = |finish: &str, text: &str, filters: Value| json!({
+            "status": { "code": "20000" },
+            "result": {
+                "finishReason": finish,
+                "message": { "role": "assistant", "content": text },
+                "aiFilter": filters,
+            },
+        }).to_string();
+        let safe_filters = json!([{"result":"OK","score":"2"}]);
+        let complete = response("stop", "한글 응답", safe_filters.clone());
+        assert_eq!(decode_text(complete.as_bytes()), Ok("한글 응답".to_owned()));
+        let unsafe_filter = json!([{"result":"OK","score":"0"}]);
+        for (data, failure) in [
+            (response("length", "partial", safe_filters.clone()), ModelFailure::Incomplete),
+            (response("tool_calls", "tool", safe_filters.clone()), ModelFailure::InvalidResponse),
+            (response("stop", "blocked", unsafe_filter), ModelFailure::Refused),
+            (response("stop", "unverified", json!([{"result":"ERROR","score":"-1"}])),
+                ModelFailure::InvalidResponse),
+            (response("stop", " ", safe_filters), ModelFailure::EmptyResponse),
+        ] {
+            assert_eq!(decode_text(data.as_bytes()), Err(failure));
+        }
+        let tool_in_stop = br#"{"status":{"code":"20000"},"result":{"finishReason":"stop","message":{"role":"assistant","content":"x","toolCalls":[{}]}}}"#;
+        assert_eq!(decode_text(tool_in_stop), Err(ModelFailure::InvalidResponse));
+        for (code, expected) in [
+            ("20400", ModelFailure::EmptyResponse),
+            ("40003", ModelFailure::InvalidPrompt),
+            ("40084", ModelFailure::InvalidModel),
+            ("40104", ModelFailure::Authentication),
+            ("42901", ModelFailure::RateLimited),
+            ("50000", ModelFailure::ProviderStatus(50000)),
+            ("untrusted data", ModelFailure::InvalidResponse),
+        ] {
+            let data = json!({"status":{"code":code,"message":"sensitive provider echo"}}).to_string();
+            let failure = decode_text(data.as_bytes()).unwrap_err();
+            assert_eq!(failure, expected);
+            assert!(!format!("{failure:?} {failure}").contains("sensitive provider echo"));
+        }
+    }
+}

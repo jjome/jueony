@@ -1,6 +1,6 @@
 # Windows 모델 API 키 보관
 
-이 문서는 [DPAPI 키 저장 코드](../src/model_credentials.rs)에 대응한다. 설정 서비스가 지정한 전용 절대 경로에서 공급자별 키를 현재 Windows 사용자 계정으로 보호한다. OpenAI Responses, Claude Messages와 Gemini GenerateContent는 `openai-responses.dpapi`, `anthropic-messages.dpapi`, `gemini-generate-content.dpapi`에 각각 보관한다.
+이 문서는 [DPAPI 키 저장 코드](../src/model_credentials.rs)에 대응한다. 설정 서비스가 지정한 전용 절대 경로에서 공급자별 키를 현재 Windows 사용자 계정으로 보호한다. OpenAI Responses, Claude Messages, Gemini GenerateContent와 HyperCLOVA X는 `openai-responses.dpapi`, `anthropic-messages.dpapi`, `gemini-generate-content.dpapi`, `hyperclova-chat-completions.dpapi`에 각각 보관한다.
 
 ## 자기 계약과 사용 계약
 

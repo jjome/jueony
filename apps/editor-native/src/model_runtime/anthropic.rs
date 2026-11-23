@@ -16,7 +16,7 @@ pub struct AnthropicMessages {
 
 impl AnthropicMessages {
     pub fn new() -> Self {
-        Self { endpoint: Endpoint::Anthropic }
+        Self { endpoint: Endpoint::Official(ProviderId::AnthropicMessages) }
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]

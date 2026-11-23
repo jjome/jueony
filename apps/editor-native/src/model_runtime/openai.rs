@@ -16,7 +16,7 @@ pub struct OpenAiResponses {
 
 impl OpenAiResponses {
     pub fn new() -> Self {
-        Self { endpoint: Endpoint::OpenAi }
+        Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses) }
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]

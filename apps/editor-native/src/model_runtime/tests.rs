@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use super::{
     AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationRequest,
-    ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
-    winhttp::active_test_requests,
+    HyperClovaChatCompletions, ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses,
+    ProviderId, ProviderPort, winhttp::active_test_requests,
 };
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
@@ -145,6 +145,81 @@ fn gemini_wire_filters_safety_empty_and_truncated_results() {
         });
         assert_eq!(generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err(), expected);
         server.join().unwrap();
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn hyperclova_v3_uses_exact_routes_model_limits_and_single_bearer_key() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prompt = "검토 요청 \"한글\"\n둘째 줄 🧭";
+    for model_id in ["HCX-005", "HCX-007", "HCX-DASH-002"] {
+        let response = json!({
+            "status": {"code":"20000"},
+            "result": {
+                "finishReason":"stop",
+                "message":{"role":"assistant","content":"HyperCLOVA 한글 응답"},
+                "aiFilter":[{"result":"OK","score":"2"}]
+            },
+        }).to_string();
+        let (port, server) = mock(move |request, mut stream| {
+            assert_eq!(
+                request.line,
+                format!("POST /v3/chat-completions/{model_id} HTTP/1.1"),
+            );
+            assert_eq!(request.authorization.as_deref(), Some("Bearer synthetic-local-test-secret"));
+            assert!(!request.legacy_clova_auth);
+            assert!(request.anthropic_key.is_none());
+            assert!(request.anthropic_version.is_none());
+            assert!(request.google_key.is_none());
+            assert_eq!(request.content_type.as_deref(), Some("application/json"));
+            assert_eq!(request.accept.as_deref(), Some("application/json"));
+            let expected = if model_id == "HCX-007" {
+                json!({
+                    "messages":[{"role":"user","content":prompt}],
+                    "includeAiFilters":true, "maxCompletionTokens":2048, "thinking":{"effort":"none"}
+                })
+            } else {
+                json!({
+                    "messages":[{"role":"user","content":prompt}],
+                    "includeAiFilters":true, "maxTokens":2048
+                })
+            };
+            assert_eq!(request.body, expected);
+            reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+        });
+        let model = ModelSelection::hyperclova(model_id.to_owned()).unwrap();
+        let outcome = generate(port, &model, prompt, &Cancellation::default(), TIMEOUT).unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.selection, model);
+        assert_eq!(outcome.text, "HyperCLOVA 한글 응답");
+        assert!(!format!("{outcome:?}").contains("HyperCLOVA 한글 응답"));
+    }
+    assert_released();
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn hyperclova_wire_returns_typed_safety_length_and_provider_failures() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let model = ModelSelection::hyperclova("HCX-007".to_owned()).unwrap();
+    for (body, expected) in [
+        (r#"{"status":{"code":"20000"},"result":{"finishReason":"stop","message":{"role":"assistant","content":"sensitive provider echo"},"aiFilter":[{"result":"OK","score":"0"}]}}"#,
+            ModelFailure::Refused),
+        (r#"{"status":{"code":"20000"},"result":{"finishReason":"length"}}"#, ModelFailure::Incomplete),
+        (r#"{"status":{"code":"20000"},"result":{"finishReason":"tool_calls"}}"#, ModelFailure::InvalidResponse),
+        (r#"{"status":{"code":"20400"}}"#, ModelFailure::EmptyResponse),
+        (r#"{"status":{"code":"40084"}}"#, ModelFailure::InvalidModel),
+        (r#"{"status":{"code":"50000","message":"sensitive provider echo"}}"#, ModelFailure::ProviderStatus(50000)),
+    ] {
+        let (port, server) = mock(move |_, mut stream| {
+            reply(&mut stream, "200 OK", "", body.as_bytes()).unwrap();
+        });
+        let result = generate(port, &model, "prompt", &Cancellation::default(), TIMEOUT).unwrap_err();
+        server.join().unwrap();
+        assert_eq!(result, expected);
+        assert!(!format!("{result:?} {result}").contains("sensitive provider echo"));
     }
     assert_released();
 }
@@ -299,11 +374,12 @@ fn selected(name: &str) -> ModelSelection {
     ModelSelection::openai(name.to_owned()).unwrap()
 }
 
-fn test_models() -> [ModelSelection; 3] {
+fn test_models() -> [ModelSelection; 4] {
     [
         selected("openai-synthetic"),
         ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
         ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap(),
+        ModelSelection::hyperclova("HCX-005".to_owned()).unwrap(),
     ]
 }
 
@@ -324,6 +400,8 @@ fn generate(
         ProviderId::OpenAiResponses => OpenAiResponses::loopback(port).generate(request, &key(), cancellation, timeout),
         ProviderId::AnthropicMessages => AnthropicMessages::loopback(port).generate(request, &key(), cancellation, timeout),
         ProviderId::GeminiGenerateContent => GeminiGenerateContent::loopback(port).generate(request, &key(), cancellation, timeout),
+        ProviderId::HyperClovaChatCompletions => HyperClovaChatCompletions::loopback(port)
+            .generate(request, &key(), cancellation, timeout),
     }
 }
 
@@ -342,6 +420,8 @@ struct ObservedRequest {
     anthropic_version: Option<String>,
     google_key: Option<String>,
     content_type: Option<String>,
+    accept: Option<String>,
+    legacy_clova_auth: bool,
     body: Value,
 }
 
@@ -381,6 +461,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
     let mut anthropic_version = None;
     let mut google_key = None;
     let mut content_type = None;
+    let mut accept = None;
+    let mut legacy_clova_auth = false;
     let mut length = 0_usize;
     loop {
         let mut header = String::new();
@@ -400,6 +482,12 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
             google_key = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-type") {
             content_type = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("accept") {
+            accept = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("x-ncp-clovastudio-api-key")
+            || name.eq_ignore_ascii_case("x-ncp-apigw-api-key")
+        {
+            legacy_clova_auth = true;
         } else if name.eq_ignore_ascii_case("content-length") {
             length = value.parse().unwrap();
         }
@@ -414,6 +502,8 @@ fn read_request(stream: &mut TcpStream) -> ObservedRequest {
         anthropic_version,
         google_key,
         content_type,
+        accept,
+        legacy_clova_auth,
         body: serde_json::from_slice(&body).unwrap(),
     }
 }

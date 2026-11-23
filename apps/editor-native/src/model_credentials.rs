@@ -154,6 +154,10 @@ impl Slot {
                 filename: "gemini-generate-content.dpapi",
                 entropy: b"Jueony.Native.ModelCredential.GeminiGenerateContent.v1",
             },
+            ProviderId::HyperClovaChatCompletions => Self {
+                filename: "hyperclova-chat-completions.dpapi",
+                entropy: b"Jueony.Native.ModelCredential.HyperClovaChatCompletions.v1",
+            },
         }
     }
 }
@@ -366,6 +370,36 @@ mod tests {
         assert!(store.delete(gemini).unwrap());
         assert!(store.get(gemini).unwrap().is_none());
         for (_, path, original) in old_slots {
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn clova_slot_keeps_prior_provider_ciphertexts_and_rejects_cross_slot_decrypt() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let clova = ProviderId::HyperClovaChatCompletions;
+        let existing = [PROVIDER, ProviderId::AnthropicMessages, ProviderId::GeminiGenerateContent]
+            .map(|provider| {
+                store.set(provider, &key(ORIGINAL)).unwrap();
+                let slot = Slot::for_provider(provider);
+                let path = scratch.path().join(slot.filename);
+                let ciphertext = fs::read(&path).unwrap();
+                (slot, path, ciphertext)
+            });
+        store.set(clova, &key(UPDATED)).unwrap();
+        let clova_file = scratch.path().join("hyperclova-chat-completions.dpapi");
+        let ciphertext = fs::read(&clova_file).unwrap();
+        assert!(!ciphertext.windows(UPDATED.len()).any(|bytes| bytes == UPDATED.as_bytes()));
+        assert_eq!(store.get(clova).unwrap().unwrap().expose(), UPDATED);
+        for (slot, path, original) in &existing {
+            assert_eq!(fs::read(path).unwrap(), *original);
+            let mut protected = File::open(&clova_file).unwrap();
+            assert!(matches!(read_key(&mut protected, *slot), Err(CredentialError::DecryptFailed(_))));
+        }
+        assert!(store.delete(clova).unwrap());
+        assert!(store.get(clova).unwrap().is_none());
+        for (_, path, original) in existing {
             assert_eq!(fs::read(path).unwrap(), original);
         }
     }

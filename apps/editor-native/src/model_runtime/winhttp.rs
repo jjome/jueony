@@ -43,45 +43,52 @@ const CANCEL_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy)]
 pub(super) enum Endpoint {
-    OpenAi,
-    Anthropic,
-    Gemini,
+    Official(ProviderId),
     #[cfg(all(test, feature = "model-loopback-tests"))]
     Loopback(ProviderId, u16),
 }
 
 impl Endpoint {
-    fn connection(self) -> (PCWSTR, u16, WINHTTP_OPEN_REQUEST_FLAGS) {
+    fn connection(self) -> (&'static str, u16, WINHTTP_OPEN_REQUEST_FLAGS) {
         match self {
-            Self::OpenAi => (w!("api.openai.com"), 443, WINHTTP_FLAG_SECURE),
-            Self::Anthropic => (w!("api.anthropic.com"), 443, WINHTTP_FLAG_SECURE),
-            Self::Gemini => (w!("generativelanguage.googleapis.com"), 443, WINHTTP_FLAG_SECURE),
+            Self::Official(provider) => {
+                let host = match provider {
+                    ProviderId::OpenAiResponses => "api.openai.com",
+                    ProviderId::AnthropicMessages => "api.anthropic.com",
+                    ProviderId::GeminiGenerateContent => "generativelanguage.googleapis.com",
+                    ProviderId::HyperClovaChatCompletions => "clovastudio.stream.ntruss.com",
+                };
+                (host, 443, WINHTTP_FLAG_SECURE)
+            }
             #[cfg(all(test, feature = "model-loopback-tests"))]
-            Self::Loopback(_, port) => (w!("127.0.0.1"), port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
+            Self::Loopback(_, port) => ("127.0.0.1", port, WINHTTP_OPEN_REQUEST_FLAGS(0)),
         }
     }
 
     fn provider(self) -> ProviderId {
         match self {
-            Self::OpenAi => ProviderId::OpenAiResponses,
-            Self::Anthropic => ProviderId::AnthropicMessages,
-            Self::Gemini => ProviderId::GeminiGenerateContent,
+            Self::Official(provider) => provider,
             #[cfg(all(test, feature = "model-loopback-tests"))]
             Self::Loopback(provider, _) => provider,
         }
     }
 
-    fn path(self, selection: &ModelSelection) -> Result<Cow<'static, str>, ModelFailure> {
-        if self.provider() != selection.provider() {
-            return Err(ModelFailure::InvalidModel);
-        }
-        match self.provider() {
-            ProviderId::OpenAiResponses => Ok(Cow::Borrowed("/v1/responses")),
-            ProviderId::AnthropicMessages => Ok(Cow::Borrowed("/v1/messages")),
-            ProviderId::GeminiGenerateContent => Ok(Cow::Owned(format!(
+    fn path(selection: &ModelSelection) -> Cow<'static, str> {
+        match selection.provider() {
+            ProviderId::OpenAiResponses => Cow::Borrowed("/v1/responses"),
+            ProviderId::AnthropicMessages => Cow::Borrowed("/v1/messages"),
+            ProviderId::GeminiGenerateContent => Cow::Owned(format!(
                 "/v1beta/models/{}:generateContent", selection.name(),
-            ))),
+            )),
+            ProviderId::HyperClovaChatCompletions => Cow::Owned(format!(
+                "/v3/chat-completions/{}", selection.name(),
+            )),
         }
+    }
+
+    pub(super) fn destination(selection: &ModelSelection) -> String {
+        let (host, _, _) = Self::Official(selection.provider()).connection();
+        format!("https://{host}{}", Self::path(selection))
     }
 }
 
@@ -93,7 +100,10 @@ pub(super) fn post_json(
     budget: &RequestBudget<'_>,
 ) -> Result<Vec<u8>, ModelFailure> {
     let timeout = budget.remaining()?.as_millis().max(1) as i32;
-    let path: Vec<_> = endpoint.path(selection)?.encode_utf16().chain(std::iter::once(0)).collect();
+    if endpoint.provider() != selection.provider() {
+        return Err(ModelFailure::InvalidModel);
+    }
+    let path: Vec<_> = Endpoint::path(selection).encode_utf16().chain(std::iter::once(0)).collect();
     let session = Handle::new(unsafe {
         WinHttpOpen(w!("Jueony Native"), WINHTTP_ACCESS_TYPE_NO_PROXY,
             PCWSTR::null(), PCWSTR::null(), WINHTTP_FLAG_ASYNC)
@@ -102,7 +112,8 @@ pub(super) fn post_json(
         .map_err(window_failure)?;
 
     let (host, port, flags) = endpoint.connection();
-    let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), host, port, 0) })?;
+    let host: Vec<_> = host.encode_utf16().chain(std::iter::once(0)).collect();
+    let connection = Handle::new(unsafe { WinHttpConnect(session.raw(), PCWSTR(host.as_ptr()), port, 0) })?;
     let request = Handle::new(unsafe {
         WinHttpOpenRequest(connection.raw(), w!("POST"), PCWSTR(path.as_ptr()), PCWSTR::null(),
             PCWSTR::null(), ptr::null(), flags)
@@ -150,7 +161,7 @@ pub(super) fn post_json(
 fn add_headers(request: &Handle, provider: ProviderId, key: &ApiKey) -> Result<(), ModelFailure> {
     let mut headers = Zeroizing::new(Vec::with_capacity(key.expose().len() + 128));
     let authentication = match provider {
-        ProviderId::OpenAiResponses => "Authorization: Bearer ",
+        ProviderId::OpenAiResponses | ProviderId::HyperClovaChatCompletions => "Authorization: Bearer ",
         ProviderId::AnthropicMessages => "x-api-key: ",
         ProviderId::GeminiGenerateContent => "x-goog-api-key: ",
     };
@@ -344,4 +355,29 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(all(test, feature = "model-loopback-tests"))]
 pub(super) fn active_test_requests() -> usize {
     lock(&ACTIVE_REQUESTS).len()
+}
+
+#[cfg(test)]
+mod destination_tests {
+    use super::*;
+
+    #[test]
+    fn official_consent_urls_share_the_four_transport_routes() {
+        let selections = [
+            (ModelSelection::openai("openai-synthetic".to_owned()).unwrap(),
+                "https://api.openai.com/v1/responses"),
+            (ModelSelection::anthropic("claude-synthetic".to_owned()).unwrap(),
+                "https://api.anthropic.com/v1/messages"),
+            (ModelSelection::gemini("Gemini-3.8-synthetic_v2".to_owned()).unwrap(),
+                "https://generativelanguage.googleapis.com/v1beta/models/Gemini-3.8-synthetic_v2:generateContent"),
+            (ModelSelection::hyperclova("HCX-007".to_owned()).unwrap(),
+                "https://clovastudio.stream.ntruss.com/v3/chat-completions/HCX-007"),
+        ];
+        for (selection, expected) in selections {
+            assert_eq!(selection.destination(), expected);
+            let (_, port, flags) = Endpoint::Official(selection.provider()).connection();
+            assert_eq!(port, 443);
+            assert_eq!(flags, WINHTTP_FLAG_SECURE);
+        }
+    }
 }

@@ -317,6 +317,7 @@ pub(crate) enum AgentToolPortError {
 enum ToolRoundState {
     Waiting(AgentToolScope),
     Reviewing(AgentToolReview),
+    Confirmed(ApprovedAgentTools),
 }
 
 /// Owned by the trusted menu/controller for one user-initiated run.
@@ -386,20 +387,31 @@ impl AgentToolPort {
     ) -> Result<impl ExactSizeIterator<Item = AgentEditPreview<'_>>, AgentToolPortError> {
         match self.state(round)? {
             ToolRoundState::Reviewing(review) => Ok(review.previews()),
-            ToolRoundState::Waiting(_) => Err(AgentToolPortError::StaleRound),
+            _ => Err(AgentToolPortError::StaleRound),
         }
     }
 
     /// Call only from the local user's confirmation of this round's previews.
-    pub(crate) fn approve_and_apply(
-        &mut self, round: &AgentToolRound, editor: &mut Jueony,
-        current: DocumentVersion, current_scope: &[TextRange],
-    ) -> Result<DocumentVersion, AgentToolPortError> {
+    /// Keeps approval inside the port so a later cancel can revoke it.
+    pub(crate) fn confirm(&mut self, round: &AgentToolRound) -> Result<(), AgentToolPortError> {
         if !matches!(self.state(round)?, ToolRoundState::Reviewing(_)) {
             return Err(AgentToolPortError::StaleRound);
         }
         let Some((_, ToolRoundState::Reviewing(review))) = self.pending.take() else { unreachable!() };
-        review.approve().apply(editor, current, current_scope).map_err(AgentToolPortError::Edit)
+        self.pending = Some((round.clone(), ToolRoundState::Confirmed(review.approve())));
+        Ok(())
+    }
+
+    /// Dispatch from the shell with the live editor state after the confirmation event.
+    pub(crate) fn apply_confirmed(
+        &mut self, round: &AgentToolRound, editor: &mut Jueony,
+        current: DocumentVersion, current_scope: &[TextRange],
+    ) -> Result<DocumentVersion, AgentToolPortError> {
+        if !matches!(self.state(round)?, ToolRoundState::Confirmed(_)) {
+            return Err(AgentToolPortError::StaleRound);
+        }
+        let Some((_, ToolRoundState::Confirmed(approval))) = self.pending.take() else { unreachable!() };
+        approval.apply(editor, current, current_scope).map_err(AgentToolPortError::Edit)
     }
 
     pub(crate) fn cancel(&mut self) {
@@ -444,13 +456,13 @@ mod tests {
         let mut port = AgentToolPort::default();
         let round = port.begin(&editor, version, &ranges).unwrap();
         assert_eq!(port.receive(&round, vec![]), Err(Edit(AgentEditError::InvalidBatch)));
-        assert_eq!(port.approve_and_apply(&round, &mut editor, version, &ranges), Err(StaleRound));
+        assert_eq!(port.confirm(&round), Err(StaleRound));
 
         let round = port.begin(&editor, version, &ranges).unwrap();
         let mut approval_call = tool_call("call_1", 0, "실행");
         approval_call.name = "approve".into();
         assert_eq!(port.receive(&round, vec![approval_call]), Err(UnknownTool));
-        assert_eq!(port.approve_and_apply(&round, &mut editor, version, &ranges), Err(StaleRound));
+        assert_eq!(port.confirm(&round), Err(StaleRound));
         assert_eq!(editor.paragraph(version, BODY).unwrap(), prose);
         assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
 
@@ -458,7 +470,9 @@ mod tests {
         port.receive(&round, vec![tool_call("call_2", 0, "명시적으로 검토할 값")]).unwrap();
         assert_eq!(port.previews(&round).unwrap().next().unwrap().before, prose);
         assert_eq!(editor.paragraph(version, BODY).unwrap(), prose);
-        let changed = port.approve_and_apply(&round, &mut editor, version, &ranges).unwrap();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(StaleRound));
+        port.confirm(&round).unwrap();
+        let changed = port.apply_confirmed(&round, &mut editor, version, &ranges).unwrap();
         assert_eq!(editor.paragraph(changed, BODY).unwrap(), "명시적으로 검토할 값");
     }
 
@@ -481,7 +495,8 @@ mod tests {
 
         let round = port.begin(&editor, version, &ranges).unwrap();
         port.receive(&round, vec![tool_call("unique", 0, SELECTED)]).unwrap();
-        assert_eq!(port.approve_and_apply(&round, &mut editor, version, &ranges), Ok(version));
+        port.confirm(&round).unwrap();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Ok(version));
         let round = port.begin(&editor, version, &ranges).unwrap();
         assert_eq!(port.receive(&round, vec![tool_call("unique", 0, "값")]), Err(DuplicateRequest));
 
@@ -489,12 +504,69 @@ mod tests {
         port.receive(&round, vec![tool_call("review", 0, "실행하지 않음")]).unwrap();
         assert_eq!(port.receive(&round, vec![tool_call("late", 0, "값")]), Err(StaleRound));
         port.cancel();
-        assert_eq!(port.approve_and_apply(&round, &mut editor, version, &ranges), Err(Cancelled));
+        assert_eq!(port.confirm(&round), Err(Cancelled));
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(Cancelled));
         assert!(matches!(port.begin(&editor, version, &ranges), Err(Cancelled)));
         other.cancel();
         assert_eq!(other.receive(&foreign, vec![tool_call("late", 0, "값")]), Err(Cancelled));
         assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
         assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn deferred_apply_preserves_intervening_edit_and_cannot_replay_confirmation() {
+        use AgentToolPortError::*;
+        for format in FORMATS {
+            let (mut editor, original) = reopened_fixture(format, BODY_TEXT);
+            let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+            let mut port = AgentToolPort::default();
+            let round = port.begin(&editor, original, &ranges).unwrap();
+            port.receive(&round, vec![tool_call("body", 0, "교체"), tool_call("neighbor", 1, "삽입 ")]).unwrap();
+            assert_eq!(port.previews(&round).unwrap().len(), 2);
+            port.confirm(&round).unwrap();
+            let current = edit(&mut editor, original, range(NEIGHBOR, 0..0), "수동 ");
+            assert_eq!(port.apply_confirmed(&round, &mut editor, current, &ranges), Err(Edit(AgentEditError::StaleRevision)));
+            assert_eq!(port.apply_confirmed(&round, &mut editor, current, &ranges), Err(StaleRound));
+            assert_eq!(editor.paragraph(current, BODY).unwrap(), BODY_TEXT);
+            assert_eq!(editor.paragraph(current, NEIGHBOR).unwrap(), format!("수동 {NEIGHBOR_TEXT}"));
+            let restored = editor.undo(current).unwrap();
+            assert_eq!(editor.paragraph(restored, NEIGHBOR).unwrap(), NEIGHBOR_TEXT);
+            assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        }
+    }
+
+    #[test]
+    fn interactive_cancel_revokes_queued_apply_and_successful_batch_has_one_undo() {
+        use AgentToolPortError::*;
+        for format in FORMATS {
+            let (mut editor, original) = reopened_fixture(format, BODY_TEXT);
+            let ranges = [selection(BODY_TEXT), range(NEIGHBOR, 0..0)];
+            let calls = || vec![tool_call("body", 0, "교체"), tool_call("neighbor", 1, "삽입 ")];
+            let mut cancelled = AgentToolPort::default();
+            let old_round = cancelled.begin(&editor, original, &ranges).unwrap();
+            cancelled.receive(&old_round, calls()).unwrap();
+            cancelled.confirm(&old_round).unwrap();
+            cancelled.cancel();
+            assert_eq!(cancelled.apply_confirmed(&old_round, &mut editor, original, &ranges), Err(Cancelled));
+            assert_eq!(editor.paragraph(original, BODY).unwrap(), BODY_TEXT);
+            assert_eq!(editor.paragraph(original, NEIGHBOR).unwrap(), NEIGHBOR_TEXT);
+            assert_eq!(editor.undo(original), Err(DocumentError::HistoryUnavailable));
+
+            let mut port = AgentToolPort::default();
+            let round = port.begin(&editor, original, &ranges).unwrap();
+            port.receive(&round, calls()).unwrap();
+            port.confirm(&round).unwrap();
+            assert_eq!(port.apply_confirmed(&old_round, &mut editor, original, &ranges), Err(StaleRound));
+            let updated = port.apply_confirmed(&round, &mut editor, original, &ranges).unwrap();
+            assert_eq!(updated.revision, original.revision + 1);
+            assert_eq!(port.apply_confirmed(&round, &mut editor, updated, &ranges), Err(StaleRound));
+            assert_eq!(editor.paragraph(updated, BODY).unwrap(), BODY_TEXT.replace(SELECTED, "교체"));
+            assert_eq!(editor.paragraph(updated, NEIGHBOR).unwrap(), format!("삽입 {NEIGHBOR_TEXT}"));
+            let undone = editor.undo(updated).unwrap();
+            assert_eq!(editor.paragraph(undone, BODY).unwrap(), BODY_TEXT);
+            assert_eq!(editor.paragraph(undone, NEIGHBOR).unwrap(), NEIGHBOR_TEXT);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        }
     }
 
     fn batch(

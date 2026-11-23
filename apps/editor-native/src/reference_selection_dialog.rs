@@ -47,6 +47,7 @@ const SEARCH: u16 = 108;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
+const INSUFFICIENT: u16 = 112;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
@@ -72,6 +73,7 @@ pub(crate) enum SelectedReference {
 pub(crate) enum ReferenceSelectionDialogError {
     InvalidOwner,
     NoWorkspace,
+    InsufficientEvidence,
     WrongFormat,
     Read(LinkedFolderError),
     Document(DocumentError),
@@ -85,6 +87,7 @@ impl fmt::Display for ReferenceSelectionDialogError {
         match self {
             Self::InvalidOwner | Self::Windows(_) => output.write_str("참고 자료 선택 창을 열 수 없습니다."),
             Self::NoWorkspace => output.write_str("참고 자료를 검색할 업무를 먼저 선택하세요."),
+            Self::InsufficientEvidence => output.write_str("자료 부족으로 인용을 선택하지 않았습니다. AI 요청을 보내지 않았습니다."),
             Self::WrongFormat => output.write_str("선택한 파일의 확장자와 참고 자료 형식을 확인하세요."),
             Self::Read(error) => write!(output, "{error}"),
             Self::Document(DocumentError::ProtectedDocument) => {
@@ -184,11 +187,15 @@ fn search_citation(
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let search = DialogState::new(Stage::Search(Search {
         count, find, preview, results: RefCell::new(None), selected: RefCell::new(None),
+        insufficient: Cell::new(false),
     }));
     if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &SEARCH_CONTROLS)? {
         return Ok(None);
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
+    if search.insufficient.get() {
+        return Err(ReferenceSelectionDialogError::InsufficientEvidence);
+    }
     search.selected.into_inner().map(Some)
         .ok_or_else(|| ReferenceSelectionDialogError::Windows(display_error()))
 }
@@ -357,6 +364,16 @@ enum SearchCitation {
     Office(office::OfficeHit),
 }
 
+impl SearchCitation {
+    fn same_source(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Native(left), Self::Native(right)) => left.reference() == right.reference(),
+            (Self::Office(left), Self::Office(right)) => left.same_source(right),
+            _ => false,
+        }
+    }
+}
+
 type SearchQuery<'a> = dyn Fn(&str) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 
@@ -366,6 +383,7 @@ struct Search<'a> {
     preview: &'a SearchPreview<'a>,
     results: RefCell<Option<SearchResults>>,
     selected: RefCell<Option<SearchCitation>>,
+    insufficient: Cell<bool>,
 }
 
 struct SearchResults {
@@ -396,7 +414,15 @@ impl Search<'_> {
             Ok((results, has_more)) => {
                 let count = results.len();
                 let status = if count == 0 {
-                    "선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
+                    "자료 부족 · 선택한 파일에서 일치하는 인용문을 찾지 못했습니다.".to_owned()
+                } else if results.first().is_some_and(|(_, first)| {
+                    results.iter().skip(1).any(|(_, hit)| !first.same_source(hit))
+                }) {
+                    if has_more {
+                        format!("처음 {count}개를 표시합니다. 자료의 판본과 근거 위치를 확인하세요.")
+                    } else {
+                        "여러 자료에서 찾았습니다. 판본과 근거 위치를 확인한 뒤 선택하세요.".to_owned()
+                    }
                 } else if has_more {
                     format!("처음 {count}개를 표시합니다. 검색어를 더 구체적으로 입력할 수 있습니다.")
                 } else {
@@ -412,6 +438,11 @@ impl Search<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == INSUFFICIENT && notification == 0 {
+            self.selected.replace(None);
+            self.insufficient.set(true);
+            return Ok(true);
+        }
         if id == QUERY && notification == EN_CHANGE {
             self.reset(window)?;
             set_text(window, STATUS, "검색할 원문을 입력한 뒤 찾기를 누르세요.")?;
@@ -678,7 +709,7 @@ const BROWSER_CONTROLS: [Control; 11] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 12] = [
+const SEARCH_CONTROLS: [Control; 13] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
@@ -690,6 +721,7 @@ const SEARCH_CONTROLS: [Control; 12] = [
     (LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),
     (EXCERPT, EDIT, [12, 198, 374, 51], TEXT_BOX, ""),
     (STATUS, STATIC, [12, 254, 372, 13], 0, ""),
+    (INSUFFICIENT, BUTTON, [12, 269, 86, 16], TABS, "근거 부족"),
     (CHOOSE, BUTTON, [220, 269, 86, 16], TABS, "이 인용문 선택"),
 ];
 

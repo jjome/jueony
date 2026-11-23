@@ -219,3 +219,62 @@ Windows GNU Rust 1.93.1과 로컬 엔진·의존성 캐시로 현재 래퍼, 라
 | `native_word_reference_dispatch.log` | `9902a7fc49cc1692301cc715e70e76a3234ffd08bcec8d78b75b6c8600c8cacf` |
 | `native_pdf_chat_model_dispatch.log` | `a7bc1f0a989112c425484238f64aaf8a2b4b040b54560f36876b76204c213b08` |
 | `approved_workspace_source_is_rechecked_for_external_changes.log` | `ea0b66cf304262a586f283c564ba5e4395814ea8006ca104187a79a8b77ca713` |
+
+## N033 판본 확인, 근거 부족과 원본 교체
+
+기준은 고정 후보 `86a1e1f7`이다. 기존 평가 규칙은 사용자가 묻는 연도·개정의 근거와 수치·단위가 일치해야 정답으로 인정한다. 근거가 없는 질문에는 추정값이나 인용을 만들지 않고 확인이 필요하다고 답한다. 문자열 일치만으로 정답을 입증할 수 없다. [평가 규칙](../../45-rag-evaluation-corpus.md#5-평가-질문과-판정-방법)과 이전 평가기 `3c35a1e8:scripts/verify-rag-corpus.mjs`에서 이 기준을 확인했다.
+
+Win32 참고 자료 창은 여러 파일에서 일치할 때 판본과 근거 위치 확인을 요청한다. 일치가 없으면 ‘자료 부족’을 표시한다. 결과가 있어도 근거가 부족하면 ‘근거 부족’을 선택할 수 있다. 이 선택은 인용을 닫고 편집기에 자료 부족 및 미송신 상태를 표시한다. 이 흐름은 사용자가 판본과 근거를 선택하는 리터럴 검색이며 자동 최신판 결정이나 자연어 무응답 평가를 수행하지 않는다.
+
+| 합성 입력 | Win32 기대 결과 |
+| --- | --- |
+| 구본 PDF 36000, 확정 DOCX 48000, 재공고 XLSX 51000의 공통 키 | 판본 확인 문구, 명시 선택 전 승인 불가, 근거 부족 선택 시 송신 없음 |
+| 자료에 없는 시행일 | 결과 0개, 자료 부족 및 미송신 |
+| 정책 제목만 일치하며 상세 근거가 없는 PDF | 문자열 결과 1개, 근거 부족을 선택하면 미송신 |
+| 확정 DOCX의 48000을 정확히 선택 | 명시 승인한 확정판 문구만 표시하고 합성 송신 시작 |
+| PDF·DOCX·XLSX 각각의 원본 교체, 인용문 값은 동일 | SHA-256 재검사에서 거절하고 송신 작업 미생성 |
+
+기존 로컬 `JUEONY_PDFTOTEXT`를 설정한다. 합성 PDF는 테스트가 생성한다. OCR 환경과 스캔 PDF 인식은 미검증 상태다. 새 다운로드나 외부 서비스 호출은 없다.
+
+```powershell
+$evidenceTestArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests'
+foreach ($filter in 'native_version_conflict_and_insufficient_evidence','native_ranked_office_reference_dispatch','office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits') {
+  cargo test @evidenceTestArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+고정 후보의 로컬 래퍼·라이브러리 캐시를 재사용해 Windows GNU Rust 1.93.1에서 최종 편집기 테스트 바이너리를 컴파일했다. 격리 Win32에서 **7개 테스트 통과, 0개 실패**. 판본·근거 검사 4개 시나리오와 혼합 순위·송신 검사 9개 시나리오를 포함한다. 세 형식의 파일 교체 사례에는 승인 대상 문구를 유지하고 원본 바이트만 바꿨다. 기존 중복·이전 색인·Word·Excel·PDF 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-version-evidence`에 있다.
+
+| 로그 | SHA-256 |
+| --- | --- |
+| `native_version_conflict_and_insufficient_evidence.log` | `e5edce144cf57e4e2be02a4878e8f46441002c469d7e77539fad4f57df685b2e` |
+| `native_ranked_office_reference_dispatch.log` | `f97f19c450d8c7dcf052438a49212d5f9292b1deb3eb5f116baa8661232a8df7` |
+| `office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits.log` | `4ed351627ec093f11fadd4466760043133fe40de6eb71dbdd69d871f5c511b7f` |
+
+## 24905af8과 fa6dfd07의 N033 통합 후보
+
+N033 후보 `d64aae30`에 혼합 인용·공급자 후보 `fa6dfd07`과 기준 `24905af8`을 각각 병합했다. 판본 검색의 세 행을 구본 PDF 1쪽, 확정 DOCX 첫 문단, 재공고 XLSX C1로 고정했다. 같은 검색 키의 충돌, 시행일 무일치, 정책 제목만 일치하는 경우에는 ‘근거 부족’을 누른 뒤 편집기에 미송신 상태가 표시돼야 한다. 개별 판본을 명시 선택한 세 경우에는 각각 해당 자료의 정확한 값과 위치 한 건만 127.0.0.1에서 수집한 송신 JSON에 들어가야 한다. 혼합 순위 회귀는 PDF·DOCX·XLSX 각각의 원본을 교체했을 때 송신 이전에 거절하는지도 확인한다.
+
+```powershell
+$integratedEvidenceArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests,model-loopback-tests'
+foreach ($filter in 'native_version_conflict_and_insufficient_evidence','native_ranked_office_reference_dispatch','office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits') {
+  cargo test @integratedEvidenceArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+검증은 기존 신뢰된 로컬 Poppler와 합성 문서를 사용한다. OCR 로컬 의존성은 미확보 상태다.
+
+`cargo metadata --locked --offline`을 통과했다. Windows GNU Rust 1.93.1과 기존 캐시로 현재 래퍼·라이브러리·편집기 테스트 바이너리를 컴파일했다. **12개 테스트 통과, 0개 실패**. 판본·근거 부족, 개별 형식과 원본 지문, OpenAI·Claude·Gemini·HyperCLOVA 루프백을 각각 4개씩 나눠 실행했다. 구본 PDF 36000, 확정 DOCX 48000, 재공고 XLSX 51000의 개별 승인에서 해당 위치와 UTF-8 범위, 발췌 한 건만 실제 요청 본문에 포함됐다. 근거 부족 세 사례와 세 형식의 원본 교체에서 송신 작업은 생성되지 않았다. 실제 외부 요청은 없었다.
+
+| 증거 경로 `build/rhwp-wrap/nr22-version-integrated` | SHA-256 |
+| --- | --- |
+| `evidence.log` | `9873fcbdef2bfa7b54c1f12e5f7f1a2c3cdefcc97fe364fec7512052cd0f391e` |
+| `sources.log` | `2bef958583ffe4de6170a079a0242a48cb05157765812fbe24797a791095ed43` |
+| `providers.log` | `49c7eb82d8912b3f5d8703175f19f962c78ddf604b5e179467e229adf158dae7` |
+| `nr22-version-integrated.exe` | `48e37474c3ebc99909b5073e98ac6d28c3d0b52caf8cdd907b596046109f26c3` |

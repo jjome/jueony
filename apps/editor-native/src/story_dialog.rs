@@ -56,8 +56,8 @@ pub(crate) fn edit_story_text(
     edit_single_line(owner, title, label, original)
 }
 
-pub(crate) fn edit_table_caption(owner: HWND, original: &str) -> Result<Option<String>, StoryDialogError> {
-    edit_single_line(owner, "표 캡션 마지막 문단 편집", "선택한 셀이 속한 표에 적용", original)
+pub(crate) fn edit_object_caption(owner: HWND, original: &str) -> Result<Option<String>, StoryDialogError> {
+    edit_single_line(owner, "개체 캡션 마지막 문단 편집", "선택한 본문 표 또는 그림에 적용", original)
 }
 
 fn edit_single_line(owner: HWND, title: &str, label: &str, original: &str) -> Result<Option<String>, StoryDialogError> {

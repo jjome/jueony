@@ -636,6 +636,10 @@ impl DocumentEngine for RhwpWrap {
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
+                owner: Some(BodyObjectAddress {
+                    anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
+                    control: picture.address.control,
+                }),
                 bounds: page_rect(picture.bounds), png: picture.png,
             }).collect(),
         }).collect();

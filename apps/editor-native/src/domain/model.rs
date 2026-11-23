@@ -351,6 +351,7 @@ pub struct DocumentPage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PagePicture {
+    pub owner: Option<BodyObjectAddress>,
     pub bounds: PageRect,
     pub png: Vec<u8>,
 }

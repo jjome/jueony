@@ -30,9 +30,41 @@ thread_local! {
 
 #[test]
 fn native_selected_table_caption_modal_recovers_both_formats() {
+    on_caption_desktop("native_selected_table_caption_modal_recovers_both_formats", || {
+        for (format, ext, fixture) in [
+            (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            exercise(format, ext, fixture);
+            println!("{format:?}: cancel, stale selection, stale tab, apply, reopen and undo passed");
+            clear_quit();
+        }
+    });
+}
+
+#[test]
+fn native_selected_picture_caption_modal_recovers_both_formats() {
+    on_caption_desktop("native_selected_picture_caption_modal_recovers_both_formats", || {
+        for (format, ext, fixture) in [
+            (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/picture-caption.hwp").as_slice()),
+            (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/picture-caption.hwpx").as_slice()),
+        ] {
+            exercise_picture(format, ext, fixture);
+            println!("{format:?}: picture selection, modal cancel and apply, reopen and undo passed");
+            clear_quit();
+        }
+    });
+}
+
+fn clear_quit() {
+    let mut message = MSG::default();
+    unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+}
+
+fn on_caption_desktop(test: &'static str, exercise: fn()) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["native_selected_table_caption_modal_recovers_both_formats", "--test-threads=1", "--nocapture"])
+            .args([test, "--test-threads=1", "--nocapture"])
             .env(DESKTOP_TEST_CHILD, "1")
             .status().unwrap();
         assert!(status.success(), "isolated caption test process: {status}");
@@ -40,7 +72,7 @@ fn native_selected_table_caption_modal_recovers_both_formats() {
     }
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     configure_dpi().unwrap();
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         windows::core::link!("user32.dll" "system" fn CreateDesktopW(
             name: PCWSTR, device: PCWSTR, mode: *const c_void, flags: u32,
             access: u32, attributes: *const c_void,
@@ -56,15 +88,7 @@ fn native_selected_table_caption_modal_recovers_both_formats() {
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
         let result = std::panic::catch_unwind(|| {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
-            for (format, ext, fixture) in [
-                (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
-                (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
-            ] {
-                exercise(format, ext, fixture);
-                println!("{format:?}: cancel, stale selection, stale tab, apply, reopen and undo passed");
-                let mut message = MSG::default();
-                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
-            }
+            exercise();
         });
         let detached = unsafe { SetThreadDesktop(previous) }.ok();
         let closed = unsafe { CloseDesktop(desktop) }.ok();
@@ -77,6 +101,59 @@ fn native_selected_table_caption_modal_recovers_both_formats() {
             println!("isolated desktop handle retained until the dedicated child exits");
         }
     }).join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn exercise_picture(format: DocumentFormat, ext: &str, source: &[u8]) {
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("picture.{ext}"));
+    std::fs::write(&input, source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+
+    let (owner, bounds, png) = {
+        let preview = state.preview.borrow();
+        let [picture] = preview.page().unwrap().pictures.as_slice() else { panic!("one visible PNG") };
+        (picture.owner.unwrap(), picture.bounds, picture.png.clone())
+    };
+    let (point, _, _) = point_for_bounds(&window, bounds);
+    click(hwnd, point);
+    let caption = || state.preview.borrow().selected_caption_for_edit().unwrap().original;
+    let version = state.preview.borrow().page_with_version().unwrap().0;
+    assert_eq!(caption(), "가😀다");
+    modal(&window, Action::Cancel);
+    assert_eq!(caption(), "가😀다");
+    assert!(state.preview.borrow().is_current_version(version));
+    modal(&window, Action::Apply);
+    assert_eq!(caption(), REPLACEMENT);
+    assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
+
+    let edited = scratch.path().join(format!("edited.{ext}"));
+    state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let baseline = editor.open_document(source).unwrap();
+    let reopened = editor.open_document(&std::fs::read(edited).unwrap()).unwrap();
+    assert_eq!(editor.body_object_owners(reopened, owner.anchor, BodyObjectStory::Caption).unwrap(), [owner]);
+    assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::Caption, 1), Ok(REPLACEMENT));
+    assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::Caption, 0),
+        editor.body_object_text(baseline, owner, BodyObjectStory::Caption, 0));
+    assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
+    let layout = editor.page_layout(reopened, 0..1).unwrap();
+    let picture = &layout.pages[0].pictures[0];
+    assert_eq!(picture.owner, Some(owner));
+    assert_eq!(picture.png, png);
+    assert_eq!((picture.bounds.width, picture.bounds.height), (bounds.width, bounds.height));
+
+    command(hwnd, MenuCommand::Undo);
+    click(hwnd, point);
+    assert_eq!(caption(), "가😀다");
+    let undone = scratch.path().join(format!("undone.{ext}"));
+    state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+    assert_eq!(std::fs::read(undone).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
 fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
@@ -103,7 +180,7 @@ fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
     let version = state.preview.borrow().page_with_version().unwrap().0;
     let (first_point, _, _) = point_for(&window, first);
     click(hwnd, first_point);
-    let caption = || state.preview.borrow().table_caption_for_edit().unwrap().original;
+    let caption = || state.preview.borrow().selected_caption_for_edit().unwrap().original;
     assert_eq!(caption(), "가😀다");
 
     modal(&window, Action::Cancel);
@@ -113,7 +190,7 @@ fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
     let (point, page_x, page_y) = point_for(&window, second.table);
     modal(&window, Action::SwitchSelection { point, page_x, page_y });
     assert!(state.preview.borrow().is_current_version(version));
-    assert_eq!(state.preview.borrow().notice(), Some("선택한 표가 바뀌어 캡션 편집을 적용하지 않았습니다."));
+    assert_eq!(state.preview.borrow().notice(), Some("선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."));
     click(hwnd, first_point);
     assert_eq!(caption(), "가😀다");
 
@@ -157,10 +234,15 @@ fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
 }
 
 fn point_for(window: &Window, table: TableAddress) -> (LPARAM, f64, f64) {
+    let bounds = window.state.preview.borrow().page().unwrap().table_cells.iter()
+        .find(|cell| cell.table == table).unwrap().bounds;
+    point_for_bounds(window, bounds)
+}
+
+fn point_for_bounds(window: &Window, bounds: jueony_editor_native::PageRect) -> (LPARAM, f64, f64) {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let preview = state.preview.borrow();
-    let bounds = preview.page().unwrap().table_cells.iter().find(|cell| cell.table == table).unwrap().bounds;
     let page_x = bounds.x + bounds.width / 2.0;
     let page_y = bounds.y + bounds.height / 2.0;
     let view = state.view.get().page(width, height, preview.sheet());
@@ -183,7 +265,7 @@ fn modal(window: &Window, action: Action) {
     DELIVERED.set(false);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
     assert_ne!(timer, 0);
-    command(window.hwnd, MenuCommand::EditTableCaption);
+    command(window.hwnd, MenuCommand::EditObjectCaption);
     let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
     DRIVER.set(None);
     assert!(DELIVERED.get(), "caption modal did not process the driver action");
@@ -215,11 +297,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             Action::Apply => {}
             Action::SwitchSelection { point, page_x, page_y } => {
                 click(owner, point);
-                assert!(state.preview.borrow().table_caption_for_edit().is_ok());
+                assert!(state.preview.borrow().selected_caption_for_edit().is_ok());
                 // The modal blocks ordinary input. Inject a selection state change before approval.
                 let mut preview = state.preview.borrow_mut();
                 assert!(preview.begin_text_drag(page_x, page_y).is_some());
-                assert!(preview.table_caption_for_edit().is_err());
+                assert!(preview.selected_caption_for_edit().is_err());
             }
             Action::SwitchTab(path) => {
                 let tab = state.active_document_tab();

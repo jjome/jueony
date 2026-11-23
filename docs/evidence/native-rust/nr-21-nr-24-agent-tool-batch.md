@@ -104,3 +104,13 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 - `rewrite-test.log` SHA-256 `ebb0c5b605cf4c534fd687b478d9bb14e2932a769fd470698ce30482ecf9e30a`
 - `rewrite-regression.log`은 `rewrite-test.exe agent_review::tests:: model_job::tests::`의 17개 통과이며 SHA-256은 `0ac6e0e679c88f110c49f908e120ddee35e589f2aedcfd9a3fc8acbf3782b846`이다.
 - `rewrite-existing-menu.log`은 같은 실행 스크립트의 `-Test window::window_model_agent_test::native_model_agent_menu_integration -Log rewrite-existing-menu`로 실행한 기존 Gemini·Claude 메뉴 검사 1개 통과이며 SHA-256은 `27756db3f405d9c277be5d92c0d891c56a5c1d10ce78e2d963d653baabd954b9`이다.
+
+## 05:29 Anthropic Messages 완료 응답 후보
+
+독립 포트 `AgentToolPort::receive_anthropic_response(round, bytes, cancellation)`는 Anthropic Messages의 비스트리밍 assistant 메시지와 `stop_reason: "tool_use"`를 확인한다. `content` 안의 구조화된 `tool_use` 블록에서만 도구 이름, `id`, 객체 타입의 `input`을 읽는다. OpenAI Responses는 `function_call`, `call_id`, JSON 문자열 `arguments`를 사용하는 기존 디코더로 처리한다. 공급자는 로컬 요청이 고정하며 응답의 내용으로 선택하지 않는다.
+
+포트는 원래 블록 순서로 미리보기를 만든다. 종료 신호가 없거나 응답이 중단되거나 지원하지 않는 도구 또는 잘못된 범위가 한 곳이라도 있으면 묶음을 거절한다. 이전 회차의 늦은 완료는 현재 회차를 바꾸지 않는다. 회차 안과 같은 실행의 앞선 회차에서 이미 받아들인 ID는 중복으로 처리한다. 승인 이전에는 문서 편집이나 Undo 기록이 생기지 않으며, 확인 후 적용 직전 취소도 거절한다.
+
+실제 제공자 검증은 별도 승인 이후에 수행할 수 있다. 도구 사용 가능 모델과 제공자 endpoint를 확인하고, 최소 권한의 테스트용 계정으로 비민감 테스트 문장만 전송한다. 예시 문구는 “이 한 문장만 다듬어 슬롯 0의 교체안을 제안해 주세요. 적용은 로컬 검토에서 결정합니다.”이다. 응답을 받기 전에 작업 범위를 고정하고, 전송과 문서 적용의 확인을 분리한다. 이 후보는 합성 응답과 로컬 승인만 검증하며 기존 Claude 메뉴의 요청·네트워크 경로는 그대로 사용한다.
+
+고정 Windows GNU 캐시를 사용한 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-anthropic-wire.ps1`에서 17개 검사가 통과했다. 새 합성 테스트 2개는 완료 블록 순서, 지연 응답, 회차 간·회차 내 중복, 중단·취소, 잘못된 wire 형식·도구·슬롯, 승인 전 무변경과 한 단계 Undo를 다룬다. 같은 폴더의 `anthropic-wire-test.log` SHA-256은 `8768767058dbc0325f20cc13711da8dcd9d4a409949751c5cc7a56ae0d353d41`이다. Cargo 재현은 앞선 wire 후보와 동일한 `agent_review::tests::` 필터를 사용한다.

@@ -32,7 +32,7 @@ pub use gemini::GeminiGenerateContent;
 #[cfg(windows)]
 pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
-pub use openai::{OpenAiBodyToolCall, OpenAiResponses, REPLACE_BODY_TOOL};
+pub use openai::OpenAiResponses;
 #[cfg(windows)]
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -40,6 +40,24 @@ mod tests;
 
 const MAX_PROMPT_BYTES: usize = 128 * 1024;
 const MAX_TIMEOUT: Duration = Duration::from_secs(120);
+
+pub const REPLACE_BODY_TOOL: &str = "replace_body_text";
+const MAX_BODY_TOOL_CALLS: usize = 32;
+
+pub struct BodyToolCall {
+    pub call_id: String,
+    pub slot: usize,
+    pub replacement: String,
+}
+
+pub use BodyToolCall as OpenAiBodyToolCall;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyToolArguments {
+    slot: usize,
+    replacement: String,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProviderId {

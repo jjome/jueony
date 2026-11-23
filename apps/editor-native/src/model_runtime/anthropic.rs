@@ -1,13 +1,32 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
-    ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
+    ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, MAX_BODY_TOOL_CALLS,
+    ModelFailure, ModelReferenceData, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
+
+#[derive(Deserialize)]
+struct ToolMessage<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    role: &'a str,
+    stop_reason: Option<&'a str>,
+    #[serde(default)]
+    content: Vec<ToolBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ToolBlock {
+    Text { #[serde(rename = "text")] _text: String },
+    ToolUse { id: String, name: String, input: BodyToolArguments },
+}
 
 /// Uses the first-party Claude Messages API with a workspace-scoped Console key.
 pub struct AnthropicMessages {
@@ -17,6 +36,44 @@ pub struct AnthropicMessages {
 impl AnthropicMessages {
     pub fn new() -> Self {
         Self { endpoint: Endpoint::Official(ProviderId::AnthropicMessages) }
+    }
+
+    /// Reads a complete Messages response without I/O. Only tool_use blocks produce calls.
+    pub fn decode_body_tool_response(bytes: &[u8], cancellation: &Cancellation) -> Result<Vec<BodyToolCall>, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        let response: ToolMessage<'_> = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        if response.kind != "message" || response.role != "assistant" {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        match response.stop_reason {
+            Some("tool_use") => {}
+            None | Some("max_tokens" | "pause_turn" | "model_context_window_exceeded") => {
+                return Err(ModelFailure::Incomplete);
+            }
+            Some("refusal") => return Err(ModelFailure::Refused),
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+        let mut calls = Vec::new();
+        for block in response.content {
+            if let ToolBlock::ToolUse { id, name, input } = block {
+                if name != REPLACE_BODY_TOOL || calls.len() == MAX_BODY_TOOL_CALLS {
+                    return Err(ModelFailure::InvalidResponse);
+                }
+                calls.push(BodyToolCall { call_id: id, slot: input.slot, replacement: input.replacement });
+            }
+        }
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if calls.is_empty() {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        Ok(calls)
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]

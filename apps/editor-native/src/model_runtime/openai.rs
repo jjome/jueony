@@ -4,20 +4,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
-    ProviderPort, RequestBudget,
+    ApiKey, BodyToolArguments, BodyToolCall, Cancellation, GenerationOutcome, GenerationRequest, MAX_BODY_TOOL_CALLS,
+    ModelFailure, ModelReferenceData, ProviderId, ProviderPort, REPLACE_BODY_TOOL, RequestBudget,
     winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
-const MAX_BODY_TOOL_CALLS: usize = 32;
-pub const REPLACE_BODY_TOOL: &str = "replace_body_text";
-
-pub struct OpenAiBodyToolCall {
-    pub call_id: String,
-    pub slot: usize,
-    pub replacement: String,
-}
 
 #[derive(Deserialize)]
 struct ToolResponse<'a> {
@@ -34,13 +26,6 @@ struct ToolOutput<'a> {
     name: Option<&'a str>,
     call_id: Option<&'a str>,
     arguments: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct BodyToolArguments {
-    slot: usize,
-    replacement: String,
 }
 
 pub struct OpenAiResponses {
@@ -101,7 +86,7 @@ impl OpenAiResponses {
     /// Decodes a complete tool-only Responses payload. This entry point performs no I/O.
     pub fn decode_body_tool_response(
         bytes: &[u8], cancellation: &Cancellation,
-    ) -> Result<Vec<OpenAiBodyToolCall>, ModelFailure> {
+    ) -> Result<Vec<BodyToolCall>, ModelFailure> {
         if cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
@@ -129,7 +114,7 @@ impl OpenAiResponses {
             }
             let arguments = item.arguments.ok_or(ModelFailure::InvalidResponse)?;
             let args: BodyToolArguments = serde_json::from_str(&arguments).map_err(|_| ModelFailure::InvalidResponse)?;
-            calls.push(OpenAiBodyToolCall {
+            calls.push(BodyToolCall {
                 call_id: item.call_id.ok_or(ModelFailure::InvalidResponse)?.to_owned(),
                 slot: args.slot,
                 replacement: args.replacement,

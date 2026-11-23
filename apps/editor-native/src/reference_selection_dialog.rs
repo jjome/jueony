@@ -3,11 +3,14 @@ use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::Path};
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
-    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
+    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences, WordCitation, WordReference},
     reference_index::{Citation, ReferenceError, ReferenceIndex},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
+
+#[path = "reference_office_selection.rs"]
+mod office;
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -62,6 +65,7 @@ pub(crate) enum SelectedReference {
     Native(SelectedWorkspaceCitation),
     Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
     Excel { reference: ExcelReference, citation: ExcelCitation },
+    Word { reference: WordReference, citation: WordCitation },
 }
 
 #[derive(Debug)]
@@ -131,66 +135,8 @@ pub(crate) fn select_workspace_citation(
     }
     let Stage::Browse(browser) = browser.stage else { unreachable!() };
     let (folder, paths) = browser.selected.into_inner().ok_or_else(|| Windows(display_error()))?;
-    if let [path] = paths.as_slice() {
-        if is_excel(path.as_path()) {
-            let reference = ExcelReference::attach_linked(store, folder, path).map_err(Temporary)?;
-            if store.state().revision() != revision {
-                return Err(Temporary(TemporaryReferenceError::WrongChat));
-            }
-            let store = RefCell::new(store);
-            let find = |query: &str| {
-                let (hits, more) = reference.find(&mut store.borrow_mut(), query)
-                    .map_err(|error| error.to_string())?;
-                let rows = hits.into_iter().map(|hit| {
-                    let row = format!("{} · {}!{}", display_path(path.as_path()), visible_text(hit.sheet()), hit.cell());
-                    (row, SearchCitation::Excel(hit))
-                }).collect();
-                Ok((rows, more))
-            };
-            let preview = |hit: &SearchCitation| match hit {
-                SearchCitation::Excel(hit) => reference.read_citation(&mut store.borrow_mut(), hit)
-                    .map(str::to_owned).map_err(|error| error.to_string()),
-                _ => Err(WrongFormat.to_string()),
-            };
-            return Ok(match search_citation(owner, 1, &find, &preview)? {
-                Some(SearchCitation::Excel(citation)) => Some(SelectedReference::Excel { reference, citation }),
-                Some(_) => return Err(WrongFormat),
-                None => None,
-            });
-        }
-    }
-    if paths.iter().all(|path| is_pdf(path.as_path())) {
-        let extractor = pdf.ok_or(WrongFormat)?;
-        let mut references = TemporaryReferences::new(store).map_err(Temporary)?;
-        if store.state().revision() != revision {
-            return Err(Temporary(TemporaryReferenceError::WrongChat));
-        }
-        let mut selected = Vec::new();
-        for path in paths {
-            let id = references.attach_linked_pdf(store, folder, &path, extractor).map_err(Temporary)?;
-            selected.push((id, path));
-        }
-        let store = RefCell::new(store);
-        let find = |query: &str| {
-            let ids: Vec<_> = selected.iter().map(|(id, _)| *id).collect();
-            let matches = references.find_mixed(&mut store.borrow_mut(), &ids, query).map_err(|error| error.to_string())?;
-            let rows = matches.citations.into_iter().map(|hit| {
-                let path = &selected.iter().find(|(id, _)| *id == hit.reference()).expect("selected PDF").1;
-                let page = hit.pdf().expect("PDF citation").page();
-                (format!("{} · {}쪽", display_path(path.as_path()), page), SearchCitation::Pdf(hit))
-            }).collect();
-            Ok((rows, matches.has_more))
-        };
-        let preview = |hit: &SearchCitation| match hit {
-            SearchCitation::Pdf(hit) => references.read_mixed(&mut store.borrow_mut(), hit)
-                .map(str::to_owned).map_err(|error| error.to_string()),
-            _ => Err(WrongFormat.to_string()),
-        };
-        return Ok(match search_citation(owner, selected.len(), &find, &preview)? {
-            Some(SearchCitation::Pdf(citation)) => Some(SelectedReference::Pdf { references, citation }),
-            Some(_) => return Err(WrongFormat),
-            None => None,
-        });
+    if paths.iter().all(|path| is_office(path.as_path())) {
+        return office::select(owner, store, folder, paths, pdf, revision);
     }
     let mut index = ReferenceIndex::new(workspace).map_err(Reference)?;
     let mut sources = BTreeMap::new();
@@ -255,6 +201,14 @@ fn is_excel(path: &Path) -> bool {
     path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("xlsx"))
 }
 
+fn is_word(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx"))
+}
+
+fn is_office(path: &Path) -> bool {
+    is_pdf(path) || is_word(path) || is_excel(path)
+}
+
 fn path_format(path: &Path) -> Option<DocumentFormat> {
     let extension = path.extension()?.to_str()?;
     if extension.eq_ignore_ascii_case("hwp") {
@@ -310,7 +264,7 @@ impl Browser<'_> {
             Ok(listing) => {
                 let entries: Vec<_> = listing.entries.into_iter().filter(|entry| {
                     entry.kind == FolderEntryKind::Directory || path_format(entry.path.as_path()).is_some()
-                        || is_excel(entry.path.as_path())
+                        || is_excel(entry.path.as_path()) || is_word(entry.path.as_path())
                         || (self.pdf && is_pdf(entry.path.as_path()))
                 }).collect();
                 let notice = if entries.is_empty() {
@@ -371,13 +325,9 @@ impl Browser<'_> {
         }
         if id == CHOOSE {
             if files_only {
-                if entries.len() != 1 && entries.iter().any(|entry| is_excel(entry.path.as_path())) {
-                    set_text(window, STATUS, "XLSX 파일은 한 번에 하나씩 선택해 검색하세요.")?;
-                    return Ok(false);
-                }
-                let pdf_count = entries.iter().filter(|entry| is_pdf(entry.path.as_path())).count();
-                if pdf_count != 0 && pdf_count != entries.len() {
-                    set_text(window, STATUS, "PDF와 한글 문서는 각각 선택해 검색하세요.")?;
+                let office_count = entries.iter().filter(|entry| is_office(entry.path.as_path())).count();
+                if office_count != 0 && office_count != entries.len() {
+                    set_text(window, STATUS, "HWP·HWPX와 PDF·DOCX·XLSX는 각각 선택해 검색하세요.")?;
                     return Ok(false);
                 }
                 let paths = entries.iter().map(|entry| entry.path.clone()).collect();
@@ -404,8 +354,7 @@ impl Browser<'_> {
 #[derive(Clone)]
 enum SearchCitation {
     Native(Citation),
-    Pdf(MixedReferenceCitation),
-    Excel(ExcelCitation),
+    Office(office::OfficeHit),
 }
 
 type SearchQuery<'a> = dyn Fn(&str) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;

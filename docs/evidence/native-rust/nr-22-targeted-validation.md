@@ -133,3 +133,31 @@ Windows GNU Rust 1.93.1에서 최종 라이브러리와 편집기 테스트 바�
 | `native_excel_reference_dispatch.log` | `4c7af284b335d64928a4d9f78eb77114202aecd677db4f7a9195ec4736301ea6` |
 | `native_pdf_chat_model_dispatch.log` | `14a15de35ea5b72d55ab4ae41012ccfd7da5e57689a4f541f1ce2439a7512358` |
 | `approved_workspace_source_is_rechecked_for_external_changes.log` | `2dc16ef2aa63f3e313643592cf405890f533f610c4196c028450ba00299218e4` |
+
+## OCR 배포 확인과 PDF·DOCX·XLSX 동시 검색
+
+기존 네이티브 앱 코드·패키징 스크립트, 프로젝트 도구 캐시, Windows 실행 경로와 Program Files를 확인했다. 현재 앱에 연결된 OCR 실행 파일·언어 데이터 또는 배포 구성을 찾지 못했다. 확인된 로컬 Poppler는 `pdftotext.exe`의 텍스트 추출 경로다. 이 후보에서 OCR 다운로드나 이미지 텍스트 판독은 수행하지 않았다.
+
+기존 ‘참고 자료와 AI 요청’ 창에서 같은 연결 폴더의 PDF·DOCX·XLSX를 함께 선택할 수 있다. 결과에 파일명과 PDF 페이지, Word 문단, Excel 시트·셀 주소를 표시한다. 승인 창과 송신 DTO에는 클릭한 인용 한 건이 전달된다. 각 원본은 연결 폴더 권한, 업무·채팅과 SHA-256을 확인하며, 같은 선택 경로를 중복 등록하거나 같은 인용을 승인 목록에 중복 넣으면 거절한다.
+
+기존 Win32 PDF 환경의 `JUEONY_PDFTOTEXT`와 `JUEONY_PDF_UI_FIXTURE`를 설정한 뒤 아래 필터를 실행한다.
+
+```powershell
+$referenceTestArgs = '--locked','--offline','--target','x86_64-pc-windows-gnu',
+  '--manifest-path','apps/editor-native/Cargo.toml','--bin','jueony-editor-native',
+  '--features','native-isolated-desktop-tests'
+foreach ($filter in 'native_mixed_office_reference_dispatch','office_batch_rejects_duplicate_sources_and_duplicate_approved_citations') {
+  cargo test @referenceTestArgs $filter -- --include-ignored --test-threads=1
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+```
+
+현재 라이브러리와 편집기 테스트 바이너리를 Windows GNU Rust 1.93.1과 기존 캐시로 컴파일했다. 격리 Win32 데스크톱에서 같은 검색 문자열의 3개 형식별 주소가 함께 표시되는지 검사했다. PDF·Word·Excel 각각을 선택해 승인한 경우 합성 공급자가 요청을 받았고, 취소·타 채팅·선택한 Word 원본 교체에서는 작업자와 송신이 없었다. 별도 테스트에서 타 업무의 검색과 미리보기, 중복 선택 경로와 중복 승인 인용을 거절했다. 기존 Excel·PDF 송신과 HWP·HWPX 원본 지문 회귀도 통과했다. 외부 요청은 없었다.
+
+| 로그 경로 `build/rhwp-wrap/nr22-mixed-office` | SHA-256 |
+| --- | --- |
+| `native_mixed_office_reference_dispatch.log` | `b00cca654f237af047b47ff326b2f4c805025a8ddeb183e5f4731a3e99f4aea1` |
+| `office_batch_rejects_duplicate_sources_and_duplicate_approved_citations.log` | `aa8c4d359ab991e0746bf97d4ea544805f062af497c3f652fcc510dbfc2a57ea` |
+| `native_excel_reference_dispatch.log` | `2b5cc2bcee33f95e9666ab15d2b3b24618524dc9270196d538817ed919726f9b` |
+| `native_pdf_chat_model_dispatch.log` | `115bc1cd2b380dc39207d20cbd30b7d1637a260be1ccde28a5cfe5dd034a2c86` |
+| `approved_workspace_source_is_rechecked_for_external_changes.log` | `b692f8c3224504d66793e1f9fd099024c9996a3beb3c884311761172e3b8a519` |

@@ -3,7 +3,7 @@ use std::{cell::Cell, fmt};
 use jueony_editor_native::{
     DocumentSourceLocation,
     reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
-    temporary_references::{ApprovedExcelReference, ApprovedPdfReferences, ExcelReferenceReview, PdfReferenceReview},
+    temporary_references::{ApprovedExcelReference, ApprovedPdfReferences, ApprovedWordReference, ExcelReferenceReview, PdfReferenceReview, WordReferenceReview},
 };
 use windows::{
     Win32::{
@@ -90,6 +90,22 @@ pub(crate) fn confirm_excel_reference_transfer(
     let range = citation.bytes();
     let _ = write!(text, "UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n", range.start, range.end);
     append_quote(&mut text, review.excerpt())?;
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+pub(crate) fn confirm_word_reference_transfer(
+    owner: HWND, review: WordReferenceReview,
+) -> Result<Option<ApprovedWordReference>, ReferenceReviewDialogError> {
+    use fmt::Write;
+    let mut text = String::new();
+    for (number, entry) in review.entries().iter().enumerate() {
+        let _ = write!(text, "인용문 {}\r\n자료 이름\r\n", number + 1);
+        append_quote(&mut text, &entry.label)?;
+        let _ = write!(text, "문서 위치  {}번째 문단  ·  UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n",
+            entry.paragraph, entry.bytes.start, entry.bytes.end);
+        append_quote(&mut text, &entry.excerpt)?;
+    }
     let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
     Ok(approved.then(|| review.approve()))
 }

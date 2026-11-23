@@ -97,7 +97,7 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -2296,6 +2296,11 @@ fn approve_reference_request(
         SelectedReference::Excel { reference, citation } => {
             let review = reference.capture_review(store, model, citation)?;
             let Some(approved) = confirm_excel_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
+        }
+        SelectedReference::Word { reference, citation } => {
+            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };

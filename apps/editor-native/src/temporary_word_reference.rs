@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     model_runtime::ModelReferenceData,
     reference_transfer::{MAX_CITATIONS, MAX_EXCERPT_BYTES, MAX_TEXT_BYTES},
+    workspaces::{FolderId, FolderRelativePath},
 };
 
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -16,6 +17,7 @@ const MAX_MATCHES: usize = 64;
 pub struct WordReference {
     scope: TemporaryReferences,
     source: Source,
+    linked: Option<(FolderId, FolderRelativePath)>,
     label: String,
     paragraphs: Vec<String>,
 }
@@ -72,18 +74,40 @@ impl ValidatedWordReference {
 }
 
 impl WordReference {
+    pub fn indexed_text_bytes(&self) -> usize {
+        self.paragraphs.iter().map(String::len).sum()
+    }
+
     pub fn attach(store: &mut WorkspaceStore, path: &Path) -> Result<Self, TemporaryReferenceError> {
         let scope = TemporaryReferences::new(store)?;
+        if !path.is_absolute() {
+            return Err(TemporaryReferenceError::InvalidPath);
+        }
+        let bytes = read_source(path)?;
+        Self::from_source(scope, path, &bytes, None)
+    }
+
+    pub fn attach_linked(
+        store: &mut WorkspaceStore, folder: FolderId, path: &FolderRelativePath,
+    ) -> Result<Self, TemporaryReferenceError> {
+        let scope = TemporaryReferences::new(store)?;
+        let bytes = store.read_linked_document(scope.workspace, folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        Self::from_source(scope, path.as_path(), &bytes, Some((folder, path.clone())))
+    }
+
+    fn from_source(
+        scope: TemporaryReferences, path: &Path, bytes: &[u8], linked: Option<(FolderId, FolderRelativePath)>,
+    ) -> Result<Self, TemporaryReferenceError> {
         let label = path.file_name().and_then(|name| name.to_str())
-            .filter(|label| path.is_absolute() && label.len() <= 512 && !label.chars().any(char::is_control))
+            .filter(|label| label.len() <= 512 && !label.chars().any(char::is_control))
             .ok_or(TemporaryReferenceError::InvalidPath)?.to_owned();
         if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("docx")) {
             return Err(TemporaryReferenceError::InvalidWordDocument);
         }
-        let bytes = read_source(path)?;
-        let paragraphs = extract_paragraphs(&bytes)?;
+        let paragraphs = extract_paragraphs(bytes)?;
         let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
-        Ok(Self { scope, source, label, paragraphs })
+        Ok(Self { scope, source, linked, label, paragraphs })
     }
 
     pub fn close(&mut self) {
@@ -98,7 +122,7 @@ impl WordReference {
         if needle.trim().is_empty() {
             return Err(TemporaryReferenceError::Index(ReferenceError::InvalidQuery));
         }
-        verified_source(&self.source)?;
+        self.verified_bytes(store)?;
         let mut hits = Vec::new();
         for (position, paragraph) in self.paragraphs.iter().enumerate() {
             for (start, found) in paragraph.match_indices(needle) {
@@ -116,7 +140,7 @@ impl WordReference {
     ) -> Result<Vec<u8>, TemporaryReferenceError> {
         let scope = self.scope.checked_index(store)?.identity();
         self.excerpt(scope, citation)?;
-        verified_source(&self.source)
+        self.verified_bytes(store)
     }
 
     pub fn read_citation(
@@ -124,7 +148,7 @@ impl WordReference {
     ) -> Result<&str, TemporaryReferenceError> {
         let scope = self.scope.checked_index(store)?.identity();
         let excerpt = self.excerpt(scope, citation)?;
-        verified_source(&self.source)?;
+        self.verified_bytes(store)?;
         Ok(excerpt)
     }
 
@@ -139,7 +163,7 @@ impl WordReference {
         if selected.len() > MAX_CITATIONS {
             return Err(TemporaryReferenceError::Transfer(LimitReached));
         }
-        verified_source(&self.source)?;
+        self.verified_bytes(store)?;
         let mut remaining = MAX_TEXT_BYTES;
         let mut entries = Vec::with_capacity(selected.len());
         for (position, citation) in selected.iter().enumerate() {
@@ -173,7 +197,7 @@ impl WordReference {
         if review.destination != model.destination() {
             return Err(TemporaryReferenceError::Transfer(DestinationChanged));
         }
-        verified_source(&self.source)?;
+        self.verified_bytes(store)?;
         for (citation, entry) in review.selected.iter().zip(&review.entries) {
             if self.excerpt(scope, citation)? != entry.excerpt || self.label != entry.label {
                 return Err(TemporaryReferenceError::Transfer(ContentChanged));
@@ -189,6 +213,14 @@ impl WordReference {
         }
         self.paragraphs.get(citation.paragraph - 1)
             .and_then(|text| text.get(citation.bytes.clone())).ok_or_else(stale)
+    }
+
+    fn verified_bytes(&self, store: &WorkspaceStore) -> Result<Vec<u8>, TemporaryReferenceError> {
+        let Some((folder, path)) = &self.linked else { return verified_source(&self.source) };
+        let bytes = store.read_linked_document(self.scope.workspace, *folder, path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        check_fingerprint(&self.source, &bytes)?;
+        Ok(bytes)
     }
 }
 

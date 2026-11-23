@@ -65,6 +65,10 @@ impl ValidatedExcelReference {
 }
 
 impl ExcelReference {
+    pub fn indexed_text_bytes(&self) -> usize {
+        self.sheets.values().flat_map(|sheet| sheet.values()).map(String::len).sum()
+    }
+
     pub fn attach(store: &mut WorkspaceStore, path: &Path) -> Result<Self, TemporaryReferenceError> {
         let scope = TemporaryReferences::new(store)?;
         if !path.is_absolute() {

@@ -18,6 +18,8 @@ pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'sta
     drive_reference(owner, Scenario {
         files: if multiple { 2 } else { 1 },
         hits: if multiple { 2 } else { 1 },
+        selection: if multiple { 1 } else { 0 },
+        expected_rows: &[],
         needle: "둘째 쪽 한글",
         label: "sample.pdf",
         location: "2쪽",
@@ -29,6 +31,8 @@ pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'sta
 pub struct Scenario {
     pub files: isize,
     pub hits: isize,
+    pub selection: usize,
+    pub expected_rows: &'static [&'static str],
     pub needle: &'static str,
     pub label: &'static str,
     pub location: &'static str,
@@ -77,6 +81,18 @@ fn command(dialog: HWND, id: i32, notification: u32) {
         Some(LPARAM(control(dialog, id).0 as isize))) };
 }
 
+fn row_text(list: HWND, index: usize) -> Option<String> {
+    use windows::Win32::UI::WindowsAndMessaging::LB_GETTEXTLEN;
+    let size = unsafe { SendMessageW(list, LB_GETTEXTLEN, Some(WPARAM(index)), None) }.0;
+    if size <= 0 {
+        return None;
+    }
+    let mut row = vec![0; size as usize + 1];
+    let count = unsafe { SendMessageW(list, LB_GETTEXT, Some(WPARAM(index)),
+        Some(LPARAM(row.as_mut_ptr() as isize))) }.0;
+    (count == size).then(|| String::from_utf16_lossy(&row[..size as usize]))
+}
+
 fn exercise(dialog: HWND) -> bool {
     let title = text(dialog);
     let scenario = DRIVE.with_borrow(|driver| driver.as_ref().unwrap().0);
@@ -98,13 +114,13 @@ fn exercise(dialog: HWND) -> bool {
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
             return false;
         }
-        let mut row = [0u16; 256];
-        let count = unsafe { SendMessageW(matches, LB_GETTEXT, Some(WPARAM((expected - 1) as usize)),
-            Some(LPARAM(row.as_mut_ptr() as isize))) }.0;
-        if count <= 0 || String::from_utf16_lossy(&row[..count as usize]) != format!("{} · {}", scenario.label, scenario.location) {
+        let target_row = format!("{} · {}", scenario.label, scenario.location);
+        if scenario.expected_rows.iter().enumerate().any(|(index, expected)| {
+            row_text(matches, index).as_deref() != Some(*expected)
+        }) || row_text(matches, scenario.selection).as_deref() != Some(target_row.as_str()) {
             return false;
         }
-        unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM((expected - 1) as usize)), None) };
+        unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(scenario.selection)), None) };
         command(dialog, 109, LBN_SELCHANGE);
         if text(control(dialog, 110)) != scenario.needle {
             return false;

@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 #[path = "preview/body_font_menu.rs"]
 pub(crate) mod body_font_menu;
+#[path = "preview/body_style_selection.rs"]
+pub(crate) mod body_style_selection;
 
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
@@ -40,7 +42,7 @@ const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
 pub struct Preview {
-    font_menu_owner: Arc<()>,
+    formatting_owner: Arc<()>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
@@ -132,7 +134,7 @@ impl Preview {
         let version = editor.create_document()?;
         let page = first_page(&editor, version)?;
         Ok(Self {
-            font_menu_owner: Arc::new(()),
+            formatting_owner: Arc::new(()),
             editor,
             version,
             saved_version: Some(version),

@@ -167,7 +167,7 @@ fn parse_direct_cell_hit(encoded: &str) -> Option<DirectCellHit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{new_document, open_document, DocumentFormat, NewDocument};
+    use crate::{new_document, open_document, DocumentFormat, NewDocument, PageRange};
 
     #[test]
     fn merged_protected_and_multistory_cells_do_not_expose_text_geometry() {

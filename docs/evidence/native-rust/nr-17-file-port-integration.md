@@ -37,6 +37,8 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 
 현재 `rhwp-wrap`, 앱 라이브러리 및 Win32 테스트를 Windows GNU 캐시 의존성에 링크해서 다시 빌드했다. 파일·복구·변환 9개와 별도 Win32·인쇄 표적 5개가 통과했다. `isolated-recovery.log`는 양형식 강제 종료 복구를 기록한다. `isolated-f5.log`는 두 형식의 중첩 셀 캐럿과 F5 블록 재열기를 기록한다. `isolated-print-dialog.log`, `print-order.log`, `print-memory.log`는 인쇄 옵션 선택·취소, 승인 범위 내 홀짝·역순, 스풀 없이 메모리 DC에서 페이지 순서가 유지되는 것을 기록한다.
 
+후보 `89a94b44915ed3dc4b267f38845ae14e805425dd`의 기본 기능 전체 오프라인 Cargo 실행이 종료 코드 0으로 끝났다. 상위 테스트 스위트 25개를 집계해 269개 통과, 0개 실패, 17개 기본 제외를 확인했다. 강제 종료와 F5는 위의 별도 격리 실행으로 확인했다. `build/nr-17/integration-81d2/cargo-offline.log` SHA-256은 `42884acb0b7d35a2b0f64518ce826f1ad96a968c1aa05d79857e9c520d4199a7`이다.
+
 ```powershell
 cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target
 cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::window_tabs_test::native_nested_caret_and_f5_block_restore_in_both_formats --exact --nocapture

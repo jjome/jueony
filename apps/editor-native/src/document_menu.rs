@@ -46,6 +46,7 @@ pub(crate) enum MenuCommand {
     WorkspaceChat,
     InsertTable,
     MacroReplace,
+    CompareBody,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -62,6 +63,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
+        (MenuCommand::CompareBody, w!("문서 본문 비교")),
         (MenuCommand::Close, w!("창 닫기")),
     ]),
     (w!("편집(&E)"), &[

@@ -141,6 +141,15 @@ fn confirm_text_change(
     run_dialog(owner, &state, title, 272, controls)
 }
 
+pub(crate) fn show_document_comparison(owner: HWND, before: &str, after: &str) -> Result<(), ModelDialogError> {
+    if [before, after].into_iter().any(|text| text.len() > MAX_RESPONSE_BYTES || text.as_bytes().contains(&0)) {
+        return Err(ModelDialogError::TextUnavailable);
+    }
+    let state = DialogState::new(Stage::Comparison { before, after });
+    run_dialog(owner, &state, "문서 본문 비교", 272, &COMPARISON_CONTROLS)?;
+    Ok(())
+}
+
 /// Displays returned text in a read-only window on the editor UI thread.
 pub(crate) fn show_model_response(
     owner: HWND, selection: &ModelSelection, text: &str,
@@ -187,6 +196,7 @@ enum Stage<'a> {
     },
     Review(&'a Draft),
     AgentEdit { before: &'a str, after: &'a str },
+    Comparison { before: &'a str, after: &'a str },
     Response { model: &'a str, text: &'a str },
 }
 
@@ -283,7 +293,7 @@ unsafe extern "system" fn dialog_proc(
                 return 1;
             }
         }
-        Stage::Response { .. } => return 0,
+        Stage::Response { .. } | Stage::Comparison { .. } => return 0,
     }
     finish_dialog(window, ACTION as isize);
     1
@@ -316,7 +326,7 @@ fn initialize(window: HWND, stage: Stage<'_>) -> Result<(), ModelDialogError> {
             display_text(window, draft.selection.name(), &draft.prompt, MAX_PROMPT_UNITS)?;
             verify_review(window, draft)?;
         }
-        Stage::AgentEdit { before, after } => {
+        Stage::AgentEdit { before, after } | Stage::Comparison { before, after } => {
             limit(window, EDIT_BEFORE, MAX_RESPONSE_UNITS);
             limit(window, EDIT_AFTER, MAX_RESPONSE_UNITS);
             set_text(window, EDIT_BEFORE, before)?;
@@ -548,6 +558,14 @@ const MACRO_EDIT_CONTROLS: [Control; 6] = [
     control(LABEL, STATIC, [12, 126, 354, 11], 0, "바꿀 문구"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "치환 적용"),
+];
+
+const COMPARISON_CONTROLS: [Control; 5] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "현재 문서 본문"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 126, 354, 11], 0, "선택한 문서 본문"),
+    control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
 ];
 
 fn native_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {

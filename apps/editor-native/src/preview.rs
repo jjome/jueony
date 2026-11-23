@@ -11,6 +11,7 @@ use jueony_editor_native::{
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
+use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
@@ -612,6 +613,10 @@ impl Preview {
 
     pub fn is_current_version(&self, version: DocumentVersion) -> bool {
         self.version == version
+    }
+
+    pub(crate) fn compare_body(&self, other: &Jueony, version: DocumentVersion) -> Result<DocumentComparison, DocumentCompareError> {
+        compare_documents(&self.editor, self.version, other, version)
     }
 
     pub fn apply_agent_edit(&mut self, edit: ApprovedAgentEdit) -> Result<bool, AgentEditError> {

@@ -12,3 +12,5 @@
 - 저장한 결과를 다시 표시하거나 위치로 이동하기 전에 `validate_current`로 두 편집기와 문서 버전을 검사한다. 닫힌 문서, 바뀐 버전, 별개 편집기의 같은 숫자 ID를 각각 거부한다. 이 모듈은 이미 열린 문서를 읽어 결과를 메모리에 만든다.
 
 Windows GNU 실제 앱 코드와 고정 오프라인 의존성에서 테스트 4개가 통과했다. HWP/HWPX와 유니코드, 주소·제한, 양쪽 원본 재직렬화 바이트와 Undo/Redo 유지, 비교 이후 버전 검사다. `build/rhwp-wrap/document-compare-probe/compare.log` SHA-256은 `94d44d92762d8150866662c24fa18d69e477618780a980fad49ebfaaba2b6d65`다.
+
+**파일 → 문서 본문 비교**는 현재의 열린 편집 내용과 사용자가 파일 창에서 고른 HWP·HWPX의 일반 본문을 비교한다. 읽기 전용 두 필드에 같은 변경 번호와 구역·문단, 실제 이전·이후 원문을 표시한다. 승인·적용 명령은 없으며 현재 편집 내용과 파일 두 개를 그대로 둔다. Windows 최적화 편집기 검사 112개 중 화면용 비교 데이터 검사에서 실제 두 형식과 한글·이모지, 각 원문의 귀속을 확인했다. `build/rhwp-wrap/test-editor-document-compare-workflow.log` SHA-256은 `61aa3bf4f9e36318fe524172dbb575d3464f8094ce06492e9aa255f72d4ed3bd`다.

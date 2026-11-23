@@ -48,6 +48,7 @@ use crate::{
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
+    comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
@@ -57,7 +58,7 @@ use crate::{
     macro_dialog::read_macro_recipe,
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_macro_edit, confirm_model_request,
-        show_model_response,
+        show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
@@ -107,6 +108,7 @@ enum FileCommand {
     Recover,
     ChatHistory,
     MacroReplace,
+    CompareBody,
     Close,
 }
 
@@ -468,6 +470,7 @@ impl WindowState {
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
@@ -1348,6 +1351,7 @@ impl WindowState {
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
+            FileCommand::CompareBody => self.compare_document(hwnd),
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
@@ -1385,6 +1389,28 @@ impl WindowState {
             Ok(())
         })();
         if let Err(error) = result {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn compare_document(&self, hwnd: HWND) {
+        let path = match file_dialog::open_document(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let mut other = jueony_editor_native::open();
+        let version = match other.open_file(path) {
+            Ok(version) => version,
+            Err(error) => return self.set_notice(hwnd, file_error_message(error)),
+        };
+        let compared = self.preview.borrow().compare_body(&other, version);
+        let compared = match compared {
+            Ok(compared) => compared,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let (before, after) = comparison_text(&compared);
+        if let Err(error) = show_document_comparison(hwnd, &before, &after) {
             self.set_notice(hwnd, error.to_string());
         }
     }

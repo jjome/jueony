@@ -9,6 +9,8 @@ mod chat_record;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
+mod comparison_text;
+#[cfg(windows)]
 mod document_menu;
 #[cfg(windows)]
 mod file_dialog;

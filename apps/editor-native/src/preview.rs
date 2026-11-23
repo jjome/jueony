@@ -2135,6 +2135,13 @@ mod tests {
 
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
+        #[cfg(not(feature = "native-isolated-desktop-tests"))]
+        exercise_nr23_win32_cell_and_section_modals();
+    }
+
+    fn exercise_nr23_win32_cell_and_section_modals() {
         use sha2::{Digest, Sha256};
         use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
             model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};

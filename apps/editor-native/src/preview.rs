@@ -82,6 +82,19 @@ struct CellFocus {
     anchor: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct IntegerFillSelection {
+    version: DocumentVersion,
+    page: u32,
+    first: CellParagraph,
+    through: (u16, u16),
+}
+
+pub(crate) struct IntegerFillPreview {
+    selection: IntegerFillSelection,
+    pub(crate) values: Vec<String>,
+}
+
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
         let mut editor = open();
@@ -546,6 +559,51 @@ impl Preview {
         if let Some((path, location)) = validated {
             self.set_cell_view(path, location);
         }
+    }
+
+    fn integer_fill_selection(&self) -> Option<IntegerFillSelection> {
+        let selected = self.active_cell_view()?;
+        let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
+        let rows = anchor.row.abs_diff(focus.row);
+        let columns = anchor.column.abs_diff(focus.column);
+        if !selected.path.owners().is_empty() || (rows == 0) == (columns == 0)
+            || !(2..1000).contains(&rows.max(columns))
+        {
+            return None;
+        }
+        let first = CellParagraph {
+            table: selected.path.root(), row: anchor.row, column: anchor.column, paragraph: 0,
+        };
+        Some(IntegerFillSelection {
+            version: self.version, page: selected.page, first, through: (focus.row, focus.column),
+        })
+    }
+
+    pub(crate) fn can_fill_table_integers(&self) -> bool {
+        self.integer_fill_selection().is_some()
+    }
+
+    pub(crate) fn preview_integer_fill(&self) -> Result<IntegerFillPreview, DocumentError> {
+        let selection = self.integer_fill_selection().ok_or(DocumentError::InvalidRange)?;
+        let values = self.editor.preview_table_integers(selection.version, selection.first, selection.through)?;
+        Ok(IntegerFillPreview { selection, values })
+    }
+
+    pub(crate) fn apply_integer_fill(&mut self, proposal: IntegerFillPreview) -> Result<(), DocumentError> {
+        let selection = proposal.selection;
+        if self.integer_fill_selection() != Some(selection) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let view = self.active_cell_view().map(|view| (view.path.clone(), view.location));
+        let receipt = self.editor.fill_table_integers(selection.version, selection.first, selection.through)?;
+        if receipt.changed_cells != 0 {
+            let caret = TextPosition { paragraph: selection.first.table.anchor, byte: 0 };
+            self.apply_edit(Ok(EditReceipt { version: receipt.version, caret }));
+            if let Some((path, location)) = view {
+                self.set_cell_view(path, location);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn mark_table_merge_start(&mut self) {
@@ -1570,6 +1628,75 @@ mod tests {
         let mut clipboard = TestClipboard { text: Some(" 새".into()), reject_writes: false };
         preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
         assert!(preview.text_snapshot().unwrap().text.contains(" 새"));
+    }
+
+    fn integer_fill_fixture(seeds: [&str; 2]) -> (Preview, TableAddress) {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, TableDimensions { rows: 2, columns: 4 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        for (column, seed) in seeds.into_iter().enumerate() {
+            if column != 0 { preview.move_table_cell(false); }
+            for unit in seed.encode_utf16() { assert!(preview.committed_unit(unit)); }
+        }
+        preview.move_table_cell(true);
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(3, 0);
+        (preview, table)
+    }
+
+    fn integer_fill_bytes(preview: &Preview) -> [Vec<u8>; 2] {
+        [DocumentFormat::Hwp, DocumentFormat::Hwpx]
+            .map(|format| preview.editor.encode_document(preview.version, format).unwrap())
+    }
+
+    #[test]
+    fn integer_fill_menu_flow_uses_f5_selection_and_saves_both_formats() {
+        let (mut preview, table) = integer_fill_fixture(["007", "010"]);
+        let base = preview.version;
+        let original = integer_fill_bytes(&preview);
+        let approved = preview.preview_integer_fill().unwrap();
+        assert_eq!(approved.values, ["013", "016"]);
+        preview.move_cell_view(-1, 0);
+        assert_eq!(preview.apply_integer_fill(approved), Err(DocumentError::StaleVersion));
+        assert_eq!(preview.version, base);
+        assert_eq!(integer_fill_bytes(&preview), original);
+        preview.move_cell_view(1, 0);
+        let approved = preview.preview_integer_fill().unwrap();
+        preview.apply_integer_fill(approved).unwrap();
+        assert_eq!(preview.version.revision, base.revision + 1);
+        let after = integer_fill_bytes(&preview);
+        preview.restore_history(false);
+        assert_eq!(integer_fill_bytes(&preview), original);
+        preview.restore_history(true);
+        assert_eq!(integer_fill_bytes(&preview), after);
+
+        let folder = tempfile::tempdir().unwrap();
+        for extension in ["hwp", "hwpx"] {
+            let file = folder.path().join(format!("integer-fill.{extension}"));
+            preview.save_new_file(file.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(file).unwrap();
+            let table = reopened.editor.tables(reopened.version, table.anchor).unwrap()[0];
+            for (column, value) in ["007", "010", "013", "016"].into_iter().enumerate() {
+                let cell = CellParagraph { table, row: 0, column: column as u16, paragraph: 0 };
+                assert_eq!(reopened.editor.cell_paragraph(reopened.version, cell).unwrap(), value);
+            }
+        }
+    }
+
+    #[test]
+    fn integer_fill_menu_flow_refuses_rectangles_and_numeric_overflow() {
+        let (mut preview, _) = integer_fill_fixture(["999999999998", "999999999999"]);
+        let base = preview.version;
+        let original = integer_fill_bytes(&preview);
+        assert!(preview.can_fill_table_integers());
+        assert!(matches!(preview.preview_integer_fill(), Err(DocumentError::InvalidRange)));
+        preview.move_cell_view(0, 1);
+        assert!(!preview.can_fill_table_integers());
+        assert!(matches!(preview.preview_integer_fill(), Err(DocumentError::InvalidRange)));
+        assert_eq!(preview.version, base);
+        assert_eq!(integer_fill_bytes(&preview), original);
     }
 
     #[test]

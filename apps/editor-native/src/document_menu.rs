@@ -75,6 +75,7 @@ pub(crate) enum MenuCommand {
     MergeTableCells,
     SplitTableCell,
     PrintOrdered,
+    FillTableIntegers,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -127,6 +128,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::SplitTableCell, w!("셀 나누기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),

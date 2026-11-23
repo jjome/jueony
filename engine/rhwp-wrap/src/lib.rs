@@ -39,6 +39,16 @@ pub enum HeaderFooterKind {
     Footer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParagraphAlignment {
+    Justify,
+    Left,
+    Right,
+    Center,
+    Distribute,
+    Split,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -630,6 +640,16 @@ impl Document {
             .get(range.bytes)
             .map(str::to_owned)
             .ok_or(ReadDocumentError::InvalidRange)
+    }
+
+    pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
+        self.inner.body_paragraph_alignment(paragraph)
+    }
+
+    pub fn set_body_paragraph_alignment(
+        &mut self, paragraph: BodyParagraph, alignment: ParagraphAlignment,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_alignment(paragraph, alignment)
     }
 
     /// List top-level tables hosted directly by this paragraph.

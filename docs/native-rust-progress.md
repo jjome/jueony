@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 2/246 · 부분 40 · 검증 2/246 · 부분 39 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 2/246 · 부분 41 · 검증 2/246 · 부분 40 · Agent 0/121 · 부분 2
 
 **다음 착수 가능** [NR-02](#nr-02)
 
@@ -27,7 +27,7 @@
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 · 부분 1 | 0/7 · 부분 1 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
-| [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 1 | 0/25 · 부분 1 | 0/16 | [NR-11](#nr-11) |
+| [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 2 | 0/25 · 부분 2 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 4 | 0/43 · 부분 4 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 | 0/9 | 0/8 | [NR-14](#nr-14) |
@@ -63,7 +63,7 @@
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | Ctrl+F/H 일반 본문 이전·다음 및 한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo 확인. 표·중첩 영역과 여러 줄 시각 선택 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) |
-| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 굵게·기울임·단일 밑줄의 앱 조회·설정·표시·단축키 및 한글 역선택 연결 확인. 글꼴·문단 서식과 스타일 진행 중. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 글자 서식 단축키](evidence/native-rust/nr-11-underline.md) |
+| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 굵게·기울임·밑줄 Windows 연결과 rhwp-wrap의 여섯 정렬 조회·적용. 정렬의 HWP·HWPX 재열기와 실패 원복 검증. 앱 정렬 메뉴·스타일 진행 중. · [Windows 본문 글자 서식](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 한 쪽 단순 표에서 선택 셀의 위·아래 행 삽입, 기존 입력 위치와 내용 유지 및 구조 Undo에서 대상 재선택. 양형식 재열기 확인. 열·병합·복합 표는 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) |
@@ -238,7 +238,7 @@
 | [A016](<features/07-formatting-and-styles.md#a016>) 문단 기본 테두리·배경 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A017](<features/07-formatting-and-styles.md#a017>) 문단 사용자·자동 탭 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A029](<features/07-formatting-and-styles.md#a029>) 본문 글꼴·글자 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 글자 서식 단축키](evidence/native-rust/nr-11-underline.md) |
-| [A030](<features/07-formatting-and-styles.md#a030>) 본문 문단 서식 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A030](<features/07-formatting-and-styles.md#a030>) 본문 문단 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
 | [A039](<features/07-formatting-and-styles.md#a039>) 기존 문단 스타일 적용 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G020](<features/07-formatting-and-styles.md#g020>) Ctrl+1~0 기본 스타일과 입력 문맥 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G021](<features/07-formatting-and-styles.md#g021>) 문단 여백·첫 줄 증감 빠른키 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | — | — |

@@ -1,6 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
@@ -268,6 +269,29 @@ impl<E: DocumentEngine> Editing<E> {
             engine.create_header_footer(document, section, kind, pages)
         })?;
         Ok(HeaderFooterReceipt { version, address })
+    }
+
+    pub(crate) fn body_object_owners(
+        &self, document: &EngineDocument<E>, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        self.engine.body_object_owners(&document.document, anchor, story)
+    }
+
+    pub(crate) fn body_object_text<'a>(
+        &self, document: &'a EngineDocument<E>, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.body_object_text(&document.document, owner, story, paragraph)
+    }
+
+    pub(crate) fn replace_body_object_text(
+        &self, document: &mut EngineDocument<E>, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != request.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_body_object_text(document, request).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn header_footer_text<'a>(

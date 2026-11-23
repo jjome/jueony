@@ -137,6 +137,7 @@ pub enum WorkspaceChange {
 pub enum WorkspaceError {
     InvalidLabel,
     InvalidMessage,
+    InactiveChat,
     UnknownWorkspace,
     ThreadNotInWorkspace,
     FolderNotInWorkspace,
@@ -206,6 +207,34 @@ impl WorkspaceState {
                 Ok(WorkspaceChange::Updated)
             }
         }
+    }
+
+    pub(super) fn append_exchange(
+        &mut self,
+        workspace: WorkspaceId,
+        thread: ThreadId,
+        user: &str,
+        assistant: &str,
+    ) -> Result<WorkspaceChange, WorkspaceError> {
+        if self.active_workspace != Some(workspace) {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        let workspace = self.workspace_mut(workspace)?;
+        if workspace.active_thread != thread {
+            return Err(WorkspaceError::InactiveChat);
+        }
+        if !valid_message(user) || !valid_message(assistant) {
+            return Err(WorkspaceError::InvalidMessage);
+        }
+        let thread = find_thread(workspace, thread)?;
+        if thread.messages.len() > MAX_MESSAGES_PER_THREAD - 2 {
+            return Err(WorkspaceError::LimitReached);
+        }
+        thread.messages.extend([
+            ChatMessage { role: MessageRole::User, text: user.to_owned() },
+            ChatMessage { role: MessageRole::Assistant, text: assistant.to_owned() },
+        ]);
+        Ok(WorkspaceChange::Updated)
     }
 
     pub(super) fn attach_folder(&mut self, workspace: WorkspaceId, directory: PathBuf) -> Result<FolderId, WorkspaceError> {

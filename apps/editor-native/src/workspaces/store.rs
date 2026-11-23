@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
 use super::linked_folders::{CheckedDirectory, FolderId, FolderListing, FolderRelativePath, LinkedFolderError};
-use super::model::{WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
+use super::model::{ThreadId, WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceState};
 
 const SCHEMA_VERSION: u32 = 1;
 const SNAPSHOT_FILE: &str = "workspaces.json";
@@ -43,7 +43,8 @@ impl fmt::Display for WorkspaceStoreError {
             CorruptSnapshot => "업무 저장 데이터를 확인할 수 없습니다.",
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
-            StaleState => "다른 창에서 업무를 변경했습니다. 목록을 다시 읽으세요.",
+            StaleState => "업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요.",
+            Command(WorkspaceError::InactiveChat) => "저장할 업무와 채팅이 현재 선택과 다릅니다.",
             Command(_) => "업무 변경 요청을 적용할 수 없습니다.",
             Folder(error) => return write!(output, "{error}"),
             Io(_) => "업무 저장 데이터를 읽거나 쓸 수 없습니다.",
@@ -98,6 +99,25 @@ impl WorkspaceStore {
         self.update(|next| {
             let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
             Ok((change, change != WorkspaceChange::Unchanged))
+        })
+    }
+
+    /// Publishes the exact approved question and answer in one revision of the active chat.
+    pub fn append_exchange(
+        &mut self,
+        workspace: WorkspaceId,
+        thread: ThreadId,
+        expected_revision: u64,
+        user: &str,
+        assistant: &str,
+    ) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        self.update(|next| {
+            if next.revision() != expected_revision {
+                return Err(WorkspaceStoreError::StaleState);
+            }
+            let exchange = next.append_exchange(workspace, thread, user, assistant)
+                .map_err(WorkspaceStoreError::Command)?;
+            Ok((exchange, true))
         })
     }
 
@@ -229,3 +249,7 @@ fn read_snapshot(read: impl Read) -> Result<WorkspaceState, WorkspaceStoreError>
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "exchange_tests.rs"]
+mod exchange_tests;

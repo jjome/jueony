@@ -1,5 +1,5 @@
-use ::rhwp::renderer::layout::CellContext;
-use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+use ::rhwp::renderer::layout::{CellContext, EmbeddedTextMeasurer, TextMeasurer};
+use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType, TextRunNode};
 
 use super::{body_table, page_rect, parse_body_caret_rect, scalar_json_field, Control, EngineDocument};
 use crate::{BodyParagraph, CaretRect, CellViewPosition, NestedTableOwner, TableAddress, TableCellRegion};
@@ -60,22 +60,38 @@ impl EngineDocument {
     }
 
     pub(crate) fn view_cell_caret(&self, position: &CellViewPosition) -> Option<CaretRect> {
-        let text = self.view_cell(position.root, &position.owners, position.row, position.column)?
-            .paragraphs.get(position.paragraph)?.text.as_str();
-        text.get(..position.byte)?;
-        // Only publish a caret returned by native hit testing for the exact source and byte.
+        let cell = self.view_cell(position.root, &position.owners, position.row, position.column)?;
+        let paragraph = cell.paragraphs.get(position.paragraph)?;
+        let text = paragraph.text.as_str();
+        let scalar = text.get(..position.byte)?.chars().count();
+        let layout_path = if !position.owners.is_empty() && cell.text_direction == 0 && paragraph.controls.is_empty() {
+            let (mut path, control) = self.view_path(position.root, &position.owners)?;
+            let index = self.view_table(position.root, &position.owners)?.cells.iter()
+                .position(|candidate| std::ptr::eq(candidate, cell))?;
+            path.push((control, index, position.paragraph));
+            Some(path)
+        } else {
+            None
+        };
+        // Preserve native hit-tested carets where an exact logical boundary can be hit.
         for page in 0..self.core.page_count() {
             let regions = self.view_table_regions(page, position.root, &position.owners);
             let Some(region) = regions.iter().find(|r| (r.row, r.column) == (position.row, position.column)) else { continue };
             let tree = self.core.build_page_render_tree(page).ok()?;
             let mut probe = Vec::new();
+            let mut layout_caret = None;
             visit(&tree.root, &mut |node| {
-                if matches!(node.node_type, RenderNodeType::TextRun(_)) {
+                if let RenderNodeType::TextRun(run) = &node.node_type {
                     let bounds = page_rect(node.bbox);
                     let y = bounds.y + bounds.height / 2.0;
                     if y >= region.bounds.y && y < region.bounds.y + region.bounds.height
                         && bounds.x >= region.bounds.x && bounds.x < region.bounds.x + region.bounds.width {
                         probe.push((bounds.x, (bounds.x + bounds.width).min(region.bounds.x + region.bounds.width - 0.001), y));
+                    }
+                    if layout_caret.is_none() {
+                        if let Some(path) = &layout_path {
+                            layout_caret = run_caret(run, bounds, page, position.root.anchor, path, text, scalar);
+                        }
                     }
                 }
             });
@@ -92,6 +108,9 @@ impl EngineDocument {
                     if hit.byte == position.byte { return Some(caret); }
                     if hit.byte < position.byte { left = x; } else { right = x; }
                 }
+            }
+            if layout_caret.is_some() {
+                return layout_caret;
             }
         }
         None
@@ -111,6 +130,34 @@ impl EngineDocument {
         }
         Some((path, control))
     }
+}
+
+fn run_caret(
+    run: &TextRunNode, bounds: crate::Rect, page_index: u32, anchor: BodyParagraph,
+    path: &[PathEntry], source: &str, scalar: usize,
+) -> Option<CaretRect> {
+    let context = run.cell_context.as_ref()?;
+    let start = run.char_start?;
+    let local = scalar.checked_sub(start)?;
+    let count = run.text.chars().count();
+    if run.section_index != Some(anchor.section) || context.parent_para_index != anchor.paragraph
+        || context.in_textbox || run.is_vertical || run.rotation != 0.0 || run.char_overlap.is_some()
+        || count == 0 || local > count || run.display_or_text() != run.text
+        || !context.path.iter().map(|step| (step.control_index, step.cell_index, step.cell_para_index)).eq(path.iter().copied())
+        || !source.chars().skip(start).take(count).eq(run.text.chars())
+    {
+        return None;
+    }
+    // A rendered boundary may have no hit interval, for example at an emoji's trailing edge.
+    // Replay the same layout positions used by native hit testing for plain horizontal runs.
+    let advance = match &run.layout_positions {
+        Some(positions) if positions.len() == count + 1 => positions[local],
+        Some(_) => return None,
+        None => *EmbeddedTextMeasurer.compute_char_positions(&run.text, &run.style).get(local)?,
+    };
+    let x = bounds.x + advance;
+    (x.is_finite() && bounds.y.is_finite() && bounds.height.is_finite() && bounds.height > 0.0)
+        .then_some(CaretRect { page_index, x, y: bounds.y, height: bounds.height })
 }
 
 fn visit(node: &RenderNode, visit_node: &mut impl FnMut(&RenderNode)) {
@@ -149,4 +196,51 @@ fn parse_hit(encoded: &str) -> Option<(TableAddress, Vec<PathEntry>, usize, Care
     }).collect::<Option<Vec<_>>>()?;
     if path.first().copied()? != (control, cell, cell_paragraph) || path.len() > 9 { return None; }
     Some((TableAddress { anchor: BodyParagraph { section, paragraph }, control }, path, scalar, parse_body_caret_rect(caret)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DocumentFormat;
+
+    #[test]
+    fn nested_caret_resolves_utf8_boundaries_in_both_formats() {
+        let hwpx = include_bytes!("../../../../apps/editor-native/tests/fixtures/nested-cell-state.hwpx");
+        let hwp = EngineDocument::open(hwpx).unwrap().encode(DocumentFormat::Hwp).unwrap();
+        for (format, bytes) in [("HWP", hwp.as_slice()), ("HWPX", hwpx.as_slice())] {
+            let document = EngineDocument::open(bytes).unwrap();
+            let root = (0..8).find_map(|paragraph| {
+                document.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).ok()?.into_iter().next()
+            }).unwrap();
+            let mut position = CellViewPosition {
+                root,
+                owners: vec![
+                    NestedTableOwner { row: 0, column: 1, paragraph: 0, control: 0 },
+                    NestedTableOwner { row: 1, column: 0, paragraph: 0, control: 0 },
+                ],
+                row: 0, column: 0, paragraph: 0, byte: 0,
+            };
+            let text = "중첩 셀🙂";
+            let mut previous: Option<CaretRect> = None;
+            for byte in text.char_indices().map(|(byte, _)| byte).chain([text.len()]) {
+                position.byte = byte;
+                let caret = document.view_cell_caret(&position).unwrap_or_else(|| panic!("{format}: no caret at byte {byte}"));
+                println!("{format} byte {byte}: {caret:?}");
+                assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
+                if let Some(before) = previous {
+                    assert!(
+                        caret.page_index > before.page_index
+                            || (caret.page_index == before.page_index && (caret.y > before.y + 0.1
+                                || ((caret.y - before.y).abs() <= 0.1 && caret.x >= before.x - 0.1))),
+                        "{format}: caret moved backward at byte {byte}: {before:?} → {caret:?}",
+                    );
+                }
+                previous = Some(caret);
+            }
+            for bad in [1, text.len() - 1, text.len() + 1] {
+                position.byte = bad;
+                assert!(document.view_cell_caret(&position).is_none(), "{format}: invalid byte {bad}");
+            }
+        }
+    }
 }

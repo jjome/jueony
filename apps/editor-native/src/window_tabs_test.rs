@@ -8,7 +8,7 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId};
 use windows::Win32::UI::Controls::{TCM_GETCURSEL, TCM_GETITEMRECT, WC_TABCONTROLW};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyboardState, SetFocus, SetKeyboardState};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GetWindowTextLengthW, GetWindowTextW, IDCANCEL, PM_REMOVE, PeekMessageW,
     SW_SHOWNOACTIVATE, SendMessageW,
@@ -193,6 +193,10 @@ fn native_nested_caret_and_f5_block_restore_in_both_formats() {
             let caret = resolver.caret(&table, CellViewLocation::Caret {
                 cell: anchor, paragraph: 0, byte: "중".len() as u32,
             }).expect("nested UTF-8 boundary");
+            let end = resolver.caret(&table, CellViewLocation::Caret {
+                cell: anchor, paragraph: 0, byte: "중첩 셀🙂".len() as u32,
+            }).unwrap_or_else(|| panic!("{ext}: caret after the final emoji"));
+            assert!(end.y > caret.y || (end.y == caret.y && end.x > caret.x));
             assert!(caret.x >= bounds[0].x);
             let (width, height) = state.document_viewport(hwnd).unwrap();
             let view = state.view.get().page(width, height, state.preview.borrow().sheet());
@@ -210,6 +214,16 @@ fn native_nested_caret_and_f5_block_restore_in_both_formats() {
             command(hwnd, MenuCommand::New);
             state.open_document_path(hwnd, path.clone());
             assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(selected));
+            for _ in "중첩 셀🙂".chars() {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(end));
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            window.draw_initial_frame().unwrap();
+            command(hwnd, MenuCommand::New);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(end));
             shortcut(state, hwnd, VK_F5.0, false, false);
             assert_eq!(state.preview.borrow().cell_view_overlay().1, bounds);
             shortcut(state, hwnd, VK_RIGHT.0, false, false);

@@ -16,7 +16,8 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT,
+    GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
@@ -26,9 +27,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IDC_ARROW, IDNO, IDYES, IsWindow, KillTimer, LoadCursorW, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
     MB_OK, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
+    TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
+    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
@@ -37,7 +39,8 @@ use crate::{
     clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
     page::{STATUS_HEIGHT, Sheet, View},
-    preview::Preview,
+    pointer::ClientPoint,
+    preview::{BodyDrag, Preview},
     print_dialog::select_printer,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
@@ -47,7 +50,8 @@ use crate::{
 };
 
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
-// Modifier flags in the low word of WM_MOUSEWHEEL.
+// Button and modifier flags in the low word of the mouse message's WPARAM.
+const MK_LBUTTON: usize = 0x0001;
 const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
@@ -85,6 +89,7 @@ struct WindowState {
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
+    body_drag: Cell<Option<BodyDrag>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
 }
 
@@ -137,6 +142,7 @@ impl Window {
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
+            body_drag: Cell::new(None),
             print_job: RefCell::new(None),
         });
         unsafe {
@@ -224,14 +230,20 @@ unsafe extern "system" fn window_proc(
         WM_PAINT => state.paint(hwnd),
         WM_SIZE | WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
+            state.cancel_body_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
             }
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN => {
-            let _ = unsafe { SetFocus(Some(hwnd)) };
+        WM_LBUTTONDOWN if state.begin_body_drag(hwnd, lparam) => (),
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_body_drag(hwnd, lparam) => (),
+        WM_LBUTTONUP if state.extend_body_drag(hwnd, lparam) => state.cancel_body_drag(hwnd),
+        WM_CAPTURECHANGED => state.body_drag.set(None),
+        WM_CANCELMODE => {
+            state.cancel_body_drag(hwnd);
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
         WM_DPICHANGED => {
             let rect = unsafe { &*(lparam.0 as *const RECT) };
@@ -464,6 +476,56 @@ impl WindowState {
         });
     }
 
+    fn begin_body_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        self.cancel_body_drag(hwnd);
+        let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_body_drag) else {
+            return false;
+        };
+        unsafe {
+            if GetFocus() != hwnd {
+                let _ = SetFocus(Some(hwnd));
+            }
+            let _ = SetCapture(hwnd);
+            if GetCapture() == hwnd {
+                self.body_drag.set(Some(drag));
+            }
+        }
+        true
+    }
+
+    fn extend_body_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let Some(drag) = self.body_drag.get() else { return false };
+        self.update_pointer(hwnd, lparam, |preview, x, y| {
+            preview.extend_body_drag(drag, x, y).then_some(())
+        });
+        true
+    }
+
+    fn update_pointer<T>(
+        &self, hwnd: HWND, lparam: LPARAM,
+        select: impl FnOnce(&mut Preview, f64, f64) -> Option<T>,
+    ) -> Option<T> {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false)
+            || self.tsf_is_composing()
+        {
+            return None;
+        }
+        let size = client_size(hwnd)?;
+        let mut preview = self.preview.try_borrow_mut().ok()?;
+        let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
+            .on_page((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet())?;
+        let selected = select(&mut preview, x, y)?;
+        self.sync_active_tsf(&mut preview);
+        invalidate(hwnd);
+        Some(selected)
+    }
+
+    fn cancel_body_drag(&self, hwnd: HWND) {
+        if self.body_drag.take().is_some() && unsafe { GetCapture() } == hwnd {
+            let _ = unsafe { ReleaseCapture() };
+        }
+    }
+
     fn character(&self, hwnd: HWND, input: WPARAM) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -558,6 +620,7 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
+        self.cancel_body_drag(hwnd);
         if !self.drain_tsf(hwnd, true) {
             self.file_prompt.set(false);
             return;
@@ -833,12 +896,15 @@ mod tests {
     use super::*;
     use std::thread;
     use std::time::{Duration, Instant};
+    use jueony_editor_native::BodyCaretRect;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
     use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW};
+
+    use crate::text_store::{ActiveEnd, Selection};
 
     #[test]
     fn pdf_export_requires_both_shortcut_modifiers() {
@@ -868,6 +934,7 @@ mod tests {
         let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
             .map(|run| run.text.as_str()).collect();
         assert_eq!(visible, "한📝글");
+        verify_body_mouse_selection(&window);
 
         // Set thread-local modifier state and send key messages to this test window only.
         // Clipboard behavior is tested with a fake provider in preview tests.
@@ -948,6 +1015,71 @@ mod tests {
         assert_eq!(name, "Jueony");
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
+    }
+
+    fn verify_body_mouse_selection(window: &Window) {
+        let size = client_size(window.hwnd).unwrap();
+        let px_per_dip = dpi(window.hwnd) as f32 / 96.0;
+        let (width, height) = (size.width as f32 / px_per_dip, size.height as f32 / px_per_dip);
+        let mut view = View::fit();
+        view.actual_size();
+        let preview = window.state.preview.borrow();
+        let sheet = preview.sheet();
+        view.change_zoom(1.0, width, height, sheet);
+        view.scroll(0.0, 1.0, width, height, sheet);
+        let page = view.page(width, height, sheet);
+        assert!(page.zoom > 1.0 && page.top < 0.0);
+        let parameter = |rect: BodyCaretRect| {
+            let x = (page.left + rect.x as f32 * page.zoom) * px_per_dip;
+            let y = (page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * px_per_dip;
+            mouse_parameter(x.round() as i16, y.round() as i16)
+        };
+        let first = parameter(preview.body_caret_at(3).unwrap());
+        let last = parameter(preview.body_caret_at(7).unwrap());
+        let end = parameter(preview.body_caret_at(10).unwrap());
+        let revision = preview.paragraph_snapshot().unwrap().version;
+        drop(preview);
+
+        let send = |message, flags, position| unsafe {
+            SendMessageW(window.hwnd, message, Some(WPARAM(flags)), Some(position));
+        };
+        let selection = || window.state.tsf.borrow().as_ref().unwrap().staging_view().1;
+        window.state.view.set(view);
+
+        send(WM_LBUTTONDOWN, MK_LBUTTON, first);
+        assert_eq!(unsafe { GetCapture() }, window.hwnd);
+        assert_eq!(selection(), Selection::caret(1));
+        send(WM_LBUTTONUP, 0, last);
+        assert_ne!(unsafe { GetCapture() }, window.hwnd);
+        assert_eq!(selection(), Selection { start: 1, end: 3, active: ActiveEnd::End, interim: false });
+
+        send(WM_LBUTTONDOWN, MK_LBUTTON, last);
+        send(WM_MOUSEMOVE, MK_LBUTTON, first);
+        let reverse = Selection { start: 1, end: 3, active: ActiveEnd::Start, interim: false };
+        assert_eq!(selection(), reverse);
+        send(WM_MOUSEMOVE, MK_LBUTTON, mouse_parameter(-6, -7));
+        assert_eq!(selection(), reverse);
+        send(WM_CANCELMODE, 0, first);
+        assert_ne!(unsafe { GetCapture() }, window.hwnd);
+        send(WM_LBUTTONUP, 0, end);
+        assert_eq!(selection(), reverse);
+
+        let status = mouse_parameter(80, (size.height - 1) as i16);
+        send(WM_LBUTTONDOWN, MK_LBUTTON, status);
+        send(WM_LBUTTONUP, 0, status);
+        assert_eq!(selection(), reverse);
+        assert_ne!(unsafe { GetCapture() }, window.hwnd);
+
+        send(WM_LBUTTONDOWN, MK_LBUTTON, end);
+        send(WM_LBUTTONUP, 0, end);
+        assert_eq!(selection(), Selection::caret(4));
+        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().version, revision);
+        window.state.view.set(View::fit());
+        invalidate(window.hwnd);
+    }
+
+    fn mouse_parameter(x: i16, y: i16) -> LPARAM {
+        LPARAM(((y as u16 as isize) << 16) | x as u16 as isize)
     }
 
     #[test]

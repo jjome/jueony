@@ -27,6 +27,12 @@ pub struct Preview {
     pending_high_surrogate: Option<u16>,
 }
 
+#[derive(Clone, Copy)]
+pub struct BodyDrag {
+    version: DocumentVersion,
+    anchor: TextPosition,
+}
+
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
         let mut editor = open();
@@ -85,6 +91,38 @@ impl Preview {
             }
             Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
         }
+    }
+
+    pub fn begin_body_drag(&mut self, x: f64, y: f64) -> Option<BodyDrag> {
+        let caret = self.body_hit(x, y)?;
+        self.set_pointer_selection(caret, caret)?;
+        Some(BodyDrag { version: self.version, anchor: caret })
+    }
+
+    pub fn extend_body_drag(&mut self, drag: BodyDrag, x: f64, y: f64) -> bool {
+        if drag.version != self.version {
+            return false;
+        }
+        self.body_hit(x, y)
+            .filter(|caret| caret.paragraph == drag.anchor.paragraph)
+            .and_then(|caret| self.set_pointer_selection(caret, drag.anchor))
+            .unwrap_or(false)
+    }
+
+    fn body_hit(&self, x: f64, y: f64) -> Option<TextPosition> {
+        let page_index = self.page.as_ref()?.index;
+        self.editor.hit_test_body(self.version, page_index, x, y).ok().flatten()
+    }
+
+    fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
+        let selection = BodySelection::between(caret, anchor, text).ok()?;
+        let changed = self.caret != caret || self.selection.anchor() != selection.anchor();
+        self.caret = caret;
+        self.selection = selection;
+        self.notice = None;
+        self.cancel_pending_input();
+        Some(changed)
     }
 
     fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {
@@ -426,6 +464,45 @@ mod tests {
         preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
         assert_eq!(preview.version, preserved);
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
+    }
+
+    #[test]
+    fn mouse_drag_stays_in_its_paragraph_and_revision() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한\r둘".encode_utf16() {
+            assert!(preview.committed_unit(unit));
+        }
+        let source = preview.editor.caret_rect(preview.version, START).unwrap();
+        let other = preview.body_caret_at(0).unwrap();
+        let hit_y = |rect: BodyCaretRect| rect.y + rect.height / 2.0;
+        let drag = preview.begin_body_drag(source.x, hit_y(source)).unwrap();
+        assert_eq!(preview.caret, START);
+        assert!(!preview.extend_body_drag(drag, other.x, hit_y(other)));
+        assert_eq!(preview.caret, START);
+        assert!(preview.selection.anchor().is_none());
+
+        assert!(preview.committed_unit('새' as u16));
+        let current = preview.caret;
+        assert!(!preview.extend_body_drag(drag, source.x, hit_y(source)));
+        assert_eq!(preview.caret, current);
+        assert!(preview.selection.anchor().is_none());
+
+        let other = preview.editor.caret_rect(preview.version, TextPosition {
+            paragraph: Paragraph { section: 0, index: 1 }, byte: 0,
+        }).unwrap();
+        assert!(preview.begin_body_drag(other.x, hit_y(other)).is_some());
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘");
+    }
+
+    #[test]
+    fn clicking_a_drawn_table_cell_preserves_the_body_caret() {
+        let mut preview = Preview::new().unwrap();
+        preview.version = preview.editor.insert_table(preview.version, START, 2, 2).unwrap();
+        preview.page = Some(first_page(&preview.editor, preview.version).unwrap());
+        let cell = preview.page().unwrap().table_cells[0].bounds;
+        assert!(preview.begin_body_drag(cell.x + cell.width / 2.0, cell.y + cell.height / 2.0).is_none());
+        assert_eq!(preview.caret, START);
+        assert!(preview.selection.anchor().is_none());
     }
 
     #[test]

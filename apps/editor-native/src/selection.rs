@@ -15,6 +15,12 @@ pub struct BodySelection {
 }
 
 impl BodySelection {
+    pub fn between(caret: TextPosition, anchor: TextPosition, text: &str) -> Result<Self, InvalidSelection> {
+        let selection = Self { anchor: (caret != anchor).then_some(anchor) };
+        selection.range(caret, text)?;
+        Ok(selection)
+    }
+
     pub fn anchor(self) -> Option<TextPosition> {
         self.anchor
     }

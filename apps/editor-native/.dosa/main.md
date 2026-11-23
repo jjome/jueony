@@ -11,4 +11,4 @@ Windows용 `jueony-editor-native` 실행 파일은 창을 열고 메시지 처�
 | Windows에서 편집 보기를 연다 | `window::run`으로 화면 실행을 위임한다. | `main` |
 | 정상 종료와 시작 실패를 구분한다 | 창 종료가 정상일 때 성공을 반환한다. 창 설정·렌더링 초기화 오류를 대화상자로 표시하고 실패를 반환한다. | `main` |
 
-[창 수명과 메시지](window.md)
+[창 수명과 메시지](window.md) · [마우스와 쪽 좌표](pointer.md)

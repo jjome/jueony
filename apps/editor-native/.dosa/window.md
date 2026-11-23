@@ -4,6 +4,8 @@
 
 독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대와 휠 이동을 사용한다. 좌우 화살표는 현재 문단의 캐럿을 옮기고 Shift와 함께 범위를 선택한다. `Ctrl+C`·`Ctrl+X`·`Ctrl+V`는 일반 텍스트에 쓰며, `Ctrl+Z`는 실행 취소하고 `Ctrl+Y`와 `Ctrl+Shift+Z`는 다시 실행한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md) · [Unicode 클립보드](clipboard.md)
 
+본문 클릭은 캐럿을 옮기고, 끌기는 같은 문단에서 시작점부터 마우스 위치까지 선택한다. 창과 종이를 벗어나거나 상태 표시줄과 표를 가리키면 마지막 본문 위치를 유지한다. 진행 중인 한글 조합과 파일 대화상자가 끝나면 마우스로 다시 본문을 선택할 수 있다. [마우스 좌표](pointer.md) · [Win32 마우스 캡처](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-mouse-input#mouse-capture)
+
 `Ctrl+Shift+E`는 진행 중인 조합을 반영한 뒤 새 PDF 경로를 선택하고 현재 문서의 전 쪽을 내보낸다. 파일 명령은 TSF 키 처리 전에 식별하며 모달 중에는 문서 변경을 받지 않는다. [파일 대화상자](file_dialog.md)
 
 `Ctrl+P`는 현재 문서의 쪽 범위와 프린터를 선택한다. 취소는 작업을 시작하지 않는다. 사용자가 인쇄를 확정하면 선택 쪽의 PDF와 프린터 설정을 작업 스레드로 넘긴다. 창은 타이머에서 완료된 결과만 읽고 전송 상태를 표시한다. [인쇄 작업 흐름](print_workflow.md)
@@ -16,6 +18,7 @@
 | --- | --- | --- |
 | 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | `run`, `Window::create`, `draw_initial_frame` |
 | 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. 키 메시지는 TSF가 먼저 살피고, 조합 외 `WM_CHAR`는 현재 문단으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
+| 본문 끌기 중 마우스를 추적한다 | 유효한 본문 클릭에서 마우스를 캡처하고, 버튼을 놓거나 포커스·캡처를 잃으면 끌기를 끝낸다. 새 선택을 TSF에 동기화한다. | `WindowState::begin_body_drag`, `extend_body_drag`, `cancel_body_drag` |
 | 표시된 좌표를 운영체제에 알린다 | 렌더러가 실제로 그린 캐럿을 DPI와 창 화면 원점으로 변환한다. 스크롤로 화면에서 벗어난 좌표를 표시하고, 최신 화면을 그리지 못하면 이전 좌표를 지운다. | `publish_tsf_viewport`, `screen_caret` |
 | 조합을 마친 뒤 파일이나 이력을 바꾼다 | 현재 조합을 끝내고 문단 버전을 검증해 적용한다. 파일 창과 이력을 다룬 뒤 현재 문단을 TSF에 동기화한다. | `WindowState::drain_tsf`, `run_file_command` |
 | 저장 선택과 변경 확인을 마친다 | 대화상자가 메시지를 처리하는 동안 한 파일 명령만 진행한다. 파일 열기 또는 닫기 전에 미저장 변경을 확인한다. 저장이 취소되거나 실패하면 열린 문서를 유지한다. | `WindowState::run_file_command`, `save_file`, `confirm_document_change` |

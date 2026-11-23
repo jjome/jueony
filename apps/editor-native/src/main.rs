@@ -7,6 +7,8 @@ mod file_dialog;
 #[cfg(windows)]
 mod page;
 #[cfg(windows)]
+mod pointer;
+#[cfg(windows)]
 mod preview;
 #[cfg(windows)]
 mod print_dialog;

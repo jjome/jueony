@@ -332,8 +332,20 @@ pub struct Page {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagePicture {
+    pub address: PictureAddress,
     pub bounds: Rect,
     pub png: Vec<u8>,
+}
+
+impl Page {
+    /// Find the topmost visible PNG at a page-local point in DIPs.
+    pub fn picture_at(&self, x: f64, y: f64) -> Option<PictureAddress> {
+        self.pictures.iter().rev().find_map(|picture| {
+            let Rect { x: left, y: top, width, height } = picture.bounds;
+            (x >= left && x < left + width && y >= top && y < top + height)
+                .then_some(picture.address)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -785,6 +797,16 @@ impl Document {
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
+    }
+
+    /// Resize a direct inline PNG without replacing its embedded image.
+    pub fn resize_inline_png(
+        &mut self,
+        address: PictureAddress,
+        width: PageLength,
+        height: PageLength,
+    ) -> Result<(), PictureError> {
+        self.inner.resize_inline_png(address, width, height)
     }
 
     /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.

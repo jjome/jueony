@@ -427,7 +427,6 @@ pub struct DocumentPage {
     pub table_cells: Vec<TableCellRegion>,
     pub merged_cells: Vec<TableCellRegion>,
     pub pictures: Vec<PagePicture>,
-    pub text_boxes: Vec<PageTextBox>,
     pub equations: Vec<PageEquation>,
 }
 
@@ -437,12 +436,6 @@ pub struct PageEquation {
     pub bounds: PageRect,
     pub script: String,
     pub svg_content: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PageTextBox {
-    pub owner: BodyObjectAddress,
-    pub bounds: PageRect,
 }
 
 #[derive(Clone, Debug, PartialEq)]

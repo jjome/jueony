@@ -1025,13 +1025,6 @@ impl DocumentEngine for RhwpWrap {
                 script: equation.script,
                 svg_content: equation.svg_content,
             }).collect(),
-            text_boxes: page.text_boxes.into_iter().map(|text_box| crate::model::PageTextBox {
-                owner: BodyObjectAddress {
-                    anchor: Paragraph { section: text_box.owner.anchor.section, index: text_box.owner.anchor.paragraph },
-                    control: text_box.owner.control,
-                },
-                bounds: page_rect(text_box.bounds),
-            }).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
                 inline: picture.inline,
                 owner: Some(BodyObjectAddress {

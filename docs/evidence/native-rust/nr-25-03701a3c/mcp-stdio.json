@@ -1,0 +1,77 @@
+[
+  {
+    "error": {
+      "code": -32601,
+      "message": "Method or tool unavailable."
+    },
+    "id": 1,
+    "jsonrpc": "2.0"
+  },
+  {
+    "id": 2,
+    "jsonrpc": "2.0",
+    "result": {
+      "capabilities": {
+        "tools": {}
+      },
+      "protocolVersion": "2025-11-25",
+      "serverInfo": {
+        "name": "jueony-doc",
+        "version": "0.1.0"
+      }
+    }
+  },
+  {
+    "id": 3,
+    "jsonrpc": "2.0",
+    "result": {
+      "tools": [
+        {
+          "description": "Request local user approval to replace one exact body paragraph in a new document copy.",
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "expected": {
+                "maxLength": 160,
+                "type": "string"
+              },
+              "paragraph": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "replacement": {
+                "maxLength": 160,
+                "type": "string"
+              },
+              "section": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "source": {
+                "type": "string"
+              },
+              "sourceSha256": {
+                "pattern": "^[0-9a-fA-F]{64}$",
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "source",
+              "target",
+              "sourceSha256",
+              "section",
+              "paragraph",
+              "expected",
+              "replacement"
+            ],
+            "type": "object"
+          },
+          "name": "jueony_save_edited_copy"
+        }
+      ]
+    }
+  }
+]

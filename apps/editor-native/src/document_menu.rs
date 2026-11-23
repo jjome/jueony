@@ -81,6 +81,14 @@ pub(crate) enum MenuCommand {
     FillTableDatesDaily,
     FillTableDatesMonthly,
     FillTableDatesYearly,
+    InsertSectionBreak = 1500,
+    FontHangul = 1501,
+    FontLatin,
+    FontHanja,
+    FontJapanese,
+    FontOther,
+    FontSymbol,
+    FontUser,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -94,6 +102,16 @@ const ALIGNMENT_ITEMS: MenuItems = &[
     (MenuCommand::ParagraphJustify, w!("양쪽 정렬")),
     (MenuCommand::ParagraphDistribute, w!("배분 정렬")),
     (MenuCommand::ParagraphSplit, w!("나눔 정렬")),
+];
+
+const FONT_ITEMS: MenuItems = &[
+    (MenuCommand::FontHangul, w!("한글")),
+    (MenuCommand::FontLatin, w!("라틴")),
+    (MenuCommand::FontHanja, w!("한자")),
+    (MenuCommand::FontJapanese, w!("일본어")),
+    (MenuCommand::FontOther, w!("기타")),
+    (MenuCommand::FontSymbol, w!("기호")),
+    (MenuCommand::FontUser, w!("사용자")),
 ];
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
@@ -129,6 +147,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
@@ -174,6 +193,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
 ];
 
 impl MenuCommand {
+    pub(crate) fn font_language(self) -> Option<usize> {
+        FONT_ITEMS.iter().position(|(command, _)| *command == self)
+    }
+
     pub(crate) fn set_available(self, menu: HMENU, available: bool) {
         let flags = MF_BYCOMMAND | if available { MF_ENABLED } else { MF_GRAYED };
         let _ = unsafe { EnableMenuItem(menu, self as u32, flags) };
@@ -183,7 +206,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).chain(FONT_ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -221,6 +244,12 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
             }
             unsafe { AppendMenuW(popup.0, MF_POPUP, alignment.0.0 as usize, w!("문단 정렬"))? };
             std::mem::forget(alignment);
+            let fonts = OwnedMenu(unsafe { CreatePopupMenu()? });
+            for (command, title) in FONT_ITEMS {
+                unsafe { AppendMenuW(fonts.0, MF_STRING, *command as usize, *title)? };
+            }
+            unsafe { AppendMenuW(popup.0, MF_POPUP, fonts.0.0 as usize, w!("글꼴 선택"))? };
+            std::mem::forget(fonts);
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);
@@ -276,7 +305,8 @@ mod tests {
         let mut ids = HashSet::new();
         for (group, (_, items)) in MENUS.iter().enumerate() {
             let popup = unsafe { GetSubMenu(menu.0, group as i32) };
-            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + usize::from(group < 2)) as i32);
+            let submenus = match group { 0 => 1, 1 => 2, _ => 0 };
+            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + submenus) as i32);
             for (index, (command, _)) in items.iter().enumerate() {
                 let id = unsafe { GetMenuItemID(popup, index as i32) } as usize;
                 assert!(ids.insert(id));
@@ -291,6 +321,15 @@ mod tests {
                     let id = unsafe { GetMenuItemID(alignment, index as i32) } as usize;
                     assert!(ids.insert(id));
                     assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
+                }
+                let fonts = unsafe { GetSubMenu(popup, items.len() as i32 + 1) };
+                assert_eq!(unsafe { GetMenuItemCount(Some(fonts)) }, FONT_ITEMS.len() as i32);
+                for (language, (command, _)) in FONT_ITEMS.iter().enumerate() {
+                    let id = unsafe { GetMenuItemID(fonts, language as i32) } as usize;
+                    assert_eq!(id, 1501 + language);
+                    assert!(ids.insert(id));
+                    assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
+                    assert_eq!(command.font_language(), Some(language));
                 }
             }
         }

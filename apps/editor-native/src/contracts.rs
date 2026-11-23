@@ -33,6 +33,8 @@ pub enum DocumentError {
     TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
+    /// Encoding in the requested format would discard document content.
+    ContentLoss,
     EngineFailure,
     HistoryUnavailable,
     DocumentIdExhausted,
@@ -159,6 +161,10 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         first: Paragraph,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn insert_section_break(
+        &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
     fn insert_table(
@@ -341,4 +347,21 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         enabled: bool,
     ) -> Result<bool, DocumentError>;
+
+    fn body_font_ids_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u16; 7], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn font_declarations(&self, _: &Self::Document, _: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_font_ids(
+        &self,
+        _: &mut Self::Document,
+        _: TextRange,
+        _: [u16; 7],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

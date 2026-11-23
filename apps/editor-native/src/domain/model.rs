@@ -134,6 +134,15 @@ pub struct TableColumnReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableCreationReceipt {
+    pub version: DocumentVersion,
+    pub table: TableAddress,
+    pub dimensions: TableDimensions,
+    /// Combined column width in 1/7200-inch units.
+    pub width: PageLength,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CellParagraph {
     pub table: TableAddress,
     pub row: u16,

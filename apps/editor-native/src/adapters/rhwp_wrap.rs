@@ -426,6 +426,26 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn insert_table_with_width(
+        &self,
+        document: &mut Document,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
+        use rhwp_wrap::TableCreationError;
+
+        let created = document.insert_table_with_width(engine_position(at), rows, columns, rhwp_wrap::PageLength(width.0))
+            .map_err(|error| match error {
+                TableCreationError::InvalidWidth => DocumentError::InvalidTableWidth,
+                TableCreationError::WouldChangeLayout => DocumentError::TableCreationWouldChangeLayout,
+                TableCreationError::Edit(error) => edit_error(error),
+            })?;
+        let dimensions = TableDimensions { rows: created.rows, columns: created.columns };
+        Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
+    }
+
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         let addresses = document.tables_in_paragraph(body_paragraph(anchor)).map_err(read_error)?;
         Ok(addresses.into_iter().map(app_table).collect())

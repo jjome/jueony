@@ -4,9 +4,9 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout, Paragraph, ParagraphAlignment, ReplaceCellText,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
-    TableAddress, TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition,
+    TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
     TextRange,
 };
 use std::ops::Range;
@@ -212,6 +212,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| {
             engine.insert_table(document, at, rows, columns)
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn insert_table_with_width(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, (table, dimensions, width)) = self.record_change(document, |engine, document| {
+            engine.insert_table_with_width(document, at, rows, columns, width)
+        })?;
+        Ok(TableCreationReceipt { version, table, dimensions, width })
     }
 
     pub(crate) fn tables(
@@ -582,6 +600,12 @@ mod tests {
         }
 
         fn insert_table(&self, _: &mut String, _: TextPosition, _: u16, _: u16) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn insert_table_with_width(
+            &self, _: &mut String, _: TextPosition, _: u16, _: u16, _: PageLength,
+        ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

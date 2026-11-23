@@ -56,7 +56,7 @@ use crate::{
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     image_file_dialog::open_png,
-    insert_table_dialog::insert_table_dimensions,
+    insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
@@ -1776,17 +1776,19 @@ impl WindowState {
     fn insert_table(&self, hwnd: HWND) {
         let base = self.preview.borrow().body_insertion();
         let Ok(base) = base else { return self.set_notice(hwnd, "본문에 캐럿을 놓고 표를 만드세요.") };
-        let dimensions = match insert_table_dimensions(hwnd) {
-            Ok(Some(dimensions)) => dimensions,
+        let options = match insert_table_options(hwnd) {
+            Ok(Some(options)) => options,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
-        let result = self.preview.borrow_mut().insert_table(base, dimensions);
+        let result = self.preview.borrow_mut().insert_table(base, options.dimensions, options.width);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
+            Err(DocumentError::InvalidTableWidth) => self.set_notice(hwnd, "너비가 현재 본문 폭이나 선택한 칸 수에 맞지 않습니다."),
+            Err(DocumentError::TableCreationWouldChangeLayout) => self.set_notice(hwnd, "이 크기의 표를 현재 본문 한 쪽에 놓을 수 없습니다."),
             Err(_) => self.set_notice(hwnd, "현재 본문 위치에 표를 만들 수 없습니다."),
         }
     }

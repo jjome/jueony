@@ -20,12 +20,14 @@ pub enum DocumentError {
     TooManyMatches,
     InvalidPageRange,
     InvalidPageGeometry,
+    InvalidTableWidth,
     InvalidPoint,
     Unsupported,
     InvalidDocument,
     InvalidImage,
     HeaderFooterAlreadyDeclared,
     TableColumnWouldChangeLayout,
+    TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
     EngineFailure,
@@ -112,6 +114,17 @@ pub(crate) trait DocumentEngine {
         rows: u16,
         columns: u16,
     ) -> Result<(), DocumentError>;
+
+    /// Creates one table and returns its current address, dimensions, and exact width.
+    /// On failure the open document retains its original contents.
+    fn insert_table_with_width(
+        &self,
+        document: &mut Self::Document,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<(TableAddress, TableDimensions, PageLength), DocumentError>;
 
     fn insert_inline_png(
         &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],

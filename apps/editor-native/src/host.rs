@@ -9,9 +9,9 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout,
+    PageCaretRect, PageLayout, PageLength,
     Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
-    TableAddress, TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition, TextRange,
+    TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -158,6 +158,18 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_table(doc, version, at, rows, columns)
+    }
+
+    pub(crate) fn insert_table_with_width(
+        &mut self,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_table_with_width(doc, version, at, rows, columns, width)
     }
 
     pub(crate) fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {

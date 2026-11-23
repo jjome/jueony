@@ -272,7 +272,7 @@ fn format_mm(PageLength(units): PageLength) -> String {
     format!("{}.{:03}", thousandths / 1000, thousandths % 1000)
 }
 
-fn parse_mm(text: &str) -> Option<PageLength> {
+pub(crate) fn parse_mm(text: &str) -> Option<PageLength> {
     let text = text.trim();
     let (whole, fraction) = text.split_once('.').map_or((text, None), |(whole, fraction)| (whole, Some(fraction)));
     if whole.is_empty() || !whole.bytes().all(|unit| unit.is_ascii_digit()) {

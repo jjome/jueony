@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
-use jueony_editor_native::TableDimensions;
+use jueony_editor_native::{PageLength, TableDimensions};
 use windows::Win32::Foundation::{E_UNEXPECTED, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{EM_SETLIMITTEXT, EM_SETSEL};
@@ -15,9 +15,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, PCWSTR, Result as WinResult, w};
 
+use crate::page_setup_dialog::parse_mm;
+
 const ROWS: u16 = 580;
 const COLUMNS: u16 = 581;
 const STATUS: u16 = 582;
+const WIDTH: u16 = 583;
 const ACCEPT: u16 = IDOK.0 as u16;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
@@ -48,8 +51,14 @@ impl std::error::Error for InsertTableDialogError {
     }
 }
 
-/// Prompts for dimensions using a modal owned by a window on this UI thread.
-pub(crate) fn insert_table_dimensions(owner: HWND) -> Result<Option<TableDimensions>, InsertTableDialogError> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct InsertTableOptions {
+    pub(crate) dimensions: TableDimensions,
+    pub(crate) width: Option<PageLength>,
+}
+
+/// Prompts for dimensions and optional width using this UI thread's owned modal.
+pub(crate) fn insert_table_options(owner: HWND) -> Result<Option<InsertTableOptions>, InsertTableDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -79,7 +88,7 @@ pub(crate) fn insert_table_dimensions(owner: HWND) -> Result<Option<TableDimensi
 
 #[derive(Default)]
 struct DialogState {
-    accepted: Cell<Option<TableDimensions>>,
+    accepted: Cell<Option<InsertTableOptions>>,
     failure: RefCell<Option<Error>>,
 }
 
@@ -109,18 +118,19 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
 }
 
 fn initialize(window: HWND) -> WinResult<()> {
-    for id in [ROWS, COLUMNS] {
+    for (id, initial) in [(ROWS, w!("2")), (COLUMNS, w!("2")), (WIDTH, w!(""))] {
         let field = unsafe { GetDlgItem(Some(window), id.into())? };
         unsafe {
             SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(MAX_FIELD_LENGTH)), None);
-            SetDlgItemTextW(window, id.into(), w!("2"))?;
+            SetDlgItemTextW(window, id.into(), initial)?;
         }
     }
     Ok(())
 }
 
 fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
-    match dimensions(read_axis(window, ROWS)?, read_axis(window, COLUMNS)?) {
+    let width = read_field(window, WIDTH)?;
+    match options(read_axis(window, ROWS)?, read_axis(window, COLUMNS)?, width.as_deref()) {
         Ok(result) => {
             state.accepted.set(Some(result));
             unsafe { EndDialog(window, ACCEPT as isize) }
@@ -136,9 +146,13 @@ fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
 }
 
 fn read_axis(window: HWND, id: u16) -> WinResult<Option<u16>> {
+    Ok(read_field(window, id)?.as_deref().and_then(parse_axis))
+}
+
+fn read_field(window: HWND, id: u16) -> WinResult<Option<String>> {
     let field = unsafe { GetDlgItem(Some(window), id.into())? };
     let length = unsafe { GetWindowTextLengthW(field) } as usize;
-    if !(1..=MAX_FIELD_LENGTH).contains(&length) {
+    if length > MAX_FIELD_LENGTH {
         return Ok(None);
     }
     let mut text = [0; MAX_FIELD_LENGTH + 1];
@@ -146,7 +160,7 @@ fn read_axis(window: HWND, id: u16) -> WinResult<Option<u16>> {
     if read != length {
         return Ok(None);
     }
-    Ok(String::from_utf16(&text[..read]).ok().and_then(|text| parse_axis(&text)))
+    Ok(String::from_utf16(&text[..read]).ok())
 }
 
 fn parse_axis(text: &str) -> Option<u16> {
@@ -166,6 +180,16 @@ fn dimensions(rows: Option<u16>, columns: Option<u16>) -> Result<TableDimensions
     Ok(TableDimensions { rows, columns })
 }
 
+fn options(rows: Option<u16>, columns: Option<u16>, width: Option<&str>) -> Result<InsertTableOptions, (u16, PCWSTR)> {
+    let dimensions = dimensions(rows, columns)?;
+    let width = match width.map(str::trim) {
+        Some("") => None,
+        input => Some(input.and_then(parse_mm).filter(|width| width.0 > 0)
+            .ok_or((WIDTH, w!("너비는 밀리미터 단위의 양수로 입력하세요. 예 75.85")))?),
+    };
+    Ok(InsertTableOptions { dimensions, width })
+}
+
 fn fail(window: HWND, state: &DialogState, error: Error) {
     *state.failure.borrow_mut() = Some(error);
     let _ = unsafe { EndDialog(window, FAILED) };
@@ -183,13 +207,16 @@ fn native_template() -> Vec<u32> {
         (ROWS, EDIT, [58, 11, 54, 15], NUMBER, ""),
         (LABEL, STATIC, [122, 14, 45, 12], 0, "칸 수"),
         (COLUMNS, EDIT, [170, 11, 54, 15], NUMBER, ""),
-        (LABEL, STATIC, [12, 34, 212, 22], 0, "줄과 칸은 각각 1~256, 전체 칸은 4,096개까지 만들 수 있습니다."),
-        (STATUS, STATIC, [12, 59, 212, 24], 0, ""),
-        (ACCEPT, BUTTON, [88, 91, 64, 18], TAB | BS_DEFPUSHBUTTON as u32, "만들기"),
-        (CANCEL, BUTTON, [160, 91, 64, 18], TAB, "취소"),
+        (LABEL, STATIC, [12, 35, 62, 12], 0, "너비 (mm)"),
+        (WIDTH, EDIT, [76, 32, 54, 15], NUMBER, ""),
+        (LABEL, STATIC, [139, 35, 85, 12], 0, "비우면 기본 너비"),
+        (LABEL, STATIC, [12, 56, 212, 22], 0, "줄과 칸은 각각 1~256, 전체 칸은 4,096개까지 만들 수 있습니다."),
+        (STATUS, STATIC, [12, 81, 212, 24], 0, ""),
+        (ACCEPT, BUTTON, [88, 113, 64, 18], TAB | BS_DEFPUSHBUTTON as u32, "만들기"),
+        (CANCEL, BUTTON, [160, 113, 64, 18], TAB, "취소"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 236, 120, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 236, 142, 0, 0];
     units.extend("표 만들기".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {
@@ -223,7 +250,16 @@ mod tests {
 
     #[test]
     fn rejects_a_missing_owner() {
-        assert!(matches!(insert_table_dimensions(HWND::default()), Err(InsertTableDialogError::InvalidOwner)));
+        assert!(matches!(insert_table_options(HWND::default()), Err(InsertTableDialogError::InvalidOwner)));
+    }
+
+    #[test]
+    fn an_optional_width_uses_exact_hwp_units_and_rejects_invalid_values() {
+        assert_eq!(options(Some(2), Some(2), Some(" ")).unwrap().width, None);
+        assert_eq!(options(Some(2), Some(2), Some("75.851")).unwrap().width, Some(PageLength(21_501)));
+        for invalid in [None, Some("0"), Some("-30"), Some("35.0002"), Some("너비")] {
+            assert_eq!(options(Some(2), Some(2), invalid).unwrap_err().0, WIDTH);
+        }
     }
 
 }
@@ -246,8 +282,15 @@ mod desktop_tests {
     #[ignore = "requires Windows permission to create an inactive test desktop"]
     fn owned_modal_accepts_only_valid_values_and_handles_native_cancel_keys() {
         on_test_desktop(|| {
-            assert_eq!(fixture(Action::Key(VK_RETURN), check_defaults), Some(TableDimensions { rows: 2, columns: 2 }));
-            assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_input), Some(TableDimensions { rows: 256, columns: 16 }));
+            assert_eq!(fixture(Action::Key(VK_RETURN), check_defaults), Some(InsertTableOptions {
+                dimensions: TableDimensions { rows: 2, columns: 2 }, width: None,
+            }));
+            assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_input), Some(InsertTableOptions {
+                dimensions: TableDimensions { rows: 256, columns: 16 }, width: None,
+            }));
+            assert_eq!(fixture(Action::Key(VK_RETURN), correct_invalid_width), Some(InsertTableOptions {
+                dimensions: TableDimensions { rows: 2, columns: 2 }, width: Some(PageLength(21_501)),
+            }));
             assert_eq!(fixture(Action::Key(VK_ESCAPE), set_nine_rows), None);
             assert_eq!(fixture(Action::Cancel, set_nine_rows), None);
             assert_eq!(fixture(Action::Close, set_nine_rows), None);
@@ -289,7 +332,7 @@ mod desktop_tests {
         result: RefCell<Option<Result<(), String>>>,
     }
 
-    fn fixture(action: Action, prepare: fn(HWND) -> Result<(), String>) -> Option<TableDimensions> {
+    fn fixture(action: Action, prepare: fn(HWND) -> Result<(), String>) -> Option<InsertTableOptions> {
         let driver = Driver { action, prepare, attempts: Cell::new(0), result: RefCell::new(None) };
         let owner = unsafe {
             CreateWindowExW(
@@ -300,7 +343,7 @@ mod desktop_tests {
         let result = unsafe {
             SetWindowLongPtrW(owner, GWLP_USERDATA, (&raw const driver) as isize);
             assert_ne!(SetTimer(Some(owner), 1, 25, Some(drive)), 0);
-            let result = insert_table_dimensions(owner);
+            let result = insert_table_options(owner);
             let _ = KillTimer(Some(owner), 1);
             let enabled = IsWindowEnabled(owner).as_bool();
             DestroyWindow(owner).unwrap();
@@ -377,6 +420,15 @@ mod desktop_tests {
 
     fn set_nine_rows(dialog: HWND) -> Result<(), String> {
         set_value(dialog, ROWS, w!("9"))
+    }
+
+    fn correct_invalid_width(dialog: HWND) -> Result<(), String> {
+        set_value(dialog, WIDTH, w!("0"))?;
+        press(dialog, VK_RETURN)?;
+        if !status_text(dialog).contains("너비") {
+            return Err("the invalid width did not report a width error".into());
+        }
+        set_value(dialog, WIDTH, w!("75.851"))
     }
 
     fn set_value(dialog: HWND, id: u16, value: PCWSTR) -> Result<(), String> {

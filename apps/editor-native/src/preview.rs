@@ -198,16 +198,25 @@ impl Preview {
     }
 
     pub(crate) fn insert_table(
-        &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions,
+        &mut self, base: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<(), DocumentError> {
         if self.body_insertion()? != base {
             return Err(DocumentError::StaleVersion);
         }
         let (version, at) = base;
-        let version = self.editor.insert_table(version, at, dimensions.rows, dimensions.columns)?;
-        let cell = self.editor.tables(version, at.paragraph).ok().and_then(|tables| {
-            let [table] = tables.as_slice() else { return None };
-            let paragraph = CellParagraph { table: *table, row: 0, column: 0, paragraph: 0 };
+        let (version, table) = if let Some(width) = width {
+            let receipt = self.editor.insert_table_with_width(version, at, dimensions.rows, dimensions.columns, width)?;
+            (receipt.version, Some(receipt.table))
+        } else {
+            let version = self.editor.insert_table(version, at, dimensions.rows, dimensions.columns)?;
+            let table = self.editor.tables(version, at.paragraph).ok().and_then(|tables| match tables.as_slice() {
+                [table] => Some(*table),
+                _ => None,
+            });
+            (version, table)
+        };
+        let cell = table.and_then(|table| {
+            let paragraph = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
             let cell = CellTextPosition { paragraph, byte: 0 };
             self.editor.cell_caret_rect(version, cell).ok().map(|_| cell)
         });
@@ -1257,7 +1266,7 @@ mod tests {
         let mut preview = Preview::new().unwrap();
         let base = preview.body_insertion().unwrap();
         let size = TableDimensions { rows: 2, columns: 3 };
-        preview.insert_table(base, size).unwrap();
+        preview.insert_table(base, size, None).unwrap();
         assert_eq!(preview.page().unwrap().table_cells.len(), 6);
         assert!(matches!(preview.text_snapshot().unwrap().paragraph,
             DocumentSourceLocation::Cell(address) if address.row == 0 && address.column == 0));
@@ -1421,6 +1430,32 @@ mod tests {
         preview.delete();
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "한글");
         assert!(preview.selected_bytes().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_table_with_explicit_width_focuses_its_first_cell_and_leaves_room_for_a_column() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "표 앞".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        let base = preview.body_insertion().unwrap();
+        let size = TableDimensions { rows: 2, columns: 2 };
+        assert_eq!(preview.insert_table(base, size, Some(PageLength(1))), Err(DocumentError::InvalidTableWidth));
+        assert!(preview.is_current_version(base.0));
+        preview.insert_table(base, size, Some(PageLength(21_501))).unwrap();
+        let active = preview.cell_focus.unwrap().caret.paragraph;
+        assert_eq!((active.row, active.column, active.paragraph), (0, 0, 0));
+        let page = preview.page().unwrap();
+        assert_eq!(page.table_cells.len(), 4);
+        assert!((page.table_cells[0].bounds.width - 10_751.0 / 75.0).abs() < 0.02);
+        preview.insert_table_column(TableColumnSide::Right);
+        assert_eq!(preview.page().unwrap().table_cells.len(), 6);
+        assert_eq!(preview.cell_focus.unwrap().caret.paragraph, active);
+        preview.restore_history(false);
+        assert_eq!(preview.page().unwrap().table_cells.len(), 4);
+        preview.restore_history(false);
+        assert!(preview.page().unwrap().table_cells.is_empty());
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "표 앞");
     }
 
     #[test]

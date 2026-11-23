@@ -8,7 +8,7 @@ use crate::model::{
     FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt, PageCaretRect,
     PageLayout, PageLength, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress,
-    TableColumnReceipt, TableColumnSide, TableRowReceipt, TextPosition, TextRange,
+    TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -115,6 +115,18 @@ impl Jueony {
         columns: u16,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.insert_table(version, at, rows, columns)
+    }
+
+    /// Creates one body table with the requested combined column width and records one edit.
+    pub fn insert_table_with_width(
+        &mut self,
+        version: DocumentVersion,
+        at: TextPosition,
+        rows: u16,
+        columns: u16,
+        width: PageLength,
+    ) -> Result<TableCreationReceipt, DocumentError> {
+        self.host.insert_table_with_width(version, at, rows, columns, width)
     }
 
     pub fn tables(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {

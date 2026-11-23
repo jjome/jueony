@@ -17,3 +17,5 @@ Jueony의 문서 수명에는 문서 ID와 버전, 선택 및 이력이 있다. 
 앱이 소유한 표·셀 주소는 래퍼 주소로 변환한다. 바뀐 범위에서 래퍼가 반환한 셀 캐럿과 변경 여부를 편집 서비스에 돌려준다. 엔진의 보호·병합·주소 거절은 문서 오류로 번역한다. [어댑터 구현](../../src/adapters/rhwp_wrap.rs) · [표 명령 통합 테스트](../../tests/native_table_flow.rs)
 
 열 삽입은 래퍼가 확인한 삽입 열 번호와 표 크기를 반환한다. 너비 초과와 배치 변경은 `TableColumnWouldChangeLayout`으로 전달하고, 없는 표나 열은 `InvalidRange`로 전달한다. [열 삽입 검증](../native_table_columns.md)
+
+명시 너비 표 생성은 앱과 래퍼의 `PageLength` 값을 같은 단위로 전달한다. 래퍼가 확인한 표의 주소·치수·폭을 반환한다. 범위를 벗어난 너비는 `InvalidTableWidth`, 조판에 맞지 않는 결과는 `TableCreationWouldChangeLayout`으로 전달한다. [표 너비 통합 검증](../native_table_width.md)

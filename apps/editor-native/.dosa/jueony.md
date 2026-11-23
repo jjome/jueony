@@ -42,6 +42,8 @@
 
 `insert_table_column`은 현재 버전과 표 주소, 기준 열 번호, 왼쪽 또는 오른쪽을 받아 빈 열 하나를 삽입한다. 반환값은 새 버전과 삽입 열, 결과 표 크기를 담는다. 기존 열의 너비를 유지하며, 새 열 공간이 부족하거나 주변 배치가 바뀔 때 `TableColumnWouldChangeLayout`을 반환한다. [열 삽입 검증](native_table_columns.md)
 
+`insert_table_with_width`는 현재 버전과 본문 위치, 행·열 수, `PageLength` 너비를 받아 표를 한 번의 편집으로 만든다. 새 표 주소와 실제 치수를 `TableCreationReceipt`로 반환한다. 폭이 허용 범위를 벗어난 경우와 실제 표가 한 쪽 본문에 들어가지 않는 경우를 구분한다. [표 너비 통합 검증](native_table_width.md)
+
 `set_body_underline`은 현재 버전의 일반 본문에 단일 밑줄을 적용하거나 해제한다. `body_underline_at`은 단일 밑줄, 없음, 다른 밑줄을 구별한다. [서식 통합 검사](../tests/native_character_format.rs)
 
 `source_locations`는 현재 문서 버전의 읽을 수 있는 본문·표 셀 위치를 반환한다. 호출자는 `source_text`에 조회할 위치를 지정한다. 읽기는 새 버전과 이력을 만들지 않는다. [앱 문서 원문 검사](../tests/native_source_flow.rs)

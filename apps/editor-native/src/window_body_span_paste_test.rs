@@ -1,0 +1,153 @@
+use super::*;
+use crate::clipboard::{ClipboardError, TextClipboard};
+use jueony_editor_native::{DocumentFormat, Jueony, Paragraph, TextPosition, open};
+use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SendMessageW, WS_VISIBLE};
+
+pub(super) struct ScriptedClipboard(pub &'static str);
+
+impl TextClipboard for ScriptedClipboard {
+    fn read(&mut self) -> std::result::Result<Option<String>, ClipboardError> {
+        Ok(Some(self.0.to_owned()))
+    }
+
+    fn write(&mut self, _: &str) -> std::result::Result<(), ClipboardError> {
+        Err(ClipboardError::TransferFailed)
+    }
+}
+
+struct FocusPeer(HWND);
+
+impl Drop for FocusPeer {
+    fn drop(&mut self) {
+        let _ = unsafe { DestroyWindow(self.0) };
+    }
+}
+
+fn focus(hwnd: HWND) {
+    let _ = unsafe { SetFocus(Some(hwnd)) };
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+}
+
+fn at(index: usize, byte: usize) -> TextPosition {
+    TextPosition { paragraph: Paragraph { section: 0, index }, byte }
+}
+
+fn assert_saved(window: &Window, editor: &mut Jueony, path: &std::path::Path, expected: &[&str]) {
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };
+    let version = editor.open_document(&std::fs::read(path).unwrap()).unwrap();
+    for (index, text) in expected.iter().enumerate() {
+        assert_eq!(editor.paragraph(version, at(index, 0).paragraph), Ok(*text));
+    }
+    assert!(editor.paragraph(version, at(expected.len(), 0).paragraph).is_err());
+}
+
+#[test]
+fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
+    on_test_desktop("BodySpanPasteFocus", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let peer = FocusPeer(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Paste focus peer"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 100, None, None, None, None)
+        }.unwrap());
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let original_text = ["앞🙂", "중간 한글", "끝뒤"];
+        let blank = editor.create_document().unwrap();
+        let original = editor.paste_body(blank, at(0, 0), at(0, 0), &original_text.join("\n")).unwrap().version;
+        let start = at(0, "앞".len());
+        let end = at(2, "끝".len());
+        let inserted = "새🚀\r\n줄📝\r";
+        let pasted_text = ["앞새🚀", "줄📝", "뒤"];
+
+        for (name, format) in [("focus.hwp", DocumentFormat::Hwp), ("focus.hwpx", DocumentFormat::Hwpx)] {
+            let path = scratch.path().join(name);
+            let bytes = editor.encode_document(original, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let reopened = editor.open_document(&bytes).unwrap();
+            let rects = [start, end, at(1, 0)].map(|position| editor.caret_rect(reopened, position).unwrap());
+            state.open_document_path(hwnd, path.clone());
+            focus(hwnd);
+            window.draw_initial_frame().unwrap();
+            let point = |rect: BodyCaretRect| {
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let page = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let x = ((f64::from(page.left) + rect.x * f64::from(page.zoom)) * scale).round() as u16;
+                let y = ((f64::from(page.top) + (rect.y + rect.height / 2.0) * f64::from(page.zoom)) * scale)
+                    .round() as u16 + state.tab_height.get() as u16;
+                LPARAM(((y as isize) << 16) | x as isize)
+            };
+            let begin_drag = || unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(rects[1])));
+                SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(point(rects[0])));
+            };
+            let key = |key, ctrl| window_tabs_test::shortcut(state, hwnd, key, ctrl, false);
+            let version = || state.preview.borrow().paragraph_snapshot().unwrap().version;
+            let assert_caret = |expected: TextPosition| {
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!((snapshot.paragraph, snapshot.caret), (expected.paragraph, expected.byte), "{name}");
+            };
+            let fragments = || state.preview.borrow().body_span_fragments().to_vec();
+
+            let original_version = version();
+            begin_drag();
+            assert!(state.text_drag.get().is_some(), "{name}");
+            assert_caret(start);
+            let selected = fragments();
+            assert_eq!(selected.iter().map(|fragment| fragment.utf16.len()).sum::<usize>(),
+                "🙂중간 한글끝".encode_utf16().count(), "{name}");
+            focus(peer.0);
+            assert!(state.text_drag.get().is_none(), "{name}");
+            assert_ne!(unsafe { GetCapture() }, hwnd, "{name}");
+            focus(hwnd);
+            // A queued mouse move after focus loss must not resume the old drag.
+            unsafe { SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(point(rects[2]))) };
+            assert_caret(start);
+            assert_eq!(fragments(), selected, "{name}");
+            assert_eq!(version(), original_version, "{name}");
+            state.paint(hwnd);
+            assert_eq!(state.paint_error.get(), None, "{name}");
+            assert!(state.renderer.borrow().search_highlight_count() >= 3, "{name}");
+
+            state.scripted_paste.set(Some("불량\0클립보드"));
+            key(VK_V.0, true);
+            assert_eq!(version(), original_version, "{name}");
+            assert_eq!(fragments(), selected, "{name}");
+
+            state.scripted_paste.set(Some(inserted));
+            key(VK_V.0, true);
+            assert_caret(at(2, 0));
+            assert_eq!(version().revision, original_version.revision + 1, "{name}");
+            assert_saved(&window, &mut editor, &path, &pasted_text);
+            key(VK_Z.0, true);
+            assert_saved(&window, &mut editor, &path, &original_text);
+
+            begin_drag();
+            unsafe { SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point(rects[0]))) };
+            assert_eq!(fragments(), selected, "{name}");
+            let before_delete = version();
+            key(VK_DELETE.0, false);
+            assert_caret(start);
+            let deleted = version();
+            assert_eq!(deleted.revision, before_delete.revision + 1, "{name}");
+            focus(peer.0);
+            focus(hwnd);
+            assert_eq!(version(), deleted, "{name}");
+            assert_caret(start);
+            key(VK_V.0, true);
+            assert_caret(at(2, 0));
+            assert_eq!(version().revision, deleted.revision + 1, "{name}");
+            assert_saved(&window, &mut editor, &path, &pasted_text);
+            key(VK_Z.0, true);
+            assert_saved(&window, &mut editor, &path, &["앞뒤"]);
+            key(VK_Z.0, true);
+            assert_saved(&window, &mut editor, &path, &original_text);
+            println!("{name}: lost capture, retained reverse UTF-16 selection, invalid paste rejected, direct paste and Delete→paste undo separately");
+        }
+    });
+}

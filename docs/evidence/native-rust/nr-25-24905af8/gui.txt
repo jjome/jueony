@@ -1,0 +1,4 @@
+PASS installed header edited, saved, and reopened.
+PASS installed picture caption edited, saved, and reopened.
+PASS installed PNG inline placement and resize saved and reopened.
+PASS embedded PNG, original fixtures, and installed package hashes preserved.

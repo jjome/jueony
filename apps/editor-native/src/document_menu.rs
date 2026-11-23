@@ -97,7 +97,9 @@ pub(crate) enum MenuCommand {
     SectionTwoColumns = 1511,
     ParagraphSpacingAfter = 1512,
     EditObjectCaption = 1513,
-    ResizePicture = 1514,
+    SectionOneColumn = 1514,
+    ParagraphStyleCreate = 1515,
+    ResizePicture = 1516,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -134,6 +136,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
+        (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
@@ -155,6 +158,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),

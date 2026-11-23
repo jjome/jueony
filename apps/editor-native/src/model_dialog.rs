@@ -133,6 +133,31 @@ pub(crate) fn confirm_macro_edit(
     confirm_text_change(owner, "본문 반복 치환 확인", &before, &after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_cell_macro_edit(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "표 셀 반복 치환 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
+pub(crate) fn confirm_section_macro_edit(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionPageSetupChange,
+) -> Result<bool, ModelDialogError> {
+    let describe = |setup: jueony_editor_native::SectionPageSetup| {
+        let direction = match setup.orientation {
+            jueony_editor_native::PageOrientation::Portrait => "세로",
+            jueony_editor_native::PageOrientation::Landscape => "가로",
+        };
+        let margins = setup.margins;
+        format!(
+            "구역 {}\n용지 {} × {} ({direction})\n여백 왼쪽 {} / 오른쪽 {} / 위 {} / 아래 {}\n머리말 {} / 꼬리말 {} / 제본 {}\n단위: HWPUNIT",
+            review.section.saturating_add(1), setup.paper_width.0, setup.paper_height.0,
+            margins.left.0, margins.right.0, margins.top.0, margins.bottom.0,
+            margins.header.0, margins.footer.0, margins.gutter.0,
+        )
+    };
+    confirm_text_change(owner, "구역 용지 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

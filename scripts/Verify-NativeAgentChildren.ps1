@@ -6,13 +6,14 @@ param(
     [switch]$ClaudeWord,
     [switch]$EditingCheckpoint,
     [switch]$GeminiExcel,
+    [switch]$LayoutObjects,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -41,10 +42,11 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
+    if ($LayoutObjects) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
     $start.Environment['JUEONY_VERIFY_FORMAT'] = $Format
     $start.Environment['JUEONY_VERIFY_SCENARIO'] = $Scenario
     if ($OpenAiPdf) {
@@ -77,8 +79,20 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     }
 }
 
-$results = @(Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration')
-if ($OpenAiPdf) {
+$results = @()
+if (!$LayoutObjects) {
+    $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
+}
+if ($LayoutObjects) {
+    $results += Invoke-Scenario 'section-columns' 'window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats' -Unignored -Marker 'hwpx: two columns reopened and original preserved'
+    $results += Invoke-Scenario 'body-spacing' 'window::window_body_spacing_test::body_spacing_moves_next_paragraph_and_roundtrips' -Unignored -Marker 'hwpx: spacing, Undo/Redo, reopen and original preserved'
+    $results += Invoke-Scenario 'inherited-story' 'window::window_inherited_story_test::inherited_story_edits_restore_win32_body_focus_in_both_formats' -Unignored -Marker 'hwpx Footer: inherited edit, focus, reopen, Undo and original preserved'
+    $objects = 'window::window_tabs_test::window_table_caption_test'
+    $results += Invoke-Scenario 'table-caption' "${objects}::native_selected_table_caption_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'picture-caption' "${objects}::native_selected_picture_caption_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'png-resize' "${objects}::native_selected_png_resize_modal_recovers_both_formats" -Unignored
+    $results += Invoke-Scenario 'png-placement' "${objects}::native_selected_png_placement_modal_recovers_both_formats" -Unignored
+} elseif ($OpenAiPdf) {
     $wire = 'window::window_model_agent_test::native_openai_rewrite_wire_integration'
     foreach ($case in 'decline', 'stale', 'cancel', 'partial', 'unsupported', 'scope', 'apply') {
         $results += Invoke-Scenario "wire-$case" $wire -Scenario $case -Marker "wire ${case}: tool contract and source bytes verified"

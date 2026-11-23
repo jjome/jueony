@@ -39,18 +39,34 @@ impl Preview {
     pub(crate) fn apply_body_style_selection(
         &mut self, captured: BodyStyleSelection, style_id: u8,
     ) -> Result<(), DocumentError> {
-        if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
-            return Err(DocumentError::StaleVersion);
-        }
-        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
-            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
-            || !captured.declarations.iter().any(|(id, _)| *id == style_id)
-        {
+        self.validate_body_style_selection(&captured)?;
+        if !captured.declarations.iter().any(|(id, _)| *id == style_id) {
             return Err(DocumentError::InvalidRange);
         }
         let version = self.editor.set_paragraph_style(captured.version, captured.range.paragraph, style_id)?;
         if version != self.version {
             self.refresh_formatted_body(version);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn create_body_style_from_selection(
+        &mut self, captured: BodyStyleSelection, name: &str,
+    ) -> Result<(), DocumentError> {
+        self.validate_body_style_selection(&captured)?;
+        let (version, _) = self.editor.create_paragraph_style(captured.version, captured.current, name)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
+    fn validate_body_style_selection(&self, captured: &BodyStyleSelection) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
+            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
+        {
+            return Err(DocumentError::InvalidRange);
         }
         Ok(())
     }

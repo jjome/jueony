@@ -72,6 +72,14 @@ impl BodyReplacementRecipe {
         Ok((needle, replacement))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn variables_declared_in<T>(&self, variables: &BTreeMap<String, T>) -> bool {
+        self.needle.0.iter().chain(&self.replacement.0).all(|part| match part {
+            TemplatePart::Literal(_) => true,
+            TemplatePart::Variable(name) => variables.contains_key(name),
+        })
+    }
+
     /// Render both templates and capture exact matches from the selected revision.
     pub fn preview(
         &self,
@@ -279,7 +287,7 @@ fn match_context(editor: &Jueony, found: &BodyTextMatches) -> Result<[u8; 32], M
     Ok(digest.finalize().into())
 }
 
-fn document_error(error: DocumentError) -> MacroRecipeError {
+pub(crate) fn document_error(error: DocumentError) -> MacroRecipeError {
     match error {
         DocumentError::DocumentNotFound => MacroRecipeError::StaleDocument,
         DocumentError::StaleVersion => MacroRecipeError::StaleRevision,

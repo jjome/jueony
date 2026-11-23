@@ -14,6 +14,8 @@ mod history;
 mod jueony;
 pub mod layout_audit;
 pub mod macro_recipe;
+pub mod macro_replay;
+pub mod business_form;
 #[cfg(windows)]
 pub mod macro_store;
 #[path = "domain/model.rs"]

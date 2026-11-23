@@ -75,6 +75,14 @@ impl Jueony {
         self.host.paragraph_style_declarations(version)
     }
 
+    /// Adds one paragraph style reusing the source definition's stored shapes.
+    /// Returns the revision and new document-local style ID.
+    pub fn create_paragraph_style(
+        &mut self, version: DocumentVersion, source: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.create_paragraph_style(version, source, name)
+    }
+
     /// Applies an existing paragraph style to one body paragraph.
     /// Reapplying its current style leaves the version unchanged.
     pub fn set_paragraph_style(

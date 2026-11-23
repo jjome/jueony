@@ -1,0 +1,300 @@
+use ::rhwp::model::{
+    bin_data::BinDataBytes,
+    control::Control,
+    document::{Document as EngineModel, Section},
+    page::{PageAreas, PageDef},
+    raw_provenance::{bytes_digest, doc_info_model_digest, record_digest, section_model_digest, SectionSeal},
+};
+use ::rhwp::serializer::body_text::serialize_section;
+
+use super::{supports_plain_body_edit, EngineDocument};
+use crate::{EditDocumentError, PageLength, PageMargins, PageOrientation, PageSetupError, SectionPageSetup};
+
+impl EngineDocument {
+    pub(crate) fn section_page_setup(&self, section: usize) -> Result<SectionPageSetup, PageSetupError> {
+        let section = self.core.document().sections.get(section).ok_or(PageSetupError::SectionNotFound)?;
+        Ok(read_page_setup(&section.section_def.page_def))
+    }
+
+    pub(crate) fn set_section_page_setup(
+        &mut self,
+        index: usize,
+        setup: SectionPageSetup,
+    ) -> Result<bool, PageSetupError> {
+        let document = self.core.document();
+        let original = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+        let current = read_page_setup(&original.section_def.page_def);
+        if current == setup {
+            return Ok(false);
+        }
+        if !valid_geometry(setup) {
+            return Err(PageSetupError::InvalidGeometry);
+        }
+        if !valid_geometry(current) || !supports_page_edit(original) {
+            return Err(PageSetupError::UnsupportedContent);
+        }
+
+        let mut expected = Section {
+            section_def: original.section_def.clone(),
+            paragraphs: original.paragraphs.clone(),
+            ..Section::default()
+        };
+        // The native setter invalidates the original BodyText stream. Refuse
+        // to drop any original binary data the current writer cannot reproduce.
+        if original.raw_stream.as_deref().is_some_and(|raw| raw != serialize_section(&expected)) {
+            return Err(PageSetupError::UnsupportedContent);
+        }
+        let old_wrap_width = PageAreas::from_page_def(&original.section_def.page_def).body_area.width();
+        let json = apply_expected_setup(&mut expected, setup);
+        let new_wrap_width = PageAreas::from_page_def(&expected.section_def.page_def).body_area.width();
+        let neighbors = other_section_state(document, index);
+        let resources = document_resource_state(document);
+
+        self.atomic_edit(|core| {
+            core.set_page_def_native(index, &json).map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let updated = document.sections.get(index).ok_or(EditDocumentError::EditFailed)?;
+            if !matches_updated_section(expected, updated, old_wrap_width != new_wrap_width)
+                || other_section_state(document, index) != neighbors
+                || document_resource_state(document) != resources
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PageSetupError::RecoveryFailed,
+            _ => PageSetupError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+}
+
+fn read_page_setup(page: &PageDef) -> SectionPageSetup {
+    SectionPageSetup {
+        paper_width: PageLength(page.width),
+        paper_height: PageLength(page.height),
+        orientation: if page.landscape { PageOrientation::Landscape } else { PageOrientation::Portrait },
+        margins: PageMargins {
+            left: PageLength(page.margin_left),
+            right: PageLength(page.margin_right),
+            top: PageLength(page.margin_top),
+            bottom: PageLength(page.margin_bottom),
+            header: PageLength(page.margin_header),
+            footer: PageLength(page.margin_footer),
+            gutter: PageLength(page.margin_gutter),
+        },
+    }
+}
+
+fn valid_geometry(setup: SectionPageSetup) -> bool {
+    let (PageLength(width), PageLength(height)) = setup.oriented_size();
+    let PageMargins {
+        left: PageLength(left), right: PageLength(right), gutter: PageLength(gutter),
+        top: PageLength(top), bottom: PageLength(bottom), header: PageLength(header), footer: PageLength(footer),
+    } = setup.margins;
+    // PageAreas uses signed geometry and adds the head/foot space to the body
+    // margins. Compare without saturating into the engine's fallback area.
+    setup.paper_width.0 <= setup.paper_height.0
+        && width <= i32::MAX as u32 && height <= i32::MAX as u32
+        && u64::from(left) + u64::from(right) + u64::from(gutter) < u64::from(width)
+        && u64::from(top) + u64::from(bottom) + u64::from(header) + u64::from(footer) < u64::from(height)
+}
+
+fn supports_page_edit(section: &Section) -> bool {
+    let definition = &section.section_def;
+    if definition.text_direction != 0 || !definition.extra_child_records.is_empty()
+        || !definition.master_pages.is_empty()
+        || !section.paragraphs.iter().all(supports_plain_body_edit)
+    {
+        return false;
+    }
+    let mut owners = section.paragraphs.iter().enumerate().flat_map(|(index, paragraph)| {
+        paragraph.controls.iter().filter_map(move |control| match control {
+            Control::SectionDef(owner) => Some((index, owner)),
+            _ => None,
+        })
+    });
+    let Some((0, owner)) = owners.next() else { return false };
+    owners.next().is_none()
+        && record_digest(owner.as_ref()) == record_digest(definition)
+        && section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).all(|control| {
+            !matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
+        })
+}
+
+fn apply_expected_setup(expected: &mut Section, setup: SectionPageSetup) -> String {
+    let page = &mut expected.section_def.page_def;
+    let PageMargins {
+        left: PageLength(left), right: PageLength(right), gutter: PageLength(gutter),
+        top: PageLength(top), bottom: PageLength(bottom), header: PageLength(header), footer: PageLength(footer),
+    } = setup.margins;
+    let PageLength(width) = setup.paper_width;
+    let PageLength(height) = setup.paper_height;
+    let landscape = setup.orientation == PageOrientation::Landscape;
+    page.width = width;
+    page.height = height;
+    page.margin_left = left;
+    page.margin_right = right;
+    page.margin_top = top;
+    page.margin_bottom = bottom;
+    page.margin_header = header;
+    page.margin_footer = footer;
+    page.margin_gutter = gutter;
+    page.landscape = landscape;
+    page.attr = (page.attr & !1) | u32::from(landscape);
+    for control in &mut expected.paragraphs[0].controls {
+        if let Control::SectionDef(owner) = control {
+            owner.page_def = page.clone();
+            break;
+        }
+    }
+    format!(concat!(
+        "{{\"width\":{width},\"height\":{height},\"landscape\":{landscape},",
+        "\"marginLeft\":{left},\"marginRight\":{right},\"marginTop\":{top},\"marginBottom\":{bottom},",
+        "\"marginHeader\":{header},\"marginFooter\":{footer},\"marginGutter\":{gutter}}}"
+    ), width=width, height=height, landscape=landscape, left=left, right=right, top=top,
+        bottom=bottom, header=header, footer=footer, gutter=gutter)
+}
+
+fn matches_updated_section(mut expected: Section, actual: &Section, rewrapped: bool) -> bool {
+    if rewrapped {
+        for (expected, actual) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+            if !actual.text.is_empty() && actual.line_segs.is_empty() {
+                return false;
+            }
+            // These cached rows are regenerated when the available width changes.
+            expected.line_segs.clone_from(&actual.line_segs);
+            expected.layout_only_fill_lines = actual.layout_only_fill_lines;
+            expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+        }
+    }
+    section_model_digest(&expected) == section_model_digest(actual)
+}
+
+type Digest = [u8; 32];
+
+fn other_section_state(document: &EngineModel, target: usize) -> Vec<(Digest, Option<Digest>, Option<SectionSeal>)> {
+    document.sections.iter().enumerate().filter(|(index, _)| *index != target).map(|(_, section)| {
+        (
+            section_model_digest(section),
+            section.raw_stream.as_deref().map(bytes_digest),
+            section.raw_provenance.clone(),
+        )
+    }).collect()
+}
+
+#[derive(PartialEq, Eq)]
+enum AssetSource {
+    Bytes(Digest),
+    Resolver(*const (), String),
+}
+
+#[derive(PartialEq, Eq)]
+struct ResourceState {
+    doc_info: Digest,
+    assets: Vec<(u16, String, AssetSource)>,
+    hwp_streams: Vec<(String, Digest)>,
+    hwpx_entries: Vec<(String, Digest)>,
+}
+
+fn document_resource_state(document: &EngineModel) -> ResourceState {
+    let streams = |entries: &[(String, Vec<u8>)]| entries.iter().map(|(path, bytes)| {
+        (path.clone(), bytes_digest(bytes))
+    }).collect();
+    let assets = document.bin_data_content.iter().map(|asset| {
+        let source = match &asset.data {
+            BinDataBytes::Loaded(bytes) => AssetSource::Bytes(bytes_digest(bytes)),
+            BinDataBytes::Lazy { resolver, key } => AssetSource::Resolver(
+                std::sync::Arc::as_ptr(resolver).cast::<()>(), key.clone(),
+            ),
+        };
+        (asset.id, asset.extension.clone(), source)
+    }).collect();
+    ResourceState {
+        doc_info: doc_info_model_digest(&document.doc_info, &document.doc_properties),
+        assets,
+        hwp_streams: streams(&document.extra_streams),
+        hwpx_entries: streams(&document.hwpx_aux_entries),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, DocumentFormat, NewDocument, PageRange};
+
+    const PNG: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
+        73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,
+        8, 2, 0, 0, 0, 144, 119, 83, 222, 0, 0, 0,
+        12, 73, 68, 65, 84, 120, 156, 99, 48, 41, 155, 2,
+        0, 2, 32, 1, 63, 212, 17, 101, 144, 0, 0, 0,
+        0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+
+    #[test]
+    fn changed_geometry_rolls_back_if_an_existing_paragraph_cannot_reflow() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "여백 있는 본문").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"marginLeft":8000}"#).unwrap();
+        let settings = document.section_page_setup(0).unwrap();
+        let before = document.layout(PageRange(0..1)).unwrap();
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let encodings = formats.map(|format| document.encode(format).unwrap());
+        let mut setup = settings;
+        setup.margins.right = PageLength(settings.paper_width.0 - settings.margins.left.0 - 100);
+        assert!(valid_geometry(setup));
+        assert_eq!(document.set_section_page_setup(0, setup), Err(PageSetupError::UpdateFailed));
+        assert_eq!(document.section_page_setup(0), Ok(settings));
+        assert_eq!(document.layout(PageRange(0..1)).unwrap(), before);
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), encodings);
+    }
+
+    #[test]
+    fn an_unreproducible_binary_body_stream_is_rejected_before_editing() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let section = &mut document.core.document_mut().sections[0];
+        section.raw_stream.as_mut().unwrap().extend_from_slice(&[0x44, 0x51, 0x5A]);
+        section.seal_raw_provenance();
+        let before = document.encode(DocumentFormat::Hwp).unwrap();
+        let mut reopened = EngineDocument::open(&before).unwrap();
+        let mut updated = reopened.section_page_setup(0).unwrap();
+        updated.orientation = PageOrientation::Landscape;
+        assert_eq!(reopened.set_section_page_setup(0, updated), Err(PageSetupError::UnsupportedContent));
+        assert_eq!(reopened.encode(DocumentFormat::Hwp).unwrap(), before);
+    }
+
+    #[test]
+    fn editing_one_reopened_section_preserves_neighbor_pages_and_picture_assets() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞🙂뒤편").unwrap();
+        document.core.insert_section_break_native(0, 0, "앞🙂".chars().count()).unwrap();
+        document.core.insert_picture_native(
+            1, 0, 0, &[], PNG, 1800, 1800, 1, 1, "png", "참조 그림", None, None,
+        ).unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let settings = reopened.section_page_setup(1).unwrap();
+            let before = reopened.layout(PageRange(1..2)).unwrap();
+            let mut setup = reopened.section_page_setup(0).unwrap();
+            setup.orientation = PageOrientation::Landscape;
+            setup.margins.left = PageLength(4_200);
+            assert_eq!(reopened.set_section_page_setup(0, setup), Ok(true), "{format:?}");
+            assert_eq!(reopened.section_page_setup(1), Ok(settings));
+            assert_eq!(reopened.layout(PageRange(1..2)).unwrap(), before);
+            assert_eq!(reopened.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap(), "앞🙂");
+
+            let roundtrip = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(roundtrip.section_page_setup(0), Ok(setup));
+            assert_eq!(roundtrip.section_page_setup(1), Ok(settings));
+            let assets = &roundtrip.core.document().bin_data_content;
+            assert_eq!(assets.len(), 1);
+            assert_eq!(assets[0].extension, "png");
+            assert_eq!(assets[0].data.load(), PNG);
+            assert!(roundtrip.core.document().sections[1].paragraphs.iter().any(|paragraph| {
+                paragraph.controls.iter().any(|control| matches!(control, Control::Picture(_)))
+            }));
+        }
+    }
+}

@@ -155,6 +155,47 @@ pub struct AppliedEdit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageRange(pub Range<u32>);
 
+/// An exact physical length in 1/7200 inch units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageLength(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageMargins {
+    pub left: PageLength,
+    pub right: PageLength,
+    pub top: PageLength,
+    pub bottom: PageLength,
+    pub header: PageLength,
+    pub footer: PageLength,
+    pub gutter: PageLength,
+}
+
+/// The paper stock dimensions and margins for an existing section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionPageSetup {
+    /// Width of the stock before orientation is applied.
+    pub paper_width: PageLength,
+    /// Height of the stock before orientation is applied.
+    pub paper_height: PageLength,
+    pub orientation: PageOrientation,
+    pub margins: PageMargins,
+}
+
+impl SectionPageSetup {
+    pub fn oriented_size(self) -> (PageLength, PageLength) {
+        match self.orientation {
+            PageOrientation::Portrait => (self.paper_width, self.paper_height),
+            PageOrientation::Landscape => (self.paper_height, self.paper_width),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PageLayout {
     pub total_pages: u32,
@@ -254,6 +295,15 @@ pub enum LayoutDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageSetupError {
+    SectionNotFound,
+    InvalidGeometry,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaretRectError {
     ParagraphNotFound,
     InvalidPosition,
@@ -326,6 +376,13 @@ document_error!(CharacterFormatQueryError,
 document_error!(LayoutDocumentError,
     LayoutDocumentError::InvalidPageRange => "Invalid page range",
     LayoutDocumentError::LayoutFailed => "Could not lay out the document",
+);
+document_error!(PageSetupError,
+    PageSetupError::SectionNotFound => "Section not found",
+    PageSetupError::InvalidGeometry => "Paper size and margins must leave usable body space",
+    PageSetupError::UnsupportedContent => "This section layout requires preservation support before editing",
+    PageSetupError::UpdateFailed => "Could not apply and verify section page settings",
+    PageSetupError::RecoveryFailed => "Could not restore the document after a failed page settings update",
 );
 document_error!(CaretRectError,
     CaretRectError::ParagraphNotFound => "Body paragraph not found",
@@ -481,6 +538,21 @@ impl Document {
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
+    }
+
+    /// Read the exact stored paper geometry of a zero-based section.
+    pub fn section_page_setup(&self, section: usize) -> Result<SectionPageSetup, PageSetupError> {
+        self.inner.section_page_setup(section)
+    }
+
+    /// Replace the page setup of one supported body section. Returns true when
+    /// the stored geometry changed and can be saved with its existing content.
+    pub fn set_section_page_setup(
+        &mut self,
+        section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_page_setup(section, setup)
     }
 
     /// Look up the caret for a committed UTF-8 position in a plain body paragraph.

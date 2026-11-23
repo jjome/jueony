@@ -18,6 +18,7 @@
 | `Document::replace_cell_text(CellTextRange, &str) -> Result<AppliedCellEdit, EditDocumentError>` | 단일 셀 문단에서 범위를 교체하고 편집 여부와 캐럿을 반환 | 병합·보호·필드·개체·세로쓰기 등 별도 계약이 필요한 편집을 거절한다. 적용 실패는 스냅샷에서 복원한다. |
 | `Document::checkpoint()`, `restore_checkpoint(&DocumentCheckpoint)`, `discard_checkpoint(&DocumentCheckpoint)` | 문서 내용과 서식을 캡처하고 같은 문서에 반복 복원하거나 즉시 해제한다. | 다른 문서 또는 이미 해제한 토큰을 거절한다. 활성 체크포인트가 가득 차면 새 체크포인트 생성이 실패한다. |
 | `Document::layout(PageRange) -> Result<PageLayout, LayoutDocumentError>` | 전체 쪽 수, 지정 쪽의 크기와 수평 텍스트 런, 표 경계와 단일 셀의 표시 영역을 반환 | 쪽 범위와 조판 실패를 구별한다. |
+| `Document::section_page_setup(usize)` · `set_section_page_setup(usize, SectionPageSetup)` | 현재 구역의 용지 크기, 방향과 여백을 정확한 물리 단위로 읽거나 변경한다. | 적용은 일반 가로쓰기 한 단 구역에 한정한다. 없는 구역, 본문 공간이 사라지는 값, 원본을 보존할 수 없는 구조를 구별한다. |
 | `Document::caret_rect(TextPosition) -> Result<CaretRect, CaretRectError>` | 확정된 본문 텍스트의 UTF-8 위치를 쪽 번호와 쪽 좌상단 기준 DIP 캐럿 위치·높이로 반환 | 없는 문단, 잘못된 바이트 경계, 개체가 포함된 문단과 좌표 계산 실패를 구별한다. |
 | `Document::hit_test_body(page_index, x, y) -> Result<Option<TextPosition>, BodyHitTestError>` | 쪽 좌상단 DIP 좌표에서 그 줄에 가장 가까운 일반 본문 UTF-8 위치를 반환 | 잘못된 쪽 번호, 비유한 좌표와 조판 실패를 구별한다. 쪽 밖, 표나 특별 영역의 위치는 반환하지 않는다. |
 | `Document::set_body_character_format(TextRange, CharacterFormat)` | 한 본문 문단의 UTF-8 범위에 굵기와 기울임 서식을 지정한다. 조판 텍스트 런은 두 속성을 반환한다. | 지정하지 않은 속성과 선택 범위 밖의 서식은 유지한다. 빈 범위와 이미 같은 서식은 변경으로 기록하지 않는다. |
@@ -37,6 +38,8 @@
 `TableAddress`는 본문 문단과 그 문단 안의 표 제어 번호로 표를 가리킨다. `CellParagraph`는 표 주소에 0부터 시작하는 행·열과 셀 내부 문단 번호를 더한다. 주소는 현재 문서 구조에 종속된다. 보호된 셀의 일반 텍스트는 조회할 수 있다. 편집은 병합되지 않은 직속 표 셀의 일반 텍스트에 적용하고, 새 캐럿은 셀 문단 상대 UTF-8 바이트로 반환한다. [셀 편집 검증](../tests/cells.rs)
 
 `PageLayout` 좌표는 쪽 좌상단 기준 1/96인치의 DIP 단위다. 쪽 범위와 번호는 0부터 시작한다. 결과를 소유해 이후 문서 편집과 독립적으로 참조할 수 있다. 정확한 글리프·선택 좌표, 세로쓰기·미리보기 장식·표의 셀 배치는 `NR-05` 검증에서 다룬다.
+
+`SectionPageSetup`은 방향을 적용하기 전 용지의 너비·높이와 `PageLength` 단위의 여백을 반환한다. 한 단위는 1/7200인치다. `oriented_size`로 실제 쪽 너비와 높이를 구할 수 있다. 본문 가로 공간은 좌·우·제본 여백을, 세로 공간은 위·아래·머리말·꼬리말 여백을 물리 치수에서 뺀 값이다. [구역 용지 검증](../tests/page_setup.rs)
 
 `Page::table_cells`에 본문 직속 표의 소유 주소, 행과 열, 쪽 안에서 보이는 단일 셀 영역이 들어간다. 병합 셀과 중첩 표, 본문 밖의 표는 이 목록에서 제외한다. 쪽·본문 경계로 잘린 영역은 보이는 부분만 반환한다. 이 목록은 편집 권한이나 특정 셀의 글자 위치를 나타내지 않는다. [셀 표시 영역 검증](../tests/table_regions.rs)
 

@@ -1,3 +1,5 @@
+mod page_setup;
+
 use ::rhwp::model::{
     control::Control,
     paragraph::{ColumnBreakType, Paragraph},

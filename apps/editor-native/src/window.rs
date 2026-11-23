@@ -62,6 +62,9 @@ mod window_body_style;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_indent_test.rs"]
 mod window_body_indent_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_spacing_test.rs"]
+mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -608,6 +611,11 @@ impl WindowState {
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);
+                }
+            }
+            MenuCommand::ParagraphSpacingAfter => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::space_after_body_paragraph);
                 }
             }
             MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja

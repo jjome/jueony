@@ -7,3 +7,5 @@
 `build/rhwp-wrap/test-editor-linked-folders.log` SHA-256은 `ef67ae3c8f423da205be046abc3f0f4db79518aa538d6e98bd1827efaa1aa076`이고 `test-editor-linked-folders-reparse.log` SHA-256은 `cfab0544750b90346168b591adc180ac6e514cfbe212e768b040fb0d40af90f8`다. 편집기 연결·목록 화면은 후속 작업이다.
 
 실제 Windows Shell 폴더 선택기에서 소유 창을 확인한 뒤 취소와 한글·이모지 이름의 임시 폴더 선택을 검증했다. 원본 바이트와 현재 실행 폴더를 유지했다. 별도 Windows 잠금 빌드 6개가 통과했으며 `build/rhwp-wrap/test-editor-folder-picker.log` SHA-256은 `7bf995c9c80ea2efe58448d8505c417b2cc6eb4a1df03a8109cb1e1a883cf08e`다. [Windows 폴더 선택](../../../apps/editor-native/.dosa/folder_picker.md)
+
+업무 관리 창에서 현재 업무의 연결 폴더를 추가하고 기준 폴더와 하위 폴더를 오가며 탐색한다. 해제는 선택한 한 항목만 확인하고 기본 선택은 취소다. Windows 격리 검사 10개와 실제 편집기 바이너리의 업무 대화상자 검사 4개에서 Shell 선택, 연결·중복 처리, 현재 업무 분리, 없는 폴더 표시·해제와 원본 바이트 보존을 확인했다. `build/rhwp-wrap/test-editor-folder-browser.log` SHA-256은 `c9f8f9c43228bb5c76c2e5881ca9c20e6969a3d9393519b5bb7cd8df4facbb2f`이며 `test-editor-folder-browser-app.log` SHA-256은 `d19307574f3a6b0c9c9f7542b435f9d8fa9292d0fbf9620f1ef5e793ab34357b`다. [업무 관리 창](../../../apps/editor-native/.dosa/workspace_dialog.md)

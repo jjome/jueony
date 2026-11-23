@@ -1,22 +1,27 @@
 use std::cell::{Cell, RefCell};
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use jueony_editor_native::workspaces::{
-    ThreadId, WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceStore, WorkspaceStoreError,
+    FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, ThreadId,
+    WorkspaceCommand, WorkspaceError, WorkspaceId, WorkspaceStore, WorkspaceStoreError,
 };
 use windows::Win32::Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::EM_SETLIMITTEXT;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
+    BS_DEFPUSHBUTTON, DLGPROC, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
     ES_AUTOHSCROLL, EndDialog, GetDlgItem, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IDCANCEL, LBS_NOINTEGRALHEIGHT, LB_ADDSTRING, LB_GETCURSEL,
-    LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
+    GetWindowThreadProcessId, IDCANCEL, IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+    LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT, LB_SETCURSEL, MB_DEFBUTTON2, MB_OKCANCEL,
+    MessageBoxW, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
     WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD,
     WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
-use windows::core::{Error, PCWSTR};
+use windows::core::{Error, PCWSTR, w};
+
+use crate::folder_picker::{FolderPickerError, pick_folder};
 
 const WORKSPACES: u16 = 300;
 const THREADS: u16 = 301;
@@ -31,6 +36,7 @@ const SWITCH_THREAD: u16 = 309;
 const REFRESH: u16 = 310;
 const STATUS: u16 = 311;
 const THREAD_HEADING: u16 = 312;
+const MANAGE_FOLDERS: u16 = 313;
 const CLOSE: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
 const MAX_NAME_UNITS: usize = 512;
@@ -77,23 +83,33 @@ pub(crate) fn show_workspace_dialog(owner: HWND, store: &mut WorkspaceStore) -> 
         busy: Cell::new(false),
         failure: RefCell::new(None),
     };
-    let instance = unsafe { GetModuleHandleW(None) }.map_err(WorkspaceDialogError::Windows)?;
-    let template = native_template();
-    // The template and state outlive the synchronous dialog, including its nested message loop.
-    let result = unsafe {
+    let template = native_template("업무 및 채팅", 251, &CONTROLS);
+    // The modal call ends before its borrowed state and template go out of scope.
+    let result = unsafe { run_native_dialog(owner, &template, Some(dialog_proc), &state) }
+        .map_err(WorkspaceDialogError::Windows)?;
+    finish_result(result, state.failure.into_inner()).map_err(WorkspaceDialogError::Windows)
+}
+
+/// The state and template must outlive all messages processed by the given modal procedure.
+unsafe fn run_native_dialog<T>(owner: HWND, template: &[u32], procedure: DLGPROC, state: &T) -> windows::core::Result<isize> {
+    let instance = unsafe { GetModuleHandleW(None)? };
+    Ok(unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)),
             template.as_ptr().cast::<DLGTEMPLATE>(),
             Some(owner),
-            Some(dialog_proc),
-            LPARAM((&state as *const DialogState<'_>) as isize),
+            procedure,
+            LPARAM((state as *const T) as isize),
         )
-    };
-    if let Some(error) = state.failure.into_inner() {
-        return Err(WorkspaceDialogError::Windows(error));
+    })
+}
+
+fn finish_result(result: isize, failure: Option<Error>) -> windows::core::Result<()> {
+    if let Some(error) = failure {
+        return Err(error);
     }
     if result != CLOSE as isize {
-        return Err(WorkspaceDialogError::Windows(Error::from_thread()));
+        return Err(Error::from_thread());
     }
     Ok(())
 }
@@ -127,19 +143,21 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         return 1;
     }
+    let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+    let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     let command = word.0 as u16;
     if message == WM_CLOSE || message == WM_COMMAND && command == CLOSE {
-        let _ = unsafe { EndDialog(window, CLOSE as isize) };
+        if !state.busy.get() {
+            let _ = unsafe { EndDialog(window, CLOSE as isize) };
+        }
         return 1;
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(command, ADD_WORKSPACE | RENAME_WORKSPACE | SWITCH_WORKSPACE
-            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH)
+            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS)
     {
         return 0;
     }
-    let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
-    let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
     if state.busy.replace(true) {
         return 1;
     }
@@ -169,6 +187,16 @@ fn fail(window: HWND, state: &DialogState<'_>, error: Error) {
 }
 
 fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::core::Result<()> {
+    if command == MANAGE_FOLDERS {
+        let mut store = state.store.borrow_mut();
+        let Some(workspace) = store.state().active_workspace() else {
+            return set_text(window, STATUS, "업무를 먼저 만들어 주세요.");
+        };
+        return match show_folder_dialog(window, &mut store, workspace, FolderPrompts::native()) {
+            Ok(()) => Ok(()),
+            Err(_) => set_text(window, STATUS, "연결 폴더 대화상자를 표시할 수 없습니다."),
+        };
+    }
     if command == REFRESH {
         let restored = state.store.borrow_mut().refresh();
         return match restored {
@@ -268,6 +296,7 @@ fn populate(window: HWND, dialog: &DialogState<'_>, selection: Selection) -> win
     for id in [THREADS, THREAD_NAME, ADD_THREAD, RENAME_THREAD, SWITCH_THREAD] {
         let _ = unsafe { EnableWindow(control(window, id)?, !threads.is_empty()) };
     }
+    let _ = unsafe { EnableWindow(control(window, MANAGE_FOLDERS)?, selected_workspace.is_some()) };
     *dialog.rows.borrow_mut() = Rows {
         workspaces: workspaces.into_iter().map(|(id, _)| id).collect(),
         threads: threads.into_iter().map(|(id, _)| id).collect(),
@@ -324,6 +353,272 @@ fn set_text(window: HWND, id: u16, text: &str) -> windows::core::Result<()> {
     unsafe { SetDlgItemTextW(window, i32::from(id), PCWSTR(terminated.as_ptr())) }
 }
 
+const ROOTS: u16 = 320;
+const FOLDER_ENTRIES: u16 = 321;
+const CURRENT_PATH: u16 = 322;
+const FOLDER_STATUS: u16 = 323;
+const ATTACH_ROOT: u16 = 324;
+const DETACH_ROOT: u16 = 325;
+const OPEN_CHILD: u16 = 326;
+const PARENT_FOLDER: u16 = 327;
+const ROOT_FOLDER: u16 = 328;
+const REFRESH_FOLDER: u16 = 329;
+
+type PickRoot<'a> = &'a dyn Fn(HWND) -> Result<Option<PathBuf>, FolderPickerError>;
+type ConfirmDetach<'a> = &'a dyn Fn(HWND, &Path) -> windows::core::Result<bool>;
+
+struct FolderPrompts<'a> {
+    pick: PickRoot<'a>,
+    confirm: ConfirmDetach<'a>,
+}
+
+impl FolderPrompts<'static> {
+    fn native() -> Self {
+        Self { pick: &pick_folder, confirm: &confirm_detach }
+    }
+}
+
+struct FolderBrowser<'a> {
+    store: RefCell<&'a mut WorkspaceStore>,
+    workspace: WorkspaceId,
+    prompts: FolderPrompts<'a>,
+    roots: RefCell<Vec<FolderId>>,
+    cursor: RefCell<Option<FolderCursor>>,
+    busy: Cell<bool>,
+    failure: RefCell<Option<Error>>,
+}
+
+struct FolderCursor {
+    root: FolderId,
+    relative: FolderRelativePath,
+    entries: Vec<FolderEntry>,
+}
+
+fn show_folder_dialog(
+    owner: HWND, store: &mut WorkspaceStore, workspace: WorkspaceId, prompts: FolderPrompts<'_>,
+) -> windows::core::Result<()> {
+    let name = store.state().workspace(workspace)
+        .ok_or_else(|| Error::new(E_FAIL, "폴더를 표시할 업무를 찾을 수 없습니다."))?.name();
+    let template = native_template(&format!("{name}의 연결 폴더"), 237, &FOLDER_CONTROLS);
+    let state = FolderBrowser {
+        store: RefCell::new(store),
+        workspace,
+        prompts,
+        roots: RefCell::new(Vec::new()),
+        cursor: RefCell::new(None),
+        busy: Cell::new(false),
+        failure: RefCell::new(None),
+    };
+    // The nested picker and message box finish before the folder browser returns.
+    let result = unsafe { run_native_dialog(owner, &template, Some(folder_proc), &state)? };
+    finish_result(result, state.failure.into_inner())
+}
+
+unsafe extern "system" fn folder_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        let state = unsafe { &*(parameter.0 as *const FolderBrowser<'_>) };
+        unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
+        if let Err(error) = refresh_roots(window, state, None, "") {
+            folder_failure(window, state, error);
+        }
+        return 1;
+    }
+    let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const FolderBrowser<'_>;
+    let Some(state) = (unsafe { pointer.as_ref() }) else { return 0 };
+    let id = word.0 as u16;
+    if message == WM_CLOSE || message == WM_COMMAND && id == CLOSE {
+        if !state.busy.get() {
+            let _ = unsafe { EndDialog(window, CLOSE as isize) };
+        }
+        return 1;
+    }
+    if message != WM_COMMAND {
+        return 0;
+    }
+    let notification = ((word.0 >> 16) & 0xffff) as u32;
+    let root_selected = id == ROOTS && notification == LBN_SELCHANGE;
+    let button = notification == 0
+        && matches!(id, ATTACH_ROOT | DETACH_ROOT | OPEN_CHILD | PARENT_FOLDER | ROOT_FOLDER | REFRESH_FOLDER);
+    if !root_selected && !button {
+        return 0;
+    }
+    if state.busy.replace(true) {
+        return 1;
+    }
+    let result = run_folder_command(window, state, id);
+    state.busy.set(false);
+    if let Err(error) = result {
+        folder_failure(window, state, error);
+    }
+    1
+}
+
+fn folder_failure(window: HWND, state: &FolderBrowser<'_>, error: Error) {
+    *state.failure.borrow_mut() = Some(error);
+    let _ = unsafe { EndDialog(window, FAILED) };
+}
+
+fn run_folder_command(window: HWND, state: &FolderBrowser<'_>, command: u16) -> windows::core::Result<()> {
+    match command {
+        ATTACH_ROOT => attach_root(window, state),
+        DETACH_ROOT => detach_root(window, state),
+        ROOTS => {
+            let row = selected_row(window, ROOTS)?;
+            let root = row.and_then(|index| state.roots.borrow().get(index).copied());
+            show_folder(window, state, root, FolderRelativePath::root(), "")
+        }
+        _ => browse_folder(window, state, command),
+    }
+}
+
+fn attach_root(window: HWND, state: &FolderBrowser<'_>) -> windows::core::Result<()> {
+    let path = match (state.prompts.pick)(window) {
+        Ok(Some(path)) => path,
+        Ok(None) => return set_text(window, FOLDER_STATUS, "폴더 선택을 취소했습니다."),
+        Err(error) => return set_text(window, FOLDER_STATUS, &error.to_string()),
+    };
+    let added = state.store.borrow_mut().attach_folder(state.workspace, &path);
+    match added {
+        Ok(root) => refresh_roots(window, state, Some(root), "폴더를 연결했습니다."),
+        Err(WorkspaceStoreError::Command(WorkspaceError::DuplicateFolder)) => {
+            set_text(window, FOLDER_STATUS, "이 업무에 이미 연결된 폴더입니다.")
+        }
+        Err(error) => set_text(window, FOLDER_STATUS, &error.to_string()),
+    }
+}
+
+fn detach_root(window: HWND, state: &FolderBrowser<'_>) -> windows::core::Result<()> {
+    let row = selected_row(window, ROOTS)?;
+    let root = row.and_then(|index| state.roots.borrow().get(index).copied());
+    let Some(root) = root else {
+        return set_text(window, FOLDER_STATUS, "연결을 해제할 폴더를 선택하세요.");
+    };
+    let path = state.store.borrow().state().linked_folder(state.workspace, root)
+        .map(|folder| folder.directory().to_owned());
+    let Some(path) = path else {
+        return set_text(window, FOLDER_STATUS, "이 업무에 연결된 폴더를 찾을 수 없습니다.");
+    };
+    if !(state.prompts.confirm)(window, &path)? {
+        return set_text(window, FOLDER_STATUS, "폴더 연결을 유지했습니다.");
+    }
+    let removed = state.store.borrow_mut().detach_folder(state.workspace, root);
+    match removed {
+        Ok(()) => refresh_roots(window, state, None, "폴더 연결을 해제했습니다."),
+        Err(error) => set_text(window, FOLDER_STATUS, &error.to_string()),
+    }
+}
+
+fn confirm_detach(window: HWND, path: &Path) -> windows::core::Result<bool> {
+    let prompt = format!("이 업무에서 아래 폴더의 연결을 해제하시겠습니까?\n\n{}\n\n원본 폴더와 파일은 유지됩니다.", display_path(path));
+    let text: Vec<_> = prompt.encode_utf16().chain([0]).collect();
+    match unsafe { MessageBoxW(Some(window), PCWSTR(text.as_ptr()), w!("폴더 연결 해제"), MB_OKCANCEL | MB_DEFBUTTON2) } {
+        result if result == IDOK => Ok(true),
+        result if result == IDCANCEL => Ok(false),
+        _ => Err(Error::from_thread()),
+    }
+}
+
+fn refresh_roots(
+    window: HWND, state: &FolderBrowser<'_>, preferred: Option<FolderId>, notice: &str,
+) -> windows::core::Result<()> {
+    let store = state.store.borrow();
+    let roots: Vec<_> = store.state().workspace(state.workspace).into_iter()
+        .flat_map(|workspace| workspace.linked_folders()).map(|folder| (folder.id(), display_path(folder.directory())))
+        .collect();
+    drop(store);
+    let selected = preferred.filter(|id| roots.iter().any(|(folder, _)| folder == id))
+        .or_else(|| roots.first().map(|(id, _)| *id));
+    replace_rows(window, ROOTS, &roots, selected)?;
+    *state.roots.borrow_mut() = roots.into_iter().map(|(id, _)| id).collect();
+    show_folder(window, state, selected, FolderRelativePath::root(), notice)
+}
+
+fn browse_folder(window: HWND, state: &FolderBrowser<'_>, command: u16) -> windows::core::Result<()> {
+    let current = state.cursor.borrow();
+    let Some(cursor) = current.as_ref() else { return Ok(()) };
+    let root = cursor.root;
+    let relative = match command {
+        ROOT_FOLDER => FolderRelativePath::root(),
+        PARENT_FOLDER => {
+            let parent = cursor.relative.as_path().parent().unwrap_or(Path::new(""));
+            match FolderRelativePath::parse(parent) {
+                Ok(parent) => parent,
+                Err(error) => return set_text(window, FOLDER_STATUS, &error.to_string()),
+            }
+        }
+        OPEN_CHILD => {
+            let entry = selected_row(window, FOLDER_ENTRIES)?.and_then(|index| cursor.entries.get(index));
+            let Some(folder) = entry.filter(|entry| entry.kind == FolderEntryKind::Directory) else {
+                return set_text(window, FOLDER_STATUS, "목록에서 하위 폴더를 선택하세요.");
+            };
+            folder.path.clone()
+        }
+        REFRESH_FOLDER => cursor.relative.clone(),
+        _ => return Ok(()),
+    };
+    drop(current);
+    show_folder(window, state, Some(root), relative, "")
+}
+
+fn show_folder(
+    window: HWND, state: &FolderBrowser<'_>, root: Option<FolderId>,
+    relative: FolderRelativePath, notice: &str,
+) -> windows::core::Result<()> {
+    let (entries, status) = match root {
+        Some(root) => match state.store.borrow().list_folder(state.workspace, root, &relative) {
+            Ok(listing) if listing.skipped != 0 => {
+                (listing.entries, format!("표시할 수 없는 항목 {}개를 건너뛰었습니다.", listing.skipped))
+            }
+            Ok(listing) if listing.entries.is_empty() => (listing.entries, "표시할 항목이 없습니다.".to_owned()),
+            Ok(listing) => (listing.entries, String::new()),
+            Err(error) => (Vec::new(), folder_error_notice(error)),
+        },
+        None => (Vec::new(), "폴더를 연결하면 목록을 볼 수 있습니다.".to_owned()),
+    };
+    let rows: Vec<_> = entries.iter().enumerate().map(|(index, entry)| {
+        let name = entry.path.as_path().file_name().unwrap_or_default().to_string_lossy();
+        let label = if entry.kind == FolderEntryKind::Directory { format!("폴더 · {name}") } else { name.into_owned() };
+        (index, label)
+    }).collect();
+    replace_rows(window, FOLDER_ENTRIES, &rows, (!rows.is_empty()).then_some(0))?;
+    let at_root = relative.as_path().as_os_str().is_empty();
+    let heading = match (root, at_root) {
+        (None, _) => "연결 폴더 안의 항목".to_owned(),
+        (Some(_), true) => "루트 폴더".to_owned(),
+        (Some(_), false) => display_path(relative.as_path()),
+    };
+    set_text(window, CURRENT_PATH, &heading)?;
+    for (id, enabled) in [
+        (DETACH_ROOT, root.is_some()),
+        (OPEN_CHILD, entries.iter().any(|entry| entry.kind == FolderEntryKind::Directory)),
+        (PARENT_FOLDER, root.is_some() && !at_root),
+        (ROOT_FOLDER, root.is_some() && !at_root),
+        (REFRESH_FOLDER, root.is_some()),
+    ] {
+        let _ = unsafe { EnableWindow(control(window, id)?, enabled) };
+    }
+    *state.cursor.borrow_mut() = root.map(|root| FolderCursor { root, relative, entries });
+    let message = [notice, &status].into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\r\n");
+    set_text(window, FOLDER_STATUS, &message)
+}
+
+fn folder_error_notice(error: LinkedFolderError) -> String {
+    match error {
+        LinkedFolderError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "연결된 폴더 또는 하위 폴더가 이동되었거나 없어졌습니다.".to_owned()
+        }
+        LinkedFolderError::Io(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            "이 폴더를 읽을 권한을 확인하세요.".to_owned()
+        }
+        error => error.to_string(),
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+
 const LABEL: u16 = u16::MAX;
 const STATIC: u16 = 0x0082;
 const LIST: u16 = 0x0083;
@@ -333,7 +628,9 @@ const LIST_STYLE: u32 = WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0 | LBS_NOINTEGR
 const EDIT_STYLE: u32 = WS_TABSTOP.0 | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
 const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
-const CONTROLS: [(u16, u16, [u16; 4], u32, &str); 17] = [
+type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
+
+const CONTROLS: [ControlSpec; 18] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
@@ -350,15 +647,31 @@ const CONTROLS: [(u16, u16, [u16; 4], u32, &str); 17] = [
     (SWITCH_THREAD, BUTTON, [320, 176, 60, 15], BUTTON_STYLE, "채팅 전환"),
     (STATUS, STATIC, [12, 199, 368, 18], 0, ""),
     (REFRESH, BUTTON, [12, 224, 74, 16], BUTTON_STYLE, "새로 고침"),
+    (MANAGE_FOLDERS, BUTTON, [92, 224, 74, 16], BUTTON_STYLE, "연결 폴더"),
     (CLOSE, BUTTON, [306, 224, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
-fn native_template() -> Vec<u32> {
+const FOLDER_CONTROLS: [ControlSpec; 12] = [
+    (LABEL, STATIC, [12, 14, 178, 11], 0, "업무에 연결한 폴더"),
+    (ROOTS, LIST, [12, 28, 178, 128], LIST_STYLE | LBS_NOTIFY as u32, ""),
+    (CURRENT_PATH, STATIC, [202, 14, 178, 11], 0, ""),
+    (FOLDER_ENTRIES, LIST, [202, 28, 178, 128], LIST_STYLE, ""),
+    (ATTACH_ROOT, BUTTON, [12, 162, 85, 15], BUTTON_STYLE, "폴더 연결"),
+    (DETACH_ROOT, BUTTON, [105, 162, 85, 15], BUTTON_STYLE, "연결 해제"),
+    (OPEN_CHILD, BUTTON, [202, 162, 56, 15], BUTTON_STYLE, "하위 열기"),
+    (PARENT_FOLDER, BUTTON, [263, 162, 56, 15], BUTTON_STYLE, "위로"),
+    (ROOT_FOLDER, BUTTON, [324, 162, 56, 15], BUTTON_STYLE, "루트 보기"),
+    (FOLDER_STATUS, STATIC, [12, 182, 368, 24], 0, ""),
+    (REFRESH_FOLDER, BUTTON, [12, 211, 85, 16], BUTTON_STYLE, "목록 새로 고침"),
+    (CLOSE, BUTTON, [306, 211, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
+];
+
+fn native_template(title: &str, height: u16, controls: &[ControlSpec]) -> Vec<u32> {
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, CONTROLS.len() as u16, 0, 0, 392, 251, 0, 0];
-    units.extend("업무 및 채팅".encode_utf16().chain([0, 9]));
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 392, height, 0, 0];
+    units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
-    for &(id, class, geometry, style, text) in &CONTROLS {
+    for &(id, class, geometry, style, text) in controls {
         if units.len() % 2 != 0 {
             units.push(0);
         }
@@ -378,7 +691,7 @@ mod tests {
     use jueony_editor_native::workspaces::WorkspaceChange;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GWLP_USERDATA, GetWindow, KillTimer,
+        CreateWindowExW, DM_GETDEFID, DestroyWindow, GW_ENABLEDPOPUP, GWLP_USERDATA, GetDlgItemTextW, GetWindow, KillTimer,
         LB_GETCOUNT, LB_GETTEXT, LB_GETTEXTLEN, PostQuitMessage, SetTimer, WINDOW_EX_STYLE,
         WS_OVERLAPPEDWINDOW,
     };
@@ -399,7 +712,7 @@ mod tests {
         let first = add_workspace(&mut store, "같은 업무");
         let second = add_workspace(&mut store, "같은 업무");
         let original_thread = store.state().workspace(first).unwrap().active_thread();
-        let driver = Driver { attempts: Cell::new(0), result: RefCell::new(None) };
+        let driver = Driver { exercise: drive_dialog, attempts: Cell::new(0), result: RefCell::new(None) };
         let owner = Owner::new(&driver).unwrap();
         assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
         show_workspace_dialog(owner.0, &mut store).unwrap();
@@ -418,6 +731,90 @@ mod tests {
         assert_eq!(reopened.state().workspaces()[2].name(), "새 업무");
     }
 
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn modal_folder_browser_attaches_browses_and_confirms_detach_by_root_id() {
+        use std::fs;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let alpha = scratch.path().join("원본 한");
+        let beta = scratch.path().join("원본 둘");
+        let missing = scratch.path().join("이동 전");
+        let moved = scratch.path().join("이동 후");
+        let other = scratch.path().join("다른 업무");
+        let session = scratch.path().join("업무 상태");
+        fs::create_dir_all(alpha.join("하위")).unwrap();
+        for path in [&beta, &missing, &other, &session] {
+            fs::create_dir(path).unwrap();
+        }
+        fs::write(alpha.join("하위/한글.txt"), b"nested contents").unwrap();
+        fs::write(beta.join("둘.txt"), b"second source").unwrap();
+        fs::write(missing.join("이동.txt"), b"moved source").unwrap();
+        fs::write(other.join("다른.txt"), b"separate source").unwrap();
+
+        let mut store = WorkspaceStore::open(&session).unwrap();
+        let separate = add_workspace(&mut store, "다른 업무");
+        store.attach_folder(separate, &other).unwrap();
+        let active = add_workspace(&mut store, "현재 업무");
+        let first = store.attach_folder(active, &alpha).unwrap();
+        let second = store.attach_folder(active, &missing).unwrap();
+        let revision = store.state().revision();
+        fs::rename(&missing, &moved).unwrap();
+
+        let picks = Cell::new(0);
+        let pick = |_parent| {
+            let index = picks.get();
+            picks.set(index + 1);
+            Ok(match index {
+                0 => None,
+                1 => Some(alpha.clone()),
+                _ => Some(beta.clone()),
+            })
+        };
+        let checked = RefCell::new(Vec::new());
+        let confirm = |_parent, folder: &Path| {
+            let mut checked = checked.borrow_mut();
+            checked.push(folder.to_owned());
+            Ok(checked.len() == 2)
+        };
+        let driver = Driver { exercise: drive_folders, attempts: Cell::new(0), result: RefCell::new(None) };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        show_folder_dialog(owner.0, &mut store, active, FolderPrompts { pick: &pick, confirm: &confirm }).unwrap();
+        driver.result.borrow_mut().take().expect("received native folder commands").unwrap();
+        assert_eq!(picks.get(), 3);
+        assert_eq!(checked.into_inner(), vec![fs::canonicalize(&beta).unwrap(); 2]);
+
+        let reopened = WorkspaceStore::open(&session).unwrap();
+        assert_eq!(reopened.state().revision(), revision + 2);
+        let active_roots = reopened.state().workspace(active).unwrap().linked_folders();
+        assert_eq!(active_roots.iter().map(|folder| folder.id()).collect::<Vec<_>>(), [first, second]);
+        assert_eq!(reopened.state().workspace(separate).unwrap().linked_folders().len(), 1);
+        assert_eq!(fs::read(alpha.join("하위/한글.txt")).unwrap(), b"nested contents");
+        assert_eq!(fs::read(beta.join("둘.txt")).unwrap(), b"second source");
+        assert_eq!(fs::read(moved.join("이동.txt")).unwrap(), b"moved source");
+        assert_eq!(fs::read(other.join("다른.txt")).unwrap(), b"separate source");
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop"]
+    fn native_detach_confirmation_defaults_to_cancel() {
+        let scratch = tempfile::tempdir().unwrap();
+        let driver = Driver {
+            exercise: |popup| {
+                let window_default = unsafe { SendMessageW(popup, DM_GETDEFID, None, None) };
+                (window_default.0 as u16 == CLOSE).then_some(())
+                    .ok_or_else(|| format!("Cancel was not the default button: {window_default:?}"))
+            },
+            attempts: Cell::new(0),
+            result: RefCell::new(None),
+        };
+        let owner = Owner::new(&driver).unwrap();
+        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+        assert!(!confirm_detach(owner.0, scratch.path()).unwrap());
+        driver.result.borrow_mut().take().expect("inspected the actual confirmation").unwrap();
+    }
+
     fn add_workspace(store: &mut WorkspaceStore, name: &str) -> WorkspaceId {
         match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
             WorkspaceChange::WorkspaceCreated(id) => id,
@@ -426,6 +823,7 @@ mod tests {
     }
 
     struct Driver {
+        exercise: fn(HWND) -> Result<(), String>,
         attempts: Cell<u32>,
         result: RefCell<Option<Result<(), String>>>,
     }
@@ -464,7 +862,7 @@ mod tests {
             let result = if unsafe { IsWindowEnabled(owner) }.as_bool() {
                 Err("The modal dialog did not disable its owner.".to_owned())
             } else {
-                drive_dialog(popup)
+                (driver.exercise)(popup)
             };
             *driver.result.borrow_mut() = Some(result);
             unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(usize::from(CLOSE))), None) };
@@ -514,6 +912,64 @@ mod tests {
         send(REFRESH);
         expect(WORKSPACES, 0, 3, "회의 📝 · 현재")?;
         expect(THREADS, 0, 2, "첫 채팅 · 현재")
+    }
+
+    fn drive_folders(dialog: HWND) -> Result<(), String> {
+        let command = |id, code: u32| {
+            let word = usize::from(id) | ((code as usize) << 16);
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(word)), None) };
+        };
+        let root_select = |row| -> Result<(), String> {
+            let roots = control(dialog, ROOTS).map_err(|error| error.to_string())?;
+            let actual = unsafe { SendMessageW(roots, LB_SETCURSEL, Some(WPARAM(row)), None) };
+            if actual.0 != row as isize {
+                return Err(format!("Failed to select root row {row}."));
+            }
+            command(ROOTS, LBN_SELCHANGE);
+            Ok(())
+        };
+        let expect_count = |id, total| -> Result<(), String> {
+            let list = control(dialog, id).map_err(|error| error.to_string())?;
+            let size = unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0;
+            (size == total).then_some(()).ok_or_else(|| format!("Control {id} has {size} items, expected {total}."))
+        };
+        let expect_status = |expected: &str| -> Result<(), String> {
+            let mut text = [0; 512];
+            let read = unsafe { GetDlgItemTextW(dialog, i32::from(FOLDER_STATUS), &mut text) } as usize;
+            let status = String::from_utf16_lossy(&text[..read]);
+            status.contains(expected).then_some(()).ok_or_else(|| format!("Status was {status:?}, expected {expected:?}."))
+        };
+
+        expect_count(ROOTS, 2)?;
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 하위")?;
+        command(OPEN_CHILD, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "한글.txt")?;
+        command(PARENT_FOLDER, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 하위")?;
+        command(OPEN_CHILD, 0);
+        command(ROOT_FOLDER, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 하위")?;
+        root_select(1)?;
+        expect_count(FOLDER_ENTRIES, 0)?;
+        expect_status("이동되었거나 없어졌습니다.")?;
+        root_select(0)?;
+        command(ATTACH_ROOT, 0);
+        expect_status("취소했습니다.")?;
+        expect_count(ROOTS, 2)?;
+        command(ATTACH_ROOT, 0);
+        expect_status("이미 연결된 폴더")?;
+        expect_count(ROOTS, 2)?;
+        command(ATTACH_ROOT, 0);
+        expect_status("폴더를 연결했습니다.")?;
+        expect_count(ROOTS, 3)?;
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "둘.txt")?;
+        command(DETACH_ROOT, 0);
+        expect_status("유지했습니다.")?;
+        expect_count(ROOTS, 3)?;
+        command(DETACH_ROOT, 0);
+        expect_status("해제했습니다.")?;
+        expect_count(ROOTS, 2)?;
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 하위")
     }
 
     fn check_list(dialog: HWND, id: u16, row: usize, count: usize, expected: &str) -> Result<(), String> {

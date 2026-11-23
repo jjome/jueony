@@ -391,6 +391,26 @@ pub enum EditDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePrecision {
+    Integer,
+    OneDecimal,
+    TwoDecimals,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableNumberFormat {
+    pub precision: TablePrecision,
+    pub group_thousands: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableCalculationError {
+    InvalidTarget,
+    InvalidFormula,
+    Edit(EditDocumentError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TablePageBreak {
     None,
     Cell,
@@ -756,6 +776,13 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Evaluate a formula at the cell's logical location and write the formatted result as text.
+    pub fn calculate_table_cell(
+        &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+    ) -> Result<String, TableCalculationError> {
+        self.inner.calculate_table_cell(target, formula, format)
     }
 
     pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {

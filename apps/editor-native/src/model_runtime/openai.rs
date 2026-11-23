@@ -11,6 +11,7 @@ use super::{
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 const MAX_BODY_TOOL_CALLS: usize = 32;
+pub const REPLACE_BODY_TOOL: &str = "replace_body_text";
 
 pub struct OpenAiBodyToolCall {
     pub call_id: String,
@@ -51,6 +52,52 @@ impl OpenAiResponses {
         Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses) }
     }
 
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        let selection = request.selection;
+        self.generate_body_tools_with(request, cancellation, |payload| {
+            let response = post_json(self.endpoint, selection, key, payload, &budget)?;
+            budget.remaining()?;
+            Ok(response)
+        })
+    }
+
+    /// The transport receives the exact wire payload. Response decoding and local approval are separate.
+    pub fn generate_body_tools_with(
+        &self, request: GenerationRequest<'_>, cancellation: &Cancellation,
+        transport: impl FnOnce(Vec<u8>) -> Result<Vec<u8>, ModelFailure>,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        request.validate(ProviderId::OpenAiResponses)?;
+        let mut payload = request_payload(&request, json!(request.prompt));
+        payload["tools"] = json!([{
+            "type": "function", "name": REPLACE_BODY_TOOL, "strict": true,
+            "description": "Propose replacement text for the user's selected body range. Applying it requires local approval.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slot": { "type": "integer", "enum": [0] },
+                    "replacement": { "type": "string" }
+                },
+                "required": ["slot", "replacement"],
+                "additionalProperties": false
+            }
+        }]);
+        payload["tool_choice"] = json!({ "type": "function", "name": REPLACE_BODY_TOOL });
+        payload["parallel_tool_calls"] = json!(false);
+        let bytes = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = transport(bytes)?;
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(response)
+    }
+
     /// Decodes a complete tool-only Responses payload. This entry point performs no I/O.
     pub fn decode_body_tool_response(
         bytes: &[u8], cancellation: &Cancellation,
@@ -72,7 +119,7 @@ impl OpenAiResponses {
         }
         let mut calls = Vec::with_capacity(response.output.len());
         for item in response.output {
-            if item.kind != "function_call" || item.name != Some("replace_body_text") {
+            if item.kind != "function_call" || item.name != Some(REPLACE_BODY_TOOL) {
                 return Err(ModelFailure::InvalidResponse);
             }
             match item.status {
@@ -152,18 +199,22 @@ impl OpenAiResponses {
                 ],
             }]),
         };
-        let payload = serde_json::to_vec(&json!({
-            "model": request.selection.name(),
-            "input": input,
-            "store": false,
-            "stream": false,
-            "max_output_tokens": MAX_OUTPUT_TOKENS,
-        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&request_payload(&request, input)).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+fn request_payload(request: &GenerationRequest<'_>, input: Value) -> Value {
+    json!({
+        "model": request.selection.name(),
+        "input": input,
+        "store": false,
+        "stream": false,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
+    })
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {

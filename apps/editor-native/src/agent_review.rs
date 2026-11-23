@@ -5,6 +5,7 @@ use jueony_editor_native::{
     DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
 };
 use jueony_editor_native::model_runtime::{Cancellation, ModelFailure, OpenAiBodyToolCall, OpenAiResponses};
+pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
 use sha2::{Digest, Sha256};
 
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
@@ -293,7 +294,6 @@ impl ApprovedAgentTools {
     }
 }
 
-pub(crate) const REPLACE_BODY_TOOL: &str = "replace_body_text";
 const MAX_TOOL_ROUNDS: usize = 32;
 
 /// Construct only from the provider's structured tool-call field.
@@ -382,6 +382,17 @@ impl WindowAgentReview {
         &mut self, calls: Vec<AgentToolCall>,
     ) -> Result<(String, String), AgentToolPortError> {
         self.port.receive(&self.round, calls)?;
+        self.preview_text()
+    }
+
+    pub(crate) fn receive_openai_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_openai_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
+    fn preview_text(&mut self) -> Result<(String, String), AgentToolPortError> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let previews = self.port.previews(&self.round)?;

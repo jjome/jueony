@@ -1,6 +1,7 @@
 use super::{WindowState, invalidate};
-use crate::agent_review::{AgentToolCall, WindowAgentReview};
+use crate::agent_review::{AgentToolCall, AgentToolPortError, WindowAgentReview};
 use crate::model_dialog::confirm_agent_edit;
+use jueony_editor_native::model_runtime::Cancellation;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use windows::Win32::Foundation::{HWND, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -19,7 +20,20 @@ pub(super) struct QueuedAgentReview {
 
 impl WindowState {
     pub(super) fn review_agent_tools(
-        &self, hwnd: HWND, mut review: WindowAgentReview, calls: Vec<AgentToolCall>,
+        &self, hwnd: HWND, review: WindowAgentReview, calls: Vec<AgentToolCall>,
+    ) {
+        self.review_agent_response(hwnd, review, |review| review.receive(calls));
+    }
+
+    pub(super) fn review_openai_tools(
+        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
+    ) {
+        self.review_agent_response(hwnd, review, |review| review.receive_openai_response(bytes, cancellation));
+    }
+
+    fn review_agent_response(
+        &self, hwnd: HWND, mut review: WindowAgentReview,
+        receive: impl FnOnce(&mut WindowAgentReview) -> Result<(String, String), AgentToolPortError>,
     ) {
         if self.agent_review.borrow().is_some() {
             return self.set_notice(hwnd, "이미 검토 중인 AI 제안이 있습니다.");
@@ -27,7 +41,7 @@ impl WindowState {
         if !self.preview.borrow().is_current_version(review.version()) {
             return self.set_notice(hwnd, "응답을 기다리는 동안 문서가 바뀌어 이 제안은 적용할 수 없습니다.");
         }
-        let (before, after) = match review.receive(calls) {
+        let (before, after) = match receive(&mut review) {
             Ok(previews) => previews,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };

@@ -86,3 +86,21 @@ Windows GNU 고정 의존성 캐시로 컴파일한 독립 테스트에서 15개
 ```powershell
 cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/agent-review-wire-target --bin jueony-editor-native agent_review::tests::
 ```
+
+## 05:09 OpenAI 재작성 요청·승인 화면 연결
+
+main `64033d63`과 앞선 변환 후보 `a8fd5c80`을 보유한 작업 브랜치에서 검증했다. OpenAI 본문 재작성 요청에는 Responses 형식의 `type: "function"`과 `name: "replace_body_text"`를 직접 등록한다. 엄격한 스키마는 현재 사용자가 선택한 본문 슬롯 `0`과 교체 문자열을 필수로 지정한다. 추가 필드와 병렬 호출을 허용하지 않는다. 요청은 비스트리밍이며 저장 옵션을 끈다.
+
+기존 메뉴의 전송 확인 뒤 `ModelJob`이 요청을 생성한다. 워커가 돌려준 본문을 `WindowAgentReview::receive_openai_response`를 통해 기존 회차로 넘긴다. 로컬 확인 모달에서 수락한 경우에만 적용 메시지를 게시한다. 포트는 워커의 취소 핸들을 적용 시점까지 보유하며 창은 실제 문서 버전·선택을 다시 확인한다. OpenAI 일반 질문과 다른 제공자의 기존 본문 재작성 경로는 기존 텍스트 처리를 사용한다.
+
+합성 전송은 `OpenAiResponses::generate_body_tools_with`에 주입한다. 승인 검증과 정확한 전송 JSON 생성은 실제 경로와 같은 코드를 사용한다. 비활성 데스크톱의 기존 재작성 메뉴 테스트는 임시 파일과 메모리상의 합성 키만 사용하며 키 저장소와 외부 전송에는 접근하지 않는다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/openai-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests -- --ignored --exact window::window_model_agent_test::native_openai_rewrite_wire_integration --nocapture
+```
+
+실제 로컬 실행은 이전과 같은 고정 Windows GNU 캐시를 사용했다. `build/rhwp-wrap/agent-review-batch-probe/build-openai-rewrite.ps1`로 라이브러리와 편집기 테스트를 컴파일하고 `run-openai-rewrite.ps1`로 격리된 메뉴 검사를 실행했다. 요청 태그·전체 스키마, 승인 거절·지연 문서·취소·부분 응답·미지원 도구·범위 밖 슬롯·정상 승인 및 Undo의 7가지 시나리오가 통과했다.
+
+- `rewrite-test.log` SHA-256 `ebb0c5b605cf4c534fd687b478d9bb14e2932a769fd470698ce30482ecf9e30a`
+- `rewrite-regression.log`은 `rewrite-test.exe agent_review::tests:: model_job::tests::`의 17개 통과이며 SHA-256은 `0ac6e0e679c88f110c49f908e120ddee35e589f2aedcfd9a3fc8acbf3782b846`이다.
+- `rewrite-existing-menu.log`은 같은 실행 스크립트의 `-Test window::window_model_agent_test::native_model_agent_menu_integration -Log rewrite-existing-menu`로 실행한 기존 Gemini·Claude 메뉴 검사 1개 통과이며 SHA-256은 `27756db3f405d9c277be5d92c0d891c56a5c1d10ce78e2d963d653baabd954b9`이다.

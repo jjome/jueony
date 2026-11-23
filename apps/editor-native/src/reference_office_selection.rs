@@ -1,0 +1,169 @@
+use super::*;
+use jueony_editor_native::{
+    reference_transfer::ReferenceTransferError,
+    temporary_references::{MixedReferenceId, WordCitation, WordReference},
+};
+
+const MAX_SOURCES: usize = 64;
+const MAX_OFFICE_TEXT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MATCHES: usize = 64;
+
+enum Document {
+    Pdf(MixedReferenceId),
+    Word(WordReference),
+    Excel(ExcelReference),
+}
+
+#[derive(Clone)]
+enum Hit {
+    Pdf(MixedReferenceCitation),
+    Word(WordCitation),
+    Excel(ExcelCitation),
+}
+
+#[derive(Clone)]
+pub(super) struct OfficeHit {
+    source: usize,
+    hit: Hit,
+}
+
+struct Sources {
+    documents: Vec<(FolderRelativePath, Document)>,
+    pdfs: Option<TemporaryReferences>,
+}
+
+impl Sources {
+    fn attach(
+        store: &mut WorkspaceStore, folder: FolderId, mut paths: Vec<FolderRelativePath>,
+        extractor: Option<&PopplerPdfExtractor>, revision: u64,
+    ) -> Result<Self, TemporaryReferenceError> {
+        if paths.len() > MAX_SOURCES {
+            return Err(TemporaryReferenceError::Index(ReferenceError::LimitReached));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        if paths.iter().any(|path| !seen.insert(path.as_path())) {
+            return Err(TemporaryReferenceError::Transfer(ReferenceTransferError::DuplicateCitation));
+        }
+        paths.sort_unstable_by(|left, right| left.as_path().cmp(right.as_path()));
+        let mut documents = Vec::new();
+        let mut pdfs = None;
+        let mut remaining = MAX_OFFICE_TEXT_BYTES;
+        for path in paths {
+            let (document, bytes) = if is_pdf(path.as_path()) {
+                let extractor = extractor.ok_or(TemporaryReferenceError::InvalidPath)?;
+                if pdfs.is_none() {
+                    pdfs = Some(TemporaryReferences::new(store)?);
+                }
+                let references = pdfs.as_mut().expect("PDF session initialized");
+                (Document::Pdf(references.attach_linked_pdf(store, folder, &path, extractor)?), 0)
+            } else if is_word(path.as_path()) {
+                let reference = WordReference::attach_linked(store, folder, &path)?;
+                let bytes = reference.indexed_text_bytes();
+                (Document::Word(reference), bytes)
+            } else if is_excel(path.as_path()) {
+                let reference = ExcelReference::attach_linked(store, folder, &path)?;
+                let bytes = reference.indexed_text_bytes();
+                (Document::Excel(reference), bytes)
+            } else {
+                return Err(TemporaryReferenceError::InvalidPath);
+            };
+            remaining = remaining.checked_sub(bytes)
+                .ok_or(TemporaryReferenceError::Index(ReferenceError::LimitReached))?;
+            if store.state().revision() != revision {
+                return Err(TemporaryReferenceError::WrongChat);
+            }
+            documents.push((path, document));
+        }
+        Ok(Self { documents, pdfs })
+    }
+
+    fn find(
+        &self, store: &mut WorkspaceStore, query: &str,
+    ) -> Result<(Vec<(String, SearchCitation)>, bool), TemporaryReferenceError> {
+        let mut results = Vec::new();
+        let mut has_more = false;
+        for (source, (path, document)) in self.documents.iter().enumerate() {
+            let (hits, more): (Vec<_>, bool) = match document {
+                Document::Pdf(id) => {
+                    let matches = self.pdfs()?.find_mixed(store, &[*id], query)?;
+                    (matches.citations.into_iter().map(Hit::Pdf).collect(), matches.has_more)
+                }
+                Document::Word(reference) => {
+                    let (matches, more) = reference.find(store, query)?;
+                    (matches.into_iter().map(Hit::Word).collect(), more)
+                }
+                Document::Excel(reference) => {
+                    let (matches, more) = reference.find(store, query)?;
+                    (matches.into_iter().map(Hit::Excel).collect(), more)
+                }
+            };
+            let remaining = MAX_MATCHES - results.len();
+            has_more |= more || hits.len() > remaining;
+            for hit in hits.into_iter().take(remaining) {
+                let location = match &hit {
+                    Hit::Pdf(hit) => format!("{}쪽", hit.pdf().ok_or_else(stale)?.page()),
+                    Hit::Word(hit) => format!("{}번째 문단", hit.paragraph()),
+                    Hit::Excel(hit) => format!("{}!{}", visible_text(hit.sheet()), hit.cell()),
+                };
+                let row = format!("{} · {}", display_path(path.as_path()), location);
+                results.push((row, SearchCitation::Office(OfficeHit { source, hit })));
+            }
+        }
+        Ok((results, has_more))
+    }
+
+    fn preview(&self, store: &mut WorkspaceStore, hit: &OfficeHit) -> Result<String, TemporaryReferenceError> {
+        let (_, document) = self.documents.get(hit.source).ok_or_else(stale)?;
+        let excerpt = match (document, &hit.hit) {
+            (Document::Pdf(id), Hit::Pdf(hit)) if *id == hit.reference() => self.pdfs()?.read_mixed(store, hit)?,
+            (Document::Word(reference), Hit::Word(hit)) => reference.read_citation(store, hit)?,
+            (Document::Excel(reference), Hit::Excel(hit)) => reference.read_citation(store, hit)?,
+            _ => return Err(stale()),
+        };
+        Ok(excerpt.to_owned())
+    }
+
+    fn selected(self, selection: OfficeHit) -> Result<SelectedReference, TemporaryReferenceError> {
+        let (_, document) = self.documents.into_iter().nth(selection.source).ok_or_else(stale)?;
+        match (document, selection.hit) {
+            (Document::Pdf(id), Hit::Pdf(citation)) if id == citation.reference() => {
+                let references = self.pdfs.ok_or_else(stale)?;
+                Ok(SelectedReference::Pdf { references, citation })
+            }
+            (Document::Word(reference), Hit::Word(citation)) => Ok(SelectedReference::Word { reference, citation }),
+            (Document::Excel(reference), Hit::Excel(citation)) => Ok(SelectedReference::Excel { reference, citation }),
+            _ => Err(stale()),
+        }
+    }
+
+    fn pdfs(&self) -> Result<&TemporaryReferences, TemporaryReferenceError> {
+        self.pdfs.as_ref().ok_or_else(stale)
+    }
+}
+
+fn stale() -> TemporaryReferenceError {
+    TemporaryReferenceError::Index(ReferenceError::StaleCitation)
+}
+
+pub(super) fn select(
+    owner: HWND, store: &mut WorkspaceStore, folder: FolderId, paths: Vec<FolderRelativePath>,
+    extractor: Option<&PopplerPdfExtractor>, revision: u64,
+) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
+    use ReferenceSelectionDialogError::{Temporary, WrongFormat};
+    let sources = Sources::attach(store, folder, paths, extractor, revision).map_err(Temporary)?;
+    let store = RefCell::new(store);
+    let find = |query: &str| sources.find(&mut store.borrow_mut(), query).map_err(|error| error.to_string());
+    let preview = |hit: &SearchCitation| match hit {
+        SearchCitation::Office(hit) => sources.preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
+        _ => Err(WrongFormat.to_string()),
+    };
+    match search_citation(owner, sources.documents.len(), &find, &preview)? {
+        Some(SearchCitation::Office(hit)) => sources.selected(hit).map(Some).map_err(Temporary),
+        Some(_) => Err(WrongFormat),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+#[path = "reference_office_selection_tests.rs"]
+mod tests;

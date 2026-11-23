@@ -5,7 +5,8 @@ param(
     [switch]$TableFill,
     [switch]$OpenAiPdf,
     [switch]$ClaudeWord,
-    [switch]$EditingCheckpoint
+    [switch]$EditingCheckpoint,
+    [switch]$GeminiExcel
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,7 +38,7 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if ((@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
 }
 
@@ -116,7 +117,7 @@ fn exercise_merge() {
     }
 }
 
-if ($OpenAiPdf -or $ClaudeWord) {
+if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel) {
     Update-Source 'reference_pdf_win32_driver.rs' {
         param($text)
         $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
@@ -146,6 +147,32 @@ if ($OpenAiPdf -or $ClaudeWord) {
 '@
         $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
     }
+}
+
+if ($GeminiExcel) {
+    Update-Source 'window_gemini_agent_test.rs' {
+        param($text)
+        $text.Replace('state.open_document_path(owner, plain_input);', 'state.open_document_path(owner, plain_input.clone());').
+            Replace('        for (scenario, finish, slot, review) in [', @'
+        assert_eq!(std::fs::read(&plain_input).unwrap(), original);
+        println!("Gemini ordinary: loopback request and source bytes verified");
+        for (scenario, finish, slot, review) in [
+'@).Replace('            assert_eq!(std::fs::read(input).unwrap(), original);', @'
+            assert_eq!(std::fs::read(input).unwrap(), original);
+            println!("Gemini {scenario}: tool contract and source bytes verified");
+'@)
+    }
+    Update-Source 'window_excel_reference_test.rs' {
+        param($text)
+        $text.Replace('            assert_eq!(std::fs::read(&path).unwrap(), invalid);', @'
+            assert_eq!(std::fs::read(&path).unwrap(), invalid);
+            println!("Excel {case:?}: rejected and workbook bytes verified");
+'@).Replace('        assert_eq!(&std::fs::read(&path).unwrap(), expected);', @'
+        assert_eq!(&std::fs::read(&path).unwrap(), expected);
+        println!("Excel {case:?}: approval scope and workbook bytes verified");
+'@)
+    }
+    return
 }
 
 if ($ClaudeWord) {

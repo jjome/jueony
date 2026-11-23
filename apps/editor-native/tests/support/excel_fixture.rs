@@ -5,6 +5,21 @@ const REL: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relatio
 const PACKAGE_REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 
 pub fn fixture(target: &str, second_name: &str, amount: &str) -> Vec<u8> {
+    fixture_with_text(target, second_name, amount, "미선택")
+}
+
+pub fn fixture_with_text(target: &str, second_name: &str, amount: &str, text: &str) -> Vec<u8> {
+    package(target, second_name, amount, text, "")
+}
+
+pub fn ranked_fixture() -> Vec<u8> {
+    package("worksheets/current.xml", "이전", "48000", "CITE-48000 EXCEL-FIRST", r#"
+      <row r="2"><c r="C2" t="inlineStr"><is><t>둘째 CITE-48000</t></is></c></row>
+      <row r="10"><c r="C10" t="inlineStr"><is><t>열째 CITE-48000</t></is></c></row>
+    "#)
+}
+
+fn package(target: &str, second_name: &str, amount: &str, text: &str, rows: &str) -> Vec<u8> {
     let workbook = format!(r#"<workbook xmlns="{NS}" xmlns:r="{REL}"><sheets>
       <sheet name="현행" sheetId="1" r:id="rId1"/><sheet name="{second_name}" sheetId="2" r:id="rId2"/>
       <sheet name="숨김" sheetId="3" r:id="rId4" state="hidden"/>
@@ -19,11 +34,11 @@ pub fn fixture(target: &str, second_name: &str, amount: &str) -> Vec<u8> {
     </Relationships>"#);
     let shared = format!(r#"<sst xmlns="{NS}"><si><r><t xml:space="preserve">근거 </t></r><r><t>&amp; 😀</t></r></si></sst>"#);
     let current = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1">
-      <c r="A1" t="s"><v>0</v></c><c r="B1"><v>{amount}</v></c><c r="C1" t="inlineStr"><is><t>미선택</t></is></c>
+      <c r="A1" t="s"><v>0</v></c><c r="B1"><v>{amount}</v></c><c r="C1" t="inlineStr"><is><t>{text}</t></is></c>
       <c r="D1"><f>B1*3</f><v>144000</v></c><c r="E1"/><c r="F1" t="b"><v>1</v></c>
-    </row></sheetData></worksheet>"#);
+    </row>{rows}</sheetData></worksheet>"#);
     let older = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1"><c r="B1"><v>36000</v></c></row></sheetData></worksheet>"#);
-    let hidden = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1"><c r="B1" t="inlineStr"><is><t>HIDDEN-ONLY {amount}</t></is></c></row></sheetData></worksheet>"#);
+    let hidden = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="1"><c r="B1" t="inlineStr"><is><t>HIDDEN-ONLY {amount} {text}</t></is></c></row></sheetData></worksheet>"#);
     let root = format!(r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="root" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#);
     let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
       <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>

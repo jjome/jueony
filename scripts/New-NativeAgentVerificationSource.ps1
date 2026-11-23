@@ -6,7 +6,8 @@ param(
     [switch]$OpenAiPdf,
     [switch]$ClaudeWord,
     [switch]$EditingCheckpoint,
-    [switch]$GeminiExcel
+    [switch]$GeminiExcel,
+    [switch]$LayoutObjects
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,8 +39,49 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($LayoutObjects) {
+    Update-Source 'window_section_columns_test.rs' {
+        param($text)
+        $text.Replace('        assert_eq!(std::fs::read(path).unwrap(), bytes);', @'
+        let output = scratch.path().join(format!("two-columns.{suffix}"));
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let saved = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_columns(saved, 0), Ok((2, PageLength(1200))));
+        assert_eq!(editor.page_layout(saved, 0..count).unwrap(), two_columns);
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+        println!("{suffix}: two columns reopened and original preserved");
+'@)
+    }
+    Update-Source 'window_body_spacing_test.rs' {
+        param($text)
+        $text.Replace('            assert!(std::fs::read(input).unwrap() == input_bytes);', @'
+            assert!(std::fs::read(input).unwrap() == input_bytes);
+            println!("{extension}: spacing, Undo/Redo, reopen and original preserved");
+'@)
+    }
+    Update-Source 'window_inherited_story_test.rs' {
+        param($text)
+        $text.Replace('        state.preview.borrow_mut().save_file().unwrap();', @'
+        let output = scratch.path().join(format!("edited.{extension}"));
+        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+'@).Replace('let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();', 'let saved = editor.open_file(output).unwrap();').
+            Replace('        assert_eq!(restored, original);', @'
+        assert_eq!(restored, original);
+        drop(preview);
+        let undo = scratch.path().join(format!("undo.{extension}"));
+        state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+        let restored = editor.open_file(undo).unwrap();
+        let restored_address = editor.page_header_footer(restored, 1, kind).unwrap().unwrap();
+        assert_eq!(editor.header_footer_text(restored, restored_address).unwrap(), original);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        println!("{extension} {kind:?}: inherited edit, focus, reopen, Undo and original preserved");
+'@)
+    }
+    return
 }
 
 if ($EditingCheckpoint) {

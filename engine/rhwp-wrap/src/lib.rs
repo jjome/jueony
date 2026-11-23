@@ -953,6 +953,10 @@ impl Document {
         self.inner.paragraph_style_declarations()
     }
 
+    pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
+        self.inner.create_paragraph_style(source, name)
+    }
+
     pub fn set_body_paragraph_style(
         &mut self, paragraph: BodyParagraph, style: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {

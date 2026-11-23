@@ -72,13 +72,25 @@ HWP와 HWPX 모두 원본 파일 재열기, 복구본 게시와 복원, 같은 �
 
 `cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_windows_file_permissions -- --nocapture`로 테스트를 빌드했다. Codex 샌드박스 안에서 실행하면 이 환경의 DACL이 읽기를 거절하지 않아 ACL 사례가 실패했다. 동일 바이너리를 Windows 호스트에서 `TEMP`와 `TMP`를 worktree의 `build/nr-17/windows-permissions/profiles` 절대 경로로 둔 뒤 `--nocapture`로 실행해 2개 모두 통과했다. 로그는 `build/nr-17/windows-permissions/host-permissions.log`에 있다.
 
+## G104 복구본 폐기 실패와 열린 탭
+
+HWP와 HWPX마다 별도의 비표시 Windows 데스크톱에서 두 개의 합성 문서 탭을 열었다. 합성 복구본의 `DELETE`와 부모 디렉터리의 `FILE_DELETE_CHILD`를 DACL로 거절하고 직접 삭제가 Win32 오류 5를 반환하는 것을 확인했다. 실제 복구 관리 모달의 목록에서 초안을 선택하고 실제 확인 상자에서 폐기를 승인했다. 실패 안내와 목록 행 유지, 초안 ID와 바이트 보존을 검증했다.
+
+모달을 닫은 뒤 활성 탭의 파일 경로·형식·본문·선택·수정 표시가 유지됐다. 인접 탭은 원래 경로와 본문을 유지했고 수정 표시가 생기지 않았다. 활성 탭으로 돌아와 실행 취소하자 편집 전 본문으로 복원됐다. 두 원본의 디스크 바이트도 유지됐다. 합성 디렉터리만 복구 관리 모달에 전달했다.
+
+기준은 `c92d6f5a4a4c6a4df3e2dcf216ad5cbf09e9139b`이다. 아래 명령을 NTFS 경로의 `TEMP`와 `TMP`를 사용하고 비표시 데스크톱을 생성할 수 있는 Windows 호스트에서 실행한다. 이 실행에서는 오프라인 Cargo로 바이너리를 빌드한 뒤 동일 바이너리를 호스트에서 필터 인수로 실행했다. 두 형식이 포함된 테스트 1건이 통과했다. 로그는 `build/nr-17/g104-discard/cargo-build-final-acl.log`와 `build/nr-17/g104-discard/modal-discard-final-acl.log`에 있다.
+
+```powershell
+cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::recovery_process_test::failed_discard_keeps_both_open_tabs_and_undo_history --exact --nocapture
+```
+
 ## NR-17 기본 자동 검증 마감 기준
 
 - 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다. Windows 권한 회귀는 DACL이 적용되는 호스트에서 재실행한다.
 - 비표시 Windows 데스크톱에서 두 형식의 강제 종료 후 시작 모달, 원본 연결 없는 복구, 새 사본 저장·재열기를 확인한다. 게시 실패 후 기존 초안 유지와 같은 ID 재시도 회귀는 `580915e7`에서 확인했으며 마감 후보에 포함해 재실행한다.
 - 중첩·겹침·행 단위 분할의 합성 시료에서 허용된 사본은 구조 지문을 유지하고, 알려진 손실은 typed 오류와 사용자 안내로 거절하며 원본과 기존 대상을 보호한다.
 
-NR-17 전체 완료까지는 독립 한글에서 실제 복합 문서의 조판을 대조하는 검사와 실제 권한 조합, G104의 복구본 폐기 실패 시 열린 문서 상태, G129의 Word·PDF 입력 HWPX 변환이 남아 있다.
+G104의 폐기 실패 시 열린 탭 보존은 위 합성 회귀에 포함했다. NR-17 전체 완료까지는 독립 한글에서 실제 복합 문서의 조판을 대조하는 검사와 실제 권한 조합, G129의 Word·PDF 입력 HWPX 변환이 남아 있다.
 
 ## 재현
 

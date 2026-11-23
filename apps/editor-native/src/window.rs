@@ -576,7 +576,7 @@ impl WindowState {
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
-    SectionColumnsDialog = 1517,
+            MenuCommand::SectionColumnsDialog => self.run_file_command(hwnd, FileCommand::SectionColumnsDialog),
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),

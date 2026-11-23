@@ -167,7 +167,8 @@ fn exercise_columns_dialog() {
         (unsafe { GetMenuItemID(menu, position) }) == MenuCommand::SectionColumnsDialog as u32
     }));
     assert_eq!(MenuCommand::SectionColumnsDialog as u32, 1517);
-    assert_eq!(MenuCommand::ResizePicture as u32, 1514);
+    assert_eq!(MenuCommand::SectionOneColumn as u32, 1514);
+    assert_eq!(MenuCommand::ResizePicture as u32, 1516);
     let fixture = columns_fixture();
     let mut editor = open();
     for (format, suffix) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {

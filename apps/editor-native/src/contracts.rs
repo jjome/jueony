@@ -6,6 +6,7 @@ use crate::model::{
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
+use crate::note_editing::BodyNoteAddress;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DocumentFormat {
@@ -44,6 +45,24 @@ pub enum DocumentError {
 pub(crate) trait DocumentEngine {
     type Document;
     type Checkpoint;
+
+    fn body_notes(&self, _document: &Self::Document, _anchor: Paragraph) -> Result<Vec<BodyNoteAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_note_text<'a>(&self, _document: &'a Self::Document, _address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_note_return_position(&self, _document: &Self::Document, _address: BodyNoteAddress) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_body_note_text(
+        &self, _document: &mut Self::Document, _address: BodyNoteAddress, _bytes: Range<usize>, _replacement: &str,
+    ) -> Result<(usize, TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn create(&self) -> Result<Self::Document, DocumentError>;
     fn open(&self, bytes: &[u8]) -> Result<Self::Document, DocumentError>;

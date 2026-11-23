@@ -292,7 +292,7 @@ fn remove_story_paragraph(section: &mut Section, address: HeaderFooterAddress) -
     (paragraphs.len() == 1).then(|| paragraphs.pop()).flatten()
 }
 
-fn paragraph_properties_preserved(mut expected: Paragraph, actual: &Paragraph) -> bool {
+pub(super) fn paragraph_properties_preserved(mut expected: Paragraph, actual: &Paragraph) -> bool {
     // Only the actual text, associated character runs, and its stored layout
     // may change. Paragraph style and imported metadata must survive the edit.
     expected.text.clone_from(&actual.text);

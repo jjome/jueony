@@ -2212,11 +2212,21 @@ fn file_error_message(error: FileError) -> &'static str {
 fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_pdf_source() {
+        return select_reference_from_directory(hwnd, &directory, Some(pdf_tool));
+    }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
-    let mut store = WorkspaceStore::open(&directory)?;
-    let pdf = std::env::var_os("JUEONY_PDFTOTEXT").map(|path| {
-        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(std::path::Path::new(&path))
+    select_reference_from_directory(hwnd, &directory, std::env::var_os("JUEONY_PDFTOTEXT").map(PathBuf::from))
+}
+
+fn select_reference_from_directory(
+    hwnd: HWND, directory: &Path, pdf_tool: Option<PathBuf>,
+) -> std::result::Result<Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>> {
+    let mut store = WorkspaceStore::open(directory)?;
+    let pdf = pdf_tool.as_deref().map(|path| {
+        jueony_editor_native::pdf_reference::PopplerPdfExtractor::new(path)
     }).transpose()?;
     let selected = select_workspace_citation(hwnd, &mut store, pdf.as_ref(), WorkspaceStore::read_linked_document)?;
     Ok(selected.map(|source| (store, source)))

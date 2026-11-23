@@ -66,3 +66,25 @@ cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path app
 ```
 
 실제 확인에는 변경된 대화상자·참고 자료·업무 소스를 기존 네이티브 엔진 캐시에 연결한 Windows GNU `rustc --test` 하니스를 사용했다. **32개 통과, 0개 실패**. Win32 시험은 연결 폴더에서 PDF 선택, 둘째 쪽 검색 결과, 한글 발췌 미리보기, 확인 창의 미선택 텍스트 제외, 취소와 명시 승인, 원본 바이트 보존을 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/win32-pdf-dialog-tests.log`에 있다. 전체 앱 Cargo 빌드는 이 검증에 포함하지 않았다.
+
+## 64033d63 채팅 모델과 PDF 송신 통합 후보
+
+별도 후보 브랜치에 main `64033d63`과 Win32 PDF 후보 `7b74c88a`를 병합했다. 실제 편집기의 ‘참고 자료와 AI 요청’ 메뉴를 호출하며, 테스트용 프로필·로컬 Poppler·합성 공급자만 사용한다. 한글·영문 합성 PDF를 두 첨부로 등록해 둘 다 선택하고, 두 검색 결과 중 한 발췌만 승인 화면에 전달한다.
+
+위 Win32 PDF 환경 변수와 캐시를 준비한 뒤 다음 테스트를 실행한다.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --bin jueony-editor-native --features native-isolated-desktop-tests native_pdf_chat_model_dispatch -- --include-ignored --test-threads=1
+```
+
+승인, 취소, 같은 업무의 다른 채팅으로 전환, 같은 목적지에서 모델명 변경, 같은 모델명에서 공급자와 공식 목적지 변경, 승인 중 선택한 PDF 원본 교체를 대조한다. 승인 사례는 공급자의 참고 자료 요청 메서드에 도달해야 한다. 나머지 사례에서는 모델 작업자와 합성 요청이 모두 없어야 한다.
+
+현재 후보의 래퍼, 라이브러리와 전체 편집기 테스트 바이너리를 Windows GNU Rust 1.93.1의 `rustc` 및 캐시된 의존성으로 다시 컴파일했다. 기본 실행은 격리 데스크톱 생성에서 `0x80070005`를 반환했다. 격리 Win32 데스크톱 생성이 허용된 실행에서 아래 검사가 통과했다. 배포용 Cargo 빌드는 별도 검증이다.
+
+| 테스트 | 결과 | 로그 SHA-256 |
+| --- | --- | --- |
+| `native_pdf_chat_model_dispatch` | 1 테스트 및 여섯 시나리오 통과 | `31c2356bd7f217d546ca6b6238a1a39d3aaa06dcf1a5aa71ccb76a450fec4959` |
+| `native_model_agent_menu_integration` | 1 통과 | `59eea751ae48f3b424b9230be5b14c0140bd78cd19bd06cf493eeae98cb5477f` |
+| `approved_workspace_source_is_rechecked_for_external_changes` | 1 통과 | `a89303608f64065556444199639aa00ff0335ddce36cb6c115aa2af5091ffe32` |
+
+로그는 이 worktree의 `build/rhwp-wrap/nr22-candidate/<테스트 이름>.log`에 있다. 테스트 바이너리 `nr22-pdf-chat.exe`의 SHA-256은 `64c382544ccade20b0fc8cc2d572c39fab3c71f750e2d615cc756c9ea178b51c`이다.

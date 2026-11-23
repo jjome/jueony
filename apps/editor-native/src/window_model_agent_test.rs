@@ -16,9 +16,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, SendMessageW, WM_CLOSE,
 };
 
+#[path = "reference_pdf_win32_driver.rs"]
+mod pdf_driver;
+
 struct Fixture {
     directory: PathBuf,
     port: SyntheticPort,
+    pdf_tool: Option<PathBuf>,
 }
 
 thread_local! {
@@ -33,6 +37,13 @@ pub(super) fn fixture_active() -> bool {
 
 pub(super) fn fixture_directory() -> Option<PathBuf> {
     FIXTURE.with_borrow(|fixture| fixture.as_ref().map(|fixture| fixture.directory.clone()))
+}
+
+pub(super) fn fixture_pdf_source() -> Option<(PathBuf, PathBuf)> {
+    FIXTURE.with_borrow(|fixture| {
+        let fixture = fixture.as_ref()?;
+        Some((fixture.directory.clone(), fixture.pdf_tool.clone()?))
+    })
 }
 
 pub(super) fn fixture_port() -> Option<SyntheticPort> {
@@ -50,12 +61,122 @@ impl ProviderPort for SyntheticPort {
         self.0.send((request.selection.clone(), request.prompt.to_owned())).unwrap();
         Ok(GenerationOutcome { selection: request.selection.clone(), text: "합성 변경".into() })
     }
+
+    fn generate_with_references(
+        &self, request: GenerationRequest<'_>, _: ModelReferenceData, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration,
+    ) -> std::result::Result<GenerationOutcome, ModelFailure> {
+        let mut result = self.generate(request, key, cancellation, timeout)?;
+        result.text = "합성 참고 응답".into();
+        Ok(result)
+    }
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PdfDispatchCase { Approved, Cancelled, OtherChat, ChangedModel, ChangedDestination, ReplacedSource }
+
+#[test]
+#[ignore = "requires isolated Win32 desktop, JUEONY_PDFTOTEXT and JUEONY_PDF_UI_FIXTURE"]
+fn native_pdf_chat_model_dispatch() {
+    on_test_desktop("PdfChatModel", |_| exercise_pdf_dispatch());
+}
+
+fn exercise_pdf_dispatch() {
+    use PdfDispatchCase::*;
+
+    let window = Window::create().unwrap();
+    let owner = window.hwnd;
+    let state = &window.state;
+    unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let pdf = std::fs::read(std::env::var_os("JUEONY_PDF_UI_FIXTURE").unwrap()).unwrap();
+    let path = linked.join("sample.pdf");
+    std::fs::write(linked.join("other.pdf"), &pdf).unwrap();
+
+    let (sent, observed) = mpsc::channel();
+    FIXTURE.set(Some(Fixture {
+        directory: scratch.path().to_owned(),
+        port: SyntheticPort(sent),
+        pdf_tool: Some(PathBuf::from(std::env::var_os("JUEONY_PDFTOTEXT").unwrap())),
+    }));
+    let provider = ProviderId::AnthropicMessages;
+    let model = ModelSelection::anthropic("claude-synthetic".into()).unwrap();
+    let changed_model = ModelSelection::anthropic("claude-later".into()).unwrap();
+    let changed_destination = ModelSelection::gemini("claude-synthetic".into()).unwrap();
+    assert_eq!(changed_model.destination(), model.destination());
+    assert_ne!(changed_destination.destination(), model.destination());
+    state.model_preferences.borrow_mut().push(ModelPreferences {
+        provider, model: "unused-session-model".into(),
+        key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+    });
+
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "PDF 업무" }).unwrap()
+    else { panic!("workspace") };
+    let first = store.state().workspace(workspace).unwrap().active_thread();
+    let WorkspaceChange::ThreadCreated(second) =
+        store.apply(WorkspaceCommand::CreateThread { workspace, title: "다른 채팅" }).unwrap()
+    else { panic!("thread") };
+    store.attach_folder(workspace, &linked).unwrap();
+
+    for case in [Approved, Cancelled, OtherChat, ChangedModel, ChangedDestination, ReplacedSource] {
+        store.refresh().unwrap();
+        store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
+        store.set_chat_model(workspace, first, store.state().revision(), Some(model.clone())).unwrap();
+        std::fs::write(&path, &pdf).unwrap();
+        let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
+        let replacement = path.clone();
+        let updated = std::rc::Rc::new(Cell::new(false));
+        let signalled = updated.clone();
+        let changed = match case {
+            ChangedModel => Some(changed_model.clone()),
+            ChangedDestination => Some(changed_destination.clone()),
+            _ => None,
+        };
+        let decide = move || {
+            let succeeded = match case {
+                OtherChat => competing.apply(WorkspaceCommand::SwitchThread {
+                    workspace, thread: second,
+                }).is_ok(),
+                ChangedModel | ChangedDestination => competing.set_chat_model(
+                    workspace, first, competing.state().revision(), changed.clone(),
+                ).is_ok(),
+                ReplacedSource => std::fs::write(&replacement, b"replaced while reviewing").is_ok(),
+                _ => true,
+            };
+            signalled.set(succeeded);
+            case != Cancelled
+        };
+        let (_, visited) = with_review_driver(owner, provider, Some(model.name()), None, None, || {
+            pdf_driver::drive(owner, true, decide, || menu(owner, MenuCommand::ModelWithReference))
+        });
+        assert_eq!(visited, 3, "{case:?}");
+        assert!(updated.get(), "{case:?}");
+        if case == Approved {
+            let pending = state.model_job.borrow_mut().take().expect("approved PDF worker");
+            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+            let outcome = pending.worker.finish().unwrap().unwrap();
+            assert_eq!(outcome.text, "합성 참고 응답");
+            assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
+                (model.clone(), "합성 질문".to_owned()));
+        } else {
+            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(observed.try_recv().is_err(), "{case:?}");
+        }
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"replaced while reviewing");
+    assert_eq!(std::fs::read(linked.join("other.pdf")).unwrap(), pdf);
+    FIXTURE.take();
 }
 
 fn exercise_menu() {
@@ -67,7 +188,7 @@ fn exercise_menu() {
 
     let scratch = tempfile::tempdir().unwrap();
     let (sent, observed) = mpsc::channel();
-    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent) }));
+    FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(sent), pdf_tool: None }));
     for provider in [ProviderId::GeminiGenerateContent, ProviderId::AnthropicMessages] {
         state.model_preferences.borrow_mut().push(ModelPreferences {
             provider, model: "unused-session-model".into(),

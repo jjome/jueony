@@ -28,6 +28,8 @@ mod pdf_driver;
 mod excel_reference_test;
 #[path = "window_office_reference_test.rs"]
 mod office_reference_test;
+#[path = "window_reference_evidence_test.rs"]
+mod reference_evidence_test;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
 
@@ -329,7 +331,7 @@ fn exercise_word_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false,
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
         needle: "예산 & 😀", label: "sample.docx",
         location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
     };

@@ -21,11 +21,19 @@ pub const RANGES: &[(usize, usize)] = &[
 ];
 
 pub fn workbook() -> Vec<u8> {
-    excel::ranked_fixture()
+    excel::ranked_fixture("이전")
+}
+
+pub fn replaced_workbook() -> Vec<u8> {
+    excel::ranked_fixture("갱신")
 }
 
 pub fn pdf() -> Vec<u8> {
     pdf::document("CITE-48000 PDF-FIRST", "CITE-48000 PDF-LAST")
+}
+
+pub fn replaced_pdf() -> Vec<u8> {
+    pdf::document("CITE-48000 NEW-PDF-FIRST", "CITE-48000 PDF-LAST")
 }
 
 pub fn document() -> Vec<u8> {

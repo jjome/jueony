@@ -21,6 +21,7 @@ pub fn drive<T>(owner: HWND, multiple: bool, decide: impl FnMut() -> bool + 'sta
         selection: if multiple { 1 } else { 0 },
         expected_rows: &[],
         verify_stale_query: false,
+        insufficient_status: None,
         needle: "둘째 쪽 한글",
         label: "sample.pdf",
         location: "2쪽",
@@ -35,6 +36,7 @@ pub struct Scenario {
     pub selection: usize,
     pub expected_rows: &'static [&'static str],
     pub verify_stale_query: bool,
+    pub insufficient_status: Option<&'static str>,
     pub needle: &'static str,
     pub label: &'static str,
     pub location: &'static str,
@@ -137,6 +139,17 @@ fn exercise(dialog: HWND) -> bool {
         let expected = scenario.hits;
         if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != expected {
             return false;
+        }
+        if let Some(status) = scenario.insufficient_status {
+            use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+            if !text(control(dialog, 100)).contains(status)
+                || unsafe { IsWindowEnabled(control(dialog, IDOK.0)) }.as_bool() {
+                return false;
+            }
+            command(dialog, IDOK.0, 0);
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, 112, 0);
+            return true;
         }
         let target_row = format!("{} · {}", scenario.label, scenario.location);
         if scenario.expected_rows.iter().enumerate().any(|(index, expected)| {

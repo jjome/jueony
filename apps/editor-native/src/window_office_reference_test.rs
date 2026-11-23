@@ -4,7 +4,7 @@ use super::*;
 mod corpus;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Case { Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedWord }
+enum Case { Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedPdf, ReplacedWord, ReplacedExcel }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop and trusted local pdftotext"]
@@ -23,11 +23,13 @@ fn exercise_dispatch() {
     let linked = scratch.path().join("linked");
     std::fs::create_dir(&linked).unwrap();
     let pdf = corpus::pdf();
+    let updated_pdf = corpus::replaced_pdf();
     let word = corpus::document();
     let replaced = corpus::replaced_document();
     let workbook = corpus::workbook();
-    std::fs::write(linked.join("b.pdf"), &pdf).unwrap();
-    std::fs::write(linked.join("a.xlsx"), &workbook).unwrap();
+    let updated_workbook = corpus::replaced_workbook();
+    let pdf_path = linked.join("b.pdf");
+    let workbook_path = linked.join("a.xlsx");
     let path = linked.join("c.docx");
     let (sent, observed) = mpsc::channel();
     FIXTURE.set(Some(Fixture {
@@ -57,15 +59,21 @@ fn exercise_dispatch() {
     else { panic!("foreign workspace") };
     store.attach_folder(foreign, &foreign_root).unwrap();
 
-    for case in [Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedWord] {
+    for case in [Pdf, Word, Excel, Cancelled, OtherChat, OtherWorkspace, ReplacedPdf, ReplacedWord, ReplacedExcel] {
         store.refresh().unwrap();
         store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
         store.set_chat_model(workspace, first, store.state().revision(), Some(model.clone())).unwrap();
         std::fs::write(&path, &word).unwrap();
+        std::fs::write(&pdf_path, &pdf).unwrap();
+        std::fs::write(&workbook_path, &workbook).unwrap();
         let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
-        let source = path.clone();
-        let replacement = replaced.clone();
+        let replacement = match case {
+            ReplacedPdf => Some((pdf_path.clone(), updated_pdf.clone())),
+            ReplacedWord => Some((path.clone(), replaced.clone())),
+            ReplacedExcel => Some((workbook_path.clone(), updated_workbook.clone())),
+            _ => None,
+        };
         let decision = std::rc::Rc::new(Cell::new(false));
         let succeeded = decision.clone();
         let wire = std::rc::Rc::new(RefCell::new(None));
@@ -74,7 +82,8 @@ fn exercise_dispatch() {
             succeeded.set(match case {
                 OtherChat => competing.apply(WorkspaceCommand::SwitchThread { workspace, thread: second }).is_ok(),
                 OtherWorkspace => competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).is_ok(),
-                ReplacedWord => std::fs::write(&source, &replacement).is_ok(),
+                ReplacedPdf | ReplacedWord | ReplacedExcel => replacement.as_ref()
+                    .is_some_and(|(source, bytes)| std::fs::write(source, bytes).is_ok()),
                 _ => true,
             });
             if matches!(case, Pdf | Word | Excel) {
@@ -91,13 +100,14 @@ fn exercise_dispatch() {
             case != Cancelled
         };
         let (selection, label, location): (_, _, _) = match case {
-            Pdf | OtherWorkspace => (4, "b.pdf", "3쪽"),
+            Pdf | OtherWorkspace | ReplacedPdf => (4, "b.pdf", "3쪽"),
             Word | ReplacedWord => (6, "c.docx", "3번째 문단"),
-            Excel | Cancelled | OtherChat => (2, "a.xlsx", "현행!C10"),
+            Excel | Cancelled | OtherChat | ReplacedExcel => (2, "a.xlsx", "현행!C10"),
         };
         let scenario = pdf_driver::Scenario {
             files: 3, hits: corpus::ROWS.len() as isize, selection,
             expected_rows: corpus::ROWS, verify_stale_query: true,
+            insufficient_status: None,
             needle: corpus::QUERY, label, location,
             excluded: match selection {
                 4 => &["c.docx", "a.xlsx", "PDF-FIRST", "PDF-LAST", "FOREIGN"],
@@ -146,8 +156,9 @@ fn exercise_dispatch() {
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
         assert_eq!(&std::fs::read(&path).unwrap(), if case == ReplacedWord { &replaced } else { &word });
+        assert_eq!(&std::fs::read(&pdf_path).unwrap(), if case == ReplacedPdf { &updated_pdf } else { &pdf });
+        assert_eq!(&std::fs::read(&workbook_path).unwrap(),
+            if case == ReplacedExcel { &updated_workbook } else { &workbook });
     }
-    assert_eq!(std::fs::read(linked.join("b.pdf")).unwrap(), pdf);
-    assert_eq!(std::fs::read(linked.join("a.xlsx")).unwrap(), workbook);
     FIXTURE.take();
 }

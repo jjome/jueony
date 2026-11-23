@@ -1,6 +1,7 @@
 mod linked_folders;
 pub(crate) use linked_folders::CheckedDirectory;
 mod model;
+mod legacy_import;
 mod store;
 
 pub use linked_folders::{
@@ -11,4 +12,4 @@ pub use model::{
     ChatMessage, ChatThread, MessageRole, ThreadId, Workspace, WorkspaceChange, WorkspaceCommand,
     WorkspaceError, WorkspaceId, WorkspaceState,
 };
-pub use store::{WorkspaceStore, WorkspaceStoreError};
+pub use store::{ImportedWorkspaceSummary, LegacyProfilePreview, WorkspaceStore, WorkspaceStoreError};

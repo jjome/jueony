@@ -1,0 +1,239 @@
+use super::*;
+
+#[path = "table_calculation_dialog.rs"]
+mod dialog;
+
+impl WindowState {
+    pub(super) fn run_table_calculation(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 표 계산을 실행할 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let target = self.preview.borrow().calculation_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
+        };
+        let approval = dialog::approve_calculation(hwnd, &|formula| {
+            self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
+                .preview_calculation(target, formula).map_err(|error| match error {
+                DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 계산하세요.",
+                DocumentError::InvalidTableFormula => "수식과 참조 셀을 확인하세요.",
+                _ => "선택한 셀을 계산할 수 없습니다.",
+            })
+        });
+        let approval = match approval {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "표 계산 창을 열 수 없습니다."),
+        };
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_calculation(target, &approval.formula, &approval.value) {
+                Ok(()) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
+                Err(_) => preview.show_notice("계산 결과를 적용할 수 없습니다."),
+            }
+        });
+    }
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, IDCANCEL, IDOK, KillTimer, SetDlgItemTextW,
+        PeekMessageW, PM_REMOVE, SendMessageW, SW_SHOWNOACTIVATE, WM_QUIT, WS_POPUP,
+    };
+
+    #[derive(Clone, Copy)]
+    enum Mode { Apply, Stale }
+
+    struct Driver {
+        preview: *const RefCell<Preview>,
+        mode: Mode,
+        attempts: u16,
+        observed: bool,
+    }
+
+    thread_local! {
+        static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    }
+
+    #[test]
+    #[ignore = "creates an inactive Win32 desktop and runs the calculation modal"]
+    fn native_table_calculation_modal_round_trip() {
+        const WORKER: &str = "JUEONY_CALCULATION_MODAL_TEST_WORKER";
+        if std::env::var_os(WORKER).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "--nocapture",
+                    "window::window_table_calculation::tests::native_table_calculation_modal_round_trip"])
+                .env(WORKER, "1")
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&result.stdout);
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{stdout}\n{stderr}");
+            print!("{stdout}");
+            eprint!("{stderr}");
+            return;
+        }
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+            mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread_id: u32) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+        std::thread::spawn(|| {
+            // Establish the process's default UI desktop before opening a private one.
+            let default_owner = create_owner();
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            unsafe { DestroyWindow(default_owner) }.unwrap();
+            let name: Vec<_> = format!("Jueony-Calculation-{}", std::process::id()).encode_utf16().chain([0]).collect();
+            let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), std::ptr::null(), 0, 0x0087, std::ptr::null()) };
+            assert!(!desktop.is_invalid(), "{}", Error::from_thread());
+            assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
+            let result = std::panic::catch_unwind(|| {
+                for extension in ["hwp", "hwpx"] {
+                    for mode in [Mode::Apply, Mode::Stale] {
+                        exercise(extension, mode);
+                        let mut message = MSG::default();
+                        unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+                    }
+                }
+            });
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool(), "failed to restore desktop: {}", Error::from_thread());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            if !unsafe { CloseDesktop(desktop) }.as_bool() {
+                let error = Error::from_thread();
+                assert_eq!(error.code(), HRESULT::from_win32(170), "{error}");
+                // Windows may still own a reference on this desktop. The dedicated
+                // worker exits after this test and releases the remaining handle.
+                eprintln!("The isolated desktop is still busy and will be released at worker exit.");
+            }
+        }).join().unwrap();
+    }
+
+    fn create_owner() -> HWND {
+        unsafe { CreateWindowExW(
+            WINDOW_EX_STYLE::default(), w!("STATIC"), w!("표 계산 테스트"),
+            WS_POPUP, 0, 0, 300, 160, None, None, Some(GetModuleHandleW(None).unwrap().into()), None,
+        ) }.unwrap()
+    }
+
+    fn exercise(extension: &str, mode: Mode) {
+        let owner = create_owner();
+        let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+        let preview = RefCell::new(Preview::new().unwrap());
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(format!("calculated.{extension}"));
+        let (original, target) = {
+            let mut preview = preview.borrow_mut();
+            let at = preview.body_insertion().unwrap();
+            preview.insert_table(at, TableDimensions { rows: 2, columns: 3 }, None).unwrap();
+            assert!(preview.committed_unit(u16::from(b'2')));
+            preview.move_table_cell(false);
+            for unit in "old".encode_utf16() { assert!(preview.committed_unit(unit)); }
+            preview.save_new_file(path.clone()).unwrap();
+            preview.open_file(path.clone()).unwrap();
+            let bounds = preview.page().unwrap().table_cells.iter()
+                .find(|cell| cell.row == 0 && cell.column == 1).unwrap().bounds;
+            assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
+            assert_eq!(preview.text_snapshot().unwrap().text, "old");
+            (preview.page_with_version().unwrap().0, preview.calculation_target().unwrap())
+        };
+
+        DRIVER.with(|driver| driver.replace(Some(Driver { preview: &preview, mode, attempts: 0, observed: false })));
+        assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
+        let approval = dialog::approve_calculation(owner, &|formula| {
+            preview.borrow().preview_calculation(target, formula).map_err(|_| "계산할 수 없습니다.")
+        }).unwrap().unwrap();
+        let _ = unsafe { KillTimer(Some(owner), 221) };
+        assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+
+        let mut preview = preview.borrow_mut();
+        let apply = preview.apply_calculation(target, &approval.formula, &approval.value);
+        let current = preview.page_with_version().unwrap().0;
+        match mode {
+            Mode::Apply => {
+                apply.unwrap();
+                assert_eq!(current.revision, original.revision + 1);
+                preview.restore_history(false);
+                assert_eq!(preview.text_snapshot().unwrap().text, "old");
+                preview.restore_history(true);
+                assert_eq!(preview.text_snapshot().unwrap().text, "3.00");
+            }
+            Mode::Stale => {
+                assert_eq!(apply, Err(DocumentError::StaleVersion));
+                assert_eq!(current, original);
+            }
+        }
+        preview.save_file().unwrap();
+        unsafe { DestroyWindow(owner) }.unwrap();
+        let mut editor = jueony_editor_native::open();
+        let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+        let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
+        let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
+        assert_eq!(editor.cell_paragraph(reopened, cell(0)).unwrap(), "2");
+        let expected = if matches!(mode, Mode::Apply) { "3.00" } else { "old" };
+        assert_eq!(editor.cell_paragraph(reopened, cell(1)).unwrap(), expected);
+        assert_eq!(editor.cell_paragraph(reopened, cell(2)).unwrap(), "");
+    }
+
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&window| window != owner);
+        let dialog = popup.filter(|&window| unsafe { GetDlgItem(Some(window), dialog::FORMULA.into()) }.is_ok());
+        let Some(dialog) = dialog else {
+            let expired = DRIVER.with(|driver| {
+                let mut driver = driver.borrow_mut();
+                let Some(driver) = driver.as_mut() else { return true };
+                driver.attempts += 1;
+                driver.attempts >= 120
+            });
+            if expired {
+                let _ = unsafe { KillTimer(Some(owner), timer) };
+                if let Some(popup) = popup {
+                    unsafe { SendMessageW(popup, WM_CLOSE, None, None) };
+                } else {
+                    unsafe { PostQuitMessage(1) };
+                }
+            }
+            return;
+        };
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let press = |id: usize| unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(id)), None) };
+        let set = |formula| unsafe { SetDlgItemTextW(dialog, dialog::FORMULA.into(), formula) }.is_ok();
+        let label = || {
+            let mut text = [0_u16; 96];
+            let field = unsafe { GetDlgItem(Some(dialog), dialog::RESULT.into()) }.ok()?;
+            let count = unsafe { GetWindowTextW(field, &mut text) } as usize;
+            String::from_utf16(&text[..count]).ok()
+        };
+        let owner_disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
+        let observed = (|| {
+            if !set(w!("=A1+1")) { return false; }
+            press(dialog::PREVIEW.into());
+            if !label().is_some_and(|text| text.contains("3.00")) { return false; }
+            if !set(w!("=A1+2")) { return false; }
+            press(IDOK.0 as usize);
+            if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            if !set(w!("=A1+1")) { return false; }
+            press(dialog::PREVIEW.into());
+            owner_disabled
+        })();
+        DRIVER.with(|driver| {
+            let mut driver = driver.borrow_mut();
+            let Some(driver) = driver.as_mut() else { return };
+            driver.observed = observed;
+            if observed && matches!(driver.mode, Mode::Stale) {
+                if let Some(preview) = unsafe { driver.preview.as_ref() } {
+                    preview.borrow_mut().move_table_cell(false);
+                }
+            }
+        });
+        press(if observed { IDOK.0 as usize } else { IDCANCEL.0 as usize });
+    }
+}

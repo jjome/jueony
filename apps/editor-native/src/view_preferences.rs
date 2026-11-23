@@ -131,6 +131,11 @@ impl From<DocumentScroll> for [f32; 2] {
 pub struct DocumentContentFingerprint([u8; 32]);
 
 impl DocumentContentFingerprint {
+    /// Fingerprint supplied as the SHA-256 digest of the exact document bytes.
+    pub fn from_sha256(digest: [u8; 32]) -> Self {
+        Self(digest)
+    }
+
     pub fn of(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
     }

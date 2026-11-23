@@ -33,6 +33,8 @@ pub enum DocumentError {
     TableCreationWouldChangeLayout,
     ImageLimit,
     ProtectedDocument,
+    /// Encoding in the requested format would discard document content.
+    ContentLoss,
     EngineFailure,
     HistoryUnavailable,
     DocumentIdExhausted,
@@ -161,6 +163,10 @@ pub(crate) trait DocumentEngine {
         first: Paragraph,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn insert_section_break(
+        &self, document: &mut Self::Document, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
     fn insert_table(
         &self,
         document: &mut Self::Document,
@@ -214,6 +220,11 @@ pub(crate) trait DocumentEngine {
     fn fill_table_formulas(
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;
+
+    fn preview_table_calculation(
+        &self, document: &Self::Document, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError>;
 
     fn preview_table_dates(
         &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
@@ -341,4 +352,21 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         enabled: bool,
     ) -> Result<bool, DocumentError>;
+
+    fn body_font_ids_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u16; 7], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn font_declarations(&self, _: &Self::Document, _: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_font_ids(
+        &self,
+        _: &mut Self::Document,
+        _: TextRange,
+        _: [u16; 7],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

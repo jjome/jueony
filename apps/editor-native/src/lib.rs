@@ -14,6 +14,8 @@ mod jueony;
 mod model;
 #[cfg(windows)]
 pub mod model_runtime;
+#[cfg(windows)]
+pub mod reference_index;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;

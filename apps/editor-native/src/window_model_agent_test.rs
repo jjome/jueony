@@ -2,6 +2,9 @@ use super::*;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_claude_agent_test.rs"]
 mod window_claude_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_gemini_agent_test.rs"]
+mod window_gemini_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -40,11 +43,31 @@ thread_local! {
     static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "model-loopback-tests")]
 pub(super) fn take_claude_loopback_port() -> Option<u16> {
     CLAUDE_PORT.take()
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_gemini_loopback_port() -> Option<u16> {
+    GEMINI_PORT.take()
+}
+
+pub(super) fn spawn_gemini_fixture(
+    port: SyntheticPort, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> std::io::Result<ModelJob> {
+    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, _| {
+        port.0.send((request.selection.clone(), request.prompt.to_owned())).unwrap();
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+                {"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"합성 변경"}}}
+            ]}}]
+        })).unwrap())
+    })
 }
 
 pub(super) fn spawn_openai_fixture(

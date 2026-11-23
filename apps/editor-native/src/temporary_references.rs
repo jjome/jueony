@@ -12,6 +12,10 @@ use crate::pdf_reference::PdfReferenceError;
 #[path = "temporary_pdf_references.rs"]
 mod pdf;
 pub use pdf::{MixedReferenceCitation, MixedReferenceId, MixedReferenceMatches};
+#[path = "temporary_pdf_approval.rs"]
+mod pdf_approval;
+pub use pdf_approval::{ApprovedPdfReferences, PdfReferenceExcerpt, PdfReferenceReview};
+pub(crate) use pdf_approval::ValidatedPdfReferences;
 
 use crate::{
     model_runtime::ModelSelection,

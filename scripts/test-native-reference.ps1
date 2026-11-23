@@ -40,6 +40,11 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 & $cargo @common --lib pdf_reference::tests @pdfArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+if ($PdfTextTool) {
+    & $cargo @common --lib pdf_only_explicitly_approved_text_crosses_the_sender_contract @pdfArgs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 if ($Window) {
     & $cargo @common --bin jueony-editor-native approved_workspace_source_is_rechecked_for_external_changes
     exit $LASTEXITCODE

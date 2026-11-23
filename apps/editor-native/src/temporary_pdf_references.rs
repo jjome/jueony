@@ -67,6 +67,14 @@ pub struct MixedReferenceMatches {
 }
 
 impl TemporaryReferences {
+    pub(super) fn pdf_label(&self, id: MixedReferenceId) -> Result<&str, TemporaryReferenceError> {
+        let AttachmentKind::Pdf(key) = id.kind else { return Err(unknown_reference()) };
+        let (source, _) = self.pdfs.documents.get(&key).ok_or_else(stale_citation)?;
+        source.path.file_name().and_then(|name| name.to_str())
+            .filter(|label| label.len() <= 512 && !label.chars().any(char::is_control))
+            .ok_or(TemporaryReferenceError::InvalidPath)
+    }
+
     pub fn attach_pdf(
         &mut self, store: &mut WorkspaceStore, path: &Path, extractor: &PopplerPdfExtractor,
     ) -> Result<MixedReferenceId, TemporaryReferenceError> {

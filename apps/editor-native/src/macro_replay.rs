@@ -145,6 +145,12 @@ impl CellParagraphProposal {
 
 pub struct ApprovedCellParagraph(CellParagraphProposal);
 
+impl ApprovedCellParagraph {
+    pub fn target(&self) -> CellParagraph {
+        self.0.change.target
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct SectionPageSetupChange {

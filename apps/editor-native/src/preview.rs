@@ -23,6 +23,7 @@ use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit}
 use jueony_editor_native::view_preferences::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
 };
+use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -1114,6 +1115,34 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    pub(crate) fn preview_cell_macro(
+        &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        let (needle, replacement) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        let current = self.editor.cell_paragraph(self.version, target)
+            .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
+        // This command replaces the selected cell paragraph as one unit.
+        if current != needle || current == replacement {
+            return Err(ReplayError::MissingMatch);
+        }
+        CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
+    }
+
+    pub(crate) fn apply_cell_macro(
+        &mut self, approved: ApprovedCellParagraph,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret;
+        if caret.paragraph != approved.target() {
+            return Err(ReplayError::ChangedCellText);
+        }
+        let mut recording = DocumentMacro::default();
+        let version = recording.record_cell_paragraph(&mut self.editor, self.version, approved)?;
+        self.cancel_pending_input();
+        self.publish_cell_caret(version, CellTextPosition { byte: 0, ..caret });
+        Ok(recording)
+    }
+
     pub(crate) fn apply_macro(&mut self, approved: ApprovedMacro) -> Result<(), MacroRecipeError> {
         let receipt = approved.apply(&mut self.editor, self.version)?;
         if receipt.replaced != 0 {
@@ -1804,6 +1833,40 @@ mod tests {
         }).unwrap();
         assert!(preview.begin_text_drag(other.x, hit_y(other)).is_some());
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘");
+    }
+
+    #[test]
+    fn nr23_win32_cell_preview_cancel_and_single_undo() {
+        use jueony_editor_native::CellParagraph;
+
+        let mut preview = Preview::new().unwrap();
+        let version = preview.editor.insert_table(preview.version, START, 2, 2).unwrap();
+        let table = preview.editor.tables(version, START.paragraph).unwrap()[0];
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let populated = preview.editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: target, bytes: 0..0 },
+            replacement: "원본",
+        }).unwrap().version;
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = preview.editor.encode_document(populated, format).unwrap();
+            let mut view = Preview::new().unwrap();
+            view.version = view.editor.open_document(&bytes).unwrap();
+            view.page = Some(first_page(&view.editor, view.version).unwrap());
+            view.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            let recipe = BodyReplacementRecipe::new("${old}", "${new}").unwrap();
+            let values = BTreeMap::from([("old".into(), "원본".into()), ("new".into(), "승인".into())]);
+            let version = view.version;
+            drop(view.preview_cell_macro(&recipe, &values).unwrap());
+            assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            let approval = view.preview_cell_macro(&recipe, &values).unwrap().approve();
+            view.apply_cell_macro(approval).unwrap();
+            assert_eq!(view.version.revision, version.revision + 1);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "승인");
+            let undone = view.editor.undo(view.version).unwrap();
+            assert_eq!(view.editor.cell_paragraph(undone, target).unwrap(), "원본");
+            assert_eq!(view.editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(preview.editor.encode_document(populated, format).unwrap(), bytes);
+        }
     }
 
     #[test]

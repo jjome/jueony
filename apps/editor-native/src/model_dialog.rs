@@ -133,6 +133,12 @@ pub(crate) fn confirm_macro_edit(
     confirm_text_change(owner, "본문 반복 치환 확인", &before, &after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_cell_macro_edit(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "표 셀 반복 치환 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

@@ -28,6 +28,12 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 
 회귀는 `rhwp-wrap`에서 `ContentLoss`를 확인한다. 편집기 API는 인코딩·복구본 캡처에서 `DocumentError::ContentLoss`, 다른 이름으로 저장에서 `FileError::Document(DocumentError::ContentLoss)`를 반환한다. 직렬화 자체가 실패하면 `EngineFailure`를 반환한다. 회귀는 새 출력 파일 부재, 원본 바이트 일치, 기존 HWPX 저장 경로 유지, 이미 존재하는 대상의 `TargetExists`와 대상 바이트 보존도 확인한다. 현재 앱 라이브러리 소스를 Windows GNU 캐시 의존성과 빌드해 세 사례가 모두 통과했다. 실행 로그는 `build/nr-17/native_conversion_loss.log`, 세부 직렬화 보고는 `build/nr-17/serializer-report.log`에 있다. 여러 겹침 개체의 페이지 간 배치와 독립 한글 검수는 별도 범위다.
 
+## G093 · G094 · G101 다쪽 문서 구조 지문
+
+두 페이지에 서로 다른 PNG와 2×2 표를 하나씩 배치한 합성 문서를 사용한다. 저장 전 구조 지문 SHA-256은 `09462f3323aa3c6651916240577f927fefcbc33b38697399dc30a7bf49893b7c`다. 페이지 순서·크기·텍스트, 표와 셀의 페이지 소유 및 위치·크기, 셀 주소·내용, 그림 위치·크기 및 PNG SHA-256을 포함한다. 좌표는 1/16 DIP 단위로 정규화한다.
+
+HWP와 HWPX 각각 최초 파일 재열기, 복구본 게시 후 복원, 원래 형식과 반대 형식의 새 이름 저장, 각 사본의 일반 저장 후 재열기에서 구조 전체를 대조한다. 각 원본 바이트도 대조한다. 로그는 `build/nr-17/native_multipage_storage.log`에 있다.
+
 ## 재현
 
 준비된 엔진은 기준 `1a76570e833917d15817415a53c09ad61ab3203f`, 소스 ID `1bf746d86ab660f6`이다. 시작 전에 준비 매니페스트의 기준과 패치 253개 해시를 확인했다. 기존 Windows GNU 도구 환경에서 Cargo 출력과 임시 프로필 경로를 이 worktree의 `build/nr-17` 아래로 설정한다.
@@ -36,6 +42,7 @@ HWP와 HWPX에서 복구본을 게시한 뒤 원본의 교체를 거부하는 Wi
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_recovery_flow
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --bin jueony-editor-native -- window::recovery_process_test::forced_editor_exit_restores_both_native_formats --exact --ignored --nocapture
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_conversion_loss
+cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_multipage_storage -- --nocapture
 ```
 
 두 번째 명령은 비표시 데스크톱을 생성할 수 있는 Windows 창 스테이션이 필요하다. `TEMP`와 `TMP`를 이 worktree의 `build/nr-17/test-profiles`의 절대 경로로 설정한다.

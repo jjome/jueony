@@ -5,13 +5,14 @@ param(
     [switch]$OpenAiPdf,
     [switch]$ClaudeWord,
     [switch]$EditingCheckpoint,
+    [switch]$GeminiExcel,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -40,7 +41,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint) {
+    if ($EditingCheckpoint -or $GeminiExcel) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
@@ -90,6 +91,11 @@ if ($OpenAiPdf) {
     $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
     $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
     $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
+} elseif ($GeminiExcel) {
+    $results += Invoke-Scenario 'gemini-wire' 'window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration' -Marker 'Gemini apply: tool contract and source bytes verified'
+    $results += Invoke-Scenario 'excel-reference' 'window::window_model_agent_test::excel_reference_test::native_excel_reference_dispatch' -Marker 'Excel InvalidWorkbook: rejected and workbook bytes verified'
+    $results += Invoke-Scenario 'openai-wire' 'window::window_model_agent_test::native_openai_rewrite_wire_integration'
+    $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
 } elseif ($EditingCheckpoint) {
     $results += Invoke-Scenario 'section-merge' 'window::window_section_merge_test::hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats' -Unignored
     foreach ($extension in 'hwp', 'hwpx') {

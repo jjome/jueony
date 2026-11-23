@@ -23,6 +23,7 @@ Initialize-TestMenu
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class PdfReferenceList {
     [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr dialog,int id);
     [DllImport("user32")] public static extern bool IsWindow(IntPtr window);
@@ -30,12 +31,23 @@ public static class PdfReferenceList {
     static extern bool Post(IntPtr h,uint m,UIntPtr w,IntPtr l);
     [DllImport("user32",EntryPoint="SendMessageTimeoutW")]
     static extern IntPtr Send(IntPtr h,uint m,UIntPtr w,IntPtr l,uint f,uint t,out IntPtr result);
+    [DllImport("user32",EntryPoint="SendMessageTimeoutW",CharSet=CharSet.Unicode)]
+    static extern IntPtr Read(IntPtr h,uint m,UIntPtr w,StringBuilder l,uint f,uint t,out IntPtr result);
     static IntPtr Invoke(IntPtr h,uint m,uint w,IntPtr l) {
         if(h==IntPtr.Zero || Send(h,m,(UIntPtr)w,l,2,2000,out IntPtr result)==IntPtr.Zero)
             throw new InvalidOperationException("PDF reference dialog message failed.");
         return result;
     }
     public static int Count(IntPtr dialog,int id) { return Invoke(GetDlgItem(dialog,id),0x18b,0,IntPtr.Zero).ToInt32(); }
+    public static string Entry(IntPtr dialog,int id,uint index) {
+        IntPtr list=GetDlgItem(dialog,id);
+        int length=Invoke(list,0x18a,index,IntPtr.Zero).ToInt32();
+        if(length<0 || length>4096) throw new InvalidOperationException("Invalid reference label length.");
+        var label=new StringBuilder(length+1);
+        if(Read(list,0x189,(UIntPtr)index,label,2,2000,out IntPtr result)==IntPtr.Zero || result.ToInt32()!=length)
+            throw new InvalidOperationException("Could not read reference label.");
+        return label.ToString();
+    }
     public static void Click(IntPtr dialog,int id) {
         IntPtr button=GetDlgItem(dialog,id);
         if(button==IntPtr.Zero || !Post(button,0x00f5,UIntPtr.Zero,IntPtr.Zero))

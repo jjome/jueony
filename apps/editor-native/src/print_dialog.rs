@@ -24,6 +24,128 @@ use windows::{
     core::{Error, PCWSTR},
 };
 
+use windows::Win32::{
+    Foundation::{HINSTANCE, LPARAM, WPARAM},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Controls::{BST_CHECKED, IsDlgButtonChecked},
+        WindowsAndMessaging::{
+            BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER,
+            DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW, EndDialog, IDCANCEL, IDOK,
+            WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_CAPTION, WS_CHILD, WS_GROUP, WS_POPUP,
+            WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+        },
+    },
+};
+
+use crate::print_workflow::{PageOrder, PageParity};
+
+const ALL_PAGES: u16 = 610;
+const ODD_PAGES: u16 = 611;
+const EVEN_PAGES: u16 = 612;
+const REVERSE_PAGES: u16 = 613;
+const APPLY_ORDER: u16 = IDOK.0 as u16;
+const CANCEL_ORDER: u16 = IDCANCEL.0 as u16;
+
+/// On the UI thread, choose the application order and approve a printer range.
+/// Pass the returned settings and order to start_print_with_options after
+/// generating a contiguous subset PDF for settings.pages().
+pub(crate) fn select_printer_with_order(
+    owner: HWND, page_count: u32,
+) -> Result<Option<(PrintSettings, PageOrder)>, PrintDialogError> {
+    if owner.is_invalid() || page_count == 0 {
+        return Err(PrintDialogError::InvalidRequest);
+    }
+    let Some(order) = select_page_order(owner)? else {
+        return Ok(None);
+    };
+    Ok(select_printer(owner, page_count)?.map(|settings| (settings, order)))
+}
+
+fn select_page_order(owner: HWND) -> Result<Option<PageOrder>, PrintDialogError> {
+    let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.map_err(PrintDialogError::Dialog)?;
+    let template = page_order_template();
+    let mut order = PageOrder::default();
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(page_order_proc), LPARAM((&mut order as *mut PageOrder) as isize),
+        )
+    };
+    match result {
+        1 => Ok(Some(order)),
+        2 => Ok(None),
+        _ => Err(PrintDialogError::Dialog(Error::from_thread())),
+    }
+}
+
+unsafe extern "system" fn page_order_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
+    use windows::Win32::UI::{
+        Controls::CheckRadioButton,
+        WindowsAndMessaging::{GWLP_USERDATA, GetWindowLongPtrW, SetWindowLongPtrW},
+    };
+    match message {
+        WM_INITDIALOG => {
+            unsafe {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, lparam.0);
+                let _ = CheckRadioButton(hwnd, ALL_PAGES.into(), EVEN_PAGES.into(), ALL_PAGES.into());
+            }
+            1
+        }
+        WM_COMMAND if wparam.0 as u16 == APPLY_ORDER => {
+            let order = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *mut PageOrder;
+            if !order.is_null() {
+                let checked = |id: u16| unsafe { IsDlgButtonChecked(hwnd, id.into()) } == BST_CHECKED.0;
+                let parity = if checked(ODD_PAGES) {
+                    PageParity::Odd
+                } else if checked(EVEN_PAGES) {
+                    PageParity::Even
+                } else {
+                    PageParity::All
+                };
+                unsafe {
+                    *order = PageOrder { parity, reverse: checked(REVERSE_PAGES) };
+                    let _ = EndDialog(hwnd, 1);
+                }
+            }
+            1
+        }
+        WM_CLOSE | WM_COMMAND if message == WM_CLOSE || wparam.0 as u16 == CANCEL_ORDER => {
+            let _ = unsafe { EndDialog(hwnd, 2) };
+            1
+        }
+        _ => 0,
+    }
+}
+
+fn page_order_template() -> Vec<u32> {
+    const BUTTON: u16 = 0x0080;
+    let radio = BS_AUTORADIOBUTTON as u32;
+    let controls = [
+        (ALL_PAGES, [10, 10, 140, 13], radio | (WS_GROUP | WS_TABSTOP).0, "범위 내 모든 쪽"),
+        (ODD_PAGES, [10, 26, 140, 13], radio, "홀수 쪽만"),
+        (EVEN_PAGES, [10, 42, 140, 13], radio, "짝수 쪽만"),
+        (REVERSE_PAGES, [10, 62, 140, 13], BS_AUTOCHECKBOX as u32 | (WS_TABSTOP | WS_GROUP).0, "역순으로 인쇄"),
+        (APPLY_ORDER, [28, 83, 67, 17], BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, "프린터 선택"),
+        (CANCEL_ORDER, [101, 83, 49, 17], WS_TABSTOP.0, "취소"),
+    ];
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 160, 110, 0, 0];
+    units.extend("인쇄할 쪽과 순서".encode_utf16().chain([0, 9]));
+    units.extend("Segoe UI".encode_utf16().chain([0]));
+    for (id, bounds, style, text) in controls {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        let style = style | (WS_CHILD | WS_VISIBLE).0;
+        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        units.extend(bounds);
+        units.extend([id, 0xffff, BUTTON]);
+        units.extend(text.encode_utf16().chain([0, 0]));
+    }
+    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
 #[derive(Debug)]
 pub(crate) enum PrintDialogError {
     InvalidRequest,
@@ -329,6 +451,59 @@ mod tests {
         Graphics::Gdi::{CreateCompatibleDC, GdiFlush, GetCurrentObject, OBJ_BITMAP},
         System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalFlags},
     };
+
+    #[test]
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn page_order_dialog_accepts_radio_checkbox_and_cancel_clicks() {
+        crate::window::on_test_desktop("PrintOrder", |_| exercise_page_order_dialog());
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn exercise_page_order_dialog() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, KillTimer, SetTimer, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
+        };
+        use windows::core::w;
+
+        let owner = unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Print order test"),
+                WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
+        }.unwrap();
+        for (timer, expected) in [(1, Some(PageParity::Even)), (2, None)] {
+            assert_ne!(unsafe { SetTimer(Some(owner), timer, 25, Some(click_page_order)) }, 0);
+            let result = select_page_order(owner);
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            match (result.unwrap(), expected) {
+                (Some(order), Some(PageParity::Even)) => {
+                    assert!(matches!(order.parity, PageParity::Even));
+                    assert!(order.reverse);
+                }
+                (None, None) => {}
+                _ => panic!("unexpected page order result"),
+            }
+        }
+        unsafe { DestroyWindow(owner) }.unwrap();
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    unsafe extern "system" fn click_page_order(owner: HWND, _: u32, timer: usize, _: u32) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BM_CLICK, GW_ENABLEDPOPUP, GetDlgItem, GetWindow, SendMessageW,
+        };
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner {
+            return;
+        }
+        let buttons: &[u16] = if timer == 1 {
+            &[EVEN_PAGES, REVERSE_PAGES, APPLY_ORDER]
+        } else {
+            &[CANCEL_ORDER]
+        };
+        for &id in buttons {
+            let Ok(button) = (unsafe { GetDlgItem(Some(dialog), id.into()) }) else { return };
+            unsafe { SendMessageW(button, BM_CLICK, None, None) };
+        }
+    }
 
     const GMEM_INVALID_HANDLE: u32 = 0x8000;
     const GMEM_LOCKCOUNT: u32 = 0x00ff;

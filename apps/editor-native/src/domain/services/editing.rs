@@ -30,6 +30,11 @@ impl<D, C> OpenDocument<D, C> {
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
     }
+
+    #[cfg(windows)]
+    pub(crate) fn engine_document(&self) -> &D {
+        &self.document
+    }
 }
 
 type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as DocumentEngine>::Checkpoint>;

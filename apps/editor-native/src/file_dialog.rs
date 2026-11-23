@@ -132,7 +132,7 @@ fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, F
     Ok(path)
 }
 
-fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+pub(crate) fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     // The caller supplies its live top-level HWND on the UI thread that opened the dialog.
     match unsafe { dialog.Show(Some(owner)) } {
         Ok(()) => {}
@@ -190,10 +190,10 @@ fn new_pdf_destination(path: PathBuf) -> Result<PathBuf, FileDialogError> {
     new_destination(path)
 }
 
-struct DialogApartment;
+pub(crate) struct DialogApartment;
 
 impl DialogApartment {
-    fn enter() -> Result<Self, FileDialogError> {
+    pub(crate) fn enter() -> Result<Self, FileDialogError> {
         // Both successful initialization and an existing STA require a matching CoUninitialize.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()? };
         Ok(Self)

@@ -12,6 +12,8 @@ mod document_menu;
 mod file_dialog;
 #[cfg(windows)]
 mod find_dialog;
+#[cfg(all(test, windows))]
+mod folder_picker;
 #[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]

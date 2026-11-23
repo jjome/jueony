@@ -1,0 +1,118 @@
+use super::*;
+use jueony_editor_native::{DocumentSourceLocation, Paragraph};
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, IDCANCEL, IDOK,
+    SendMessageW, SetDlgItemTextW,
+};
+
+const ORIGINAL: &str = " 각주😀끝";
+const REPLACEMENT: &str = " 각주한🙂끝";
+
+thread_local! {
+    static DECISION: Cell<Option<bool>> = const { Cell::new(None) };
+    static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn native_body_footnote_modal_restores_owner_and_caret_in_both_formats() {
+    on_test_desktop("BodyFootnote", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let hwp = include_bytes!("../tests/fixtures/win32-body-footnote.hwp");
+        let hwpx = include_bytes!("../tests/fixtures/win32-body-footnote.hwpx");
+        verify_footnote(&window, "hwp", hwp);
+        verify_footnote(&window, "hwpx", hwpx);
+    });
+}
+
+fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("footnote.{extension}"));
+    std::fs::write(&path, bytes).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    let command = |command: MenuCommand| unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+    };
+    assert!(state.preview.borrow().footnote_for_edit().unwrap().is_none());
+    for _ in 0..2 {
+        window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+    }
+    let (version, owner, original) = state.preview.borrow().footnote_for_edit().unwrap().unwrap();
+    let position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "가😀".len() };
+    assert_eq!(owner.anchor, position.paragraph);
+    assert_eq!(original.trim_start(), ORIGINAL.trim_start());
+    let replaced = original.replace('😀', "한🙂");
+    assert_eq!(replaced.trim_start(), REPLACEMENT.trim_start());
+
+    for apply in [false, true] {
+        DECISION.set(Some(apply));
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x351, 25, Some(drive_modal)) }, 0);
+        command(MenuCommand::EditFootnote);
+        unsafe { let _ = KillTimer(Some(hwnd), 0x351); }
+        assert_eq!(DECISION.take(), None);
+        assert_eq!(OBSERVED.take().as_deref(), Some(original.as_str()));
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
+        assert_eq!((snapshot.caret, snapshot.anchor), (position.byte, None));
+        assert_eq!(snapshot.version.revision, version.revision + u64::from(apply));
+        let (_, current_owner, text) = preview.footnote_for_edit().unwrap().unwrap();
+        assert_eq!(current_owner, owner);
+        assert_eq!(text, if apply { &replaced } else { &original }.as_str());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
+    state.preview.borrow_mut().save_file().unwrap();
+    let mut editor = jueony_editor_native::open();
+    let source = editor.open_document(bytes).unwrap();
+    let owners = editor.body_notes(source, owner.anchor).unwrap();
+    assert_eq!(owners.len(), 2);
+    assert_eq!(owners[0], owner);
+    let sibling = editor.body_note_text(source, owners[1]).unwrap().to_owned();
+    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(editor.body_notes(saved, owner.anchor).unwrap(), owners);
+    assert_eq!(editor.body_note_text(saved, owner).unwrap(), replaced);
+    assert_eq!(editor.body_note_text(saved, owners[1]).unwrap(), sibling);
+    assert_eq!(editor.body_note_return_position(saved, owner).unwrap(), position);
+    assert_eq!(editor.paragraph(saved, owner.anchor).unwrap(), "가😀나다");
+
+    command(MenuCommand::Undo);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    state.preview.borrow_mut().save_file().unwrap();
+    let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(editor.body_note_text(restored, owner).unwrap(), original);
+    assert_eq!(editor.body_note_text(restored, owners[1]).unwrap(), sibling);
+}
+
+unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(apply) = DECISION.get() else { return };
+    let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+    if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+        return;
+    }
+    let Ok(field) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
+    let mut text = [0u16; 64];
+    let len = unsafe { GetWindowTextW(field, &mut text) } as usize;
+    let original = String::from_utf16_lossy(&text[..len]);
+    let edited: Vec<_> = original.replace('😀', "한🙂").encode_utf16().chain([0]).collect();
+    OBSERVED.set(Some(original));
+    DECISION.set(None);
+    let command = if apply { IDOK } else { IDCANCEL };
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        if apply {
+            let _ = SetDlgItemTextW(dialog, 610, PCWSTR(edited.as_ptr()));
+        }
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None);
+    }
+}

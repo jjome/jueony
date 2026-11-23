@@ -69,6 +69,9 @@ mod window_model_agent_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_footnote_test.rs"]
+mod window_footnote_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_g019_test.rs"]
@@ -161,6 +164,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
+    EditFootnote,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -580,6 +584,7 @@ impl WindowState {
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
+            MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditFootnote),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
@@ -1727,6 +1732,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::EditFootnote => self.edit_body_footnote(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1787,6 +1793,31 @@ impl WindowState {
         let (before, after) = comparison_text(&compared);
         if let Err(error) = show_document_comparison(hwnd, &before, &after) {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn edit_body_footnote(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().footnote_for_edit();
+        let (version, address, original) = match captured {
+            Ok(Some(captured)) => captured,
+            Ok(None) => return self.set_notice(hwnd, "편집할 본문 각주 표시 위치에 캐럿을 놓으세요."),
+            Err(_) => return self.set_notice(hwnd, "현재 위치의 각주를 하나로 확인할 수 없습니다."),
+        };
+        let edited = crate::story_dialog::edit_single_line(hwnd, "각주 첫 문단 편집", "선택한 본문 각주에 적용", &original);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let edited = match edited {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "한 줄의 각주 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().apply_footnote_text(version, address, &original, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 각주에 변경을 적용할 수 없습니다."),
         }
     }
 

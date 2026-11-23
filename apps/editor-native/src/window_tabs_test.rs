@@ -17,6 +17,67 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CANCEL_TIMER_ID: usize = 112;
+
+#[test]
+fn native_inline_picture_highlight_restores_only_exact_saved_files() {
+    on_test_desktop("PictureRestore", |_| {
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "그림 업무" }).unwrap();
+        let first = workspaces.state().active_workspace().unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        let second = workspaces.state().active_workspace().unwrap();
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[30, 120, 200, 255]).unwrap();
+        writer.finish().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let original = editor.insert_inline_png(blank, at, PageLength(2400), PageLength(1200), &png).unwrap();
+        let other_blank = editor.create_document().unwrap();
+        let shifted = editor.paste_body(other_blank, at, at, "앞 문단\n").unwrap().version;
+        let moved = editor.insert_inline_png(shifted, TextPosition { paragraph: Paragraph { index: 1, ..at.paragraph }, byte: 0 },
+            PageLength(4800), PageLength(1200), &png).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            let path = scratch.path().join(format!("picture.{ext}"));
+            let bytes = editor.encode_document(original, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let open = || {
+                let window = Window::create().unwrap();
+                window.state.enable_document_tabs(window.hwnd).unwrap();
+                window.state.load_view_profile(profile.clone());
+                window.state.open_document_path(window.hwnd, path.clone());
+                window
+            };
+            let window = open();
+            let bounds = window.state.preview.borrow().page().unwrap().pictures[0].bounds;
+            assert!(window.state.preview.borrow_mut().begin_text_drag(
+                bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
+            ).is_some());
+            window.state.persist_document_view();
+            drop(window);
+            let reopened = open();
+            assert_eq!(reopened.state.preview.borrow().picture_selection_bounds(), Some(bounds));
+            drop(reopened);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
+            assert!(open().state.preview.borrow().picture_selection_bounds().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            let changed = editor.encode_document(moved, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            let reopened = open();
+            assert!(reopened.state.preview.borrow().picture_selection_bounds().is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+        }
+    });
+}
 static TEST_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]

@@ -22,7 +22,8 @@ use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview}
 #[cfg(test)]
 use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::view_preferences::{
-    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
+    BodyPictureAddress, CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
+    StoredCellSelection, StoredPictureSelection,
 };
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
@@ -369,6 +370,45 @@ impl Preview {
             .ok_or(DocumentError::Unsupported)?;
         let size = self.editor.inline_png_size(self.version, owner)?;
         Ok(PictureResize { version: self.version, owner, size })
+    }
+
+    pub(crate) fn picture_selection_bounds(&self) -> Option<jueony_editor_native::PageRect> {
+        let (version, page, owner) = self.picture_focus?;
+        let displayed = self.page()?;
+        if version != self.version || page != displayed.index {
+            return None;
+        }
+        displayed.pictures.iter().find(|picture| picture.owner == Some(owner) && picture.inline)
+            .map(|picture| picture.bounds)
+    }
+
+    pub(crate) fn capture_picture_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredPictureSelection> {
+        self.picture_selection_bounds()?;
+        let (_, _, owner) = self.picture_focus?;
+        let address = BodyPictureAddress {
+            section: owner.anchor.section.try_into().ok()?,
+            paragraph: owner.anchor.index.try_into().ok()?,
+            control: owner.control.try_into().ok()?,
+        };
+        StoredPictureSelection::capture(fingerprint, &self.editor, self.version, address).ok()
+    }
+
+    pub(crate) fn restore_picture_view(&mut self, fingerprint: CellDocumentFingerprint, saved: StoredPictureSelection) {
+        let Ok(address) = saved.restore(fingerprint, &self.editor, self.version) else { return };
+        let owner = BodyObjectAddress {
+            anchor: Paragraph { section: address.section as usize, index: address.paragraph as usize },
+            control: address.control as usize,
+        };
+        let matches = |page: &DocumentPage| page.pictures.iter().any(|picture| picture.owner == Some(owner) && picture.inline);
+        if !self.page().is_some_and(matches) {
+            let Ok(count) = self.page_count() else { return };
+            let Some(page) = (0..count).find_map(|index| document_page(&self.editor, self.version, index).ok().filter(matches))
+                else { return };
+            self.page = Some(page);
+        }
+        if let Some(page) = self.page() {
+            self.picture_focus = Some((self.version, page.index, owner));
+        }
     }
 
     pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {

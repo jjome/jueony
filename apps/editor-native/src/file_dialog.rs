@@ -20,7 +20,7 @@ use windows::{
             IFileSaveDialog, SIGDN_FILESYSPATH,
         },
     },
-    core::{Error, HRESULT, w},
+    core::{Error, HRESULT, PCWSTR, w},
 };
 
 #[derive(Debug)]
@@ -28,6 +28,7 @@ pub(crate) enum FileDialogError {
     Windows(Error),
     InvalidPath,
     UnsupportedFormat,
+    UnsupportedPdfFormat,
     AlreadyExists,
     InspectDestination(io::Error),
 }
@@ -38,6 +39,7 @@ impl fmt::Display for FileDialogError {
             Self::Windows(error) => write!(output, "파일 대화상자를 사용할 수 없습니다. {error}"),
             Self::InvalidPath => output.write_str("파일 시스템의 절대 경로를 선택하세요."),
             Self::UnsupportedFormat => output.write_str("확장자가 .hwp 또는 .hwpx인 파일을 선택하세요."),
+            Self::UnsupportedPdfFormat => output.write_str("확장자가 .pdf인 새 파일 이름을 선택하세요."),
             Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
             Self::InspectDestination(error) => write!(output, "저장 위치를 확인할 수 없습니다. {error}"),
         }
@@ -83,8 +85,6 @@ pub(crate) fn save_new_document(
 }
 
 fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, FileDialogError> {
-    // The COM apartment stays alive until the dialog and returned Shell item are released.
-    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
     let filters = [
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
         COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
@@ -93,20 +93,46 @@ fn configured_save_dialog(format: DocumentFormat) -> Result<IFileSaveDialog, Fil
         DocumentFormat::Hwp => (1, w!("hwp")),
         DocumentFormat::Hwpx => (2, w!("hwpx")),
     };
+    configured_output_dialog(&filters, index, extension, w!("새 파일로 저장"))
+}
+
+pub(crate) fn save_new_pdf(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let filters = [COMDLG_FILTERSPEC { pszName: w!("PDF 문서 (*.pdf)"), pszSpec: w!("*.pdf") }];
+    let dialog = configured_output_dialog(&filters, 1, w!("pdf"), w!("PDF로 내보내기"))?;
+    selected_filesystem_path(&dialog, owner)?.map(new_pdf_destination).transpose()
+}
+
+fn configured_output_dialog(
+    filters: &[COMDLG_FILTERSPEC],
+    index: u32,
+    extension: PCWSTR,
+    title: PCWSTR,
+) -> Result<IFileSaveDialog, FileDialogError> {
+    // The COM apartment stays alive until the dialog and returned Shell item are released.
+    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
     // The picker supplies a name. The storage port checks rights and creates the file.
     unsafe {
         let options = dialog.GetOptions()? & !(FOS_ALLNONSTORAGEITEMS | FOS_OVERWRITEPROMPT);
         dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST
             | FOS_STRICTFILETYPES | FOS_NOTESTFILECREATE)?;
-        dialog.SetFileTypes(&filters)?;
+        dialog.SetFileTypes(filters)?;
         dialog.SetFileTypeIndex(index)?;
         dialog.SetDefaultExtension(extension)?;
-        dialog.SetTitle(w!("새 파일로 저장"))?;
+        dialog.SetTitle(title)?;
     }
     Ok(dialog)
 }
 
 fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let path = selected_filesystem_path(dialog, owner)?;
+    if let Some(path) = &path {
+        validate_document_path(path)?;
+    }
+    Ok(path)
+}
+
+fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     // The caller supplies its live top-level HWND on the UI thread that opened the dialog.
     match unsafe { dialog.Show(Some(owner)) } {
         Ok(()) => {}
@@ -122,7 +148,9 @@ fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, F
     }
     let path = PathBuf::from(OsString::from_wide(unsafe { wide.as_wide() }));
     unsafe { CoTaskMemFree(Some(wide.0.cast())) };
-    validate_document_path(&path)?;
+    if !path.is_absolute() {
+        return Err(FileDialogError::InvalidPath);
+    }
     Ok(Some(path))
 }
 
@@ -150,6 +178,16 @@ fn new_destination(path: PathBuf) -> Result<PathBuf, FileDialogError> {
         Ok(_) => Err(FileDialogError::AlreadyExists),
         Err(error) => Err(FileDialogError::InspectDestination(error)),
     }
+}
+
+fn new_pdf_destination(path: PathBuf) -> Result<PathBuf, FileDialogError> {
+    if !path.is_absolute() {
+        return Err(FileDialogError::InvalidPath);
+    }
+    if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")) {
+        return Err(FileDialogError::UnsupportedPdfFormat);
+    }
+    new_destination(path)
 }
 
 struct DialogApartment;
@@ -195,5 +233,19 @@ mod tests {
         fs::write(&path, b"prior content").unwrap();
         assert!(matches!(new_destination(path.clone()), Err(FileDialogError::AlreadyExists)));
         assert_eq!(fs::read(&path).unwrap(), b"prior content");
+    }
+
+    #[test]
+    fn pdf_selection_is_absolute_pdf_and_new_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let wrong = directory.path().join("문서.hwpx");
+        assert!(matches!(new_pdf_destination(wrong), Err(FileDialogError::UnsupportedPdfFormat)));
+        assert!(matches!(new_pdf_destination("상대.pdf".into()), Err(FileDialogError::InvalidPath)));
+        let target = directory.path().join("문서.PDF");
+        assert_eq!(new_pdf_destination(target.clone()).unwrap(), target);
+        assert!(!target.exists());
+        fs::write(&target, b"original").unwrap();
+        assert!(matches!(new_pdf_destination(target.clone()), Err(FileDialogError::AlreadyExists)));
+        assert_eq!(fs::read(target).unwrap(), b"original");
     }
 }

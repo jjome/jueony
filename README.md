@@ -11,6 +11,8 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 & ./build/rhwp-wrap/target/x86_64-pc-windows-gnu/debug/jueony-editor-native.exe
 ```
 
+검수용 창에서 `Ctrl+O`로 열고, `Ctrl+S`로 저장하며, `Ctrl+Shift+S`로 새 이름을 선택한다. `Ctrl+Shift+E`는 현재 문서를 새 PDF로 내보낸다.
+
 ## 레거시 편집기
 
 이전 WebView/Tauri 편집기, Node 실행기와 전체 검수 자료는 `codex/legacy-webview`에 보존되어 있다. 아래 표의 완료 기록은 기존 편집기의 이관 근거다. [레거시 보존 및 조회](docs/legacy-webview-archive.md)

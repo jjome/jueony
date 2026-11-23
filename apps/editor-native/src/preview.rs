@@ -138,6 +138,13 @@ impl Preview {
         Ok(())
     }
 
+    pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
+        let layout = self.editor.page_layout(self.version, 0..0).map_err(FileError::Document)?;
+        self.editor.export_new_pdf(self.version, 0..layout.total_pages, path)?;
+        self.notice = Some("PDF를 내보냈습니다.");
+        Ok(())
+    }
+
     fn mark_saved(&mut self, receipt: SaveReceipt) {
         self.saved_version = receipt.version;
         self.file = Some(receipt.path);
@@ -337,5 +344,22 @@ mod tests {
         let mut reopened = Preview::new().unwrap();
         reopened.open_file(original).unwrap();
         assert_eq!(reopened.editor.paragraph(reopened.version, FIRST_PARAGRAPH).unwrap(), "한");
+    }
+
+    #[test]
+    fn pdf_export_keeps_the_current_document_dirty_and_at_its_saved_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("원본.hwp");
+        let target = directory.path().join("문서.pdf");
+        let mut preview = Preview::new().unwrap();
+        preview.save_new_file(source.clone()).unwrap();
+        let original = std::fs::read(&source).unwrap();
+        preview.committed_unit('한' as u16);
+
+        preview.export_pdf(target.clone()).unwrap();
+        assert!(std::fs::read(target).unwrap().starts_with(b"%PDF-"));
+        assert_eq!(preview.file_path(), Some(source.as_path()));
+        assert!(preview.has_unsaved_changes());
+        assert_eq!(std::fs::read(source).unwrap(), original);
     }
 }

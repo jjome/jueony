@@ -16,7 +16,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN, VK_LEFT, VK_NEXT, VK_OEM_MINUS,
-    VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP, VK_Y, VK_Z,
+    VK_E, VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -45,11 +45,26 @@ const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
     Open,
     Save,
     SaveNew,
+    ExportPdf,
     Close,
+}
+
+fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
+    if !control {
+        return None;
+    }
+    match key {
+        key if key == VK_O.0 => Some(FileCommand::Open),
+        key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
+        key if key == VK_S.0 => Some(FileCommand::Save),
+        key if key == VK_E.0 && shift => Some(FileCommand::ExportPdf),
+        _ => None,
+    }
 }
 
 struct WindowState {
@@ -253,6 +268,13 @@ impl WindowState {
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
+        if message.message == WM_KEYDOWN && file_shortcut(
+            message.wParam.0 as u16,
+            pressed(VK_CONTROL.0),
+            pressed(VK_SHIFT.0),
+        ).is_some() {
+            return false;
+        }
         !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
             tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
         })
@@ -431,15 +453,9 @@ impl WindowState {
     fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
-        if control && (key == VK_O.0 || key == VK_S.0) {
+        let shift = pressed(VK_SHIFT.0);
+        if let Some(command) = file_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                let command = if key == VK_O.0 {
-                    FileCommand::Open
-                } else if pressed(VK_SHIFT.0) {
-                    FileCommand::SaveNew
-                } else {
-                    FileCommand::Save
-                };
                 self.run_file_command(hwnd, command);
             }
             return true;
@@ -447,7 +463,7 @@ impl WindowState {
         if control && (key == VK_Z.0 || key == VK_Y.0) {
             if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
-                    preview.restore_history(key == VK_Y.0 || pressed(VK_SHIFT.0));
+                    preview.restore_history(key == VK_Y.0 || shift);
                     self.sync_active_tsf(&mut preview);
                     invalidate(hwnd);
                 }
@@ -488,6 +504,7 @@ impl WindowState {
             FileCommand::Open => self.open_file(hwnd),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
+            FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -548,6 +565,19 @@ impl WindowState {
                 show_file_error(hwnd, file_error_message(error));
                 false
             }
+        }
+    }
+
+    fn export_pdf(&self, hwnd: HWND) {
+        let path = match file_dialog::save_new_pdf(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        let result = self.preview.borrow_mut().export_pdf(path);
+        match result {
+            Ok(()) => invalidate(hwnd),
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
     }
 
@@ -679,6 +709,14 @@ mod tests {
     };
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
     use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW};
+
+    #[test]
+    fn pdf_export_requires_both_shortcut_modifiers() {
+        assert_eq!(file_shortcut(VK_E.0, true, true), Some(FileCommand::ExportPdf));
+        assert_eq!(file_shortcut(VK_E.0, true, false), None);
+        assert_eq!(file_shortcut(VK_E.0, false, true), None);
+        assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
+    }
 
     #[test]
     #[ignore = "requires an interactive Windows desktop"]

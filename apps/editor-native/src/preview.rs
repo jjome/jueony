@@ -450,6 +450,73 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn body_note_for_edit(
+        &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {
+        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+            return Ok(None);
+        }
+        self.body_note_at(self.caret, kind)?.map(|address| {
+            let text = self.editor.body_note_text(self.version, address)?.to_owned();
+            Ok((self.version, address, text))
+        }).transpose()
+    }
+
+    fn body_note_at(
+        &self, position: TextPosition, kind: jueony_editor_native::note_editing::BodyNoteKind,
+    ) -> Result<Option<jueony_editor_native::note_editing::BodyNoteAddress>, DocumentError> {
+        let mut target = None;
+        for address in self.editor.body_notes(self.version, position.paragraph)? {
+            if address.kind == kind && address.paragraph == 0
+                && self.editor.body_note_return_position(self.version, address)? == position
+            {
+                if target.replace(address).is_some() {
+                    return Err(DocumentError::Unsupported);
+                }
+            }
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn move_between_endnotes(&mut self, forward: bool) -> Result<bool, DocumentError> {
+        use jueony_editor_native::note_editing::BodyNoteKind::Endnote;
+        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let from = self.body_note_at(self.caret, Endnote)?.ok_or(DocumentError::InvalidRange)?;
+        let Some(target) = self.editor.adjacent_body_note(self.version, from, forward)? else {
+            return Ok(false);
+        };
+        let caret = self.editor.body_note_return_position(self.version, target)?;
+        if self.body_note_at(caret, Endnote)? != Some(target) {
+            return Err(DocumentError::Unsupported);
+        }
+        let page_index = self.editor.caret_rect(self.version, caret)?.page_index;
+        let page = document_page(&self.editor, self.version, page_index)?;
+        self.set_pointer_selection(caret, caret).ok_or(DocumentError::InvalidRange)?;
+        self.page = Some(page);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_body_note_text(
+        &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+        original: &str, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let target = self.body_note_for_edit(address.kind)?;
+        if !target.is_some_and(|(current, owner, text)| current == version && owner == address && text == original) {
+            return Err(DocumentError::InvalidRange);
+        }
+        if original == edited {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(original, edited);
+        let receipt = self.editor.replace_body_note_text(jueony_editor_native::note_editing::ReplaceBodyNoteText {
+            version, address, bytes, replacement,
+        })?;
+        self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: receipt.return_to }));
+        Ok(true)
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

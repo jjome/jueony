@@ -12,6 +12,7 @@ mod host;
 #[path = "domain/services/history.rs"]
 mod history;
 mod jueony;
+pub mod note_editing;
 pub mod layout_audit;
 pub mod macro_recipe;
 pub mod macro_replay;

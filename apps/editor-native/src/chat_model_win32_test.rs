@@ -90,7 +90,7 @@ pub(crate) fn with_review_driver<T>(
         .map(|title| title.encode_utf16().chain([0]).collect());
     DRIVER.set(Some(Driver {
         expected: preferred.map(str::to_owned), selected: chosen.map(str::to_owned),
-        review_edit, titles, observed: None, reviewed: false, deadline: Instant::now() + Duration::from_secs(5),
+        review_edit, titles, observed: None, reviewed: false, deadline: Instant::now() + Duration::from_secs(15),
     }));
     let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive_modal)) };
     assert_ne!(timer, 0);

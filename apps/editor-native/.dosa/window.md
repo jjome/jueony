@@ -38,3 +38,5 @@
 표시, 확정 문자 메시지, 창 크기와 확대율 변경, UI Automation의 최상위 창 탐색, TSF 문단과 캐럿 동기화는 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. 접근성의 문서 본문 요소와 실제 다중 모니터 DPI 이동은 별도로 검증한다. [TSF 어댑터](tsf.md) · [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)
 
 `Ctrl+PageUp`과 `Ctrl+PageDown`은 확대를 유지하며 전후 쪽을 표시한다. 보기 쪽을 바꾸는 동안 문서 버전과 캐럿은 그대로 사용한다.
+
+파일·편집·보기·AI 메뉴는 단축키와 같은 창 명령을 실행한다. 새 문서 명령은 현재 편집의 저장 여부를 확인한 뒤 빈 문서를 열고 기존 파일과의 연결을 해제한다. [Win32 메뉴](document_menu.md)

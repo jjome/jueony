@@ -362,6 +362,16 @@ impl Preview {
     }
 
     /// The UI asks about unsaved changes before attempting to replace the current view.
+    pub fn new_document(&mut self) -> Result<(), DocumentError> {
+        let version = self.editor.create_document()?;
+        self.activate_document(version)?;
+        self.saved_version = Some(version);
+        self.file = None;
+        self.recovered_format = None;
+        self.show_notice("새 문서를 열었습니다.");
+        Ok(())
+    }
+
     pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
         let version = self.editor.open_file(path.clone())?;
         self.activate_document(version).map_err(FileError::Document)?;

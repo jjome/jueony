@@ -20,7 +20,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M,
+    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
     WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
@@ -43,6 +43,7 @@ use crate::{
     agent_review::AgentEditCapture,
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     clipboard::{ClipboardCommand, WindowsClipboard},
+    document_menu::{MenuCommand, install_document_menu},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     model_dialog::{
@@ -76,6 +77,7 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
+    New,
     Open,
     Save,
     SaveNew,
@@ -89,6 +91,7 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
         return None;
     }
     match key {
+        key if key == VK_N.0 && !shift => Some(FileCommand::New),
         key if key == VK_O.0 => Some(FileCommand::Open),
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
@@ -258,6 +261,11 @@ impl Window {
             );
             match hwnd {
                 Ok(hwnd) => {
+                    if let Err(error) = install_document_menu(hwnd) {
+                        let _ = DestroyWindow(hwnd);
+                        let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
+                        return Err(error);
+                    }
                     state.attach_tsf(hwnd);
                     Ok(Self { hwnd, instance, state })
                 }
@@ -347,6 +355,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
+        WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
@@ -371,6 +380,36 @@ unsafe extern "system" fn window_proc(
 }
 
 impl WindowState {
+    fn menu_command(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+        let Some(command) = MenuCommand::from_window_message(wparam, lparam) else { return false };
+        if self.file_prompt.get() {
+            return true;
+        }
+        match command {
+            MenuCommand::New => self.run_file_command(hwnd, FileCommand::New),
+            MenuCommand::Open => self.run_file_command(hwnd, FileCommand::Open),
+            MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
+            MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
+            MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
+            MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
+            MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
+            MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
+            MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
+            MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
+            MenuCommand::Find => self.open_find_dialog(hwnd, FindDialogMode::Find),
+            MenuCommand::Replace => self.open_find_dialog(hwnd, FindDialogMode::Replace),
+            MenuCommand::PreviousPage => self.navigate_document_page(hwnd, PageDirection::Previous),
+            MenuCommand::NextPage => self.navigate_document_page(hwnd, PageDirection::Next),
+            MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
+            MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt),
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite),
+        }
+        true
+    }
+
     fn run_model_command(&self, hwnd: HWND, command: ModelCommand) {
         if self.file_prompt.replace(true) {
             return;
@@ -1003,7 +1042,7 @@ impl WindowState {
             };
             if let Some(command) = clipboard {
                 if state.0 & PREVIOUS_KEY_STATE == 0 {
-                    self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
+                    self.run_clipboard(hwnd, command);
                 }
                 return true;
             }
@@ -1044,6 +1083,10 @@ impl WindowState {
                 invalidate(hwnd);
             }
         }
+    }
+
+    fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
+        self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
     }
 
     fn navigate_document_page(&self, hwnd: HWND, direction: PageDirection) {
@@ -1088,6 +1131,7 @@ impl WindowState {
             return;
         }
         match command {
+            FileCommand::New => self.new_document(hwnd),
             FileCommand::Open => self.open_file(hwnd),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
@@ -1121,6 +1165,21 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
+    fn new_document(&self, hwnd: HWND) {
+        if !self.confirm_document_change(hwnd) {
+            return;
+        }
+        let result = self.preview.borrow_mut().new_document();
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.view.set(View::fit());
+                self.refresh_file_view(hwnd);
+            }
+            Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
         }
     }
 
@@ -1258,9 +1317,8 @@ impl WindowState {
         let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
             name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
         });
-        if let Some(title) = title {
-            let _ = unsafe { SetWindowTextW(hwnd, PCWSTR(title.as_ptr())) };
-        }
+        let text = title.as_ref().map_or(w!("Jueony"), |title| PCWSTR(title.as_ptr()));
+        let _ = unsafe { SetWindowTextW(hwnd, text) };
         invalidate(hwnd);
     }
 
@@ -1366,7 +1424,7 @@ mod tests {
     use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetDlgItem, IDOK, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        GetDlgItem, GetMenu, GetMenuItemCount, IDOK, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW,
         SetDlgItemTextW, WM_COMMAND,
     };
 
@@ -1380,6 +1438,8 @@ mod tests {
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
         assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print));
         assert_eq!(file_shortcut(VK_P.0, false, false), None);
+        assert_eq!(file_shortcut(VK_N.0, true, false), Some(FileCommand::New));
+        assert_eq!(file_shortcut(VK_N.0, true, true), None);
         assert_eq!(model_shortcut(VK_M.0, true, true), Some(ModelCommand::Prompt));
         assert_eq!(model_shortcut(VK_R.0, true, true), Some(ModelCommand::Rewrite));
         assert_eq!(model_shortcut(VK_M.0, true, false), None);
@@ -1495,6 +1555,34 @@ mod tests {
         assert_eq!(name, "Jueony");
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
+        verify_document_menu(&window);
+    }
+
+    fn verify_document_menu(window: &Window) {
+        let menu = unsafe { GetMenu(window.hwnd) };
+        assert_eq!(unsafe { GetMenuItemCount(Some(menu)) }, 4);
+        let scratch = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("menu-source.hwpx");
+        window.state.preview.borrow_mut().save_new_file(source.clone()).unwrap();
+        let original = std::fs::read(&source).unwrap();
+        let before = window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        let invoke = |command: MenuCommand, data: LPARAM| unsafe {
+            SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(data))
+        };
+        invoke(MenuCommand::New, LPARAM(1));
+        assert!(window.state.preview.borrow().is_current_version(before));
+        invoke(MenuCommand::New, LPARAM(0));
+        {
+            let preview = window.state.preview.borrow();
+            assert!(preview.file_path().is_none());
+            assert!(!preview.has_unsaved_changes());
+            assert!(!preview.is_current_version(before));
+            assert!(preview.paragraph_snapshot().unwrap().text.is_empty());
+        }
+        assert_eq!(std::fs::read(source).unwrap(), original);
+        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('한' as usize)), Some(LPARAM(1))) };
+        invoke(MenuCommand::Undo, LPARAM(0));
+        assert!(window.state.preview.borrow().paragraph_snapshot().unwrap().text.is_empty());
     }
 
     fn verify_find_dialog_workflow(window: &Window) {

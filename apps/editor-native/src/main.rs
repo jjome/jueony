@@ -7,6 +7,8 @@ mod auto_recovery;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
+mod document_menu;
+#[cfg(windows)]
 mod file_dialog;
 #[cfg(windows)]
 mod find_dialog;

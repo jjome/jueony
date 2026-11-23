@@ -4,6 +4,8 @@
 
 Windows x64와 PowerShell 7에서 휴대 패키지를 검증하고 패키지의 실제 `jueony-doc.exe`로 HWP·HWPX를 검사한다. 두 원본은 쪽 수를 미리 아는 검수용 문서로 지정한다. 선택한 쪽의 PDF를 새 파일로 만들고 로컬 Poppler `pdfinfo.exe`로 열어 쪽 수를 확인한다. `pdfinfo.exe`는 검수 PC의 도구이며 패키지는 자체 구성 그대로 사용한다. [CLI 계약](../apps/editor-native/.dosa/bin/jueony-doc.md)
 
+2026년 11월 24일 `8130bd3d` 리비전으로 Windows GNU release를 잠금 파일과 캐시에서 다시 빌드했다. 패키지 매니페스트 SHA-256은 `7d8a94ef63ebf19fb7779229fe0fea6728c7573caf376db772803c61c6fe6db4`다. 한국어 이름의 합성 HWP와 HWPX에서 각각 2쪽을 검사하고 해당 쪽의 PDF를 Poppler로 열어 1쪽임을 확인했다. 범위 초과와 기존 출력 경로를 거절했고 두 원본과 패키지 바이트를 보존했다. `build/rhwp-wrap/native-checkpoint-8130bd3d-verified/release-check.json`의 SHA-256은 `bc3b83cbb711d61c6577925a77d74332e7982199dcfbfd074b3a158e5dd3b0e5`다. 이 보고서는 패키지 CLI 실행을 다룬다.
+
 ## 실행
 
 별도로 보관한 패키지 매니페스트 SHA-256을 준비한다. 아래 예시에서 `$packageDirectory`, `$trustedManifestSha256`, `$hwpFixture`, `$hwpxFixture`는 검수하는 릴리스와 문서에 맞게 지정한다. `-ProbePage`는 두 문서에 모두 존재하는 1부터 시작하는 쪽 번호다. `-OutputDirectory`에는 기존 로컬 부모 폴더 아래의 새 이름을 사용한다.

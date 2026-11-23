@@ -61,6 +61,7 @@ pub(crate) enum MenuCommand {
     ParagraphSplit,
     CreateHeader,
     CreateFooter,
+    InsertSymbol,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -101,6 +102,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),

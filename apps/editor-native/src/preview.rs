@@ -868,9 +868,14 @@ impl Preview {
             self.apply_edit(result);
             return true;
         }
-        let Some(character) = self.decode_unit(unit).filter(|character| !character.is_control()) else {
+        self.decode_unit(unit).is_some_and(|character| self.insert_character(character))
+    }
+
+    pub fn insert_character(&mut self, character: char) -> bool {
+        if character.is_control() {
             return false;
-        };
+        }
+        self.cancel_pending_input();
         let at = self.active_byte();
         match self.active_selection() {
             Ok(range) => self.replace(range.unwrap_or(at..at), character.encode_utf8(&mut [0; 4])),
@@ -1387,6 +1392,24 @@ mod tests {
         preview.delete();
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "한글");
         assert!(preview.selected_bytes().unwrap().is_none());
+    }
+
+    #[test]
+    fn inserting_a_symbol_replaces_one_scalar_and_keeps_a_single_undo_step() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한📝글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        let before = preview.version;
+        assert!(!preview.committed_unit(0xd800));
+        assert!(preview.insert_character('※'));
+        assert!(!preview.committed_unit(0xdc00));
+        assert_eq!(preview.version.revision, before.revision + 1);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한※글");
+        preview.restore_history(false);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
     }
 
     #[test]

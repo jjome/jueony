@@ -75,6 +75,7 @@ use crate::{
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
+    workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
 };
 
@@ -101,6 +102,7 @@ enum FileCommand {
     ExportPdf,
     Print,
     Recover,
+    ChatHistory,
     Close,
 }
 
@@ -477,6 +479,7 @@ impl WindowState {
             MenuCommand::FitPage => self.change_view(hwnd, |view, _, _, _| *view = View::fit()),
             MenuCommand::ActualSize => self.change_view(hwnd, |view, _, _, _| view.actual_size()),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
+            MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
@@ -1326,6 +1329,7 @@ impl WindowState {
             FileCommand::ExportPdf => self.export_pdf(hwnd),
             FileCommand::Print => self.print_document(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
+            FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1347,6 +1351,22 @@ impl WindowState {
             return;
         }
         self.open_document_path(hwnd, path);
+    }
+
+    fn open_chat_history(&self, hwnd: HWND) {
+        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+            let directory = profile.existing()?.ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
+            let store = WorkspaceStore::open(&directory)?;
+            let state = store.state();
+            let workspace = state.active_workspace().and_then(|id| state.workspace(id))
+                .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
+            show_workspace_chat(hwnd, workspace, workspace.active_thread())?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.set_notice(hwnd, error.to_string());
+        }
     }
 
     fn prepare_recent_menu(&self, wparam: WPARAM, lparam: LPARAM) -> bool {

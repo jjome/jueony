@@ -65,6 +65,8 @@ mod tsf;
 #[cfg(windows)]
 mod window;
 #[cfg(windows)]
+mod workspace_chat_view;
+#[cfg(windows)]
 mod workspace_dialog;
 
 #[cfg(windows)]

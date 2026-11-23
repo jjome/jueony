@@ -43,6 +43,7 @@ pub(crate) enum MenuCommand {
     PageSetup,
     InsertPng,
     ModelWithReference,
+    WorkspaceChat,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -82,6 +83,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     ]),
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
+        (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),

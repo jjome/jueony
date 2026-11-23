@@ -351,21 +351,6 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
-    fn paragraph_style(&self, document: &Document, paragraph: Paragraph) -> Result<u8, DocumentError> {
-        document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
-    }
-
-    fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
-        Ok(document.paragraph_style_declarations())
-    }
-
-    fn set_paragraph_style(
-        &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
-    ) -> Result<bool, DocumentError> {
-        document.set_body_paragraph_style(body_paragraph(paragraph), style_id)
-            .map(|edit| edit.changed).map_err(edit_error)
-    }
-
     fn paragraph_numbering(&self, document: &Document, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         let numbering = document.body_paragraph_numbering(body_paragraph(paragraph)).map_err(edit_error)?;
         Ok(numbering.map(|value| ParagraphNumbering {

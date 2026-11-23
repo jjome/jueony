@@ -917,14 +917,6 @@ impl Document {
         self.inner.body_paragraph_geometry(paragraph)
     }
 
-    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
-        self.inner.body_paragraph_style(paragraph)
-    }
-
-    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
-        self.inner.paragraph_style_declarations()
-    }
-
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
     }
@@ -933,12 +925,6 @@ impl Document {
         &mut self, paragraph: BodyParagraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_paragraph_numbering(paragraph, numbering)
-    }
-
-    pub fn set_body_paragraph_style(
-        &mut self, paragraph: BodyParagraph, style: u8,
-    ) -> Result<AppliedEdit, EditDocumentError> {
-        self.inner.set_body_paragraph_style(paragraph, style)
     }
 
     pub fn set_body_paragraph_geometry(

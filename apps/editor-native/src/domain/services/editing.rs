@@ -125,28 +125,6 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
-    pub(crate) fn paragraph_style(
-        &self, document: &EngineDocument<E>, paragraph: Paragraph,
-    ) -> Result<u8, DocumentError> {
-        self.engine.paragraph_style(&document.document, paragraph)
-    }
-
-    pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
-        self.engine.paragraph_style_declarations(&document.document)
-    }
-
-    pub(crate) fn set_paragraph_style(
-        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
-        style_id: u8,
-    ) -> Result<DocumentVersion, DocumentError> {
-        if version != document.version() {
-            return Err(DocumentError::StaleVersion);
-        }
-        self.record_optional_change(document, |engine, doc| {
-            engine.set_paragraph_style(doc, paragraph, style_id).map(|changed| ((), changed))
-        }).map(|(version, ())| version)
-    }
-
     pub(crate) fn paragraph_numbering(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<ParagraphNumbering>, DocumentError> {

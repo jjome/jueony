@@ -5,7 +5,6 @@ mod body_paste;
 mod cell_find;
 mod cell_search_geometry;
 mod nested_cell;
-mod body_fonts;
 mod header_footer;
 mod page_break;
 mod page_setup;

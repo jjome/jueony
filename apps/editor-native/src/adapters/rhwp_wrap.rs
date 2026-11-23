@@ -104,6 +104,28 @@ fn engine_story_pages(pages: HeaderFooterPages) -> rhwp_wrap::HeaderFooterPages 
     }
 }
 
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
+
+fn bookmark_error(error: rhwp_wrap::BodyBookmarkError) -> DocumentError {
+    use rhwp_wrap::BodyBookmarkError::*;
+    match error {
+        NotFound | InvalidName | InvalidPosition => DocumentError::InvalidRange,
+        DuplicateName | UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn engine_bookmark(address: BodyBookmarkAddress) -> rhwp_wrap::BodyBookmarkAddress {
+    rhwp_wrap::BodyBookmarkAddress { anchor: body_paragraph(address.anchor), control: address.control }
+}
+
+fn app_bookmark(address: rhwp_wrap::BodyBookmarkAddress) -> BodyBookmarkAddress {
+    BodyBookmarkAddress {
+        anchor: Paragraph { section: address.anchor.section, index: address.anchor.paragraph },
+        control: address.control,
+    }
+}
+
 fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
@@ -862,6 +884,29 @@ impl DocumentEngine for RhwpWrap {
         document.insert_inline_png(engine_position(at), rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0), png)
             .map(|_| ())
             .map_err(picture_error)
+    }
+
+    fn body_bookmarks(&self, document: &Document) -> Result<Vec<BodyBookmark>, DocumentError> {
+        Ok(document.body_bookmarks().map_err(bookmark_error)?.into_iter().map(|bookmark| {
+            let address = app_bookmark(bookmark.address);
+            BodyBookmark {
+                address,
+                position: TextPosition { paragraph: address.anchor, byte: bookmark.position.byte },
+                name: bookmark.name,
+            }
+        }).collect())
+    }
+
+    fn add_body_bookmark(&self, document: &mut Document, at: TextPosition, name: &str) -> Result<BodyBookmarkAddress, DocumentError> {
+        document.add_body_bookmark(engine_position(at), name).map(app_bookmark).map_err(bookmark_error)
+    }
+
+    fn rename_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress, name: &str) -> Result<bool, DocumentError> {
+        document.rename_body_bookmark(engine_bookmark(address), name).map_err(bookmark_error)
+    }
+
+    fn delete_body_bookmark(&self, document: &mut Document, address: BodyBookmarkAddress) -> Result<(), DocumentError> {
+        document.delete_body_bookmark(engine_bookmark(address)).map_err(bookmark_error)
     }
 
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

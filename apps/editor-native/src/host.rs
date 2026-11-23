@@ -1,3 +1,4 @@
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
@@ -303,6 +304,31 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_inline_png(doc, version, at, width, height, png)
+    }
+
+    pub(crate) fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
+        self.editing.body_bookmarks(self.current_document(version)?)
+    }
+
+    pub(crate) fn add_body_bookmark(
+        &mut self, version: DocumentVersion, at: TextPosition, name: &str,
+    ) -> Result<BodyBookmarkReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_body_bookmark(document, version, at, name)
+    }
+
+    pub(crate) fn rename_body_bookmark(
+        &mut self, version: DocumentVersion, address: BodyBookmarkAddress, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.rename_body_bookmark(document, version, address, name)
+    }
+
+    pub(crate) fn delete_body_bookmark(
+        &mut self, version: DocumentVersion, address: BodyBookmarkAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_body_bookmark(document, version, address)
     }
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

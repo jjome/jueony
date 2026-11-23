@@ -284,6 +284,20 @@ impl Jueony {
         self.host.layout(version, pages)
     }
 
+    /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
+    pub fn section_default_tab_spacing(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_default_tab_spacing(version, section)
+    }
+
+    /// Changes a section's default tab interval in one undoable edit.
+    pub fn set_section_default_tab_spacing(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_default_tab_spacing(version, section, spacing)
+    }
+
     pub fn section_page_setup(
         &self,
         version: DocumentVersion,

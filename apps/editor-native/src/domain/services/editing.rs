@@ -484,6 +484,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_default_tab_spacing(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_default_tab_spacing(&document.document, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_default_tab_spacing(document, section, spacing)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -592,6 +610,14 @@ mod tests {
         }
 
         fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_default_tab_spacing(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

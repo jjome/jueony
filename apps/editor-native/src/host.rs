@@ -335,6 +335,19 @@ impl Host {
         self.editing.layout(doc, pages)
     }
 
+    pub(crate) fn section_default_tab_spacing(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.editing.section_default_tab_spacing(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_default_tab_spacing(document, version, section, spacing)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         version: DocumentVersion,

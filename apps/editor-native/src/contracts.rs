@@ -226,6 +226,12 @@ pub(crate) trait DocumentEngine {
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
+    fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

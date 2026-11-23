@@ -75,6 +75,7 @@ pub(crate) enum MenuCommand {
     MergeTableCells,
     SplitTableCell,
     PrintOrdered,
+    SectionDefaultTabs,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -99,6 +100,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),

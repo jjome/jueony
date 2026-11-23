@@ -4,6 +4,7 @@ mod body_paste;
 mod header_footer;
 mod page_break;
 mod page_setup;
+mod section_tabs;
 mod paragraph_alignment;
 mod pictures;
 mod preservation;

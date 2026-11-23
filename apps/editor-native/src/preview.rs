@@ -126,6 +126,27 @@ impl Preview {
         Ok((self.version, section, setup))
     }
 
+    pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(DocumentError::Unsupported);
+        }
+        let section = self.active_section();
+        Ok((self.version, section, self.editor.section_default_tab_spacing(self.version, section)?))
+    }
+
+    pub(crate) fn apply_section_tabs(
+        &mut self, captured: (DocumentVersion, usize, PageLength), spacing: PageLength,
+    ) -> Result<(), DocumentError> {
+        if self.current_section_tabs()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_default_tab_spacing(captured.0, captured.1, spacing)?;
+        if version != self.version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
+    }
+
     pub(crate) fn apply_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {

@@ -124,6 +124,7 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    SectionDefaultTabs,
     InsertPng,
     InsertSymbol,
     InsertTable,
@@ -529,6 +530,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
@@ -1568,6 +1570,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
@@ -1896,6 +1899,30 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        }
+    }
+
+    fn change_section_tabs(&self, hwnd: HWND) {
+        let Ok(captured) = self.preview.borrow().current_section_tabs() else {
+            return self.set_notice(hwnd, "구역 기본 탭 간격을 읽을 수 없습니다.");
+        };
+        let value = crate::story_dialog::edit_single_line(
+            hwnd, "구역 기본 탭 간격", "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string(),
+        );
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "구역 기본 탭 간격 창을 열 수 없습니다."),
+        };
+        let Ok(value) = value.trim().parse::<u32>() else {
+            return self.set_notice(hwnd, "탭 간격을 HWPUNIT 정수로 입력하세요.");
+        };
+        let result = self.preview.borrow_mut().apply_section_tabs(captured, jueony_editor_native::PageLength(value));
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
         }
     }
 

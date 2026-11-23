@@ -993,6 +993,16 @@ impl Document {
         self.inner.section_page_setup(section)
     }
 
+    pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
+        self.inner.section_default_tab_spacing(section)
+    }
+
+    pub fn set_section_default_tab_spacing(
+        &mut self, section: usize, spacing: PageLength,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_default_tab_spacing(section, spacing)
+    }
+
     /// Replace the page setup of one supported body section. Returns true when
     /// the stored geometry changed and can be saved with its existing content.
     pub fn set_section_page_setup(

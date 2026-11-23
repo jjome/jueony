@@ -154,6 +154,23 @@ pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+fn engine_table_date_step(step: crate::model::TableDateStep) -> rhwp_wrap::TableDateStep {
+    use crate::model::TableDateStep;
+    match step {
+        TableDateStep::Days(n) => rhwp_wrap::TableDateStep::Days(n),
+        TableDateStep::Months(n) => rhwp_wrap::TableDateStep::Months(n),
+        TableDateStep::Years(n) => rhwp_wrap::TableDateStep::Years(n),
+    }
+}
+
+fn table_date_error(error: rhwp_wrap::TableDateFillError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableDateFillError::InvalidRange => DocumentError::InvalidRange,
+        rhwp_wrap::TableDateFillError::InvalidDate => DocumentError::InvalidTableDate,
+        rhwp_wrap::TableDateFillError::Edit(error) => edit_error(error),
+    }
+}
+
 fn engine_table_precision(precision: crate::model::TablePrecision) -> rhwp_wrap::TablePrecision {
     use crate::model::TablePrecision;
     match precision {
@@ -372,6 +389,12 @@ impl DocumentEngine for RhwpWrap {
             .map(|_| ()).map_err(table_calculation_error)
     }
 
+    fn preview_table_dates(
+        &self, document: &Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_dates(engine_cell(seed), through, engine_table_date_step(step)).map_err(table_date_error)
+    }
+
     fn preview_table_integers(
         &self, document: &Document, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {
@@ -387,7 +410,7 @@ impl DocumentEngine for RhwpWrap {
     fn edit_table_values(
         &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
-        use crate::model::{TableDateStep, TableValueEdit, TableValueOutcome};
+        use crate::model::{TableValueEdit, TableValueOutcome};
         match edit {
             TableValueEdit::Calculate { target, formula, precision, group_thousands } => {
                 let target = engine_cell(target);
@@ -399,16 +422,8 @@ impl DocumentEngine for RhwpWrap {
                 Ok((TableValueOutcome::Calculated(result), changed))
             }
             TableValueEdit::FillDates { seed, through, step } => {
-                let step = match step {
-                    TableDateStep::Days(n) => rhwp_wrap::TableDateStep::Days(n),
-                    TableDateStep::Months(n) => rhwp_wrap::TableDateStep::Months(n),
-                    TableDateStep::Years(n) => rhwp_wrap::TableDateStep::Years(n),
-                };
-                let changed = document.fill_table_dates(engine_cell(seed), through, step).map_err(|error| match error {
-                    rhwp_wrap::TableDateFillError::InvalidRange => DocumentError::InvalidRange,
-                    rhwp_wrap::TableDateFillError::InvalidDate => DocumentError::InvalidTableDate,
-                    rhwp_wrap::TableDateFillError::Edit(error) => edit_error(error),
-                })?;
+                let changed = document.fill_table_dates(engine_cell(seed), through, engine_table_date_step(step))
+                    .map_err(table_date_error)?;
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
             }
         }

@@ -264,6 +264,12 @@ impl Host {
         self.editing.fill_table_formulas(doc, version, request)
     }
 
+    pub(crate) fn preview_table_dates(
+        &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_dates(self.current_document(version)?, seed, through, step)
+    }
+
     pub(crate) fn preview_table_integers(
         &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
     ) -> Result<Vec<String>, DocumentError> {

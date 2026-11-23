@@ -933,6 +933,13 @@ impl Document {
         self.inner.fill_table_integers(first, through)
     }
 
+    /// Read the proposed dates without changing the document.
+    pub fn preview_table_dates(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.inner.preview_table_dates(seed, through, step)
+    }
+
     /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD seed.
     /// Month and year steps clamp to the last day of each destination month.
     /// Returns the number of cells whose text changed.

@@ -878,6 +878,20 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
+        self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.paragraph_style_declarations()
+    }
+
+    pub fn set_body_paragraph_style(
+        &mut self, paragraph: BodyParagraph, style: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }

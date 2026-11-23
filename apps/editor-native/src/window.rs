@@ -45,6 +45,7 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 use crate::{
     agent_review::AgentEditCapture,
     auto_recovery::{AutoRecovery, RecoveryUpdate},
+    chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
     document_menu::{MenuCommand, install_document_menu},
     file_dialog,
@@ -180,6 +181,7 @@ struct ModelPreferences {
 struct PendingModelRequest {
     worker: ModelJob,
     edit: Option<AgentEditCapture>,
+    recording: Option<ChatRecording>,
 }
 
 #[derive(Clone, Default)]
@@ -594,6 +596,7 @@ impl WindowState {
                 None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
+        let recording = if edit.is_none() { capture_chat_recording(&prompt) } else { None };
         let references = if let Some((mut store, source)) = source {
             match approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
@@ -613,7 +616,7 @@ impl WindowState {
         };
         match worker {
             Ok(worker) => {
-                self.model_job.replace(Some(PendingModelRequest { worker, edit }));
+                self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
                 self.last_provider.set(provider);
                 let mut preferences = self.model_preferences.borrow_mut();
                 preferences.retain(|saved| saved.provider != provider);
@@ -634,23 +637,41 @@ impl WindowState {
         {
             return;
         }
-        let Some(PendingModelRequest { worker, edit }) = self.model_job.borrow_mut().take() else { return };
+        let Some(PendingModelRequest { worker, edit, recording }) = self.model_job.borrow_mut().take() else { return };
         let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         match worker.finish() {
             Ok(Ok(result)) => match edit {
                 Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
-                None => match show_model_response(hwnd, &result.selection, &result.text) {
-                    Ok(()) => self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(result.selection.provider()))),
-                    Err(error) => self.set_notice(hwnd, error.to_string()),
-                },
+                None => self.present_model_response(hwnd, &result.selection, &result.text, recording),
             },
             Ok(Err(error)) => self.set_notice(hwnd, error.to_string()),
             Err(_) => self.set_notice(hwnd, "AI 요청 작업이 중단됐습니다."),
         }
         self.file_prompt.set(false);
         self.tsf_update(hwnd);
+    }
+
+    fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
+        if let Err(error) = show_model_response(hwnd, model, text) {
+            return self.set_notice(hwnd, error.to_string());
+        }
+        if let Some(recording) = recording {
+            let prompt: Vec<_> = format!("이 질문과 응답을 다음 업무 채팅에 저장할까요?\n\n{}", recording.destination())
+                .encode_utf16().chain([0]).collect();
+            let save = unsafe {
+                MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("업무 채팅에 저장"),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+            } == IDYES;
+            if save {
+                return match recording.save(text) {
+                    Ok(()) => self.set_notice(hwnd, "질문과 응답을 해당 업무 채팅에 저장했습니다."),
+                    Err(error) => self.set_notice(hwnd, error.to_string()),
+                };
+            }
+        }
+        self.set_notice(hwnd, format!("{} 응답을 확인했습니다.", provider_label(model.provider())));
     }
 
     fn review_agent_edit(&self, hwnd: HWND, capture: AgentEditCapture, replacement: String) {
@@ -1598,6 +1619,11 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     let store = WorkspaceStore::open(&directory)?;
     let selected = select_workspace_citation(hwnd, &store, WorkspaceStore::read_linked_document)?;
     Ok(selected.map(|source| (store, source)))
+}
+
+fn capture_chat_recording(prompt: &str) -> Option<ChatRecording> {
+    let path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
+    ChatRecording::capture(&path, prompt).ok().flatten()
 }
 
 fn approve_reference_request(

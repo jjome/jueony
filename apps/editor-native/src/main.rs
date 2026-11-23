@@ -5,6 +5,8 @@ mod agent_review;
 #[cfg(windows)]
 mod auto_recovery;
 #[cfg(windows)]
+mod chat_record;
+#[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
 mod document_menu;

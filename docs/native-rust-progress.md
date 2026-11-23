@@ -70,7 +70,7 @@
 | <a id="nr-15"></a>NR-15 | 그림·도형·글상자·개체 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 편집 메뉴에서 정적 PNG를 본문에 삽입하고 Direct2D 배율·투명도로 표시. 양형식 재열기·Undo/Redo·PNG 원본 보존 확인. 그림 선택·속성·도형·수식 진행 중. · [Windows 인라인 PNG 삽입·표시](evidence/native-rust/nr-15-inline-png.md) · [Windows PNG 선택 창](../apps/editor-native/.dosa/image_file_dialog.md) |
 | <a id="nr-16"></a>NR-16 | 메뉴·문서 탭·단축키·접근성 | [NR-02](#nr-02) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일·편집·보기·AI 기본 메뉴와 공통 명령, 새 문서·실행 취소를 실제 창에서 검증. 탭·패널·스크린리더 및 문맥 비교 진행 중. · [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | <a id="nr-17"></a>NR-17 | 파일 권한·원본 보호·복구 | [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 자동 게시, 파일 메뉴 선택 복원·폐기, 실제 편집기 자식 강제 종료 후 HWP/HWPX 시작 복원과 원본 보존 검증. 최근 목록과 복잡 문서 회귀 진행 중. · [Windows 복구 저장소·관리·강제 종료](evidence/native-rust/nr-17-recovery-store.md) |
-| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅·연결 폴더 UI와 재실행, 승인된 질문·응답 한 번의 상태 갱신과 잠금·다른 프로세스 회귀 검증. AI 결과 저장 UI 및 사용자 환경 가져오기는 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [질문·응답 한 번에 저장](../apps/editor-native/.dosa/workspaces/exchange_tests.md) |
+| <a id="nr-18"></a>NR-18 | 업무·채팅·폴더와 설정 복원 | [NR-16](#nr-16) · [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | 업무·채팅 및 연결 폴더 UI와 재실행. AI 응답을 확인한 뒤 명시적으로 승인하면 같은 업무·채팅·버전에 원문 두 건을 저장. 채팅 조회·사용자 환경 가져오기는 진행 중. · [Windows 업무·채팅 저장](evidence/native-rust/nr-18-workspace-store.md) · [AI 질문과 응답 저장 승인](../apps/editor-native/.dosa/chat_record.md) |
 | <a id="nr-19"></a>NR-19 | 모아찍기·문서 검사·CLI·MCP | [NR-07](#nr-07) · [NR-12](#nr-12) · [NR-13](#nr-13) | ◐ 진행 | ◐ 부분 | — | HWP/HWPX 쪽 구조 조회와 선택 범위 PDF CLI, 원본·출력 보존 검증. 모아찍기·기관 검사·MCP 진행 중. · [Windows 문서 검사·PDF CLI](evidence/native-rust/nr-19-document-cli.md) |
 
 <a id="phase-3"></a>
@@ -96,7 +96,7 @@
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [G005](<features/01-workspaces.md#g005>) 업무 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 관리](evidence/native-rust/nr-18-workspace-store.md) |
-| [G006](<features/01-workspaces.md#g006>) 업무별 독립 채팅 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 관리](evidence/native-rust/nr-18-workspace-store.md) |
+| [G006](<features/01-workspaces.md#g006>) 업무별 독립 채팅 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 관리](../apps/editor-native/.dosa/workspace_dialog.md) · [질문과 응답 저장](../apps/editor-native/.dosa/chat_record.md) |
 | [G007](<features/01-workspaces.md#g007>) 여러 로컬 폴더 연결과 계층 트리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md) |
 | [G008](<features/01-workspaces.md#g008>) 폴더 연결 해제 시 원본 유지 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md) |
 

@@ -49,6 +49,7 @@ pub(crate) enum MenuCommand {
     CompareBody,
     InsertRowAbove,
     InsertRowBelow,
+    MacroLibrary,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -94,6 +95,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
+        (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
     ]),
     (w!("AI(&A)"), &[
         (MenuCommand::ModelPrompt, w!("AI 요청 열기\tCtrl+Shift+M")),

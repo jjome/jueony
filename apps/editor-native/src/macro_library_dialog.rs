@@ -1,0 +1,303 @@
+use std::cell::{Cell, RefCell};
+use std::fmt;
+
+use jueony_editor_native::macro_store::MacroDefinition;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::{
+    BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW,
+    ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, EndDialog, GetDlgItem,
+    GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL,
+    IDOK, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_ERR, LB_GETCURSEL,
+    SendMessageW, SetDlgItemTextW, SetWindowLongPtrW, WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND,
+    WM_INITDIALOG, WS_BORDER, WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    WS_VSCROLL,
+};
+use windows::core::{Error, PCWSTR};
+
+const WORKSPACE: u16 = 610;
+const DEFINITIONS: u16 = 611;
+const NAME: u16 = 612;
+const NEEDLE: u16 = 613;
+const REPLACEMENT: u16 = 614;
+const STATUS: u16 = 615;
+const NEW: u16 = 616;
+const RUN: u16 = 617;
+const DELETE: u16 = 618;
+const CANCEL: u16 = IDCANCEL.0 as u16;
+const SELECTED: isize = IDOK.0 as isize;
+const FAILED: isize = 3;
+const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum MacroLibraryAction {
+    NewDefinition,
+    Run(usize),
+    Delete(usize),
+}
+
+#[derive(Debug)]
+pub(crate) enum MacroLibraryDialogError {
+    InvalidOwner,
+    InvalidSnapshot,
+    DisplayUnavailable,
+    Windows(Error),
+}
+
+impl fmt::Display for MacroLibraryDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::InvalidOwner | Self::Windows(_) => "저장된 반복 치환 정의를 열 수 없습니다.",
+            Self::InvalidSnapshot => "이 업무의 저장된 정의 목록을 확인하세요.",
+            Self::DisplayUnavailable => "선택한 정의의 이름과 템플릿을 정확히 표시할 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for MacroLibraryDialogError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Windows(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<Error> for MacroLibraryDialogError {
+    fn from(error: Error) -> Self {
+        Self::Windows(error)
+    }
+}
+
+/// Returns an intent against exactly the caller's immutable definition list.
+pub(crate) fn show_macro_library(
+    owner: HWND, workspace_name: &str, definitions: &[MacroDefinition],
+) -> Result<Option<MacroLibraryAction>, MacroLibraryDialogError> {
+    windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+    let mut process = 0;
+    let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
+    if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
+        return Err(MacroLibraryDialogError::InvalidOwner);
+    }
+    if workspace_name.trim().is_empty() || workspace_name.chars().any(char::is_control)
+        || definitions.first().is_some_and(|first| definitions.iter().any(|other| other.workspace() != first.workspace()))
+    {
+        return Err(MacroLibraryDialogError::InvalidSnapshot);
+    }
+    let state = Catalog {
+        workspace_name, definitions, displayed: Cell::new(None),
+        action: Cell::new(None), failure: RefCell::new(None),
+    };
+    let instance = unsafe { GetModuleHandleW(None)? };
+    let template = native_template();
+    // The aligned template and the borrowed list live through the synchronous modal loop.
+    let result = unsafe {
+        DialogBoxIndirectParamW(
+            Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
+            Some(dialog_proc), LPARAM((&state as *const Catalog<'_>) as isize),
+        )
+    };
+    if let Some(error) = state.failure.into_inner() {
+        return Err(error);
+    }
+    match result {
+        SELECTED => state.action.get().map(Some).ok_or(MacroLibraryDialogError::DisplayUnavailable),
+        result if result == CANCEL as isize => Ok(None),
+        _ => Err(Error::from_thread().into()),
+    }
+}
+
+struct Catalog<'a> {
+    workspace_name: &'a str,
+    definitions: &'a [MacroDefinition],
+    displayed: Cell<Option<usize>>,
+    action: Cell<Option<MacroLibraryAction>>,
+    failure: RefCell<Option<MacroLibraryDialogError>>,
+}
+
+unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
+    if message == WM_INITDIALOG {
+        let state = unsafe { &*(parameter.0 as *const Catalog<'_>) };
+        unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
+        match initialize(window, state) {
+            Ok(cancel) => {
+                let _ = unsafe { SetFocus(Some(cancel)) };
+                return 0;
+            }
+            Err(error) => fail(window, state, error),
+        }
+        return 1;
+    }
+    let id = word.0 as u16;
+    let notification = (word.0 >> 16) as u32;
+    if message == WM_CLOSE || (message == WM_COMMAND && id == CANCEL && notification == 0) {
+        let _ = unsafe { EndDialog(window, CANCEL as isize) };
+        return 1;
+    }
+    if message != WM_COMMAND {
+        return 0;
+    }
+    let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const Catalog<'_>).as_ref() };
+    let Some(state) = state else { return 0 };
+    let result = match (id, notification) {
+        (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
+        (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
+        (RUN | DELETE, 0) => choose_displayed(window, state, id),
+        _ => return 0,
+    };
+    if let Err(error) = result {
+        fail(window, state, error);
+    }
+    1
+}
+
+fn initialize(window: HWND, state: &Catalog<'_>) -> Result<HWND, MacroLibraryDialogError> {
+    set_exact_text(window, WORKSPACE, state.workspace_name)?;
+    let list = unsafe { GetDlgItem(Some(window), DEFINITIONS.into())? };
+    for (index, definition) in state.definitions.iter().enumerate() {
+        let label = terminated(definition.name());
+        let row = unsafe { SendMessageW(list, LB_ADDSTRING, None, Some(LPARAM(label.as_ptr() as isize))) };
+        if usize::try_from(row.0).ok() != Some(index) {
+            return Err(MacroLibraryDialogError::DisplayUnavailable);
+        }
+    }
+    refresh_selection(window, state)?;
+    Ok(unsafe { GetDlgItem(Some(window), CANCEL.into())? })
+}
+
+fn selected_index(window: HWND, state: &Catalog<'_>) -> Result<Option<usize>, MacroLibraryDialogError> {
+    let list = unsafe { GetDlgItem(Some(window), DEFINITIONS.into())? };
+    let row = unsafe { SendMessageW(list, LB_GETCURSEL, None, None) }.0;
+    if row == LB_ERR as isize {
+        return Ok(None);
+    }
+    usize::try_from(row).ok().filter(|index| *index < state.definitions.len()).map(Some)
+        .ok_or(MacroLibraryDialogError::DisplayUnavailable)
+}
+
+fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibraryDialogError> {
+    let index = selected_index(window, state)?;
+    let fields = index.map_or([(NAME, ""), (NEEDLE, ""), (REPLACEMENT, "")], |index| detail_fields(&state.definitions[index]));
+    for (id, value) in fields {
+        set_exact_text(window, id, value)?;
+    }
+    let status = match (index, state.definitions.is_empty()) {
+        (Some(_), _) => "",
+        (None, true) => "저장된 정의가 없습니다.",
+        (None, false) => "정의를 선택하세요.",
+    };
+    set_exact_text(window, STATUS, status)?;
+    for id in [RUN, DELETE] {
+        let button = unsafe { GetDlgItem(Some(window), id.into())? };
+        let _ = unsafe { EnableWindow(button, index.is_some()) };
+    }
+    state.displayed.set(index);
+    Ok(())
+}
+
+fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(), MacroLibraryDialogError> {
+    let index = selected_index(window, state)?;
+    if index != state.displayed.get() {
+        // The new row needs its own explicit action after its details become visible.
+        return refresh_selection(window, state);
+    }
+    let Some(index) = index else { return Ok(()) };
+    for (id, value) in detail_fields(&state.definitions[index]) {
+        verify_text(window, id, &terminated(value))?;
+    }
+    let action = if command == RUN { MacroLibraryAction::Run(index) } else { MacroLibraryAction::Delete(index) };
+    close_with(window, state, action)
+}
+
+fn close_with(window: HWND, state: &Catalog<'_>, action: MacroLibraryAction) -> Result<(), MacroLibraryDialogError> {
+    state.action.set(Some(action));
+    Ok(unsafe { EndDialog(window, SELECTED)? })
+}
+
+fn detail_fields(definition: &MacroDefinition) -> [(u16, &str); 3] {
+    [(NAME, definition.name()), (NEEDLE, definition.needle_template()), (REPLACEMENT, definition.replacement_template())]
+}
+
+fn fail(window: HWND, state: &Catalog<'_>, error: MacroLibraryDialogError) {
+    *state.failure.borrow_mut() = Some(error);
+    let _ = unsafe { EndDialog(window, FAILED) };
+}
+
+fn terminated(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain([0]).collect()
+}
+
+fn set_exact_text(window: HWND, id: u16, value: &str) -> Result<(), MacroLibraryDialogError> {
+    let expected = terminated(value);
+    unsafe { SetDlgItemTextW(window, id.into(), PCWSTR(expected.as_ptr()))? };
+    verify_text(window, id, &expected)
+}
+
+fn verify_text(window: HWND, id: u16, expected: &[u16]) -> Result<(), MacroLibraryDialogError> {
+    let field = unsafe { GetDlgItem(Some(window), id.into())? };
+    let length = i32::try_from(expected.len() - 1).map_err(|_| MacroLibraryDialogError::DisplayUnavailable)?;
+    if unsafe { GetWindowTextLengthW(field) } != length {
+        return Err(MacroLibraryDialogError::DisplayUnavailable);
+    }
+    let mut actual = vec![0; expected.len()];
+    if unsafe { GetWindowTextW(field, &mut actual) } != length || actual != expected {
+        return Err(MacroLibraryDialogError::DisplayUnavailable);
+    }
+    Ok(())
+}
+
+fn native_template() -> Vec<u32> {
+    const STATIC: u16 = 0x0082;
+    const EDIT: u16 = 0x0081;
+    const BUTTON: u16 = 0x0080;
+    const LIST: u16 = 0x0083;
+    const LABEL: u16 = u16::MAX;
+    const TAB: u32 = WS_TABSTOP.0;
+    const READ_ONLY: u32 = TAB | WS_BORDER.0 | ES_READONLY as u32;
+    const LINE: u32 = READ_ONLY | ES_AUTOHSCROLL as u32;
+    const WRAPPED: u32 = READ_ONLY | WS_VSCROLL.0 | (ES_MULTILINE | ES_AUTOVSCROLL) as u32;
+    const LIST_STYLE: u32 = TAB | WS_BORDER.0 | WS_VSCROLL.0 | (LBS_NOINTEGRALHEIGHT | LBS_NOTIFY) as u32;
+    let controls = [
+        (LABEL, STATIC, [12, 13, 35, 12], 0, "업무"),
+        (WORKSPACE, EDIT, [52, 10, 318, 15], LINE, ""),
+        (LABEL, STATIC, [12, 37, 120, 12], 0, "저장된 정의"),
+        (DEFINITIONS, LIST, [12, 54, 120, 145], LIST_STYLE, ""),
+        (LABEL, STATIC, [145, 37, 66, 12], 0, "선택한 이름"),
+        (NAME, EDIT, [214, 34, 156, 15], LINE, ""),
+        (LABEL, STATIC, [145, 55, 225, 12], 0, "찾을 템플릿"),
+        (NEEDLE, EDIT, [145, 70, 225, 53], WRAPPED, ""),
+        (LABEL, STATIC, [145, 132, 225, 12], 0, "바꿀 템플릿"),
+        (REPLACEMENT, EDIT, [145, 147, 225, 52], WRAPPED, ""),
+        (STATUS, STATIC, [12, 210, 358, 17], 0, ""),
+        (NEW, BUTTON, [12, 233, 78, 18], TAB, "새 정의"),
+        (RUN, BUTTON, [118, 233, 78, 18], TAB, "실행 준비"),
+        (DELETE, BUTTON, [204, 233, 78, 18], TAB, "삭제 요청"),
+        (CANCEL, BUTTON, [292, 233, 78, 18], TAB | BS_DEFPUSHBUTTON as u32, "취소"),
+    ];
+    let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 262, 0, 0];
+    units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
+    units.extend("Segoe UI".encode_utf16().chain([0]));
+    for (id, class, bounds, style, text) in controls {
+        if units.len() % 2 != 0 {
+            units.push(0);
+        }
+        let style = style | (WS_CHILD | WS_VISIBLE).0;
+        units.extend([style as u16, (style >> 16) as u16, 0, 0]);
+        units.extend(bounds);
+        units.extend([id, 0xffff, class]);
+        units.extend(text.encode_utf16().chain([0, 0]));
+    }
+    units.chunks(2).map(|pair| u32::from(pair[0]) | (u32::from(pair.get(1).copied().unwrap_or(0)) << 16)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_owner_cannot_display_the_catalog() {
+        assert!(matches!(show_macro_library(HWND::default(), "업무", &[]), Err(MacroLibraryDialogError::InvalidOwner)));
+    }
+}

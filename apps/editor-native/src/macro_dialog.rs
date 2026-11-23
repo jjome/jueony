@@ -33,6 +33,12 @@ pub(crate) struct MacroDialogInput {
     pub(crate) variables: BTreeMap<String, String>,
 }
 
+pub(crate) struct MacroDefinitionInput {
+    pub(crate) name: String,
+    pub(crate) needle: String,
+    pub(crate) replacement: String,
+}
+
 #[derive(Debug)]
 pub(crate) enum MacroDialogError {
     InvalidOwner,
@@ -56,20 +62,53 @@ impl std::error::Error for MacroDialogError {
 
 /// Collects checked input for a document preview, which the caller owns.
 pub(crate) fn read_macro_recipe(owner: HWND) -> Result<Option<MacroDialogInput>, MacroDialogError> {
+    read_template_recipe(owner, None)
+}
+
+pub(crate) fn read_template_recipe(
+    owner: HWND, templates: Option<(&str, &str)>,
+) -> Result<Option<MacroDialogInput>, MacroDialogError> {
+    match read_dialog(owner, Mode::Run(templates))? {
+        Some(Input::Run(input)) => Ok(Some(input)),
+        None => Ok(None),
+        _ => Err(MacroDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+    }
+}
+
+pub(crate) fn read_macro_definition(owner: HWND) -> Result<Option<MacroDefinitionInput>, MacroDialogError> {
+    match read_dialog(owner, Mode::Define)? {
+        Some(Input::Definition(input)) => Ok(Some(input)),
+        None => Ok(None),
+        _ => Err(MacroDialogError::Windows(Error::from_hresult(E_UNEXPECTED))),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Run(Option<(&'a str, &'a str)>),
+    Define,
+}
+
+enum Input {
+    Run(MacroDialogInput),
+    Definition(MacroDefinitionInput),
+}
+
+fn read_dialog(owner: HWND, mode: Mode<'_>) -> Result<Option<Input>, MacroDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(MacroDialogError::InvalidOwner);
     }
-    let state = DialogState::default();
-    let template = native_template();
+    let state = DialogState { mode, accepted: RefCell::new(None), failure: RefCell::new(None) };
+    let template = native_template(mode);
     let instance = unsafe { GetModuleHandleW(None) }.map_err(MacroDialogError::Windows)?;
     // Both the DWORD-aligned template and the input state live through the modal loop.
     let result = unsafe {
         DialogBoxIndirectParamW(
             Some(HINSTANCE(instance.0)), template.as_ptr().cast::<DLGTEMPLATE>(), Some(owner),
-            Some(dialog_proc), LPARAM((&state as *const DialogState) as isize),
+            Some(dialog_proc), LPARAM((&state as *const DialogState<'_>) as isize),
         )
     };
     if let Some(error) = state.failure.into_inner() {
@@ -83,17 +122,17 @@ pub(crate) fn read_macro_recipe(owner: HWND) -> Result<Option<MacroDialogInput>,
     }
 }
 
-#[derive(Default)]
-struct DialogState {
-    accepted: RefCell<Option<MacroDialogInput>>,
+struct DialogState<'a> {
+    mode: Mode<'a>,
+    accepted: RefCell<Option<Input>>,
     failure: RefCell<Option<Error>>,
 }
 
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, parameter: LPARAM) -> isize {
     if message == WM_INITDIALOG {
-        let state = unsafe { &*(parameter.0 as *const DialogState) };
+        let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
         unsafe { SetWindowLongPtrW(window, STATE, parameter.0) };
-        if let Err(error) = initialize(window) {
+        if let Err(error) = initialize(window, state.mode) {
             fail(window, state, error);
         }
         return 1;
@@ -106,7 +145,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if command != Some(ACCEPT) {
         return 0;
     }
-    let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const DialogState).as_ref() };
+    let state = unsafe { (GetWindowLongPtrW(window, STATE) as *const DialogState<'_>).as_ref() };
     let Some(state) = state else { return 0 };
     if let Err(error) = accept(window, state) {
         fail(window, state, error);
@@ -114,17 +153,24 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     1
 }
 
-fn initialize(window: HWND) -> WinResult<()> {
-    for (id, max) in [(NEEDLE, TEMPLATE_UNITS), (REPLACEMENT, TEMPLATE_UNITS), (VARIABLES, VARIABLE_UNITS)] {
+fn initialize(window: HWND, mode: Mode<'_>) -> WinResult<()> {
+    let last_limit = if matches!(mode, Mode::Define) { 512 } else { VARIABLE_UNITS };
+    for (id, max) in [(NEEDLE, TEMPLATE_UNITS), (REPLACEMENT, TEMPLATE_UNITS), (VARIABLES, last_limit)] {
         let field = unsafe { GetDlgItem(Some(window), id.into())? };
         // A native paste cut at the edit limit must still be above the accepted size.
         unsafe { SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(max + 1)), None) };
     }
+    if let Mode::Run(Some((needle, replacement))) = mode {
+        for (id, value) in [(NEEDLE, needle), (REPLACEMENT, replacement)] {
+            let value: Vec<_> = value.encode_utf16().chain([0]).collect();
+            unsafe { SetDlgItemTextW(window, id.into(), PCWSTR(value.as_ptr()))? };
+        }
+    }
     Ok(())
 }
 
-fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
-    match read_input(window) {
+fn accept(window: HWND, state: &DialogState<'_>) -> WinResult<()> {
+    match read_input(window, state.mode) {
         Ok(input) => {
             *state.accepted.borrow_mut() = Some(input);
             unsafe { EndDialog(window, ACCEPT as isize) }
@@ -134,11 +180,24 @@ fn accept(window: HWND, state: &DialogState) -> WinResult<()> {
     }
 }
 
-fn read_input(window: HWND) -> Result<MacroDialogInput, InputError> {
+fn read_input(window: HWND, mode: Mode<'_>) -> Result<Input, InputError> {
     let needle = read_text(window, NEEDLE, TEMPLATE_UNITS)?;
     let replacement = read_text(window, REPLACEMENT, TEMPLATE_UNITS)?;
-    let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
-    build_input(&needle, &replacement, &variables)
+    match mode {
+        Mode::Run(_) => {
+            let variables = read_text(window, VARIABLES, VARIABLE_UNITS)?;
+            build_input(&needle, &replacement, &variables).map(Input::Run)
+        }
+        Mode::Define => {
+            let name = read_text(window, VARIABLES, 512)?;
+            if name.trim() != name || name.is_empty() || name.chars().any(char::is_control) {
+                return Err(InputError::Field(VARIABLES, "양끝 공백 없이 정의 이름을 입력하세요.".into()));
+            }
+            BodyReplacementRecipe::new(&needle, &replacement)
+                .map_err(|error| InputError::Field(NEEDLE, error.to_string()))?;
+            Ok(Input::Definition(MacroDefinitionInput { name, needle, replacement }))
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -207,12 +266,12 @@ fn show_error(window: HWND, id: u16, message: &str) -> WinResult<()> {
     Ok(())
 }
 
-fn fail(window: HWND, state: &DialogState, error: Error) {
+fn fail(window: HWND, state: &DialogState<'_>, error: Error) {
     *state.failure.borrow_mut() = Some(error);
     let _ = unsafe { EndDialog(window, FAILED) };
 }
 
-fn native_template() -> Vec<u32> {
+fn native_template(mode: Mode<'_>) -> Vec<u32> {
     const STATIC: u16 = 0x0082;
     const EDIT: u16 = 0x0081;
     const BUTTON: u16 = 0x0080;
@@ -221,21 +280,24 @@ fn native_template() -> Vec<u32> {
     const FIELD: u32 = TAB | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
     const MULTILINE: u32 = FIELD | WS_VSCROLL.0 | WS_HSCROLL.0
         | (ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL) as u32;
+    let define = matches!(mode, Mode::Define);
     let controls = [
         (LABEL, STATIC, [12, 14, 72, 12], 0, "찾을 템플릿"),
         (NEEDLE, EDIT, [86, 11, 258, 15], FIELD, ""),
         (LABEL, STATIC, [12, 37, 72, 12], 0, "바꿀 템플릿"),
         (REPLACEMENT, EDIT, [86, 34, 258, 15], FIELD, ""),
         (LABEL, STATIC, [12, 57, 332, 18], 0, "${name}은 변수 값을, $$는 $ 문자 하나를 넣습니다."),
-        (LABEL, STATIC, [12, 81, 332, 14], 0, "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)"),
-        (VARIABLES, EDIT, [12, 97, 332, 80], MULTILINE, ""),
-        (STATUS, STATIC, [12, 184, 332, 30], 0, ""),
-        (ACCEPT, BUTTON, [198, 221, 68, 18], TAB | BS_DEFPUSHBUTTON as u32, "미리보기"),
-        (CANCEL, BUTTON, [276, 221, 68, 18], TAB, "취소"),
+        (LABEL, STATIC, [12, 81, 332, 14], 0, if define { "정의 이름" } else { "변수 값 (한 줄에 이름=값, 값의 공백은 그대로 유지)" }),
+        (VARIABLES, EDIT, [12, 97, 332, if define { 15 } else { 80 }], if define { FIELD } else { MULTILINE }, ""),
+        (STATUS, STATIC, [12, if define { 119 } else { 184 }, 332, 30], 0, ""),
+        (ACCEPT, BUTTON, [198, if define { 152 } else { 221 }, 68, 18], TAB | BS_DEFPUSHBUTTON as u32,
+            if define { "정의 저장" } else { "미리보기" }),
+        (CANCEL, BUTTON, [276, if define { 152 } else { 221 }, 68, 18], TAB, "취소"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 356, 250, 0, 0];
-    units.extend("본문 반복 치환".encode_utf16().chain([0, 9]));
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 356, if define { 180 } else { 250 }, 0, 0];
+    let title = if define { "새 반복 치환 정의" } else { "본문 반복 치환" };
+    units.extend(title.encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {
         if units.len() % 2 != 0 {

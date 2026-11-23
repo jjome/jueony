@@ -9,7 +9,8 @@ use std::time::Instant;
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, SectionPageSetup, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
-use jueony_editor_native::workspaces::WorkspaceStore;
+use jueony_editor_native::macro_store::MacroStore;
+use jueony_editor_native::workspaces::{WorkspaceId, WorkspaceStore};
 use sha2::{Digest, Sha256};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -55,7 +56,8 @@ use crate::{
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_dimensions,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
-    macro_dialog::read_macro_recipe,
+    macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
+    macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_macro_edit, confirm_model_request,
         show_document_comparison, show_model_response,
@@ -109,6 +111,7 @@ enum FileCommand {
     ChatHistory,
     MacroReplace,
     CompareBody,
+    MacroLibrary,
     Close,
 }
 
@@ -491,6 +494,7 @@ impl WindowState {
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
+            MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
             MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
             MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
@@ -1364,6 +1368,7 @@ impl WindowState {
             FileCommand::CompareBody => self.compare_document(hwnd),
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
+            FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -1431,6 +1436,10 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        self.apply_reviewed_macro(hwnd, input);
+    }
+
+    fn apply_reviewed_macro(&self, hwnd: HWND, input: MacroDialogInput) {
         let proposal = self.preview.borrow().preview_macro(&input.recipe, &input.variables);
         let proposal = match proposal {
             Ok(proposal) => proposal,
@@ -1450,6 +1459,60 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
+    fn open_macro_library(&self, hwnd: HWND) {
+        let result = (|| -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
+            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+            let directory = profile.existing()?.ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
+            let mut workspaces = WorkspaceStore::open(&directory)?;
+            let revision = workspaces.state().revision();
+            let active = workspaces.state().active_workspace().and_then(|id| workspaces.state().workspace(id))
+                .ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
+            let workspace = active.id();
+            let location = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions)?;
+            let store = location.existing()?.map(|path| MacroStore::open(&path)).transpose()?;
+            let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
+            let Some(action) = show_macro_library(hwnd, active.name(), &definitions)? else { return Ok(None) };
+            match action {
+                MacroLibraryAction::NewDefinition => {
+                    let Some(definition) = read_macro_definition(hwnd)? else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = MacroStore::open(&location.ensure()?)?;
+                    store.save(workspace, &definition.name, &definition.needle, &definition.replacement)?;
+                    Ok(Some("이 업무의 반복 치환 정의를 저장했습니다."))
+                }
+                MacroLibraryAction::Run(index) => {
+                    let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
+                    let input = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?;
+                    let Some(input) = input else { return Ok(None) };
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.apply_reviewed_macro(hwnd, input);
+                    Ok(None)
+                }
+                MacroLibraryAction::Delete(index) => {
+                    let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;
+                    let question: Vec<_> = format!("이 업무에서 선택한 반복 치환 정의를 삭제할까요?\n\n{}", definition.name())
+                        .encode_utf16().chain([0]).collect();
+                    let confirmed = unsafe {
+                        MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("반복 치환 정의 삭제"),
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+                    } == IDYES;
+                    if !confirmed {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
+                    let removed = store.remove(workspace, definition)?;
+                    Ok(Some(if removed { "선택한 치환 정의를 삭제했습니다." } else { "선택한 치환 정의가 이미 없습니다." }))
+                }
+            }
+        })();
+        match result {
+            Ok(Some(notice)) => self.set_notice(hwnd, notice),
+            Ok(None) => {}
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
@@ -1810,6 +1873,17 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
 fn capture_chat_recording(prompt: &str) -> Option<ChatRecording> {
     let path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
     ChatRecording::capture(&path, prompt).ok().flatten()
+}
+
+fn current_macro_workspace(
+    store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    store.refresh()?;
+    if store.state().active_workspace() == Some(workspace) && store.state().revision() == revision {
+        Ok(())
+    } else {
+        Err("작업하는 동안 업무가 바뀌었습니다. 반복 치환 정의를 다시 선택하세요.".into())
+    }
 }
 
 fn approve_reference_request(

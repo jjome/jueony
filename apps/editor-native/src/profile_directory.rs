@@ -17,6 +17,7 @@ pub(crate) enum ProfileArea {
     ModelCredentials,
     Workspaces,
     RecentDocuments,
+    MacroDefinitions,
 }
 
 impl ProfileArea {
@@ -26,6 +27,7 @@ impl ProfileArea {
             Self::ModelCredentials => "ModelCredentials",
             Self::Workspaces => "Workspaces",
             Self::RecentDocuments => "RecentDocuments",
+            Self::MacroDefinitions => "MacroDefinitions",
         }
     }
 }

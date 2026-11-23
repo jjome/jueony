@@ -11,6 +11,9 @@ impl EngineDocument {
         {
             return Err(EditDocumentError::InvalidRange);
         }
+        if first == last && inserted.len() == 1 {
+            return self.replace_text(TextRange { paragraph: first, bytes: start.byte..end.byte }, inserted[0]);
+        }
         if inserted.iter().any(|text| text.chars().any(char::is_control)) {
             return Err(EditDocumentError::UnsupportedContent);
         }
@@ -45,14 +48,11 @@ impl EngineDocument {
             paragraph: BodyParagraph { paragraph: first.paragraph + splits, ..first },
             byte: if splits == 0 { start.byte + inserted[0].len() } else { inserted[splits].len() },
         };
-        let changed = joins != 0 || splits != 0 || original.text[start.byte..end.byte] != *inserted[0];
-        if changed {
-            let mut expected: Vec<_> = inserted.iter().map(|text| text.to_string()).collect();
-            expected[0].insert_str(0, prefix);
-            expected[splits].push_str(suffix);
-            self.apply_body_paste(first, joins, selection_start..selection_end, &inserted.concat(), &expected)?;
-        }
-        Ok(AppliedEdit { changed, affected_from: first, insertion_end: Some(caret) })
+        let mut expected: Vec<_> = inserted.iter().map(|text| text.to_string()).collect();
+        expected[0].insert_str(0, prefix);
+        expected[splits].push_str(suffix);
+        self.apply_body_paste(first, joins, selection_start..selection_end, &inserted.concat(), &expected)?;
+        Ok(AppliedEdit { changed: true, affected_from: first, insertion_end: Some(caret) })
     }
 
     fn apply_body_paste(

@@ -8,13 +8,14 @@ use jueony_editor_native::workspaces::WorkspaceStore;
 use serde_json::Value;
 
 const EXPORT: &str = r#"{
+  "format":"jueony-webview-workspace-export","exportVersion":1,"state":{
   "version":1,"activeWorkspaceId":"a",
   "workspaces":[{"id":"a","name":"회계","activeChatId":"a2"},{"id":"b","name":"총무","activeChatId":"b1"}],
   "chats":[
     {"id":"a1","workspaceId":"a","title":"이전","messages":[]},
     {"id":"a2","workspaceId":"a","title":"검토","messages":[{"id":"m1","role":"user","text":"회계 원문 📝"}]},
     {"id":"b1","workspaceId":"b","title":"기록","messages":[{"id":"m2","role":"assistant","text":"총무 원문"}]}
-  ]
+  ]}
 }"#;
 
 fn preview(source: &Path) -> Output {
@@ -100,4 +101,33 @@ fn public_import_preserves_changed_source_and_corrupt_or_existing_destination() 
     assert!(!import(&source, destination.path(), digest).status.success());
     assert_eq!(fs::read(&target).unwrap(), published);
     assert_eq!(fs::read(&source).unwrap(), EXPORT.as_bytes());
+}
+
+#[test]
+fn public_preview_requires_an_explicit_versioned_webview_export_projection() {
+    use sha2::{Digest, Sha256};
+
+    let trial = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    let source = trial.path().join("사용자 지정.json");
+    let envelope: Value = serde_json::from_str(EXPORT).unwrap();
+    let raw = envelope["state"].to_string();
+    let foreign = EXPORT.replace("jueony-webview-workspace-export", "other-export");
+    let unknown_version = EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":9");
+    let duplicate = EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":1,\"exportVersion\":1");
+    let extra = EXPORT.replace("\"activeWorkspaceId\":\"a\"", "\"activeWorkspaceId\":\"a\",\"folders\":[]");
+    let mut positional = envelope.clone();
+    positional["state"]["workspaces"][0] = serde_json::json!(["a", "회계", "a2"]);
+    for rejected in [raw, foreign, unknown_version, duplicate, extra, positional.to_string()] {
+        fs::write(&source, &rejected).unwrap();
+        assert!(!preview(&source).status.success());
+        let digest = format!("{:x}", Sha256::digest(rejected.as_bytes()));
+        assert!(!import(&source, destination.path(), &digest).status.success());
+        assert_eq!(fs::read(&source).unwrap(), rejected.as_bytes());
+        assert_eq!(fs::read_dir(destination.path()).unwrap().count(), 0);
+    }
+    let database = trial.path().join("synthetic.log");
+    fs::write(&database, EXPORT).unwrap();
+    assert!(!preview(&database).status.success());
+    assert_eq!(fs::read(database).unwrap(), EXPORT.as_bytes());
 }

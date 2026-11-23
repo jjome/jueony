@@ -1,24 +1,31 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::{MessageRole, WorkspaceChange, WorkspaceCommand, WorkspaceState, WorkspaceStoreError};
 
+const EXPORT_FORMAT: &str = "jueony-webview-workspace-export";
+
 #[derive(Deserialize)]
-struct Header {
-    version: u32,
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LegacyExport {
+    format: String,
+    export_version: u32,
+    state: LegacyProfile,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyProfile {
+    version: u32,
     active_workspace_id: Option<String>,
     workspaces: Vec<LegacyWorkspace>,
     chats: Vec<LegacyChat>,
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyWorkspace {
     id: String,
     name: String,
@@ -26,7 +33,7 @@ struct LegacyWorkspace {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct LegacyChat {
     id: String,
     workspace_id: String,
@@ -35,6 +42,7 @@ struct LegacyChat {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct LegacyMessage {
     id: String,
     role: MessageRole,
@@ -42,13 +50,33 @@ struct LegacyMessage {
 }
 
 pub(super) fn convert(bytes: &[u8]) -> Result<WorkspaceState, WorkspaceStoreError> {
-    use WorkspaceStoreError::{InvalidLegacyProfile, UnsupportedLegacyVersion};
+    use WorkspaceStoreError::{InvalidLegacyProfile, UnsupportedLegacyExportVersion, UnsupportedLegacyVersion};
 
-    let header: Header = serde_json::from_slice(bytes).map_err(|_| InvalidLegacyProfile)?;
-    if header.version != 1 {
-        return Err(UnsupportedLegacyVersion(header.version));
+    {
+        let json: Value = serde_json::from_slice(bytes).map_err(|_| InvalidLegacyProfile)?;
+        let state = json.get("state").ok_or(InvalidLegacyProfile)?;
+        let workspaces = state.get("workspaces").and_then(Value::as_array).ok_or(InvalidLegacyProfile)?;
+        let chats = state.get("chats").and_then(Value::as_array).ok_or(InvalidLegacyProfile)?;
+        let chats_are_objects = chats.iter().all(|chat| {
+            chat.get("messages").and_then(Value::as_array)
+                .is_some_and(|messages| messages.iter().all(Value::is_object))
+        });
+        if !workspaces.iter().all(Value::is_object) || !chats_are_objects {
+            return Err(InvalidLegacyProfile);
+        }
     }
-    let source: LegacyProfile = serde_json::from_slice(bytes).map_err(|_| InvalidLegacyProfile)?;
+    // Deserialize the original bytes so duplicate object keys are rejected.
+    let export: LegacyExport = serde_json::from_slice(bytes).map_err(|_| InvalidLegacyProfile)?;
+    if export.format != EXPORT_FORMAT {
+        return Err(InvalidLegacyProfile);
+    }
+    if export.export_version != 1 {
+        return Err(UnsupportedLegacyExportVersion(export.export_version));
+    }
+    let source = export.state;
+    if source.version != 1 {
+        return Err(UnsupportedLegacyVersion(source.version));
+    }
     let mut chats_by_workspace = HashMap::<&str, Vec<&LegacyChat>>::new();
     let mut chat_ids = HashSet::new();
     for chat in &source.chats {

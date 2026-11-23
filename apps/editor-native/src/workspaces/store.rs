@@ -25,6 +25,7 @@ pub enum WorkspaceStoreError {
     CorruptSnapshot,
     InvalidLegacyProfile,
     UnsupportedLegacyVersion(u32),
+    UnsupportedLegacyExportVersion(u32),
     ImportDestinationExists,
     LegacySourceChanged,
     TooLarge,
@@ -51,6 +52,7 @@ impl fmt::Display for WorkspaceStoreError {
             CorruptSnapshot => "업무 저장 데이터를 확인할 수 없습니다.",
             InvalidLegacyProfile => "이전 업무 내보내기 파일의 데이터나 업무 연결을 확인할 수 없습니다.",
             UnsupportedLegacyVersion(_) => "이 버전의 이전 업무 내보내기 파일을 가져올 수 없습니다.",
+            UnsupportedLegacyExportVersion(_) => "지원하지 않는 이전 업무 내보내기 형식 버전입니다.",
             ImportDestinationExists => "이미 업무 데이터가 있는 프로필에는 가져올 수 없습니다.",
             LegacySourceChanged => "미리 보기 이후 이전 업무 파일이 변경되었습니다.",
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
@@ -175,15 +177,20 @@ impl WorkspaceStore {
         Ok((settings.selection().clone(), consent))
     }
 
-    /// Imports the workspace and chat fields of a v1 legacy IndexedDB JSON export.
-    /// The source is read-only, and the destination must have no native snapshot.
-    pub fn import_legacy_profile(&mut self, source: &Path) -> Result<(), WorkspaceStoreError> {
-        self.import_legacy(source, None)
-    }
-
     /// Verifies the exact source bytes reviewed in a previous preview before publishing.
     pub fn import_previewed_legacy_profile(&mut self, source: &Path, sha256: &str) -> Result<(), WorkspaceStoreError> {
-        self.import_legacy(source, Some(sha256))
+        if self.snapshot_bytes.is_some() {
+            return Err(WorkspaceStoreError::ImportDestinationExists);
+        }
+        let (_source, bytes) = read_legacy_source(source)?;
+        if sha256 != legacy_digest(&bytes) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
+        }
+        let imported = super::legacy_import::convert(&bytes)?;
+        self.update(|next| {
+            *next = imported;
+            Ok(((), true))
+        })
     }
 
     /// Validates an export and summarizes its supported fields without opening a destination.
@@ -198,21 +205,6 @@ impl WorkspaceStore {
     /// Summarizes the already loaded snapshot without touching disk.
     pub fn summary(&self) -> Vec<ImportedWorkspaceSummary> {
         summarize(&self.state)
-    }
-
-    fn import_legacy(&mut self, source: &Path, expected_digest: Option<&str>) -> Result<(), WorkspaceStoreError> {
-        if self.snapshot_bytes.is_some() {
-            return Err(WorkspaceStoreError::ImportDestinationExists);
-        }
-        let (_source, bytes) = read_legacy_source(source)?;
-        if expected_digest.is_some_and(|expected| expected != legacy_digest(&bytes)) {
-            return Err(WorkspaceStoreError::LegacySourceChanged);
-        }
-        let imported = super::legacy_import::convert(&bytes)?;
-        self.update(|next| {
-            *next = imported;
-            Ok(((), true))
-        })
     }
 
     /// Publishes the exact approved question and answer in one revision of the active chat.
@@ -354,7 +346,10 @@ fn legacy_digest(bytes: &[u8]) -> String {
 fn read_legacy_source(source: &Path) -> Result<(File, Vec<u8>), WorkspaceStoreError> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
-    if !source.is_absolute() {
+    if !source.is_absolute()
+        || !source.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+        || !source.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))
+    {
         return Err(WorkspaceStoreError::InvalidEntry);
     }
     const SHARE_READ: u32 = 1;

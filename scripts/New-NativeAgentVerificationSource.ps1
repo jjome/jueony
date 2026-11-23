@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [switch]$TableFill
+    [switch]$TableFill,
+    [switch]$OpenAiPdf
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,6 +33,85 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);', '').
         Replace('    let (address, result) = std::thread::spawn(move || {', '    let result = std::thread::spawn(move || {').
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
+}
+
+if ($TableFill -and $OpenAiPdf) { throw 'Choose one verification overlay.' }
+
+if ($OpenAiPdf) {
+    Update-Source 'reference_pdf_win32_driver.rs' {
+        param($text)
+        $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
+        $end = $text.IndexOf('    DRIVE.take();', $start)
+        if ($start -lt 0 -or $end -le $start) { throw 'The PDF driver entry was not found.' }
+        $drive = @'
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, KillTimer, SetTimer};
+    unsafe extern "system" fn poll(owner: HWND, _: u32, _: usize, _: u32) {
+        for title in ["연결된 참고 문서 선택", "참고 자료 인용문 선택", "참고 자료 인용문 전송 확인"] {
+            let title = title.encode_utf16().chain([0]).collect::<Vec<_>>();
+            let Ok(dialog) = (unsafe { FindWindowExW(None, None, windows::core::w!("#32770"), PCWSTR(title.as_ptr())) }) else {
+                continue;
+            };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+                continue;
+            }
+            if !exercise(dialog) {
+                let _ = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            return;
+        }
+    }
+    let timer = unsafe { SetTimer(Some(owner), 132, 25, Some(poll)) };
+    assert_ne!(timer, 0);
+    let result = invoke();
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+'@
+        $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
+    }
+    Update-Source 'window_model_agent_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $wire = @'
+            let input = scratch.path().join(format!("{scenario}.hwpx"));
+'@
+        $wireFilter = @'
+            if std::env::var("JUEONY_VERIFY_SCENARIO").as_deref() != Ok(scenario) {
+                continue;
+            }
+            let input = scratch.path().join(format!("{scenario}.hwpx"));
+'@
+        $pdfLoop = @'
+    for case in [Approved, Cancelled, OtherChat, ChangedModel, ChangedDestination, ReplacedSource] {
+'@
+        $pdfFilter = @'
+    let case = match std::env::var("JUEONY_VERIFY_SCENARIO").as_deref() {
+        Ok("Approved") => Approved,
+        Ok("Cancelled") => Cancelled,
+        Ok("OtherChat") => OtherChat,
+        Ok("ChangedModel") => ChangedModel,
+        Ok("ChangedDestination") => ChangedDestination,
+        Ok("ReplacedSource") => ReplacedSource,
+        _ => panic!("Expected one PDF review scenario"),
+    };
+    {
+'@
+        $pdfFinal = @'
+    assert_eq!(std::fs::read(&path).unwrap(), b"replaced while reviewing");
+'@
+        $pdfPreserve = @'
+    let expected_pdf = if case == ReplacedSource { b"replaced while reviewing".as_slice() } else { &pdf };
+    assert_eq!(std::fs::read(&path).unwrap(), expected_pdf);
+    println!("pdf {case:?}: scope, dispatch and source bytes verified");
+'@
+        $updated = $text.Replace($wire, $wireFilter).Replace(
+            '            assert_eq!(std::fs::read(input).unwrap(), original);',
+            "            assert_eq!(std::fs::read(input).unwrap(), original);`n            println!(`"wire {scenario}: tool contract and source bytes verified`");"
+        ).Replace($pdfLoop, $pdfFilter).Replace($pdfFinal, $pdfPreserve)
+        if (!$updated.Contains('wire {scenario}: tool contract') -or !$updated.Contains('expected_pdf')) {
+            throw 'Could not add scenario selection and preservation checks.'
+        }
+        $updated
+    }
+    return
 }
 
 if ($TableFill) {

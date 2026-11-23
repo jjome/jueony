@@ -14,6 +14,9 @@ use crate::{Paragraph, TextPosition};
 
 #[path = "cell_view_state.rs"]
 mod cell_view_state;
+#[path = "header_footer_view_state.rs"]
+mod header_footer_view_state;
+pub use header_footer_view_state::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
 pub use cell_view_state::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
     EngineCellViewResolver, NestedTableOwner, StoredCellSelection,

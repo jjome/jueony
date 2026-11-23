@@ -1,14 +1,46 @@
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
     ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
     ProviderPort, RequestBudget,
-    winhttp::{Endpoint, post_json},
+    winhttp::{Endpoint, MAX_RESPONSE_BYTES, post_json},
 };
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
+const MAX_BODY_TOOL_CALLS: usize = 32;
+
+pub struct OpenAiBodyToolCall {
+    pub call_id: String,
+    pub slot: usize,
+    pub replacement: String,
+}
+
+#[derive(Deserialize)]
+struct ToolResponse<'a> {
+    status: &'a str,
+    #[serde(default, borrow)]
+    output: Vec<ToolOutput<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ToolOutput<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    status: Option<&'a str>,
+    name: Option<&'a str>,
+    call_id: Option<&'a str>,
+    arguments: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BodyToolArguments {
+    slot: usize,
+    replacement: String,
+}
 
 pub struct OpenAiResponses {
     endpoint: Endpoint,
@@ -17,6 +49,49 @@ pub struct OpenAiResponses {
 impl OpenAiResponses {
     pub fn new() -> Self {
         Self { endpoint: Endpoint::Official(ProviderId::OpenAiResponses) }
+    }
+
+    /// Decodes a complete tool-only Responses payload. This entry point performs no I/O.
+    pub fn decode_body_tool_response(
+        bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<Vec<OpenAiBodyToolCall>, ModelFailure> {
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        if bytes.len() > MAX_RESPONSE_BYTES {
+            return Err(ModelFailure::ResponseTooLarge);
+        }
+        let response: ToolResponse<'_> = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+        match response.status {
+            "completed" => {}
+            "incomplete" | "queued" | "in_progress" => return Err(ModelFailure::Incomplete),
+            _ => return Err(ModelFailure::InvalidResponse),
+        }
+        if response.output.is_empty() || response.output.len() > MAX_BODY_TOOL_CALLS {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        let mut calls = Vec::with_capacity(response.output.len());
+        for item in response.output {
+            if item.kind != "function_call" || item.name != Some("replace_body_text") {
+                return Err(ModelFailure::InvalidResponse);
+            }
+            match item.status {
+                Some("completed") => {}
+                Some("incomplete" | "in_progress") => return Err(ModelFailure::Incomplete),
+                _ => return Err(ModelFailure::InvalidResponse),
+            }
+            let arguments = item.arguments.ok_or(ModelFailure::InvalidResponse)?;
+            let args: BodyToolArguments = serde_json::from_str(&arguments).map_err(|_| ModelFailure::InvalidResponse)?;
+            calls.push(OpenAiBodyToolCall {
+                call_id: item.call_id.ok_or(ModelFailure::InvalidResponse)?.to_owned(),
+                slot: args.slot,
+                replacement: args.replacement,
+            });
+        }
+        if cancellation.is_cancelled() {
+            return Err(ModelFailure::Cancelled);
+        }
+        Ok(calls)
     }
 
     #[cfg(all(test, feature = "model-loopback-tests"))]

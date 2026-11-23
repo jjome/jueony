@@ -28,7 +28,7 @@ pub use gemini::GeminiGenerateContent;
 #[cfg(windows)]
 pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
-pub use openai::OpenAiResponses;
+pub use openai::{OpenAiBodyToolCall, OpenAiResponses};
 #[cfg(windows)]
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
@@ -193,6 +193,10 @@ impl Cancellation {
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release);
     }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
 }
 
 pub trait ProviderPort {
@@ -287,7 +291,7 @@ impl<'a> RequestBudget<'a> {
     }
 
     fn remaining(&self) -> Result<Duration, ModelFailure> {
-        if self.cancellation.0.load(Ordering::Acquire) {
+        if self.cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
         self.deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero())

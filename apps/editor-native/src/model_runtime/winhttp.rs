@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 use super::{ApiKey, ModelFailure, ModelSelection, ProviderId, RequestBudget};
 
 const READ_CHUNK: usize = 8192;
-const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+pub(super) const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CANCEL_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy)]

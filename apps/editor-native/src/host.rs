@@ -17,6 +17,7 @@ use crate::model::{
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
+use crate::note_editing::{BodyNoteAddress, BodyNoteEditReceipt, ReplaceBodyNoteText};
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
@@ -260,6 +261,25 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_inline_png(doc, version, at, width, height, png)
+    }
+
+    pub(crate) fn body_notes(&self, version: DocumentVersion, anchor: Paragraph) -> Result<Vec<BodyNoteAddress>, DocumentError> {
+        self.editing.body_notes(self.current_document(version)?, anchor)
+    }
+
+    pub(crate) fn body_note_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
+        self.editing.body_note_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn body_note_return_position(
+        &self, version: DocumentVersion, address: BodyNoteAddress,
+    ) -> Result<TextPosition, DocumentError> {
+        self.editing.body_note_return_position(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn replace_body_note_text(&mut self, request: ReplaceBodyNoteText<'_>) -> Result<BodyNoteEditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_note_text(document, request)
     }
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

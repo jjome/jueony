@@ -163,6 +163,39 @@ pub struct TextPosition {
     pub byte: usize,
 }
 
+/// A note paragraph owned by a control in a top-level body paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyNoteAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub paragraph: usize,
+    pub kind: BodyNoteKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyNoteKind {
+    Footnote,
+    Endnote,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedBodyNoteEdit {
+    pub changed: bool,
+    pub caret_byte: usize,
+    /// Body text position at the note marker.
+    pub return_to: TextPosition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyNoteError {
+    BodyNotFound,
+    NoteNotFound,
+    InvalidRange,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextRange {
     pub paragraph: BodyParagraph,
@@ -727,6 +760,15 @@ document_error!(TableColumnInsertionError,
     TableColumnInsertionError::UpdateFailed => "Could not apply and verify the table column insertion",
     TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
+document_error!(BodyNoteError,
+    BodyNoteError::BodyNotFound => "Body paragraph not found",
+    BodyNoteError::NoteNotFound => "Note paragraph not found at this address",
+    BodyNoteError::InvalidRange => "Invalid note UTF-8 range",
+    BodyNoteError::UnsupportedContent => "This note requires a different edit",
+    BodyNoteError::UpdateFailed => "Could not apply and verify the note edit",
+    BodyNoteError::RecoveryFailed => "Could not restore the note after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::SectionNotFound => "Section not found",
     HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
@@ -849,6 +891,27 @@ impl Document {
     /// Read an unambiguous direct header or footer with a single plain paragraph.
     pub fn header_footer_text(&self, address: HeaderFooterAddress) -> Result<&str, HeaderFooterError> {
         self.inner.header_footer_text(address)
+    }
+
+    pub fn body_notes(&self, anchor: BodyParagraph) -> Result<Vec<BodyNoteAddress>, BodyNoteError> {
+        self.inner.body_notes(anchor)
+    }
+
+    pub fn body_note_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.body_note_text(address)
+    }
+
+    pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
+        self.inner.body_note_return_position(address)
+    }
+
+    pub fn replace_body_note_text(
+        &mut self,
+        address: BodyNoteAddress,
+        bytes: Range<usize>,
+        replacement: &str,
+    ) -> Result<AppliedBodyNoteEdit, BodyNoteError> {
+        self.inner.replace_body_note_text(address, bytes, replacement)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.

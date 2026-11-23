@@ -479,6 +479,62 @@ pub mod projected_cells {
         Ok(result)
     }
 
+    /// Resolves an audit finding against the exact audited revision and visible page.
+    #[cfg(windows)]
+    pub fn caret_target(
+        editor: &Jueony, checked: &LayoutAuditReport, issue: &Issue,
+    ) -> Result<Option<(crate::view_preferences::CellTablePath, crate::view_preferences::CellViewLocation,
+                        crate::PageCaretRect)>, DocumentError> {
+        use crate::{Paragraph, TableAddress, view_preferences::{
+            CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver, NestedTableOwner,
+        }};
+
+        if !checked.pages.contains(&issue.page_index) {
+            return Ok(None);
+        }
+        let pages = editor.project_table_cells(checked.version, issue.page_index..issue.page_index + 1)?;
+        let resolver = editor.cell_view_resolver(checked.version)?;
+        let resolve = || {
+            let page = pages.first().filter(|page| page.index == issue.page_index)?;
+            let cell = page.cells.iter().find(|cell| Cell::from(*cell) == issue.cell)?;
+            let owner = &cell.owner;
+            let root = TableAddress {
+                anchor: Paragraph { section: owner.anchor.section, index: owner.anchor.paragraph },
+                control: owner.ancestors.first().map_or(owner.control, |step| step.control),
+            };
+            let coordinates = |cell: &ProjectedTableCell| Some(CellCoordinate {
+                row: cell.rows.start.try_into().ok()?, column: cell.columns.start.try_into().ok()?,
+            });
+            let mut owners = Vec::new();
+            for (index, step) in owner.ancestors.iter().enumerate() {
+                let mut parents = page.cells.iter().filter(|parent| {
+                    parent.owner.anchor == owner.anchor && parent.owner.control == step.control
+                        && parent.owner.ancestors == owner.ancestors[..index] && parent.model_cell == step.cell
+                });
+                let parent = coordinates(parents.next()?)?;
+                if !parents.all(|candidate| coordinates(candidate) == Some(parent)) {
+                    return None;
+                }
+                let next = owner.ancestors.get(index + 1).map_or(owner.control, |next| next.control);
+                owners.push(NestedTableOwner {
+                    cell: parent, paragraph: step.paragraph.try_into().ok()?, control: next.try_into().ok()?,
+                });
+            }
+            let path = CellTablePath::new(root, &owners).ok()?;
+            let cell = coordinates(cell)?;
+            let (paragraph, scalar) = match &issue.kind {
+                Kind::TextOutside { paragraph, characters, .. } => ((*paragraph).try_into().ok()?, characters.start),
+                Kind::Overlap { .. } => (0, 0),
+            };
+            let text = resolver.cell_paragraph(&path, cell, paragraph)?;
+            let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).nth(scalar)?;
+            let location = CellViewLocation::Caret { cell, paragraph, byte: byte.try_into().ok()? };
+            let caret = resolver.caret(&path, location)?;
+            (caret.page_index == issue.page_index).then_some((path, location, caret))
+        };
+        Ok(resolve())
+    }
+
     fn key(cell: &ProjectedTableCell) -> (usize, usize, &[rhwp_wrap::TableOwnerStep], usize) {
         let owner = &cell.owner;
         (owner.anchor.section, owner.anchor.paragraph, &owner.ancestors, owner.control)
@@ -560,6 +616,33 @@ pub mod projected_cells {
                 },
                 model_cell, rows: model_cell as u32..model_cell as u32 + 1, columns: 0..1,
                 bounds, page_fragment: false, text: Vec::new(),
+            }
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn audit_location_resolves_nested_cell_in_both_native_formats() {
+            use crate::DocumentFormat;
+            let mut editor = crate::open();
+            let input = include_bytes!("../tests/fixtures/nested-cell-state.hwpx");
+            let version = editor.open_document(input).unwrap();
+            let binary = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+            for source in [input.as_slice(), binary.as_slice()] {
+                let version = editor.open_document(source).unwrap();
+                let checked = super::super::audit_layout(&editor, version, 0..1).unwrap();
+                let projection = editor.project_table_cells(version, 0..1).unwrap();
+                let cell = projection[0].cells.iter().find(|cell| cell.owner.ancestors.len() == 2
+                    && !cell.text.is_empty()).unwrap();
+                let run = &cell.text[0];
+                let issue = Issue {
+                    page_index: 0, cell: cell.into(),
+                    kind: Kind::TextOutside { paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds },
+                };
+                let (path, _, caret) = caret_target(&editor, &checked, &issue).unwrap().unwrap();
+                assert_eq!(path.owners().len(), 2);
+                assert_eq!(caret.page_index, 0);
+                let altered = Issue { page_index: 1, ..issue };
+                assert!(caret_target(&editor, &checked, &altered).unwrap().is_none());
             }
         }
 

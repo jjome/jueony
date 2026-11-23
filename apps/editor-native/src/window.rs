@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -30,12 +31,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-    IDC_ARROW, IDNO, IDYES, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
+    HMENU, IDC_ARROW, IDNO, IDYES, IsDialogMessageW, IsWindow, KillTimer, LoadCursorW,
     MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING,
     MB_OK, MB_YESNO, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CANCELMODE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_INITMENUPOPUP, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE,
     WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
@@ -47,11 +48,11 @@ use crate::{
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
-    document_menu::{MenuCommand, install_document_menu},
+    document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     image_file_dialog::open_png,
-    launch_arguments::LaunchArguments,
+    launch_arguments::{LaunchArguments, parse_launch_arguments},
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
         show_model_response,
@@ -66,6 +67,7 @@ use crate::{
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
     profile_directory::{ProfileArea, ProfileDirectory},
+    recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
     reference_review_dialog::confirm_reference_transfer,
@@ -91,6 +93,7 @@ const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.
 enum FileCommand {
     New,
     Open,
+    OpenRecent(usize),
     Save,
     SaveNew,
     PageSetup,
@@ -201,6 +204,9 @@ struct WindowState {
     text_drag: Cell<Option<TextDrag>>,
     find_dialog: RefCell<Option<FindDialog>>,
     find_inputs: RefCell<FindInputs>,
+    recent_menu: Cell<Option<HMENU>>,
+    recent_profile: RefCell<Option<ProfileDirectory>>,
+    recent_paths: RefCell<Vec<PathBuf>>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
     recovery: RefCell<Option<AutoRecovery>>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
@@ -217,6 +223,7 @@ struct Window {
 pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     let window = Window::create()?;
+    window.state.recent_profile.replace(ProfileDirectory::for_current_user(ProfileArea::RecentDocuments).ok());
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
@@ -273,6 +280,9 @@ impl Window {
             text_drag: Cell::new(None),
             find_dialog: RefCell::new(None),
             find_inputs: RefCell::new(FindInputs::default()),
+            recent_menu: Cell::new(None),
+            recent_profile: RefCell::new(None),
+            recent_paths: RefCell::new(Vec::new()),
             print_job: RefCell::new(None),
             recovery: RefCell::new(None),
             model_preferences: RefCell::new(Vec::new()),
@@ -308,11 +318,15 @@ impl Window {
             );
             match hwnd {
                 Ok(hwnd) => {
-                    if let Err(error) = install_document_menu(hwnd) {
-                        let _ = DestroyWindow(hwnd);
-                        let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
-                        return Err(error);
-                    }
+                    let recent = match install_document_menu(hwnd) {
+                        Ok(recent) => recent,
+                        Err(error) => {
+                            let _ = DestroyWindow(hwnd);
+                            let _ = UnregisterClassW(WINDOW_CLASS, Some(instance));
+                            return Err(error);
+                        }
+                    };
+                    state.recent_menu.set(Some(recent));
                     state.attach_tsf(hwnd);
                     Ok(Self { hwnd, instance, state })
                 }
@@ -402,6 +416,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
+        WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) => (),
         WM_COMMAND if state.menu_command(hwnd, wparam, lparam) => (),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
@@ -428,6 +443,10 @@ unsafe extern "system" fn window_proc(
 
 impl WindowState {
     fn menu_command(&self, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> bool {
+        if let Some(index) = recent_menu_index(wparam, lparam) {
+            self.run_file_command(hwnd, FileCommand::OpenRecent(index));
+            return true;
+        }
         let Some(command) = MenuCommand::from_window_message(wparam, lparam) else { return false };
         if self.file_prompt.get() {
             return true;
@@ -1299,6 +1318,7 @@ impl WindowState {
         match command {
             FileCommand::New => self.new_document(hwnd),
             FileCommand::Open => self.open_file(hwnd),
+            FileCommand::OpenRecent(index) => self.open_recent_document(hwnd, index),
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
@@ -1329,13 +1349,55 @@ impl WindowState {
         self.open_document_path(hwnd, path);
     }
 
-    fn open_document_path(&self, hwnd: HWND, path: std::path::PathBuf) {
+    fn prepare_recent_menu(&self, wparam: WPARAM, lparam: LPARAM) -> bool {
+        let Some(menu) = self.recent_menu.get().filter(|menu| menu.0 as usize == wparam.0 && lparam.0 >> 16 == 0) else {
+            return false;
+        };
+        let profile = self.recent_profile.borrow();
+        let paths = profile.as_ref().and_then(|profile| profile.existing().ok().flatten())
+            .and_then(|directory| RecentDocuments::open(&directory).ok())
+            .and_then(|store| store.paths().ok()).unwrap_or_default();
+        let mut displayed = self.recent_paths.borrow_mut();
+        displayed.clear();
+        if populate_recent_menu(menu, &paths).is_ok() {
+            *displayed = paths;
+        }
+        true
+    }
+
+    fn open_recent_document(&self, hwnd: HWND, index: usize) {
+        let path = self.recent_paths.borrow().get(index).cloned();
+        let Some(path) = path else { return };
+        let path = match parse_launch_arguments([path.into_os_string()]) {
+            Ok(LaunchArguments::Open(path)) => path,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            _ => return,
+        };
+        if self.confirm_document_change(hwnd) {
+            self.open_document_path(hwnd, path);
+        }
+    }
+
+    fn record_recent_document(&self, hwnd: HWND) {
+        let path = self.preview.borrow().file_path().map(Path::to_path_buf);
+        let Some(path) = path else { return };
+        let profile = self.recent_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return };
+        let recorded = profile.ensure().ok().and_then(|directory| RecentDocuments::open(&directory).ok())
+            .is_some_and(|store| store.record(&path).is_ok());
+        if !recorded {
+            self.set_notice(hwnd, "최근 문서 목록을 갱신할 수 없습니다.");
+        }
+    }
+
+    fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
         let result = self.preview.borrow_mut().open_file(path);
         match result {
             Ok(()) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(View::fit());
                 self.refresh_file_view(hwnd);
+                self.record_recent_document(hwnd);
             }
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
@@ -1392,7 +1454,7 @@ impl WindowState {
     }
 
     fn apply_png_path(
-        &self, hwnd: HWND, insertion: (DocumentVersion, TextPosition, SectionPageSetup), path: &std::path::Path,
+        &self, hwnd: HWND, insertion: (DocumentVersion, TextPosition, SectionPageSetup), path: &Path,
     ) {
         let (version, at, setup) = insertion;
         let inserted = read_png(path).and_then(|png| {
@@ -1459,6 +1521,7 @@ impl WindowState {
         match result {
             Ok(()) => {
                 self.refresh_file_view(hwnd);
+                self.record_recent_document(hwnd);
                 true
             }
             Err(error) => {
@@ -1906,6 +1969,40 @@ mod tests {
         verify_cell_input(&window);
         verify_picture_input(&window);
         verify_explicit_document_launch(&window);
+        verify_recent_documents(&window);
+    }
+
+    fn verify_recent_documents(window: &Window) {
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::RecentDocuments).unwrap();
+        window.state.recent_profile.replace(Some(profile.clone()));
+        let menu = window.state.recent_menu.get().unwrap();
+        let refresh = || unsafe {
+            SendMessageW(window.hwnd, WM_INITMENUPOPUP, Some(WPARAM(menu.0 as usize)), Some(LPARAM(0)))
+        };
+        refresh();
+        assert!(profile.existing().unwrap().is_none());
+        assert!(window.state.recent_paths.borrow().is_empty());
+
+        let mut editor = jueony_editor_native::open();
+        let first = scratch.path().join("첫 파일.Hwp");
+        let second = scratch.path().join("둘째 파일 & 📝.Hwpx");
+        for path in [&first, &second] {
+            let blank = editor.create_document().unwrap();
+            editor.save_new_file(blank, path.to_path_buf()).unwrap();
+            window.state.open_document_path(window.hwnd, path.to_path_buf());
+        }
+        refresh();
+        let listed = window.state.recent_paths.borrow();
+        assert_eq!(listed.iter().map(|path| path.file_name()).collect::<Vec<_>>(), [second.file_name(), first.file_name()]);
+        drop(listed);
+        let store = RecentDocuments::open(&profile.existing().unwrap().unwrap()).unwrap();
+        store.record(&first).unwrap();
+        let command = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemID(menu, 0) };
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0))) };
+        assert_eq!(window.state.preview.borrow().file_path().and_then(Path::file_name), second.file_name());
+        assert_eq!(store.paths().unwrap()[0].file_name(), second.file_name());
+        window.state.recent_profile.take();
     }
 
     fn verify_explicit_document_launch(window: &Window) {

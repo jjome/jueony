@@ -1,7 +1,9 @@
+use std::path::PathBuf;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{
-        AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, HMENU, MF_POPUP, MF_STRING, SetMenu,
+        AppendMenuW, CreateMenu, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, HMENU,
+        MF_BYPOSITION, MF_GRAYED, MF_POPUP, MF_STRING, SetMenu,
     },
 };
 use windows::core::{PCWSTR, Result, w};
@@ -44,6 +46,8 @@ pub(crate) enum MenuCommand {
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
+const RECENT_FIRST: usize = 1600;
+pub(crate) const RECENT_COUNT: usize = 10;
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
@@ -109,24 +113,61 @@ impl Drop for OwnedMenu {
     }
 }
 
-fn create_menu_bar() -> Result<OwnedMenu> {
+fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
     let menu = OwnedMenu(unsafe { CreateMenu()? });
-    for (heading, commands) in MENUS {
+    let recent = OwnedMenu(unsafe { CreatePopupMenu()? });
+    populate_recent_menu(recent.0, &[])?;
+    let recent_handle = recent.0;
+    let mut recent = Some(recent);
+    for (index, (heading, commands)) in MENUS.iter().enumerate() {
         let popup = OwnedMenu(unsafe { CreatePopupMenu()? });
         for (command, title) in *commands {
             unsafe { AppendMenuW(popup.0, MF_STRING, *command as usize, *title)? };
         }
+        if index == 0 {
+            if let Some(recent) = recent.take() {
+                unsafe { AppendMenuW(popup.0, MF_POPUP, recent.0.0 as usize, w!("최근 문서"))? };
+                std::mem::forget(recent);
+            }
+        }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);
     }
-    Ok(menu)
+    Ok((menu, recent_handle))
 }
 
-pub(crate) fn install_document_menu(hwnd: HWND) -> Result<()> {
-    let menu = create_menu_bar()?;
+pub(crate) fn install_document_menu(hwnd: HWND) -> Result<HMENU> {
+    let (menu, recent) = create_menu_bar()?;
     // A successfully assigned menu is managed by its owner window.
     unsafe { SetMenu(hwnd, Some(menu.0))? };
     std::mem::forget(menu);
+    Ok(recent)
+}
+
+pub(crate) fn recent_menu_index(wparam: WPARAM, lparam: LPARAM) -> Option<usize> {
+    if lparam.0 != 0 {
+        return None;
+    }
+    wparam.0.checked_sub(RECENT_FIRST).filter(|index| *index < RECENT_COUNT)
+}
+
+pub(crate) fn populate_recent_menu(menu: HMENU, paths: &[PathBuf]) -> Result<()> {
+    let old_count = unsafe { GetMenuItemCount(Some(menu)) };
+    for offset in (0..old_count).rev() {
+        unsafe { DeleteMenu(menu, offset as u32, MF_BYPOSITION)? };
+    }
+    if paths.is_empty() {
+        unsafe { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, w!("최근 문서가 없습니다"))? };
+    }
+    for (offset, path) in paths.iter().take(RECENT_COUNT).enumerate() {
+        let name = path.file_name().map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+        let parent = path.parent().map(|parent| parent.display().to_string()).unwrap_or_default();
+        let tail: String = parent.chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect();
+        let prefix = if tail.len() < parent.len() { "…" } else { "" };
+        let label = format!("{name}  ({prefix}{tail})").replace('&', "&&");
+        let label: Vec<_> = label.encode_utf16().chain([0]).collect();
+        unsafe { AppendMenuW(menu, MF_STRING, RECENT_FIRST + offset, PCWSTR(label.as_ptr()))? };
+    }
     Ok(())
 }
 
@@ -134,16 +175,16 @@ pub(crate) fn install_document_menu(hwnd: HWND) -> Result<()> {
 mod tests {
     use super::*;
     use std::collections::HashSet;
-    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetSubMenu};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemID, GetSubMenu};
 
     #[test]
     fn win32_menu_ids_match_only_genuine_menu_commands() {
-        let menu = create_menu_bar().unwrap();
+        let (menu, recent) = create_menu_bar().unwrap();
         assert_eq!(unsafe { GetMenuItemCount(Some(menu.0)) }, MENUS.len() as i32);
         let mut ids = HashSet::new();
         for (group, (_, items)) in MENUS.iter().enumerate() {
             let popup = unsafe { GetSubMenu(menu.0, group as i32) };
-            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, items.len() as i32);
+            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + usize::from(group == 0)) as i32);
             for (index, (command, _)) in items.iter().enumerate() {
                 let id = unsafe { GetMenuItemID(popup, index as i32) } as usize;
                 assert!(ids.insert(id));
@@ -153,5 +194,11 @@ mod tests {
             }
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());
+        let recent_paths = [PathBuf::from(r"C:\회의 A&B\보고서.hwp"), PathBuf::from(r"D:\초안\보고서.hwpx")];
+        populate_recent_menu(recent, &recent_paths).unwrap();
+        assert_eq!(unsafe { GetMenuItemCount(Some(recent)) }, 2);
+        let first = unsafe { GetMenuItemID(recent, 0) } as usize;
+        assert_eq!(recent_menu_index(WPARAM(first), LPARAM(0)), Some(0));
+        assert_eq!(recent_menu_index(WPARAM(first), LPARAM(1)), None);
     }
 }

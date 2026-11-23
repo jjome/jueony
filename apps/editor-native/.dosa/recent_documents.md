@@ -19,3 +19,5 @@ Win64 테스트는 HWP·HWPX 파일명의 한글·이모지·대소문자, 최�
 파일 심볼릭 링크를 만들 수 있는 Windows에서는 `reparse_state_and_writer_gate_leave_their_targets_intact` opt-in 검증을 실행한다. 상태 파일과 잠금 파일이 링크일 때 각각 링크와 대상 파일을 보존하는지 확인한다.
 
 Windows 독립 하네스 테스트 4개가 통과했다. 대소문자만 변경한 경로, 별도 프로세스의 잠금과 다른 프로필 보호, 손상 또는 크기 초과와 교체 실패를 검사했다. `build/rhwp-wrap/recent-documents-qa/test.log` SHA-256은 `a01a86309fb27a620e8e633b15f3c7496e8c97f21961fc0aab21a1d7869ca079`다. 실제 심볼릭 링크 생성은 Windows 권한 때문에 건너뛰었다.
+
+Windows 파일 메뉴를 열기만 해서는 프로필을 만들지 않는다. 문서를 성공적으로 열거나 저장한 뒤만 최근 경로를 기록한다. 선택 시에는 해당 목록의 경로를 다시 검사하고 현재 미저장 문서를 보호한다. 실제 HWND 테스트에서 HWP·HWPX를 열고, 다른 저장소 갱신으로 순서가 바뀐 뒤에도 이미 표시한 HWPX 항목이 정확히 열림을 확인했다. Windows 최적화 편집기 테스트 104개가 통과했다. `build/rhwp-wrap/test-editor-recent-workflow.log` SHA-256은 `c2217bd992b81d29e85902784b2cfddac7acba9089010967b645ef3e18d98b85`다.

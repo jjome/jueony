@@ -45,6 +45,8 @@ mod print_workflow;
 #[cfg(windows)]
 mod profile_directory;
 #[cfg(windows)]
+mod recent_documents;
+#[cfg(windows)]
 mod recovery_manager;
 #[cfg(windows)]
 mod recovery_prompt;

@@ -16,6 +16,7 @@ pub(crate) enum ProfileArea {
     Recovery,
     ModelCredentials,
     Workspaces,
+    RecentDocuments,
 }
 
 impl ProfileArea {
@@ -24,6 +25,7 @@ impl ProfileArea {
             Self::Recovery => "NativeRecovery",
             Self::ModelCredentials => "ModelCredentials",
             Self::Workspaces => "Workspaces",
+            Self::RecentDocuments => "RecentDocuments",
         }
     }
 }

@@ -13,7 +13,8 @@ use crate::{
     AppliedCellEdit, AppliedEdit, BodyParagraph, CellParagraph, CellTextPosition, CellTextRange,
     CheckpointError, CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError,
     EncodeDocumentError, LayoutDocumentError, NewDocument, OpenDocumentError, Page, PageLayout,
-    PageRange, PageTextRun, ReadDocumentError, Rect, TableAddress, TextPosition, TextRange,
+    PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress, TextPosition,
+    TextRange,
 };
 
 pub(super) struct EngineDocument {
@@ -379,6 +380,21 @@ impl EngineDocument {
         Ok(PageLayout { total_pages, pages })
     }
 
+    pub(super) fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
+        if range.0.is_empty() || range.0.end > self.core.page_count() {
+            return Err(PdfExportError::InvalidPageRange);
+        }
+        let pages: Vec<u32> = range.0.collect();
+        let bytes = self.core.render_pages_pdf_native(&pages)
+            .map_err(|_| PdfExportError::RenderFailed)?;
+        // The pinned exporter skips pages for which both font-subset and outline
+        // conversion fail. Do not report a shortened export as successful.
+        if pdf_page_tree_count(&bytes) != Some(pages.len()) {
+            return Err(PdfExportError::RenderFailed);
+        }
+        Ok(bytes)
+    }
+
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
@@ -390,6 +406,17 @@ impl EngineDocument {
         }
         Ok(document.into_bytes())
     }
+}
+
+fn pdf_page_tree_count(bytes: &[u8]) -> Option<usize> {
+    // Inspect the pinned writer's own page-tree dictionary, which it writes
+    // before page content and font streams. This does not parse imported PDFs.
+    let mut lines = bytes.split(|&byte| byte == b'\n').map(<[u8]>::trim_ascii);
+    lines.find(|line| *line == b"/Type /Pages")?;
+    let count = lines
+        .take_while(|line| !line.starts_with(b">>"))
+        .find_map(|line| line.strip_prefix(b"/Count "))?;
+    std::str::from_utf8(count).ok()?.parse().ok()
 }
 
 fn classify_open_failure(bytes: &[u8]) -> OpenDocumentError {

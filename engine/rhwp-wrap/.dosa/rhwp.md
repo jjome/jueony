@@ -12,6 +12,7 @@
 | 직속 표의 셀 문단 조회·교체 | 행과 열을 각각 검증한 다음 그리드에서 실제 셀 인덱스를 찾고 단일 셀 앵커인지 검사한다. 보호·필드·개체가 포함된 내용의 변경은 거절한다. | `cell_index_at`, `delete_text_in_cell_native`, `insert_text_in_cell_native`. 재확인한 셀과 텍스트가 예상과 다르면 원복한다. |
 | 편집 상태 캡처와 복원 | 래퍼가 소유한 토큰과 엔진 스냅샷을 연결한다. 토큰이 발급된 문서에서만 사용할 수 있다. | `save_snapshot_native`, `restore_snapshot_native`, `discard_snapshot_native`. 활성 체크포인트에는 `MAX_SNAPSHOTS`에서 한 칸을 뺀 수를 할당해 편집 원복 자리를 확보한다. |
 | 쪽 범위와 조판 | 쪽 크기, 수평 텍스트, 표 경계를 래퍼 미리보기 값으로 번역한다. | `page_count`, `build_page_render_tree`. 표시하지 않는 노드와 편집기 보조 표시는 제외한다. |
+| 인쇄용 PDF 내보내기 | 요청 범위를 확인하고 인쇄 프로필의 PDF를 만든다. 변환된 실제 쪽 수가 요청과 다르면 바이트를 반환하지 않는다. | `render_pages_pdf_native`는 인쇄 레이어를 SVG로 만든 후 vendored `svg2pdf`에 전달한다. 글꼴 임베딩과 외곽선 재시도에 모두 실패하면 해당 쪽을 누락할 수 있어, 고정 writer가 내보낸 페이지 트리의 쪽 수를 비교한다. |
 | HWP·HWPX 바이트 생성 | 엔진이 기록한 내용 손실을 검사하고 지정 형식으로 직렬화한 바이트를 반환한다. | `export_hwp_with_adapter_snapshot_with_report`, `export_hwpx_native_with_report`. |
 
 ## 로컬 IPR · 편집 적용

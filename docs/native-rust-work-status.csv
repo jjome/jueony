@@ -5,7 +5,7 @@ NR-03,문서 엔진 주입·편집·실행 취소,PARTIAL,PARTIAL,NA,[Windows �
 NR-04,한글 IME·선택·클립보드,PARTIAL,PARTIAL,NA,[Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md),본문 확정 문자·문단 나누기·합치기와 이력 키 연결 검증. TSF 조합·선택·클립보드 진행 중.
 NR-05,기본 표·셀·쪽 배치,PARTIAL,PARTIAL,NA,[Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md),엔진 A4·텍스트·표 위치를 실제 첫 쪽에 표시. 다중 쪽·글꼴·셀 편집 검증 대기.
 NR-06,HWP·HWPX 저장·재열기,PARTIAL,PARTIAL,NA,[Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택 연결·실측](evidence/native-rust/nr-06-file-dialog-windows.md),실제 Windows 열기·저장 모달 선택과 취소 확인. 두 형식 앱 프로세스 재실행 전체 흐름 추가 검증 대기.
-NR-07,PDF·미리보기·인쇄,PLANNED,NOT_RUN,NA,,
+NR-07,PDF·미리보기·인쇄,PARTIAL,PARTIAL,NA,[Windows PDF·한글 추출](evidence/native-rust/nr-07-wrapper-pdf-windows.md),"래퍼 PDF, 전체·지정 쪽과 한글 추출 검증. 앱 내보내기·글리프 비교·인쇄 대기."
 NR-08,새 문서 한글 2024 비교,PLANNED,NOT_RUN,NA,,
 NR-09,네이티브 성능 실측,PLANNED,NOT_RUN,NA,,
 NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md),본문 문단 편집을 실제 Win32 문자 입력과 연결. 찾기·바꾸기·서식 클립보드 대기.

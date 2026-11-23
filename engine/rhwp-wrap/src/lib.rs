@@ -181,6 +181,12 @@ pub enum LayoutDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdfExportError {
+    InvalidPageRange,
+    RenderFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckpointError {
     CapacityReached,
     InvalidCheckpoint,
@@ -227,6 +233,10 @@ document_error!(EditDocumentError,
 document_error!(LayoutDocumentError,
     LayoutDocumentError::InvalidPageRange => "Invalid page range",
     LayoutDocumentError::LayoutFailed => "Could not lay out the document",
+);
+document_error!(PdfExportError,
+    PdfExportError::InvalidPageRange => "PDF export requires a non-empty range of existing pages",
+    PdfExportError::RenderFailed => "Could not render every requested page to PDF",
 );
 document_error!(CheckpointError,
     CheckpointError::CapacityReached => "Document checkpoint capacity reached",
@@ -310,6 +320,11 @@ impl Document {
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
+    }
+
+    /// Return a print-profile PDF for a non-empty range without writing an output file.
+    pub fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
+        self.inner.export_pdf(range)
     }
 
     /// Encode a complete in-memory document. The caller owns filesystem writes.

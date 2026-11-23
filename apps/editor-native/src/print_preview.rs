@@ -5,11 +5,12 @@ use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
+use jueony_editor_native::{PageOrientation, PageRect};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, COLOR_APPWORKSPACE, DIB_RGB_COLORS, FillRect,
-    GetSysColorBrush, HALFTONE, HDC, InvalidateRect, RestoreDC, SRCCOPY, SaveDC, SetBrushOrgEx,
-    SetStretchBltMode, StretchDIBits,
+    GetStockObject, GetSysColorBrush, HALFTONE, HBRUSH, HDC, InvalidateRect, RestoreDC, SRCCOPY, SaveDC,
+    SetBrushOrgEx, SetStretchBltMode, StretchDIBits, WHITE_BRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
@@ -24,23 +25,35 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error, PCWSTR, Result as WinResult};
 
-use crate::print_raster::{PrintRasterError, PrintRasterPage, render_pages};
+use crate::{
+    n_up::{NUpLayout, NUpMode, NUpPage, NUpSize},
+    page::Sheet,
+    print_raster::{PrintRasterError, PrintRasterPage, render_pages},
+};
 
 const PREVIOUS: u16 = 580;
 const NEXT: u16 = 581;
 const PAGE_LABEL: u16 = 582;
 const VIEWPORT: u16 = 583;
+const ONE_UP: u16 = 584;
+const TWO_UP: u16 = 585;
+const FOUR_UP: u16 = 586;
+const LAYOUTS: [(u16, NUpMode); 3] = [
+    (ONE_UP, NUpMode::One), (TWO_UP, NUpMode::Two), (FOUR_UP, NUpMode::Four),
+];
 const CLOSE: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 1;
 const RENDER_TIMER: usize = 1;
 const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() * 2) as i32);
 const BASE_DPI: u32 = 96;
 const MAX_RENDER_DPI: u32 = 192;
+const MAX_PREVIEW_BYTES: usize = 96 * 1024 * 1024;
 
 #[derive(Debug)]
 pub(crate) enum PrintPreviewError {
     InvalidOwner,
     InvalidRange,
+    InvalidLayout,
     Render(PrintRasterError),
     Worker(io::Error),
     WorkerFailed,
@@ -56,6 +69,7 @@ impl fmt::Display for PrintPreviewError {
         match self {
             Self::InvalidOwner => output.write_str("현재 편집기 창에서 인쇄 미리보기를 열 수 없습니다."),
             Self::InvalidRange => output.write_str("미리볼 쪽 범위를 선택하세요."),
+            Self::InvalidLayout => output.write_str("모아찍기 미리보기의 쪽을 배치할 수 없습니다."),
             Self::Render(error) => write!(output, "인쇄 미리보기 쪽을 그릴 수 없습니다. ({error:?})"),
             Self::Worker(_) | Self::WorkerFailed => output.write_str("인쇄 미리보기 작업을 완료하지 못했습니다."),
             Self::Windows(_) => output.write_str("인쇄 미리보기 창을 표시할 수 없습니다."),
@@ -89,6 +103,7 @@ pub(crate) fn show_print_preview(
     let state = PreviewState {
         pdf: Arc::new(pdf),
         document_pages,
+        mode: Cell::new(NUpMode::One),
         offset: Cell::new(0),
         job: RefCell::new(None),
         bitmap: RefCell::new(None),
@@ -116,17 +131,18 @@ pub(crate) fn show_print_preview(
 
 struct PageJob {
     dpi: u32,
-    thread: JoinHandle<Result<PrintRasterPage, PrintRasterError>>,
+    thread: JoinHandle<Result<Vec<PrintRasterPage>, PrintRasterError>>,
 }
 
 struct DisplayedPage {
     dpi: u32,
-    raster: PrintRasterPage,
+    rasters: Vec<PrintRasterPage>,
 }
 
 struct PreviewState {
     pdf: Arc<Vec<u8>>,
     document_pages: Range<u32>,
+    mode: Cell<NUpMode>,
     offset: Cell<u32>,
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
@@ -138,15 +154,24 @@ struct PreviewState {
 impl PreviewState {
     fn count(&self) -> u32 { self.document_pages.end - self.document_pages.start }
 
+    fn sheet_count(&self) -> u32 { self.count().div_ceil(self.mode.get().pages_per_sheet()) }
+
+    fn sheet_pages(&self, offset: u32) -> Range<u32> {
+        let length = self.mode.get().pages_per_sheet();
+        let first = offset * length;
+        first..first.saturating_add(length).min(self.count())
+    }
+
     fn request(&self, window: HWND, offset: u32, dpi: u32) -> Result<(), PrintPreviewError> {
         let pdf = self.pdf.clone();
         let count = self.count();
+        let pages = self.sheet_pages(offset);
         self.bitmap.borrow_mut().take();
         #[cfg(test)]
         self.painted.set(None);
         // The worker owns its input reference. It never retains or calls the window handle.
         let thread = thread::Builder::new().name("jueony-print-preview".into())
-            .spawn(move || render_one(&pdf, offset, count, dpi))
+            .spawn(move || render_sheet(&pdf, pages, count, dpi))
             .map_err(PrintPreviewError::Worker)?;
         self.offset.set(offset);
         self.job.replace(Some(PageJob { dpi, thread }));
@@ -159,16 +184,18 @@ impl PreviewState {
         let desired_dpi = window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI);
         if finished {
             let job = self.job.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
-            let raster = job.thread.join().map_err(|_| PrintPreviewError::WorkerFailed)?
+            let rasters = job.thread.join().map_err(|_| PrintPreviewError::WorkerFailed)?
                 .map_err(PrintPreviewError::Render)?;
-            if self.offset.get() != raster.index || !valid_raster(&raster) {
+            if !rasters.iter().map(|page| page.index).eq(self.sheet_pages(self.offset.get()))
+                || !rasters.iter().all(valid_raster)
+            {
                 return Err(PrintPreviewError::Render(PrintRasterError::UnexpectedBitmap));
             }
             if job.dpi != desired_dpi {
-                drop(raster);
+                drop(rasters);
                 return self.request(window, self.offset.get(), desired_dpi);
             }
-            self.bitmap.replace(Some(DisplayedPage { dpi: job.dpi, raster }));
+            self.bitmap.replace(Some(DisplayedPage { dpi: job.dpi, rasters }));
             self.refresh(window)?;
         } else if self.job.borrow().is_none() && self.bitmap.borrow().as_ref().is_some_and(|page| page.dpi != desired_dpi) {
             self.request(window, self.offset.get(), desired_dpi)?;
@@ -179,23 +206,43 @@ impl PreviewState {
     fn navigate(&self, window: HWND, next: bool) -> Result<(), PrintPreviewError> {
         if self.job.borrow().is_some() { return Ok(()); }
         let current = self.offset.get();
-        let offset = if next { current.checked_add(1).filter(|&page| page < self.count()) } else { current.checked_sub(1) };
+        let offset = if next { current.checked_add(1).filter(|&sheet| sheet < self.sheet_count()) } else { current.checked_sub(1) };
         if let Some(offset) = offset {
             self.request(window, offset, window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))?;
         }
         Ok(())
     }
 
+    fn change_layout(&self, window: HWND, mode: NUpMode) -> Result<(), PrintPreviewError> {
+        if self.job.borrow().is_some() || mode == self.mode.get() { return Ok(()); }
+        let first = self.sheet_pages(self.offset.get()).start;
+        self.mode.set(mode);
+        self.request(window, first / mode.pages_per_sheet(), window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))
+    }
+
     fn refresh(&self, window: HWND) -> WinResult<()> {
         let offset = self.offset.get();
         let loading = self.job.borrow().is_some();
-        let caption = format!("문서 {}쪽 ({}/{}){}", self.document_pages.start + offset + 1,
-            offset + 1, self.count(), if loading { " · 그리는 중" } else { "" });
+        let pages = self.sheet_pages(offset);
+        let first = self.document_pages.start + pages.start + 1;
+        let last = self.document_pages.start + pages.end;
+        let mut caption = match self.mode.get() {
+            NUpMode::One => format!("문서 {first}쪽 ({}/{})", offset + 1, self.count()),
+            mode => {
+                let range = if first == last { format!("{first}쪽") } else { format!("{first}~{last}쪽") };
+                format!("A4 세로 · {}쪽 모아 보기 · {}/{}장 · 문서 {range}",
+                    mode.pages_per_sheet(), offset + 1, self.sheet_count())
+            }
+        };
+        if loading { caption.push_str(" · 그리는 중"); }
         let caption: Vec<_> = caption.encode_utf16().chain([0]).collect();
         unsafe {
             SetDlgItemTextW(window, i32::from(PAGE_LABEL), PCWSTR(caption.as_ptr()))?;
             let _ = EnableWindow(control(window, PREVIOUS)?, !loading && offset > 0);
-            let _ = EnableWindow(control(window, NEXT)?, !loading && offset + 1 < self.count());
+            let _ = EnableWindow(control(window, NEXT)?, !loading && offset + 1 < self.sheet_count());
+            for (id, mode) in LAYOUTS {
+                let _ = EnableWindow(control(window, id)?, !loading && self.mode.get() != mode);
+            }
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
         }
         Ok(())
@@ -207,25 +254,31 @@ impl PreviewState {
         }
         let bitmap = self.bitmap.borrow();
         if let Some(page) = bitmap.as_ref() {
-            let raster = &page.raster;
-            if let Some(placement) = fit_page(item.rcItem, raster.source_width_dips, raster.source_height_dips, window_dpi(window)) {
-                draw_bitmap(item.hDC, placement, raster)?;
-                #[cfg(test)]
-                self.painted.set(Some(raster.index));
-            }
+            draw_sheet(item.hDC, item.rcItem, window_dpi(window), self.mode.get(), &page.rasters)?;
+            #[cfg(test)]
+            self.painted.set(Some(self.offset.get()));
         }
         Ok(())
     }
 }
 
-fn render_one(pdf: &[u8], offset: u32, count: u32, dpi: u32) -> Result<PrintRasterPage, PrintRasterError> {
-    let mut first = None;
-    // The range validates that every approved page exists. Only its first page is rendered.
-    match render_pages(pdf, offset..count, dpi, |page| {
-        first = Some(page);
-        ControlFlow::Break(())
-    }) {
-        Err(PrintRasterError::Cancelled) => first.ok_or(PrintRasterError::UnexpectedBitmap),
+fn render_sheet(pdf: &[u8], pages: Range<u32>, count: u32, dpi: u32) -> Result<Vec<PrintRasterPage>, PrintRasterError> {
+    if pages.is_empty() || pages.end > count || pages.end - pages.start > NUpMode::Four.pages_per_sheet() {
+        return Err(PrintRasterError::InvalidPageRange);
+    }
+    let mut rasters = Vec::with_capacity((pages.end - pages.start) as usize);
+    let mut remaining = if pages.end - pages.start == 1 { usize::MAX } else { MAX_PREVIEW_BYTES };
+    // Validate the full approved range. Stop decoding as soon as this sheet is complete.
+    let result = render_pages(pdf, pages.start..count, dpi, |page| {
+        let Some(budget) = remaining.checked_sub(page.bgrx.len()) else { return ControlFlow::Break(()); };
+        remaining = budget;
+        let complete = page.index + 1 == pages.end;
+        rasters.push(page);
+        if complete { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    });
+    match result {
+        Err(PrintRasterError::Cancelled) if rasters.len() == (pages.end - pages.start) as usize => Ok(rasters),
+        Err(PrintRasterError::Cancelled) => Err(PrintRasterError::RasterTooLarge),
         Err(error) => Err(error),
         Ok(()) => Err(PrintRasterError::UnexpectedBitmap),
     }
@@ -258,6 +311,52 @@ fn fit_page(viewport: RECT, paper_width: f32, paper_height: f32, dpi: u32) -> Op
     let left = viewport.left.checked_add(margin)?.checked_add((width - fitted_width) / 2)?;
     let top = viewport.top.checked_add(margin)?.checked_add((height - fitted_height) / 2)?;
     Some(RECT { left, top, right: left.checked_add(fitted_width)?, bottom: top.checked_add(fitted_height)? })
+}
+
+fn draw_sheet(
+    dc: HDC, viewport: RECT, dpi: u32, mode: NUpMode, rasters: &[PrintRasterPage],
+) -> Result<(), PrintPreviewError> {
+    if mode == NUpMode::One {
+        let [raster] = rasters else { return Err(PrintPreviewError::InvalidLayout) };
+        if let Some(placement) = fit_page(viewport, raster.source_width_dips, raster.source_height_dips, dpi) {
+            draw_bitmap(dc, placement, raster)?;
+        }
+        return Ok(());
+    }
+    let a4 = Sheet::A4;
+    let Some(paper) = fit_page(viewport, a4.width, a4.height, dpi) else { return Ok(()) };
+    let layout = NUpLayout::new(PageRect {
+        x: f64::from(paper.left),
+        y: f64::from(paper.top),
+        width: f64::from(paper.right - paper.left),
+        height: f64::from(paper.bottom - paper.top),
+    }, NUpSize { width: f64::from(a4.width), height: f64::from(a4.height) }, PageOrientation::Portrait, mode, 16.0)
+        .map_err(|_| PrintPreviewError::InvalidLayout)?;
+    let sources: Vec<_> = rasters.iter().map(|page| NUpPage {
+        page_index: page.index,
+        size: NUpSize { width: f64::from(page.source_width_dips), height: f64::from(page.source_height_dips) },
+    }).collect();
+    let sheet = layout.layout_sheet(0, &sources).map_err(|_| PrintPreviewError::InvalidLayout)?;
+    let paper = raster_rect(sheet.bounds);
+    if unsafe { FillRect(dc, &paper, HBRUSH(GetStockObject(WHITE_BRUSH).0)) } == 0 {
+        return Err(Error::from_thread().into());
+    }
+    for (placement, raster) in sheet.placements.iter().zip(rasters) {
+        let target = raster_rect(placement.target);
+        if target.left < target.right && target.top < target.bottom {
+            draw_bitmap(dc, target, raster)?;
+        }
+    }
+    Ok(())
+}
+
+fn raster_rect(rect: PageRect) -> RECT {
+    RECT {
+        left: rect.x.round() as i32,
+        top: rect.y.round() as i32,
+        right: (rect.x + rect.width).round() as i32,
+        bottom: (rect.y + rect.height).round() as i32,
+    }
 }
 
 fn draw_bitmap(dc: HDC, placement: RECT, raster: &PrintRasterPage) -> WinResult<()> {
@@ -310,6 +409,10 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         WM_TIMER if word.0 == RENDER_TIMER => state.poll(window),
         WM_COMMAND if word.0 >> 16 == 0 && matches!(command, PREVIOUS | NEXT) => state.navigate(window, command == NEXT),
+        WM_COMMAND if word.0 >> 16 == 0 && matches!(command, ONE_UP | TWO_UP | FOUR_UP) => {
+            let mode = match command { ONE_UP => NUpMode::One, TWO_UP => NUpMode::Two, _ => NUpMode::Four };
+            state.change_layout(window, mode)
+        }
         WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => close_dialog(window, CLOSE as isize).map_err(Into::into),
         WM_DRAWITEM if word.0 == usize::from(VIEWPORT) => {
             let item = parameter.0 as *const DRAWITEMSTRUCT;
@@ -332,8 +435,11 @@ fn native_template() -> Vec<u32> {
     let controls = [
         (PAGE_LABEL, STATIC, [10, 10, 332, 14], 0, ""),
         (VIEWPORT, STATIC, [10, 29, 332, 213], SS_OWNERDRAW, ""),
-        (PREVIOUS, BUTTON, [10, 250, 65, 17], WS_TABSTOP.0, "이전 쪽"),
-        (NEXT, BUTTON, [81, 250, 65, 17], WS_TABSTOP.0, "다음 쪽"),
+        (PREVIOUS, BUTTON, [10, 250, 48, 17], WS_TABSTOP.0, "이전"),
+        (NEXT, BUTTON, [62, 250, 48, 17], WS_TABSTOP.0, "다음"),
+        (ONE_UP, BUTTON, [122, 250, 36, 17], WS_TABSTOP.0, "1쪽"),
+        (TWO_UP, BUTTON, [162, 250, 44, 17], WS_TABSTOP.0, "2쪽씩"),
+        (FOUR_UP, BUTTON, [210, 250, 44, 17], WS_TABSTOP.0, "4쪽씩"),
         (CLOSE, BUTTON, [277, 250, 65, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
@@ -358,6 +464,9 @@ mod tests {
     use std::io::Write;
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
+    use windows::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetPixel, HGDIOBJ, SelectObject,
+    };
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItemTextW,
@@ -384,17 +493,47 @@ mod tests {
     #[test]
     fn real_winrt_raster_renders_only_the_requested_page_and_validates_boundaries() {
         let pdf = synthetic_pdf();
-        let first = render_one(&pdf, 0, 2, 96).unwrap();
-        let last = render_one(&pdf, 1, 2, 144).unwrap();
+        let first = render_sheet(&pdf, 0..1, 2, 96).unwrap().remove(0);
+        let last = render_sheet(&pdf, 1..2, 2, 144).unwrap().remove(0);
         assert!(valid_raster(&first) && valid_raster(&last));
         assert_eq!((first.index, first.width, first.height), (0, 240, 480));
         assert_eq!((last.index, last.width, last.height), (1, 720, 360));
         assert_eq!(center_color(&first), [0, 0, 255]);
         assert_eq!(center_color(&last), [255, 0, 0]);
-        assert!(matches!(render_one(&pdf, 0, 3, 96), Err(PrintRasterError::InvalidPageRange)));
-        assert!(matches!(render_one(&pdf, 1, 1, 96), Err(PrintRasterError::InvalidPageRange)));
-        assert!(render_one(b"invalid PDF fixture", 0, 1, 96).is_err());
+        let group = render_sheet(&pdf, 0..2, 2, 96).unwrap();
+        assert_eq!(group.iter().map(center_color).collect::<Vec<_>>(), [[0, 0, 255], [255, 0, 0]]);
+        assert_four_up_pixels(&group);
+        assert!(matches!(render_sheet(&pdf, 0..1, 3, 96), Err(PrintRasterError::InvalidPageRange)));
+        assert!(matches!(render_sheet(&pdf, 1..1, 1, 96), Err(PrintRasterError::InvalidPageRange)));
+        assert!(render_sheet(b"invalid PDF fixture", 0..1, 1, 96).is_err());
         assert!(matches!(show_print_preview(HWND::default(), pdf, 0..2), Err(PrintPreviewError::InvalidOwner)));
+    }
+
+    fn assert_four_up_pixels(group: &[PrintRasterPage]) {
+        let viewport = RECT { left: 0, top: 0, right: 400, bottom: 400 };
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: 400, biHeight: -400,
+                biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            assert!(!dc.is_invalid());
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let original = SelectObject(dc, HGDIOBJ(bitmap.0));
+            assert!(!original.is_invalid());
+            let result = draw_sheet(dc, viewport, BASE_DPI, NUpMode::Four, group);
+            let pixels = [(130, 100), (270, 100), (130, 295), (270, 295)]
+                .map(|(x, y)| GetPixel(dc, x, y).0);
+            let _ = SelectObject(dc, original);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            let _ = DeleteDC(dc);
+            result.unwrap();
+            assert_eq!(pixels, [0x0000ff, 0xff0000, 0xffffff, 0xffffff]);
+        }
     }
 
     #[test]
@@ -436,7 +575,7 @@ mod tests {
         }
         assert_eq!(driver.failure.get(), None);
         result.unwrap();
-        assert_eq!(driver.phase.get(), 3);
+        assert_eq!(driver.phase.get(), 6);
         assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
     }
 
@@ -476,7 +615,12 @@ mod tests {
         let phase = driver.phase.get();
         let offset = u32::from(phase == 1);
         if state.painted.get() != Some(offset) { return Ok(()); }
-        let expected = if offset == 0 { "문서 3쪽 (1/2)" } else { "문서 4쪽 (2/2)" };
+        let expected = match phase {
+            1 => "문서 4쪽 (2/2)",
+            3 => "A4 세로 · 2쪽 모아 보기 · 1/1장 · 문서 3~4쪽",
+            4 => "A4 세로 · 4쪽 모아 보기 · 1/1장 · 문서 3~4쪽",
+            _ => "문서 3쪽 (1/2)",
+        };
         let mut label = [0; 64];
         let length = unsafe { GetDlgItemTextW(dialog, i32::from(PAGE_LABEL), &mut label) } as usize;
         if !label.get(..length).is_some_and(|label| label.iter().copied().eq(expected.encode_utf16())) {
@@ -486,7 +630,7 @@ mod tests {
         let next = control(dialog, NEXT).map_err(|_| "missing next button")?;
         if unsafe { IsWindowEnabled(owner) }.as_bool()
             || unsafe { IsWindowEnabled(previous) }.as_bool() != (offset == 1)
-            || unsafe { IsWindowEnabled(next) }.as_bool() != (offset == 0)
+            || unsafe { IsWindowEnabled(next) }.as_bool() != (offset == 0 && !matches!(phase, 3 | 4))
         {
             return Err("the modal owner or page-boundary buttons have the wrong state");
         }
@@ -494,8 +638,17 @@ mod tests {
         if state.offset.get() != offset || state.job.borrow().is_some() {
             return Err("an out-of-range navigation command moved the preview");
         }
+        if matches!(phase, 3 | 4) {
+            let bitmap = state.bitmap.borrow();
+            let Some(displayed) = bitmap.as_ref() else { return Err("missing imposed sheet") };
+            if !displayed.rasters.iter().map(center_color).eq([[0, 0, 255], [255, 0, 0]]) {
+                return Err("the source pages did not retain order and color on the imposed sheet");
+            }
+        }
         driver.phase.set(phase + 1);
-        send_command(dialog, match phase { 0 => NEXT, 1 => PREVIOUS, _ => CLOSE });
+        send_command(dialog, match phase {
+            0 => NEXT, 1 => PREVIOUS, 2 => TWO_UP, 3 => FOUR_UP, 4 => ONE_UP, _ => CLOSE,
+        });
         Ok(())
     }
 

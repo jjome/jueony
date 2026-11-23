@@ -31,6 +31,8 @@ mod macro_library_dialog;
 #[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
+mod n_up;
+#[cfg(windows)]
 mod model_job;
 #[cfg(windows)]
 mod page;

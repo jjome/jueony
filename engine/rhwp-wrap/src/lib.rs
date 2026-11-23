@@ -1277,6 +1277,16 @@ impl Document {
         self.inner.set_section_default_tab_spacing(section, spacing)
     }
 
+    /// Returns the equal-width, left-to-right column count and gap in HWPUNIT.
+    pub fn section_columns(&self, section: usize) -> Result<(u8, PageLength), PageSetupError> {
+        self.inner.section_columns(section)
+    }
+
+    /// Sets equal-width, left-to-right columns in an eligible body section.
+    pub fn set_section_columns(&mut self, section: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
+        self.inner.set_section_columns(section, count, gap)
+    }
+
     /// Replace the page setup of one supported body section. Returns true when
     /// the stored geometry changed and can be saved with its existing content.
     pub fn set_section_page_setup(

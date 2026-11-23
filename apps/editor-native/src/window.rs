@@ -47,6 +47,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[path = "window_tabs.rs"]
 mod window_tabs;
 use window_tabs::WindowTabs;
+#[path = "window_document_view.rs"]
+mod window_document_view;
+use window_document_view::DocumentViewBinding;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
@@ -237,6 +240,7 @@ struct WindowState {
     tabs: RefCell<Option<WindowTabs>>,
     tab_height: Cell<u32>,
     view_profile: RefCell<Option<ProfileDirectory>>,
+    document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
@@ -325,6 +329,7 @@ impl Window {
             tabs: RefCell::new(None),
             tab_height: Cell::new(0),
             view_profile: RefCell::new(None),
+            document_view: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
@@ -1494,6 +1499,7 @@ impl WindowState {
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
+                self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
             FileCommand::Close => {}
@@ -1727,11 +1733,12 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
+        self.persist_document_view();
         let result = self.preview.borrow_mut().open_file(path);
         match result {
             Ok(()) => {
+                self.replace_document_view(hwnd, true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
-                self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
             }
@@ -1743,9 +1750,11 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) {
             return;
         }
+        self.persist_document_view();
         let result = self.preview.borrow_mut().new_document();
         match result {
             Ok(()) => {
+                self.document_view.take();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
@@ -1886,9 +1895,11 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) {
             return;
         }
+        self.persist_document_view();
         let result = self.preview.borrow_mut().restore_untitled(&snapshot);
         match result {
             Ok(()) => {
+                self.document_view.take();
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.view.set(self.startup_view.get());
                 self.refresh_file_view(hwnd);
@@ -1911,14 +1922,20 @@ impl WindowState {
                     return false;
                 }
             };
+            self.persist_document_view();
             self.preview.borrow_mut().save_new_file(path)
         } else if modified {
             self.preview.borrow_mut().save_file()
         } else {
+            self.persist_document_view();
             return true;
         };
         match result {
             Ok(()) => {
+                if new_path || !has_path {
+                    self.replace_document_view(hwnd, false);
+                }
+                self.persist_document_view();
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
                 true
@@ -2067,13 +2084,12 @@ impl WindowState {
     }
 
     fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {
-        if let (Some(size), Ok(preview)) = (client_size(hwnd), self.preview.try_borrow()) {
-            let scale = 96.0 / dpi(hwnd) as f32;
+        if let (Some((width, height)), Ok(preview)) = (self.document_viewport(hwnd), self.preview.try_borrow()) {
             let mut view = self.view.get();
             change(
                 &mut view,
-                size.width as f32 * scale,
-                size.height.saturating_sub(self.tab_height.get()) as f32 * scale,
+                width,
+                height,
                 preview.sheet(),
             );
             self.view.set(view);
@@ -2421,7 +2437,7 @@ mod tests {
         verify_startup_view(&window);
     }
 
-    fn verify_startup_view(window: &Window) {
+    pub(super) fn verify_startup_view(window: &Window) {
         use jueony_editor_native::view_preferences::ZoomPercent;
         let temporary = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(temporary.path(), ProfileArea::ViewPreferences).unwrap();
@@ -2476,7 +2492,7 @@ mod tests {
         assert_eq!(std::fs::read(path).unwrap(), fixture);
     }
 
-    fn verify_recent_documents(window: &Window) {
+    pub(super) fn verify_recent_documents(window: &Window) {
         let scratch = tempfile::tempdir().unwrap();
         let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::RecentDocuments).unwrap();
         window.state.recent_profile.replace(Some(profile.clone()));

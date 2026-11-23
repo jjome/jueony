@@ -40,6 +40,11 @@ impl Jueony {
         self.host.open_file(path)
     }
 
+    #[cfg(windows)]
+    pub fn view_source(&self, version: DocumentVersion) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        self.host.view_source(version)
+    }
+
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
     }

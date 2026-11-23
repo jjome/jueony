@@ -16,19 +16,113 @@ const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
 fn native_document_tabs_isolate_document_state() {
+    on_test_desktop("Tabs", exercise_tabs);
+}
+
+#[test]
+fn native_document_view_restores_only_for_the_bound_file_and_workspace() {
+    on_test_desktop("DocumentView", exercise_document_view);
+}
+
+fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
     windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
     configure_dpi().unwrap();
-    let (address, result) = std::thread::spawn(|| {
-        let name: Vec<_> = format!("Jueony-Tabs-{}", std::process::id()).encode_utf16().chain([0]).collect();
+    let (address, result) = std::thread::spawn(move || {
+        let name: Vec<_> = format!("Jueony-{label}-{}", std::process::id()).encode_utf16().chain([0]).collect();
         // Read and write desktop objects and allow test windows and menus.
         let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        (desktop.0.addr(), std::panic::catch_unwind(|| exercise_tabs(desktop.0.addr())))
+        (desktop.0.addr(), std::panic::catch_unwind(|| exercise(desktop.0.addr())))
     }).join().unwrap();
     assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn exercise_document_view(desktop: usize) {
+    use jueony_editor_native::view_preferences::ZoomPercent;
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
+
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+    super::tests::verify_startup_view(&window);
+    super::tests::verify_recent_documents(&window);
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+    let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(first_workspace) =
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "첫 업무" }).unwrap() else { panic!("workspace") };
+    let WorkspaceChange::WorkspaceCreated(second_workspace) =
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무" }).unwrap() else { panic!("workspace") };
+    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first_workspace }).unwrap();
+    state.load_view_profile(profile.clone());
+    let first = scratch.path().join("첫 문서.hwpx");
+    let second = scratch.path().join("둘째 문서.hwpx");
+    let encode = |text: &str| {
+        let mut editor = jueony_editor_native::open();
+        let version = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version, replacement: text, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+        }).unwrap();
+        editor.encode_document(version, DocumentFormat::Hwpx).unwrap()
+    };
+    std::fs::write(&first, encode("한📝글")).unwrap();
+    std::fs::write(&second, encode("다른 문서")).unwrap();
+    state.open_document_path(hwnd, first.clone());
+    let zoom = ViewPreferences::Percent(ZoomPercent::new(200).unwrap());
+    state.change_view(hwnd, |view, width, height, sheet| {
+        *view = View::from_preference(zoom);
+        view.scroll(1.0, 2.0, width, height, sheet);
+    });
+    let scroll = state.view.get().saved_scroll();
+    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+    shortcut(state, hwnd, VK_LEFT.0, false, true);
+    let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+    assert_ne!(selection.start, selection.end);
+    assert!(state.create_document_tab(hwnd, Some(second.clone())));
+    assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+    shortcut(state, hwnd, VK_TAB.0, true, true);
+    assert_eq!(state.view.get().saved_scroll(), scroll);
+    assert_scope(&window, desktop, &first, "한📝글", 0);
+    command(hwnd, MenuCommand::CloseTab);
+    assert_scope(&window, desktop, &second, "다른 문서", 0);
+
+    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second_workspace }).unwrap();
+    assert!(state.create_document_tab(hwnd, Some(first.clone())));
+    assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+    assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, crate::text_store::Selection::caret(0));
+    command(hwnd, MenuCommand::CloseTab);
+    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first_workspace }).unwrap();
+    assert!(state.create_document_tab(hwnd, Some(first.clone())));
+    assert_scope(&window, desktop, &first, "한📝글", 1);
+    assert_eq!(state.view.get().preference(), zoom);
+    assert_eq!(state.view.get().saved_scroll(), scroll);
+    assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+    let (_, carets) = state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+    assert!(carets.iter().any(|caret| caret.position == selection.start));
+    command(hwnd, MenuCommand::CloseTab);
+
+    std::fs::write(&first, encode("새😀문")).unwrap();
+    assert!(state.create_document_tab(hwnd, Some(first.clone())));
+    assert_scope(&window, desktop, &first, "새😀문", 1);
+    assert_eq!(state.view.get().preference(), zoom);
+    assert_eq!(state.view.get().saved_scroll(), scroll);
+    assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, crate::text_store::Selection::caret(0));
+    let store = ViewPreferencesStore::open_document(
+        &profile.ensure().unwrap(), first_workspace, &first.canonicalize().unwrap(),
+    ).unwrap();
+    store.save(&store.load().unwrap(), ViewPreferences::ActualSize).unwrap();
+    state.persist_document_view();
+    assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::ActualSize));
 }
 
 fn exercise_tabs(desktop: usize) {

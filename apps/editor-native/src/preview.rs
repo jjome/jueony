@@ -787,6 +787,37 @@ impl Preview {
         self.file.as_deref()
     }
 
+    pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {
+        self.editor.view_source(self.version)
+    }
+
+    pub(crate) fn capture_view_selection(
+        &self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+    ) -> Option<jueony_editor_native::view_preferences::StoredBodySelection> {
+        if self.has_unsaved_changes() || self.cell_focus.is_some() {
+            return None;
+        }
+        jueony_editor_native::view_preferences::StoredBodySelection::capture(
+            fingerprint, self.selection.anchor().unwrap_or(self.caret), self.caret,
+            |paragraph| self.editor.paragraph(self.version, paragraph).ok(),
+        ).ok()
+    }
+
+    pub(crate) fn restore_view_selection(
+        &mut self, fingerprint: jueony_editor_native::view_preferences::DocumentContentFingerprint,
+        selection: jueony_editor_native::view_preferences::StoredBodySelection,
+    ) {
+        let version = self.version;
+        let Ok((anchor, focus)) = selection.restore(fingerprint, |paragraph| self.editor.paragraph(version, paragraph).ok()) else {
+            return;
+        };
+        let Ok(rect) = self.editor.caret_rect(version, focus) else { return };
+        let Ok(page) = document_page(&self.editor, version, rect.page_index) else { return };
+        if self.version == version && self.set_pointer_selection(focus, anchor).is_some() {
+            self.page = Some(page);
+        }
+    }
+
     pub fn preferred_format(&self) -> DocumentFormat {
         self.file_path().and_then(document_format).or(self.recovered_format).unwrap_or(DocumentFormat::Hwpx)
     }

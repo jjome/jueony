@@ -10,7 +10,7 @@ use crate::file_dialog;
 use crate::page::View;
 use crate::preview::Preview;
 
-use super::{RECOVERY_FAILED, WindowState, client_size, dpi, file_error_message, show_file_error};
+use super::{DocumentViewBinding, RECOVERY_FAILED, WindowState, client_size, dpi, file_error_message, show_file_error};
 
 pub(super) struct WindowTabs {
     strip: DocumentTabs,
@@ -25,6 +25,7 @@ struct InactiveTab {
     preview: Preview,
     view: View,
     recovery: Option<AutoRecovery>,
+    document_view: Option<DocumentViewBinding>,
 }
 
 impl WindowState {
@@ -99,6 +100,9 @@ impl WindowState {
         if !self.drain_tsf(hwnd, true) {
             return false;
         }
+        self.persist_document_view();
+        let (document_view, view) = self.open_document_view(hwnd, &mut preview, true, None)
+            .map_or((None, self.startup_view.get()), |(binding, view)| (Some(binding), view));
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
@@ -108,7 +112,7 @@ impl WindowState {
             tabs.strip.replace(&entries, Some(id))?;
             self.tab_height.set(tabs.strip.height_px());
             let recovery = self.recovery.borrow().as_ref().map(AutoRecovery::for_another_document);
-            let old = self.exchange_tab(tabs.active, preview, self.startup_view.get(), recovery);
+            let old = self.exchange_tab(tabs.active, preview, view, recovery, document_view);
             tabs.inactive.push(old);
             tabs.entries = entries;
             tabs.active = id;
@@ -172,16 +176,17 @@ impl WindowState {
     }
 
     fn activate_document_tab(&self, hwnd: HWND, id: DocumentTabId) -> Result<(), DocumentTabsError> {
+        if self.tabs.borrow().as_ref().is_some_and(|tabs| tabs.active == id) {
+            return Ok(());
+        }
+        self.persist_document_view();
         {
             let mut session = self.tabs.borrow_mut();
             let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
-            if id == tabs.active {
-                return Ok(());
-            }
             let index = tabs.inactive.iter().position(|tab| tab.id == id).ok_or(DocumentTabsError::UnknownSelection)?;
             tabs.strip.select(Some(id))?;
             let target = tabs.inactive.swap_remove(index);
-            let old = self.exchange_tab(tabs.active, target.preview, target.view, target.recovery);
+            let old = self.exchange_tab(tabs.active, target.preview, target.view, target.recovery, target.document_view);
             tabs.inactive.push(old);
             tabs.active = id;
         }
@@ -201,6 +206,7 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) || !self.drain_tsf(hwnd, true) {
             return;
         }
+        self.persist_document_view();
         let result = (|| {
             let mut session = self.tabs.borrow_mut();
             let tabs = session.as_mut().ok_or(DocumentTabsError::Unavailable)?;
@@ -211,7 +217,7 @@ impl WindowState {
             let next = tabs.inactive.iter().position(|tab| tab.id == neighbor).ok_or(DocumentTabsError::UnknownSelection)?;
             tabs.strip.replace(&entries, Some(neighbor))?;
             let target = tabs.inactive.swap_remove(next);
-            self.exchange_tab(tabs.active, target.preview, target.view, target.recovery);
+            self.exchange_tab(tabs.active, target.preview, target.view, target.recovery, target.document_view);
             self.tab_height.set(tabs.strip.height_px());
             tabs.entries = entries;
             tabs.active = neighbor;
@@ -266,7 +272,10 @@ impl WindowState {
         busy
     }
 
-    fn exchange_tab(&self, active: DocumentTabId, preview: Preview, view: View, recovery: Option<AutoRecovery>) -> InactiveTab {
+    fn exchange_tab(
+        &self, active: DocumentTabId, preview: Preview, view: View, recovery: Option<AutoRecovery>,
+        document_view: Option<DocumentViewBinding>,
+    ) -> InactiveTab {
         let mut previous = self.preview.replace(preview);
         previous.cancel_pending_input();
         InactiveTab {
@@ -274,6 +283,7 @@ impl WindowState {
             preview: previous,
             view: self.view.replace(view),
             recovery: self.recovery.replace(recovery),
+            document_view: self.document_view.replace(document_view),
         }
     }
 

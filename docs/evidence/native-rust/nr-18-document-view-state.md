@@ -31,4 +31,16 @@ G026·G027의 저장 포트는 `jueony_editor_native::view_preferences`에 있�
 - 합성 파일에서 긴 한글 문단과 실제 말줄임 문자를 보존했다. 화면에서 줄인 문단, 범위 초과, UTF-8 문자 중간, 파일이 변경된 뒤의 선택을 거절했다.
 - 새 프로필은 같은 업무 ID·문서 경로에서도 원본 상태에 접근하지 않았다. 스키마 1 호환, 스키마 2 손상·크기 초과, 다른 리비전과 대상의 저장 충돌을 확인했다.
 
-Windows 창에서 실제 화면 배치 후 스크롤을 복원하고 본문 선택을 재구성하는 검증은 작업 01 통합 단계에 남아 있다.
+## 작업 01 Win32 통합
+
+파일을 열 때 활성 업무와 현재 프로필을 탭에 연결한다. 탭을 전환하거나 닫을 때, 파일을 바꾸기 전, 저장을 마친 뒤 해당 연결의 기대 리비전으로 보기 상태를 저장한다. 새 이름으로 저장하면 탭의 업무를 유지하고 새 파일 경로를 사용한다. 파일이 없는 탭과 복구 초안은 메모리에만 보기 상태를 유지한다. 활성 업무가 없는 경우에는 시작 보기와 탭의 메모리 상태를 사용한다.
+
+파일 저장소가 확인한 원본 전체 바이트의 지문을 사용한다. 저장되지 않은 편집과 표 셀 선택은 문서 선택 파일에 기록하지 않는다. 파일이 바뀐 경우 기존 배율과 스크롤을 적용하며 선택은 처음 위치에서 시작한다. 충돌이 발생하면 더 최신인 저장본을 덮어쓰지 않는다.
+
+격리 데스크톱의 `native_document_view_restores_only_for_the_bound_file_and_workspace`는 첫 쪽 렌더링, 시작 보기 메뉴, 최근 문서 메뉴의 열기 경로, 다른 파일과 업무의 상태 분리, 역방향 선택과 TSF 캐럿, 내용 변경 후 선택 폐기, 다른 쓰기 작업과의 리비전 충돌을 검사한다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target --target x86_64-pc-windows-gnu --features native-isolated-desktop-tests -- --test-threads=1
+```
+
+이번 실행은 고정 엔진의 검증된 Windows GNU 캐시를 사용했다. 래퍼·편집기 라이브러리·앱은 배정 worktree의 현재 소스에서 빌드했다. 로컬 재현 스크립트 `build/rhwp-wrap/tabs-integration-rustc.ps1 -Tag 09 -LibraryTests`는 세 검사 바이너리를 빌드한다. `tabs-09-production.log`, `tabs-09-tests.log`, `tabs-09-library.log`에 결과를 남겼다.

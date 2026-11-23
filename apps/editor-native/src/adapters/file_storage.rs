@@ -71,6 +71,15 @@ impl FileBinding {
         self.format
     }
 
+    #[cfg(windows)]
+    pub(crate) fn view_source(&self) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
+        use crate::view_preferences::DocumentContentFingerprint;
+
+        let path = self.file.path.canonicalize().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        let bytes = self.file.read_bound().map_err(|error| map_file_error(&error, FileError::ReadFailed))?;
+        Ok((path, DocumentContentFingerprint::of(&bytes)))
+    }
+
     pub(crate) fn save(&mut self, version: DocumentVersion, bytes: &[u8]) -> Result<SaveReceipt, FileError> {
         if bytes_format(bytes) != Some(self.format) {
             return Err(FileError::FormatMismatch);

@@ -95,6 +95,12 @@ pub(crate) trait DocumentEngine {
         replacement: &str,
     ) -> Result<usize, DocumentError>;
 
+    fn cell_search_fragments(
+        &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn nested_cell_sources<'a>(
         &self, _document: &'a Self::Document,
     ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {

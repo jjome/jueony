@@ -25,6 +25,14 @@ pub struct NestedCellRange {
     pub bytes: Range<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellSearchFragment {
+    pub page_index: u32,
+    pub run: usize,
+    pub utf16: Range<u32>,
+    pub bounds: Rect,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum NewDocument {
     #[default]
@@ -894,6 +902,14 @@ impl Document {
 
     pub fn nested_cell_sources(&self) -> impl Iterator<Item = (NestedCellAddress, &str)> + '_ {
         self.inner.nested_cell_sources()
+    }
+
+    pub fn cell_search_fragments(&self, range: &CellTextRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.cell_search_fragments(range)
+    }
+
+    pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.nested_cell_search_fragments(range)
     }
 
     pub fn nested_cell_text(&self, address: &NestedCellAddress) -> Result<&str, EditDocumentError> {

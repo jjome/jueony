@@ -1,6 +1,7 @@
 mod cell_geometry;
 mod body_paste;
 mod cell_find;
+mod cell_search_geometry;
 mod nested_cell;
 mod header_footer;
 mod page_break;

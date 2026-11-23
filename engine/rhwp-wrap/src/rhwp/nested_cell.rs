@@ -95,9 +95,9 @@ fn nested_sources(anchor: BodyParagraph, host: &Paragraph) -> Vec<(NestedCellAdd
     found
 }
 
-type NativePath = Vec<(usize, usize, usize)>;
+pub(super) type NativePath = Vec<(usize, usize, usize)>;
 
-fn resolve<'a>(
+pub(super) fn resolve<'a>(
     core: &'a DocumentCore, address: &NestedCellAddress,
 ) -> Result<(&'a str, NativePath), EditDocumentError> {
     if address.path.len() < 2 {

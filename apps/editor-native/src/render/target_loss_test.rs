@@ -90,7 +90,7 @@ fn check_recreation() {
     let frame = Frame {
         view, sheet, document_page: Some(&document), notice: None, focused: true,
         caret: Some(TextCaret { position: BODY.encode_utf16().count() as i32, source }),
-        anchor: None, preedit: None,
+        anchor: None, preedit: None, search: &[],
     };
 
     let pixel = |dip: f32| (dip * scale).floor() as i32;

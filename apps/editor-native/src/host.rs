@@ -284,6 +284,12 @@ impl Host {
         self.editing.hit_test_cell(self.current_document(version)?, page_index, x, y)
     }
 
+    pub(crate) fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.editing.cell_search_fragments(self.current_document(version)?, location, bytes)
+    }
+
     pub(crate) fn nested_cell_text(
         &self, version: DocumentVersion, address: &crate::NestedCellAddress,
     ) -> Result<&str, DocumentError> {

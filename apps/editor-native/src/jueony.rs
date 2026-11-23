@@ -237,6 +237,13 @@ impl Jueony {
         self.host.hit_test_cell(version, page_index, x, y)
     }
 
+    /// Return page text-run indices and UTF-16 subranges for drawing a cell search match.
+    pub fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.host.cell_search_fragments(version, location, bytes)
+    }
+
     /// Read the plain leaf paragraph at a nested cell address for this document revision.
     pub fn nested_cell_text(
         &self, version: DocumentVersion, address: &crate::NestedCellAddress,

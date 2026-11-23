@@ -429,6 +429,25 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn cell_search_fragments(
+        &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        let fragments = match location {
+            crate::CellSearchLocation::Direct(cell) => document.cell_search_fragments(&rhwp_wrap::CellTextRange {
+                paragraph: engine_cell(cell), bytes,
+            }),
+            crate::CellSearchLocation::Nested(cell) => document.nested_cell_search_fragments(&rhwp_wrap::NestedCellRange {
+                address: engine_nested_cell(cell), bytes,
+            }),
+        }.map_err(edit_error)?;
+        Ok(fragments.into_iter().map(|fragment| crate::CellSearchFragment {
+            page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
+            bounds: crate::PageRect {
+                x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
+            },
+        }).collect())
+    }
+
     fn nested_cell_sources<'a>(
         &self, document: &'a Document,
     ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {

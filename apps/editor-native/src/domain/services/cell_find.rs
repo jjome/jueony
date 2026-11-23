@@ -1,5 +1,26 @@
 use super::*;
 
+pub enum CellSearchLocation<'a> {
+    Direct(CellParagraph),
+    Nested(&'a crate::NestedCellAddress),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CellSearchFragment {
+    pub page_index: u32,
+    pub run: usize,
+    pub utf16: Range<u32>,
+    pub bounds: crate::PageRect,
+}
+
+impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn cell_search_fragments(
+        &self, document: &EngineDocument<E>, location: CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<CellSearchFragment>, DocumentError> {
+        self.engine.cell_search_fragments(&document.document, location, bytes)
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CellTextMatch {
     pub(crate) version: DocumentVersion,

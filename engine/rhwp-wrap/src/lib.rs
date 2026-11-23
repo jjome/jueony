@@ -391,6 +391,21 @@ pub enum EditDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePageBreak {
+    None,
+    Cell,
+    Row,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TablePagination {
+    pub page_break: TablePageBreak,
+    /// Count of contiguous heading rows, starting at the top of the table.
+    pub header_rows: u16,
+    pub repeat_header: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TableStructureError {
     TableNotFound,
     InvalidRowIndex,
@@ -741,6 +756,17 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {
+        self.inner.table_pagination(table)
+    }
+
+    /// Set the page-break policy and leading heading rows of a flat table.
+    pub fn set_table_pagination(
+        &mut self, table: TableAddress, options: TablePagination,
+    ) -> Result<(), TableStructureError> {
+        self.inner.set_table_pagination(table, options)
     }
 
     /// Merge the inclusive rectangle of a flat table that fits on one page.

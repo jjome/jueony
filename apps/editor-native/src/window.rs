@@ -159,6 +159,7 @@ enum FileCommand {
     SaveNew,
     PageSetup,
     SectionDefaultTabs,
+    SectionColumnsDialog,
     ParagraphTabs,
     InsertPng,
     InsertSymbol,
@@ -575,6 +576,7 @@ impl WindowState {
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
+    SectionColumnsDialog = 1517,
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
@@ -1758,6 +1760,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
+            FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -2234,6 +2237,34 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        }
+    }
+
+    fn change_section_columns(&self, hwnd: HWND) {
+        let captured = {
+            let preview = self.preview.borrow();
+            preview.body_insertion().and_then(|target| preview.section_columns_at(target).map(|value| (target, value)))
+        };
+        let Ok((target, (count, gap))) = captured else {
+            return self.set_notice(hwnd, "현재 본문 구역의 단 설정을 읽을 수 없습니다.");
+        };
+        let value = crate::story_dialog::edit_single_line(
+            hwnd, "구역 단 설정", "단 수(1–255), 간격(HWPUNIT, 1단이면 0)", &format!("{count}, {}", gap.0),
+        );
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "구역 단 설정 창을 열 수 없습니다."),
+        };
+        let Some((count, gap)) = parse_section_columns(&value) else {
+            return self.set_notice(hwnd, "단 수와 간격을 쉼표로 구분한 정수로 입력하세요. 1단의 간격은 0입니다.");
+        };
+        let result = self.preview.borrow_mut().set_captured_section_columns(target, count, gap);
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역의 용지나 본문에 이 단 설정을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
         }
     }
 
@@ -2838,6 +2869,14 @@ mod window_section_merge_test;
 #[cfg(test)]
 #[path = "window_section_columns_test.rs"]
 mod window_section_columns_test;
+
+fn parse_section_columns(value: &str) -> Option<(u8, jueony_editor_native::PageLength)> {
+    let (count, gap) = value.split_once(',')?;
+    let count = count.trim().parse::<u8>().ok()?;
+    let gap = gap.trim().parse::<u32>().ok()?;
+    (count > 0 && gap <= i16::MAX as u32 && (count != 1 || gap == 0))
+        .then_some((count, jueony_editor_native::PageLength(gap)))
+}
 
 #[cfg(test)]
 mod tests {

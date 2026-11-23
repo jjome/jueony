@@ -13,6 +13,22 @@ fn hidden_win32_equal_columns_menu_round_trips_both_formats() {
     exercise_equal_columns_menu();
 }
 
+fn columns_fixture() -> rhwp_wrap::Document {
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let text = "본문 조판 ".repeat(400);
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 },
+        replacement: &format!("{text}다음 구역"),
+    }).unwrap();
+    fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: text.len() }).unwrap();
+    let paper = fixture.section_page_setup(1).unwrap();
+    fixture.set_section_page_setup(1, rhwp_wrap::SectionPageSetup {
+        orientation: rhwp_wrap::PageOrientation::Landscape, ..paper
+    }).unwrap();
+    fixture
+}
+
 fn exercise_equal_columns_menu() {
     let scratch = tempfile::tempdir().unwrap();
     let window = Window::create().unwrap();
@@ -32,19 +48,8 @@ fn exercise_equal_columns_menu() {
     assert_eq!(MenuCommand::ParagraphStyle as u32, 1509);
     let invoke = |id| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0))) };
 
-    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
-    let first = BodyParagraph { section: 0, paragraph: 0 };
-    let text = "본문 조판 ".repeat(400);
-    fixture.apply(DocumentEdit::ReplaceText {
-        range: TextRange { paragraph: first, bytes: 0..0 },
-        replacement: &format!("{text}다음 구역"),
-    }).unwrap();
-    fixture.insert_section_break(rhwp_wrap::TextPosition { paragraph: first, byte: text.len() }).unwrap();
-    let paper = fixture.section_page_setup(1).unwrap();
-    fixture.set_section_page_setup(1, rhwp_wrap::SectionPageSetup {
-        orientation: rhwp_wrap::PageOrientation::Landscape, ..paper
-    }).unwrap();
-
+    let fixture = columns_fixture();
+    let text = fixture.paragraph_text(BodyParagraph { section: 0, paragraph: 0 }).unwrap();
     for (format, suffix) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
         let bytes = fixture.encode(format).unwrap();
         let path = scratch.path().join(format!("columns.{suffix}"));
@@ -134,4 +139,113 @@ fn exercise_equal_columns_menu() {
         }
         assert_eq!(std::fs::read(path).unwrap(), bytes);
     }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn section_columns_dialog_discovers_current_values_and_validates_or_cancels() {
+    use windows::Win32::Foundation::HANDLE;
+    on_test_desktop("SectionColumnsDialog", |desktop| {
+        windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+        windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let result = std::panic::catch_unwind(exercise_columns_dialog);
+        assert!(unsafe { SetThreadDesktop(previous) }.as_bool(),
+            "SetThreadDesktop: {}", windows::core::Error::from_thread());
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_columns_dialog() {
+    let scratch = tempfile::tempdir().unwrap();
+    let window = Window::create().unwrap();
+    let menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 0) };
+    assert!((0..unsafe { GetMenuItemCount(Some(menu)) }).any(|position| {
+        (unsafe { GetMenuItemID(menu, position) }) == MenuCommand::SectionColumnsDialog as u32
+    }));
+    assert_eq!(MenuCommand::SectionColumnsDialog as u32, 1517);
+    assert_eq!(MenuCommand::ResizePicture as u32, 1514);
+    let fixture = columns_fixture();
+    let mut editor = open();
+    for (format, suffix) in [(rhwp_wrap::DocumentFormat::Hwp, "hwp"), (rhwp_wrap::DocumentFormat::Hwpx, "hwpx")] {
+        let source = scratch.path().join(format!("original.{suffix}"));
+        let bytes = fixture.encode(format).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        let original = editor.open_file(source.clone()).unwrap();
+        let total = editor.page_layout(original, 0..0).unwrap().total_pages;
+        let before = editor.page_layout(original, 0..total).unwrap();
+        let neighbor_setup = editor.section_page_setup(original, 1).unwrap();
+        let (base, caret) = {
+            let mut preview = window.state.preview.borrow_mut();
+            preview.open_file(source.clone()).unwrap();
+            window.state.sync_active_tsf(&mut preview);
+            preview.body_insertion().unwrap()
+        };
+        for (sample, accept) in [("2, 900", false), ("1, 200", true), ("3, 32767", true)] {
+            submit_columns_dialog(&window, "1, 0", sample, accept);
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.body_insertion().unwrap(), (base, caret));
+            assert!(preview.dirty_version().is_none());
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+        }
+        submit_columns_dialog(&window, "1, 0", "2, 900", true);
+        let edited = window.state.preview.borrow().body_insertion().unwrap();
+        assert_eq!(edited.0.revision, base.revision + 1);
+        assert_eq!(edited.1, caret);
+        submit_columns_dialog(&window, "2, 900", "2, 900", true);
+        assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), edited);
+        let output = scratch.path().join(format!("updated.{suffix}"));
+        window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.section_columns(reopened, 0), Ok((2, PageLength(900))));
+        assert_eq!(editor.section_columns(reopened, 1), Ok((1, PageLength(0))));
+        assert_eq!(editor.section_page_setup(reopened, 1).unwrap(), neighbor_setup);
+        let total = editor.page_layout(reopened, 0..0).unwrap().total_pages;
+        let after = editor.page_layout(reopened, 0..total).unwrap();
+        let mut neighbor = before.pages.last().unwrap().clone();
+        neighbor.index = total - 1;
+        assert_eq!(after.pages.last(), Some(&neighbor));
+        let first = &after.pages[0];
+        assert!(first.text.iter().any(|run| run.bounds.x > first.size.width / 2.0));
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+        let preview = window.state.preview.borrow();
+        let target = preview.body_insertion().unwrap();
+        assert_eq!(preview.section_columns_at(target), Ok((1, PageLength(0))));
+        let restored = preview.recovery_snapshot(target.0).unwrap().restore(&mut editor).unwrap();
+        assert_eq!(editor.page_layout(restored, 0..before.total_pages).unwrap(), before);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn submit_columns_dialog(window: &Window, initial: &'static str, input: &'static str, accept: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, GetDlgItemTextW, IDCANCEL, IDOK, KillTimer, SetDlgItemTextW, SetTimer,
+    };
+    thread_local! {
+        static ENTRY: Cell<Option<(&'static str, &'static str, bool)>> = const { Cell::new(None) };
+        static PASSED: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some((initial, input, accept)) = ENTRY.get() else { return };
+        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("구역 단 설정")) }) else { return };
+        let mut original = [0; 32];
+        let size = unsafe { GetDlgItemTextW(dialog, 610, &mut original) } as usize;
+        let input: Vec<_> = input.encode_utf16().chain([0]).collect();
+        let entered = unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(input.as_ptr())) }.is_ok();
+        PASSED.set(entered && String::from_utf16_lossy(&original[..size]) == initial);
+        ENTRY.set(None);
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let command = if accept { IDOK } else { IDCANCEL };
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(command.0 as usize)), None) };
+    }
+    ENTRY.set(Some((initial, input, accept)));
+    PASSED.set(false);
+    assert_ne!(unsafe { SetTimer(Some(window.hwnd), 194, 10, Some(submit)) }, 0);
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionColumnsDialog as usize)), None) };
+    let _ = unsafe { KillTimer(Some(window.hwnd), 194) };
+    assert!(PASSED.get(), "the registered dialog displayed and accepted its expected fields");
 }

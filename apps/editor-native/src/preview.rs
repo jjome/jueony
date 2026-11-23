@@ -238,6 +238,26 @@ impl Preview {
         }
     }
 
+    pub(crate) fn section_columns_at(
+        &self, target: (DocumentVersion, TextPosition),
+    ) -> Result<(u8, PageLength), DocumentError> {
+        self.editor.section_columns(target.0, target.1.paragraph.section)
+    }
+
+    pub(crate) fn set_captured_section_columns(
+        &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, at) = target;
+        let updated = self.editor.set_section_columns(version, at.paragraph.section, count, gap)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn apply_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {

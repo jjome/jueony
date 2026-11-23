@@ -64,6 +64,10 @@ pub(crate) struct ProfileDirectory {
 }
 
 impl ProfileDirectory {
+    pub(crate) fn with_area(&self, area: ProfileArea) -> Self {
+        Self { area, ..self.clone() }
+    }
+
     /// Resolves the current Windows profile without creating directories.
     pub(crate) fn for_current_user(area: ProfileArea) -> Result<Self, ProfileError> {
         windows::core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(

@@ -195,10 +195,19 @@ fn complete_table_on_one_page(
     rows: u16,
     columns: u16,
 ) -> Result<bool, EditDocumentError> {
+    let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).collect();
+    complete_grid_on_one_page(core, address, rows, columns, &coordinates)
+}
+
+pub(super) fn complete_grid_on_one_page(
+    core: &DocumentCore, address: TableAddress, rows: u16, columns: u16, coordinates: &[(u16, u16)],
+) -> Result<bool, EditDocumentError> {
     let mut found = false;
     for page in 0..core.page_count() {
         let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
-        match complete_table_fragment(&tree.root, address, rows, columns) {
+        let mut fragment = None;
+        let result = inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, columns, coordinates, &mut fragment);
+        match result.map(|()| fragment) {
             Ok(None) => (),
             Ok(Some(_)) if !found => found = true,
             _ => return Ok(false),
@@ -212,12 +221,14 @@ pub(super) fn complete_table_fragment(
     root: &RenderNode, address: TableAddress, rows: u16, columns: u16,
 ) -> Result<Option<&RenderNode>, ()> {
     let mut found = None;
-    inspect_table_layout(root, address, page_rect(root.bbox), rows, columns, &mut found)?;
+    let coordinates: Vec<_> = (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).collect();
+    inspect_table_layout(root, address, page_rect(root.bbox), rows, columns, &coordinates, &mut found)?;
     Ok(found)
 }
 
 fn inspect_table_layout<'a>(
     node: &'a RenderNode, address: TableAddress, mut clip: Rect, rows: u16, columns: u16,
+    coordinates: &[(u16, u16)],
     found: &mut Option<&'a RenderNode>,
 ) -> Result<(), ()> {
     if !node.visible || node.editor_only {
@@ -235,7 +246,7 @@ fn inspect_table_layout<'a>(
                 });
                 let complete = table.row_count == rows && table.col_count == columns
                     && contained(page_rect(node.bbox), clip)
-                    && (0..rows).flat_map(|row| (0..columns).map(move |col| (row, col))).all(|(row, col)| {
+                    && coordinates.iter().all(|&(row, col)| {
                         cells.next().is_some_and(|(cell, child)| {
                             cell.row == row && cell.col == col && !cell.page_fragment
                                 && child.visible && !child.editor_only && contained(page_rect(child.bbox), clip)
@@ -260,7 +271,7 @@ fn inspect_table_layout<'a>(
         _ => {}
     }
     for child in &node.children {
-        inspect_table_layout(child, address, clip, rows, columns, found)?;
+        inspect_table_layout(child, address, clip, rows, columns, coordinates, found)?;
     }
     Ok(())
 }

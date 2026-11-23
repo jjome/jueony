@@ -9,7 +9,7 @@ use jueony_editor_native::{
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
-use crate::page::Sheet;
+use crate::page::{PageDirection, Sheet};
 use crate::selection::{BodySelection, Direction};
 use crate::text_store::{ParagraphSnapshot, PendingEdit};
 
@@ -403,6 +403,25 @@ impl Preview {
         self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
     }
 
+    pub fn browse_page(&mut self, direction: PageDirection) -> Result<bool, DocumentError> {
+        let displayed = self.page().map_or(0, |page| page.index);
+        let count = self.page_count()?;
+        if count == 0 {
+            return Err(DocumentError::InvalidPageRange);
+        }
+        let next = match direction {
+            PageDirection::Previous => displayed.saturating_sub(1),
+            PageDirection::Next => displayed.saturating_add(1).min(count - 1),
+        };
+        if next == displayed {
+            return Ok(false);
+        }
+        let page = document_page(&self.editor, self.version, next)?;
+        self.page = Some(page);
+        self.show_notice(format!("{} / {count}쪽", next + 1));
+        Ok(true)
+    }
+
     pub fn print_pdf(&self, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         self.editor.pdf_bytes(self.version, pages)
     }
@@ -537,12 +556,8 @@ impl Preview {
         match result {
             Ok(EditReceipt { version, caret }) => {
                 let displayed = self.page().map_or(0, |page| page.index);
-                let page = if displayed == 0 {
-                    first_page(&self.editor, version)
-                } else {
-                    let page_index = self.editor.caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
-                    document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version))
-                };
+                let page_index = self.editor.caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
+                let page = document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version));
                 self.version = version;
                 self.caret = caret;
                 self.selection.clear();
@@ -729,6 +744,29 @@ mod tests {
         assert_eq!(preview.page().unwrap().index, later[1].page_index);
         assert!(preview.find_body("목표", FindDirection::Forward).is_some());
         assert_eq!(preview.page().unwrap().index, 0);
+    }
+
+    #[test]
+    fn browsing_another_page_keeps_the_caret_and_editing_returns_to_it() {
+        let mut preview = Preview::new().unwrap();
+        let body = "여러 쪽으로 이어지는 본문 ".repeat(420);
+        let version = preview.editor.replace_text(ReplaceText {
+            version: preview.version,
+            range: TextRange { paragraph: START.paragraph, bytes: 0..0 },
+            replacement: &body,
+        }).unwrap();
+        preview.apply_edit(Ok(EditReceipt { version, caret: START }));
+        assert!(!preview.browse_page(PageDirection::Previous).unwrap());
+        assert!(preview.browse_page(PageDirection::Next).unwrap());
+        assert_eq!(preview.page().unwrap().index, 1);
+        assert_eq!(preview.version, version);
+        assert_eq!(preview.caret, START);
+        assert!(preview.browse_page(PageDirection::Previous).unwrap());
+        assert_eq!(preview.page().unwrap().index, 0);
+        assert!(preview.browse_page(PageDirection::Next).unwrap());
+        preview.committed_unit('한' as u16);
+        assert_eq!(preview.page().unwrap().index, 0);
+        assert!(preview.paragraph_snapshot().unwrap().text.starts_with('한'));
     }
 
     #[test]

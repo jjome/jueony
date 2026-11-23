@@ -34,3 +34,5 @@
 | 메시지 수명에 맞게 자원을 정리한다 | 창이 해제될 때 Win32 슬롯을 비운다. 소유자는 마지막 메시지까지 상태를 유지하고 창과 클래스를 정리한다. | `WM_NCDESTROY`, `Drop for Window` |
 
 표시, 확정 문자 메시지, 창 크기와 확대율 변경, UI Automation의 최상위 창 탐색, TSF 문단과 캐럿 동기화는 Windows 바탕화면에서 `cargo test -- --ignored`로 확인한다. 접근성의 문서 본문 요소와 실제 다중 모니터 DPI 이동은 별도로 검증한다. [TSF 어댑터](tsf.md) · [Windows DPI 변경 메시지](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged)
+
+`Ctrl+PageUp`과 `Ctrl+PageDown`은 확대를 유지하며 전후 쪽을 표시한다. 보기 쪽을 바꾸는 동안 문서 버전과 캐럿은 그대로 사용한다.

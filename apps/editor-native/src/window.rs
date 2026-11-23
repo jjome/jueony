@@ -46,7 +46,7 @@ use crate::{
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     model_dialog::{ApprovedModelRequest, confirm_model_request, show_model_response},
     model_job::{ModelJob, load_saved_key, remember_key},
-    page::{STATUS_HEIGHT, Sheet, View},
+    page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
     preview::{BodyDrag, Preview},
     print_dialog::select_printer,
@@ -107,6 +107,17 @@ fn find_shortcut(key: u16, control: bool, shift: bool) -> Option<FindDialogMode>
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> bool {
     key == VK_M.0 && control && shift
+}
+
+fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
+    if !control || shift {
+        return None;
+    }
+    match key {
+        key if key == VK_PRIOR.0 => Some(PageDirection::Previous),
+        key if key == VK_NEXT.0 => Some(PageDirection::Next),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -516,6 +527,7 @@ impl WindowState {
             if file_shortcut(key, control, shift).is_some()
                 || find_shortcut(key, control, shift).is_some()
                 || model_shortcut(key, control, shift)
+                || page_shortcut(key, control, shift).is_some()
             {
                 return false;
             }
@@ -890,6 +902,10 @@ impl WindowState {
             }
             return true;
         }
+        if let Some(direction) = page_shortcut(key, control, shift) {
+            self.navigate_document_page(hwnd, direction);
+            return true;
+        }
         if control && (key == VK_Z.0 || key == VK_Y.0) {
             if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
                 if let Ok(mut preview) = self.preview.try_borrow_mut() {
@@ -950,6 +966,27 @@ impl WindowState {
                 invalidate(hwnd);
             }
         }
+    }
+
+    fn navigate_document_page(&self, hwnd: HWND, direction: PageDirection) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.cancel_body_drag(hwnd);
+        let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
+        match preview.browse_page(direction) {
+            Ok(true) => {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+            Ok(false) => preview.show_notice(match direction {
+                PageDirection::Previous => "첫 쪽입니다.",
+                PageDirection::Next => "마지막 쪽입니다.",
+            }),
+            Err(_) => preview.show_notice("해당 쪽을 표시할 수 없습니다."),
+        }
+        invalidate(hwnd);
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
@@ -1268,6 +1305,15 @@ mod tests {
         assert!(model_shortcut(VK_M.0, true, true));
         assert!(!model_shortcut(VK_M.0, true, false));
         assert!(!model_shortcut(VK_M.0, false, true));
+    }
+
+    #[test]
+    fn page_browsing_uses_control_and_a_page_key() {
+        assert_eq!(page_shortcut(VK_PRIOR.0, true, false), Some(PageDirection::Previous));
+        assert_eq!(page_shortcut(VK_NEXT.0, true, false), Some(PageDirection::Next));
+        assert_eq!(page_shortcut(VK_NEXT.0, false, false), None);
+        assert_eq!(page_shortcut(VK_NEXT.0, true, true), None);
+        assert_eq!(page_shortcut(VK_M.0, true, false), None);
     }
 
     #[test]

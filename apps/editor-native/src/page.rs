@@ -3,6 +3,12 @@ const GUTTER: f32 = 24.0;
 const SCROLL_STEP: f32 = 52.0;
 pub const STATUS_HEIGHT: f32 = 30.0;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageDirection {
+    Previous,
+    Next,
+}
+
 #[derive(Clone, Copy)]
 pub struct Sheet {
     pub width: f32,
@@ -46,6 +52,11 @@ impl View {
             zoom: Some(1.0),
             ..Self::fit()
         };
+    }
+
+    pub fn reset_scroll(&mut self) {
+        self.scroll_x = 0.0;
+        self.scroll_y = 0.0;
     }
 
     pub fn page(self, width: f32, height: f32, sheet: Sheet) -> Page {

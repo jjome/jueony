@@ -1872,6 +1872,7 @@ mod tests {
 
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        use sha2::{Digest, Sha256};
         use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
             model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};
         use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
@@ -1963,6 +1964,7 @@ mod tests {
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let original = scratch.path().join(format!("original.{ext}"));
             let bytes = source.editor.encode_document(populated, format).unwrap();
+            let original_hash = Sha256::digest(&bytes);
             std::fs::write(&original, &bytes).unwrap();
             let mut view = Preview::new().unwrap();
             view.open_file(original.clone()).unwrap();
@@ -2004,7 +2006,7 @@ mod tests {
             view.restore_history(false);
             assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "원본");
             assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
-            assert_eq!(std::fs::read(original).unwrap(), bytes);
+            assert_eq!(Sha256::digest(std::fs::read(original).unwrap()), original_hash);
 
             let mut untitled = Preview::new().unwrap();
             untitled.version = untitled.editor.open_document(&bytes).unwrap();
@@ -2032,6 +2034,7 @@ mod tests {
 
             let blank = Preview::new().unwrap();
             let section_bytes = blank.editor.encode_document(blank.version, format).unwrap();
+            let section_hash = Sha256::digest(&section_bytes);
             let section_file = scratch.path().join(format!("section-source.{ext}"));
             std::fs::write(&section_file, &section_bytes).unwrap();
             let mut author = blank;
@@ -2075,7 +2078,7 @@ mod tests {
             consumer.restore_history(false);
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
-            assert_eq!(std::fs::read(section_file).unwrap(), section_bytes);
+            assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
         }
     }
 

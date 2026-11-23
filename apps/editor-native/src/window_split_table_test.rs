@@ -175,7 +175,7 @@ fn merged_header_copy_cannot_select_its_source_or_consume_undo() {
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
-fn nested_header_copy_rejects_focus_and_rolls_back_continuation_formula() {
+fn nested_header_copy_rejects_focus_and_blocks_unsupported_formula_fill() {
     on_test_desktop("SplitNestedHeading", |_| {
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
@@ -241,10 +241,10 @@ fn nested_header_copy_rejects_focus_and_rolls_back_continuation_formula() {
                 assert_eq!(preview.cell_view_overlay().1.len(), 2);
                 let target = preview.formula_fill_target().unwrap();
                 let template = "=A11+$A$11";
-                let approved = preview.preview_formula_fill(target, template).unwrap();
-                assert_eq!(approved, "2셀  =A11+A11 → =A12+A11");
-                assert_eq!(preview.apply_formula_fill(target, template, &approved),
-                    Err(jueony_editor_native::DocumentError::EngineFailure));
+                let unsupported = jueony_editor_native::DocumentError::Unsupported;
+                assert_eq!(preview.preview_formula_fill(target, template), Err(unsupported));
+                assert_eq!(preview.apply_formula_fill(target, template, "2셀  =A11+A11 → =A12+A11"),
+                    Err(unsupported));
                 assert_eq!(preview.page_with_version().unwrap().0, before);
                 preview.restore_history(false);
                 preview.restore_history(true);
@@ -253,6 +253,17 @@ fn nested_header_copy_rejects_focus_and_rolls_back_continuation_formula() {
             }
             let saved = std::fs::read(result).unwrap();
             assert_eq!(saved, normalized);
+            let table = editor.tables(original, Paragraph { section: 0, index: 36 }).unwrap()[0];
+            let request = jueony_editor_native::TableFormulaFill {
+                first: CellParagraph { table, row: 10, column: 1, paragraph: 0 },
+                through: (11, 1),
+                template: "=A11+$A$11",
+                precision: jueony_editor_native::TablePrecision::TwoDecimals,
+                group_thousands: false,
+            };
+            assert_eq!(editor.fill_table_formulas(original, request),
+                Err(jueony_editor_native::DocumentError::Unsupported));
+            assert_eq!(editor.encode_document(original, format).unwrap(), normalized);
             let reopened = editor.open_document(&saved).unwrap();
             let layout = editor.page_layout(reopened, 0..2).unwrap();
             assert_eq!(layout.pages.len(), 2);

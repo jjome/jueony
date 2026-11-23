@@ -18,6 +18,7 @@ impl WindowState {
                 .preview_formula_fill(target, template).map_err(|error| match error {
                     DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 선택하세요.",
                     DocumentError::InvalidTableFormula => "수식 또는 표 범위 밖의 참조를 확인하세요.",
+                    DocumentError::Unsupported => "이 표 구조에서는 수식 채우기를 지원하지 않습니다.",
                     _ => "선택한 셀을 채울 수 없습니다.",
                 })
         });

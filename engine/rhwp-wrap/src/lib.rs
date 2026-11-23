@@ -33,6 +33,13 @@ pub struct BodyParagraph {
     pub paragraph: usize,
 }
 
+/// A borrowed plain body paragraph at its current document address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditableBodyParagraph<'a> {
+    pub paragraph: BodyParagraph,
+    pub text: &'a str,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextPosition {
     pub paragraph: BodyParagraph,
@@ -347,6 +354,13 @@ pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
 impl Document {
     pub fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {
         self.inner.paragraph_text(paragraph)
+    }
+
+    /// Walk direct plain body paragraphs in section and paragraph order.
+    /// Editable empty paragraphs are included. Unsupported anchors are skipped
+    /// and the addresses of following paragraphs retain their original indices.
+    pub fn editable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.inner.editable_body_paragraphs()
     }
 
     pub fn read_text(&self, range: TextRange) -> Result<String, ReadDocumentError> {

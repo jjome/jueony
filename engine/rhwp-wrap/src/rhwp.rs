@@ -14,7 +14,8 @@ use crate::{
     AppliedCellEdit, AppliedEdit, BodyCharacterFormat, BodyHitTestError, BodyParagraph, CaretRect,
     CaretRectError, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     CharacterFormatQueryError, CheckpointError,
-    CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError, EncodeDocumentError,
+    CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError, EditableBodyParagraph,
+    EncodeDocumentError,
     FontSlant, FontWeight, LayoutDocumentError, NewDocument,
     OpenDocumentError, Page, PageLayout,
     PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress,
@@ -63,6 +64,17 @@ impl EngineDocument {
         body_paragraph(&self.core, paragraph)
             .map(|paragraph| paragraph.text.as_str())
             .ok_or(ReadDocumentError::ParagraphNotFound)
+    }
+
+    pub(super) fn editable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
+        self.core.document().sections.iter().enumerate().flat_map(|(section, body)| {
+            body.paragraphs.iter().enumerate().filter_map(move |(paragraph, source)| {
+                supports_plain_body_edit(source).then_some(EditableBodyParagraph {
+                    paragraph: BodyParagraph { section, paragraph },
+                    text: source.text.as_str(),
+                })
+            })
+        })
     }
 
     pub(super) fn tables_in_paragraph(
@@ -763,25 +775,28 @@ fn replacement_source<'a>(
 
 fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
-    if !paragraph.field_ranges.is_empty()
-        || paragraph.controls.iter().any(|control| {
-            !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
-        })
-    {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    Ok(paragraph)
+    supports_body_text_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
 }
 
 fn structurally_editable_paragraph(
     core: &DocumentCore,
     target: BodyParagraph,
 ) -> Result<&Paragraph, EditDocumentError> {
-    let paragraph = editable_paragraph(core, target)?;
-    if has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control) {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    Ok(paragraph)
+    let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
+    supports_plain_body_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
+}
+
+fn supports_body_text_edit(paragraph: &Paragraph) -> bool {
+    paragraph.field_ranges.is_empty()
+        && paragraph.controls.iter().all(|control| {
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_))
+        })
+}
+
+fn supports_plain_body_edit(paragraph: &Paragraph) -> bool {
+    supports_body_text_edit(paragraph)
+        && !has_unmapped_annotations(paragraph)
+        && !paragraph.text.chars().any(char::is_control)
 }
 
 fn character_format_matches(
@@ -977,6 +992,22 @@ mod tests {
 
     fn first_visible_font_size(document: &EngineDocument) -> f64 {
         document.layout(PageRange(0..1)).unwrap().pages[0].text[0].font_size
+    }
+
+    #[test]
+    fn editable_body_addresses_follow_section_order_after_reopening() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.apply(insert("앞🙂다음")).unwrap();
+        document.core.insert_section_break_native(0, 0, "앞🙂".chars().count()).unwrap();
+        let expected = [
+            EditableBodyParagraph { paragraph: FIRST, text: "앞🙂" },
+            EditableBodyParagraph { paragraph: BodyParagraph { section: 1, paragraph: 0 }, text: "다음" },
+        ];
+        assert!(document.editable_body_paragraphs().eq(expected));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.editable_body_paragraphs().eq(expected), "{format:?}");
+        }
     }
 
     #[test]

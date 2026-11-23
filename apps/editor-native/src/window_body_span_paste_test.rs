@@ -174,6 +174,28 @@ fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
             assert_caret(start);
             assert_eq!(fragments(), selected, "{name}");
             assert_eq!(version(), before_keyboard, "{name}");
+
+            let wheel = |delta: i16, modifiers: usize| unsafe {
+                SendMessageW(hwnd, WM_MOUSEWHEEL, Some(WPARAM((usize::from(delta as u16) << 16) | modifiers)), None);
+            };
+            let page_top = || {
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                state.view.get().page(width, height, state.preview.borrow().sheet()).top
+            };
+            let prior_view = state.view.get();
+            wheel(24_000, MK_CONTROL);
+            wheel(24_000, 0);
+            let top = page_top();
+            wheel(-24_000, 0);
+            let bottom = page_top();
+            assert!(bottom < top, "{name}");
+            wheel(-24_000, 0);
+            assert_eq!(page_top(), bottom, "{name}");
+            assert_eq!(fragments(), selected, "{name}");
+            assert_eq!(version(), before_keyboard, "{name}");
+            wheel(24_000, 0);
+            assert_eq!(page_top(), top, "{name}");
+            state.view.set(prior_view);
             key(VK_DELETE.0, false);
             assert_saved(&window, &mut editor, &path, &["앞뒤"]);
             key(VK_Z.0, true);

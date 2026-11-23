@@ -120,14 +120,21 @@ fn exercise_picture(format: DocumentFormat, ext: &str, source: &[u8]) {
         (picture.owner.unwrap(), picture.bounds, picture.png.clone())
     };
     let (point, _, _) = point_for_bounds(&window, bounds);
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
     click(hwnd, point);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
     let caption = || state.preview.borrow().selected_caption_for_edit().unwrap().original;
     let version = state.preview.borrow().page_with_version().unwrap().0;
     assert_eq!(caption(), "가😀다");
     modal(&window, Action::Cancel);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caption(), "가😀다");
     assert!(state.preview.borrow().is_current_version(version));
     modal(&window, Action::Apply);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caption(), REPLACEMENT);
     assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
 

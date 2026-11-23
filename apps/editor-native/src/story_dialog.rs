@@ -148,16 +148,21 @@ fn valid_text(value: &str) -> bool {
 
 #[cfg(test)]
 pub(crate) unsafe extern "system" fn apply_sample_story(owner: HWND, _: u32, timer: usize, _: u32) {
-    apply_sample_story_text(owner, timer, w!("가새 머리말📝다"));
+    apply_sample_story_text(owner, timer, w!("가새 머리말📝다"), APPLY);
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) unsafe extern "system" fn apply_sample_footer(owner: HWND, _: u32, timer: usize, _: u32) {
-    apply_sample_story_text(owner, timer, w!("꼬리 새📝로"));
+    apply_sample_story_text(owner, timer, w!("꼬리 새📝로"), APPLY);
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) unsafe extern "system" fn cancel_sample_story(owner: HWND, _: u32, timer: usize, _: u32) {
+    apply_sample_story_text(owner, timer, w!("취소할 한글📝"), CANCEL);
 }
 
 #[cfg(test)]
-fn apply_sample_story_text(owner: HWND, timer: usize, replacement: PCWSTR) {
+fn apply_sample_story_text(owner: HWND, timer: usize, replacement: PCWSTR, button: u16) {
     use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetWindow, KillTimer, PostQuitMessage};
 
     thread_local! { static ATTEMPTS: Cell<u32> = const { Cell::new(0) }; }
@@ -177,7 +182,7 @@ fn apply_sample_story_text(owner: HWND, timer: usize, replacement: PCWSTR) {
     let _ = unsafe { KillTimer(Some(owner), timer) };
     unsafe {
         let _ = SetDlgItemTextW(dialog, EDIT.into(), replacement);
-        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(APPLY.into())), Some(LPARAM(0)));
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.into())), Some(LPARAM(0)));
         let state = GetWindowLongPtrW(dialog, STATE) as *const DialogState;
         if state.as_ref().is_some_and(|state| state.applied.borrow().is_none()) {
             SendMessageW(dialog, WM_COMMAND, Some(WPARAM(CANCEL.into())), Some(LPARAM(0)));

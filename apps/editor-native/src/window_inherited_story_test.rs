@@ -67,11 +67,23 @@ fn verify_inherited_story(window: &Window, kind: HeaderFooterKind) {
             assert!(snapshot.caret > 0);
             (version, snapshot.paragraph, snapshot.caret, snapshot.anchor)
         };
-        let timer = unsafe { SetTimer(Some(hwnd), 0x349, 30, Some(apply_sample)) };
-        assert_ne!(timer, 0);
         let command = |command: MenuCommand| unsafe {
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
         };
+        let timer = unsafe { SetTimer(Some(hwnd), 0x349, 30, Some(crate::story_dialog::cancel_sample_story)) };
+        assert_ne!(timer, 0);
+        command(edit_command);
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        {
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(snapshot.version, before);
+            assert_eq!((snapshot.paragraph, snapshot.caret, snapshot.anchor), (location, caret, anchor));
+            assert_eq!(preview.header_footer_for_edit(kind).unwrap().unwrap().2, original);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let timer = unsafe { SetTimer(Some(hwnd), 0x349, 30, Some(apply_sample)) };
+        assert_ne!(timer, 0);
         command(edit_command);
         assert_eq!(unsafe { GetFocus() }, hwnd);
         {

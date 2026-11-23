@@ -2,6 +2,8 @@
 
 이 문서는 [opt-in Windows 창 측정](../src/window_performance_test.rs)에 대응한다. 기존 [Windows 릴리스 문서 경로 기준](../../../docs/evidence/native-rust/nr-09-release-baseline.md)에 실제 HWND와 화면 다시 그리기 경로를 추가한다.
 
+별도 [대형 문서 반응 및 유휴 메모리](window_large_document_performance_test.md) 검사에서 60~200쪽 합성 문서의 첫 쪽과 후반 쪽을 다룬다.
+
 ## 측정 조건
 
 - 한 Windows 테스트 프로세스의 같은 스레드에서 준비 반복 3회와 측정 반복 30회를 실행한다. 반복마다 빈 창, HWP용 창, HWPX용 창을 새로 만들고 각각 파괴한다. 제목과 한국어 본문 52문단을 가진 동일한 A4 파일을 두 형식으로 임시 폴더에 한 번 생성하므로 파일 캐시는 준비된다.

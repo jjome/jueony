@@ -13,6 +13,9 @@ use super::{
 };
 use crate::page::Page;
 
+#[path = "window_large_document_performance_test.rs"]
+mod large_document;
+
 const WARMUP: usize = 3;
 const TRIALS: usize = 30;
 const TITLE: &str = "Windows 편집기 반응 측정 문서";

@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::model_runtime::{ChatModelSettings, ModelSelection};
+
 use super::linked_folders::{FolderId, LinkedFolder};
 
 const MAX_WORKSPACES: usize = 128;
@@ -56,6 +58,8 @@ pub struct ChatThread {
     id: ThreadId,
     title: String,
     messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model_settings: Option<ChatModelSettings>,
 }
 
 impl ChatThread {
@@ -69,6 +73,10 @@ impl ChatThread {
 
     pub fn messages(&self) -> &[ChatMessage] {
         &self.messages
+    }
+
+    pub fn model_settings(&self) -> Option<&ChatModelSettings> {
+        self.model_settings.as_ref()
     }
 }
 
@@ -243,6 +251,14 @@ impl WorkspaceState {
         Ok(WorkspaceChange::Updated)
     }
 
+    pub(super) fn set_chat_model(
+        &mut self, workspace: WorkspaceId, thread: ThreadId, selection: Option<ModelSelection>,
+    ) -> Result<WorkspaceChange, WorkspaceError> {
+        let chat = find_thread(self.workspace_mut(workspace)?, thread)?;
+        let settings = selection.map(|selection| ChatModelSettings::new(workspace, thread, selection));
+        Ok(set_if_changed(&mut chat.model_settings, settings))
+    }
+
     pub(super) fn attach_folder(&mut self, workspace: WorkspaceId, directory: PathBuf) -> Result<FolderId, WorkspaceError> {
         let roots = &self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?.linked_folders;
         if roots.iter().any(|root| root.directory() == directory) {
@@ -276,7 +292,7 @@ impl WorkspaceState {
             id: workspace,
             name: name.to_owned(),
             active_thread: thread,
-            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new() }],
+            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new(), model_settings: None }],
             linked_folders: Vec::new(),
         });
         self.active_workspace = Some(workspace);
@@ -292,7 +308,7 @@ impl WorkspaceState {
         }
         let id = ThreadId(self.reserve_ids(1)?);
         let workspace = self.workspace_mut(workspace)?;
-        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new() });
+        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new(), model_settings: None });
         workspace.active_thread = id;
         Ok(WorkspaceChange::ThreadCreated(id))
     }
@@ -331,6 +347,7 @@ impl WorkspaceState {
                         && checked_name(&thread.title).is_ok()
                         && thread.messages.len() <= MAX_MESSAGES_PER_THREAD
                         && thread.messages.iter().all(|message| valid_message(&message.text))
+                        && thread.model_settings.as_ref().is_none_or(|settings| settings.belongs_to(workspace.id, thread.id))
                 })
                 && workspace.linked_folders.len() <= MAX_FOLDERS_PER_WORKSPACE
                 && workspace.linked_folders.iter().all(|folder| {

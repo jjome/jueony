@@ -1,0 +1,9 @@
+{
+  "Status": "PASS",
+  "ProtocolVersion": "2025-11-25",
+  "Tool": "jueony_save_edited_copy",
+  "DocumentRootEmpty": true,
+  "Poppler": "ExtractionPassed",
+  "PopplerManifestSha256": "a72771c97bada2fd67e09d27e767ec788bc087665fc02ed8693a19eb84260e9e",
+  "PackageManifestSha256": "c198eabd6b53186350da2f59b6496555c95e929762a7e8c7cfdca9b132b9ec52"
+}

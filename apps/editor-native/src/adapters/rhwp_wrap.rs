@@ -1,10 +1,11 @@
 use crate::model::{ParagraphTabStop, ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, ParagraphAlignment, SectionPageSetup, TableAddress, TableCellRegion,
+    PageTextRun, Paragraph, ParagraphAlignment, ParagraphGeometry, SectionPageSetup, TableAddress, TableCellRegion,
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -106,6 +107,7 @@ fn engine_story_pages(pages: HeaderFooterPages) -> rhwp_wrap::HeaderFooterPages 
 fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
+        PageNotFound => DocumentError::InvalidPageRange,
         SectionNotFound | StoryNotFound | InvalidRange => DocumentError::InvalidRange,
         AlreadyDeclared => DocumentError::HeaderFooterAlreadyDeclared,
         AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
@@ -194,6 +196,29 @@ fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentE
         rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
         rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
         rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
+    }
+}
+
+fn engine_body_object(owner: BodyObjectAddress) -> rhwp_wrap::BodyObjectAddress {
+    rhwp_wrap::BodyObjectAddress {
+        anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
+        control: owner.control,
+    }
+}
+
+fn picture_address(owner: BodyObjectAddress) -> rhwp_wrap::PictureAddress {
+    rhwp_wrap::PictureAddress { anchor: body_paragraph(owner.anchor), control: owner.control }
+}
+
+fn picture_error(error: rhwp_wrap::PictureError) -> DocumentError {
+    use rhwp_wrap::PictureError::*;
+    match error {
+        ParagraphNotFound | PictureNotFound | InvalidPosition => DocumentError::InvalidRange,
+        InvalidPng | ImageLoadFailed => DocumentError::InvalidImage,
+        ImageLimit => DocumentError::ImageLimit,
+        InvalidSize => DocumentError::InvalidPageGeometry,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }
 
@@ -357,6 +382,29 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, paragraph: Paragraph, alignment: ParagraphAlignment,
     ) -> Result<bool, DocumentError> {
         document.set_body_paragraph_alignment(body_paragraph(paragraph), engine_paragraph_alignment(alignment))
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
+    fn paragraph_geometry(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphGeometry, DocumentError> {
+        document.body_paragraph_geometry(body_paragraph(paragraph)).map(|geometry| ParagraphGeometry {
+                margin_left: geometry.margin_left,
+                margin_right: geometry.margin_right,
+                indent: geometry.indent,
+                spacing_before: geometry.spacing_before,
+                spacing_after: geometry.spacing_after,
+            }).map_err(edit_error)
+    }
+
+    fn set_paragraph_geometry(
+        &self, document: &mut Document, paragraph: Paragraph, geometry: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_geometry(body_paragraph(paragraph), rhwp_wrap::ParagraphGeometry {
+                margin_left: geometry.margin_left,
+                margin_right: geometry.margin_right,
+                indent: geometry.indent,
+                spacing_before: geometry.spacing_before,
+                spacing_after: geometry.spacing_after,
+            })
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
@@ -531,6 +579,16 @@ impl DocumentEngine for RhwpWrap {
         &self, document: &mut Document, section: usize, spacing: crate::PageLength,
     ) -> Result<bool, DocumentError> {
         document.set_section_default_tab_spacing(section, rhwp_wrap::PageLength(spacing.0)).map_err(page_setup_error)
+    }
+
+    fn section_columns(&self, document: &Document, section: usize) -> Result<(u8, crate::PageLength), DocumentError> {
+        document.section_columns(section).map(|(count, gap)| (count, crate::PageLength(gap.0))).map_err(page_setup_error)
+    }
+
+    fn set_section_columns(
+        &self, document: &mut Document, section: usize, count: u8, gap: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_columns(section, count, rhwp_wrap::PageLength(gap.0)).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -738,20 +796,40 @@ impl DocumentEngine for RhwpWrap {
         Ok(addresses.into_iter().map(app_table).collect())
     }
 
+    fn make_body_png_inline(
+        &self, document: &mut Document, owner: BodyObjectAddress,
+    ) -> Result<bool, DocumentError> {
+        document.make_body_png_inline(picture_address(owner)).map_err(picture_error)
+    }
+
+    fn inline_png_size(
+        &self, document: &Document, owner: BodyObjectAddress,
+    ) -> Result<(PageLength, PageLength), DocumentError> {
+        let picture = document.body_png_picture(picture_address(owner)).map_err(picture_error)?;
+        if !picture.inline {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((PageLength(picture.width.0), PageLength(picture.height.0)))
+    }
+
+    fn resize_inline_png(
+        &self, document: &mut Document, owner: BodyObjectAddress, size: (PageLength, PageLength),
+    ) -> Result<bool, DocumentError> {
+        let previous = self.inline_png_size(document, owner)?;
+        if previous == size {
+            return Ok(false);
+        }
+        document.resize_inline_png(picture_address(owner), rhwp_wrap::PageLength(size.0.0), rhwp_wrap::PageLength(size.1.0))
+            .map_err(picture_error)?;
+        Ok(true)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError> {
-        use rhwp_wrap::PictureError;
         document.insert_inline_png(engine_position(at), rhwp_wrap::PageLength(width.0), rhwp_wrap::PageLength(height.0), png)
             .map(|_| ())
-            .map_err(|error| match error {
-                PictureError::ParagraphNotFound | PictureError::PictureNotFound | PictureError::InvalidPosition => DocumentError::InvalidRange,
-                PictureError::InvalidPng | PictureError::ImageLoadFailed => DocumentError::InvalidImage,
-                PictureError::ImageLimit => DocumentError::ImageLimit,
-                PictureError::InvalidSize => DocumentError::InvalidPageGeometry,
-                PictureError::UnsupportedContent => DocumentError::Unsupported,
-                PictureError::UpdateFailed | PictureError::RecoveryFailed => DocumentError::EngineFailure,
-            })
+            .map_err(picture_error)
     }
 
     fn header_footers(&self, document: &Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
@@ -759,11 +837,57 @@ impl DocumentEngine for RhwpWrap {
             .map(|addresses| addresses.into_iter().map(footer_address).collect())
     }
 
+    fn page_header_footer(
+        &self, document: &Document, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        document.page_header_footer(page, engine_story_kind(kind))
+            .map(|address| address.map(footer_address)).map_err(footer_error)
+    }
+
     fn create_header_footer(
         &self, document: &mut Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError> {
         document.create_header_footer(section, engine_story_kind(kind), engine_story_pages(pages))
             .map(footer_address).map_err(footer_error)
+    }
+
+    fn body_object_owners(
+        &self, document: &Self::Document, anchor: Paragraph, story: BodyObjectStory,
+    ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
+        let objects = document.body_objects(rhwp_wrap::BodyParagraph { section: anchor.section, paragraph: anchor.index })
+            .ok_or(DocumentError::InvalidRange)?;
+        Ok(objects.into_iter().filter_map(|object| {
+            let matches = match story {
+                BodyObjectStory::TextBox => object.kind == rhwp_wrap::BodyObjectKind::TextBox,
+                BodyObjectStory::Caption => object.caption_paragraphs.is_some()
+                    && matches!(object.kind, rhwp_wrap::BodyObjectKind::Table | rhwp_wrap::BodyObjectKind::Picture),
+            };
+            matches.then_some(BodyObjectAddress { anchor, control: object.address.control })
+        }).collect())
+    }
+
+    fn body_object_text<'a>(
+        &self, document: &'a Self::Document, owner: BodyObjectAddress, story: BodyObjectStory, paragraph: usize,
+    ) -> Result<&'a str, DocumentError> {
+        let owner = engine_body_object(owner);
+        match story {
+            BodyObjectStory::TextBox => document.body_text_box_text(owner, paragraph),
+            BodyObjectStory::Caption => document.body_caption_text(owner, paragraph),
+        }.map_err(edit_error)
+    }
+
+    fn replace_body_object_text(
+        &self, document: &mut Self::Document, request: ReplaceBodyObjectText<'_>,
+    ) -> Result<bool, DocumentError> {
+        let owner = engine_body_object(request.owner);
+        match request.story {
+            BodyObjectStory::TextBox => document.replace_body_text_box_text(
+                owner, request.paragraph, request.bytes, request.replacement,
+            ),
+            BodyObjectStory::Caption => document.replace_body_caption_text(
+                owner, request.paragraph, request.bytes, request.replacement,
+            ),
+        }.map_err(edit_error)
     }
 
     fn header_footer_text<'a>(&self, document: &'a Document, address: HeaderFooterAddress) -> Result<&'a str, DocumentError> {
@@ -826,6 +950,11 @@ impl DocumentEngine for RhwpWrap {
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
             pictures: page.pictures.into_iter().map(|picture| PagePicture {
+                inline: picture.inline,
+                owner: Some(BodyObjectAddress {
+                    anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
+                    control: picture.address.control,
+                }),
                 bounds: page_rect(picture.bounds), png: picture.png,
             }).collect(),
         }).collect();

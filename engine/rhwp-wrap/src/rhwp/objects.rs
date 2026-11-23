@@ -1,0 +1,378 @@
+use ::rhwp::model::{
+    control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
+    shape::ShapeObject,
+};
+use std::ops::Range;
+
+use super::preservation::{
+    character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
+};
+use super::{body_paragraph, has_unmapped_annotations, replacement_source, EngineDocument};
+use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageLength};
+
+const TABLE_CAPTION_CELL: usize = 65_534;
+
+#[derive(Clone, Copy)]
+enum ObjectStory {
+    TextBox,
+    Caption,
+}
+
+impl EngineDocument {
+    pub(crate) fn body_text_box_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
+        Ok(&story_paragraph(host, owner.control, ObjectStory::TextBox, paragraph)?.text)
+    }
+
+    pub(crate) fn body_caption_text(
+        &self, owner: BodyObjectAddress, paragraph: usize,
+    ) -> Result<&str, EditDocumentError> {
+        let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
+        Ok(&story_paragraph(host, owner.control, ObjectStory::Caption, paragraph)?.text)
+    }
+
+    pub(crate) fn replace_body_text_box_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.replace_object_story_text(owner, ObjectStory::TextBox, paragraph, bytes, replacement)
+    }
+
+    pub(crate) fn replace_body_caption_text(
+        &mut self, owner: BodyObjectAddress, paragraph: usize, bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        self.replace_object_story_text(owner, ObjectStory::Caption, paragraph, bytes, replacement)
+    }
+
+    fn replace_object_story_text(
+        &mut self, owner: BodyObjectAddress, story: ObjectStory, paragraph: usize,
+        bytes: Range<usize>, replacement: &str,
+    ) -> Result<bool, EditDocumentError> {
+        let BodyParagraph { section, paragraph: host_index } = owner.anchor;
+        let host = body_paragraph(&self.core, owner.anchor).ok_or(EditDocumentError::ParagraphNotFound)?;
+        let source = story_paragraph(host, owner.control, story, paragraph)?;
+        let (locked, cell) = match (&host.controls[owner.control], story) {
+            (Control::Shape(shape), ObjectStory::TextBox) => (shape.common().locked, 0),
+            (Control::Picture(picture), ObjectStory::Caption) => (picture.common.locked, 0),
+            (Control::Table(table), ObjectStory::Caption) => (table.common.locked, TABLE_CAPTION_CELL),
+            _ => return Err(EditDocumentError::UnsupportedContent),
+        };
+        if locked || !source.controls.is_empty()
+            || has_unmapped_annotations(source) || source.text.chars().any(char::is_control)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let (prefix, selected) = replacement_source(&source.text, &bytes, replacement)?;
+        if selected == replacement {
+            return Ok(false);
+        }
+        let start = prefix.chars().count();
+        let count = selected.chars().count();
+        let new_end = start + replacement.chars().count();
+        let mut text = source.text.clone();
+        text.replace_range(bytes, replacement);
+        let mut baseline = source.clone();
+        let styles = character_shapes(source).ok_or(EditDocumentError::UnsupportedContent)?;
+        let document = self.core.document();
+        let original = &document.sections[section];
+        let mut expected = copy_section_model(original);
+        if !raw_section_can_rebuild(original, &expected) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let neighbors = other_section_state(document, section);
+        let resources = document_resource_state(document);
+
+        self.atomic_edit(|core| {
+            if count != 0 {
+                core.delete_text_in_cell_native(section, host_index, owner.control, cell, paragraph, start, count)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            if !replacement.is_empty() {
+                core.insert_text_in_cell_native(section, host_index, owner.control, cell, paragraph, start, replacement)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
+            let document = core.document();
+            let actual = &document.sections[section];
+            let updated = story_paragraph(&actual.paragraphs[host_index], owner.control, story, paragraph)?;
+            #[cfg(test)]
+            if let Some(expected) = tests::FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()) {
+                assert_eq!(updated.text, expected);
+                return Err(EditDocumentError::EditFailed);
+            }
+            let updated_styles = character_shapes(updated).ok_or(EditDocumentError::EditFailed)?;
+            if updated.text != text || updated_styles.get(..start) != styles.get(..start)
+                || updated_styles.get(new_end..) != styles.get(start + count..)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            baseline.text.clone_from(&updated.text);
+            baseline.char_count = updated.char_count;
+            baseline.has_para_text = updated.has_para_text;
+            baseline.char_offsets.clone_from(&updated.char_offsets);
+            baseline.char_shapes.clone_from(&updated.char_shapes);
+            baseline.line_segs.clone_from(&updated.line_segs);
+            baseline.hwpx_axis_shift = updated.hwpx_axis_shift;
+            baseline.layout_only_fill_lines = updated.layout_only_fill_lines;
+            if record_digest(&baseline) != record_digest(updated) {
+                return Err(EditDocumentError::EditFailed);
+            }
+            let control = &mut expected.paragraphs[host_index].controls[owner.control];
+            let paragraphs = match (control, story) {
+                (Control::Shape(shape), ObjectStory::TextBox) => shape.drawing_mut()
+                    .and_then(|drawing| drawing.text_box.as_mut()).map(|text_box| &mut text_box.paragraphs),
+                (Control::Picture(picture), ObjectStory::Caption) => picture.caption.as_mut()
+                    .map(|caption| &mut caption.paragraphs),
+                (Control::Table(table), ObjectStory::Caption) => table.caption.as_mut()
+                    .map(|caption| &mut caption.paragraphs),
+                _ => None,
+            };
+            paragraphs.ok_or(EditDocumentError::EditFailed)?[paragraph] = baseline;
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if section_model_digest(&expected) != section_model_digest(actual)
+                || resources != document_resource_state(document)
+                || neighbors != other_section_state(document, section)
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+
+    pub(crate) fn body_objects(&self, anchor: BodyParagraph) -> Option<Vec<BodyObject>> {
+        let paragraph = body_paragraph(&self.core, anchor)?;
+        Some(paragraph.controls.iter().enumerate().filter_map(|(control, object)| {
+            let address = BodyObjectAddress { anchor, control };
+            describe_object(address, object)
+        }).collect())
+    }
+}
+
+fn story_paragraph(
+    host: &Paragraph, control: usize, story: ObjectStory, paragraph: usize,
+) -> Result<&Paragraph, EditDocumentError> {
+    let paragraphs = match (host.controls.get(control), story) {
+        (Some(Control::Shape(shape)), ObjectStory::TextBox)
+            if !matches!(shape.as_ref(), ShapeObject::Chart(_) | ShapeObject::Ole(_)) =>
+        {
+            shape.drawing().and_then(|drawing| drawing.text_box.as_ref()).map(|text_box| &text_box.paragraphs)
+        }
+        (Some(Control::Picture(picture)), ObjectStory::Caption) => picture.caption.as_ref()
+            .map(|caption| &caption.paragraphs),
+        (Some(Control::Table(table)), ObjectStory::Caption) => table.caption.as_ref()
+            .map(|caption| &caption.paragraphs),
+        _ => None,
+    };
+    paragraphs.ok_or(EditDocumentError::UnsupportedContent)?
+        .get(paragraph).ok_or(EditDocumentError::ParagraphNotFound)
+}
+
+fn describe_object(address: BodyObjectAddress, object: &Control) -> Option<BodyObject> {
+    use BodyObjectKind as Kind;
+
+    let (kind, common, caption, text_box) = match object {
+        Control::Table(table) => (Kind::Table, &table.common, table.caption.as_ref(), None),
+        Control::Picture(picture) => (Kind::Picture, &picture.common, picture.caption.as_ref(), None),
+        Control::Equation(equation) => (Kind::Equation, &equation.common, None, None),
+        Control::Shape(shape) => {
+            let drawing = shape.drawing();
+            let text_box = drawing.and_then(|drawing| drawing.text_box.as_ref());
+            let drawing_caption = drawing.and_then(|drawing| drawing.caption.as_ref());
+            let (kind, caption) = match shape.as_ref() {
+                ShapeObject::Group(group) => (Kind::Group, group.caption.as_ref()),
+                ShapeObject::Picture(picture) => (Kind::Picture, picture.caption.as_ref()),
+                ShapeObject::Chart(chart) => (Kind::Chart, chart.caption.as_ref()),
+                ShapeObject::Ole(ole) => (Kind::Ole, ole.caption.as_ref()),
+                _ if text_box.is_some() => (Kind::TextBox, drawing_caption),
+                _ => (Kind::Shape, drawing_caption),
+            };
+            (kind, shape.common(), caption, text_box)
+        }
+        _ => return None,
+    };
+    Some(BodyObject {
+        address,
+        kind,
+        width: PageLength(common.width),
+        height: PageLength(common.height),
+        horizontal_offset: PageLength(common.horizontal_offset),
+        vertical_offset: PageLength(common.vertical_offset),
+        z_order: common.z_order,
+        inline: common.treat_as_char,
+        locked: common.locked,
+        caption_paragraphs: caption.map(|caption| caption.paragraphs.len()),
+        text_box_paragraphs: text_box.map(|text_box| text_box.paragraphs.len()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    thread_local! {
+        pub(super) static FAIL_AFTER_TEXT_CHANGE: std::cell::Cell<Option<String>> = const {
+            std::cell::Cell::new(None)
+        };
+    }
+
+    #[test]
+    fn edits_only_the_plain_caption_of_its_table_or_picture() {
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        let mut png = Vec::new();
+        let encoder = png::Encoder::new(&mut png, 1, 1);
+        {
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&[42]).unwrap();
+            writer.finish().unwrap();
+        }
+        for kind in [BodyObjectKind::Table, BodyObjectKind::Picture] {
+            let mut seed = new_document(NewDocument::default()).unwrap();
+            seed.inner.core.insert_text_native(0, 0, 0, "본문🙂").unwrap();
+            let cell = if kind == BodyObjectKind::Table {
+                seed.inner.core.create_table_native(0, 0, 0, 1, 1).unwrap();
+                TABLE_CAPTION_CELL
+            } else {
+                seed.insert_inline_png(
+                    crate::TextPosition { paragraph: first, byte: 0 }, PageLength(2_250), PageLength(1_500), &png,
+                ).unwrap();
+                0
+            };
+            let owner = (0..seed.inner.core.document().sections[0].paragraphs.len())
+                .flat_map(|paragraph| seed.body_objects(BodyParagraph { paragraph, ..first }).unwrap())
+                .find(|object| object.kind == kind).unwrap().address;
+            let anchor = owner.anchor;
+            assert_eq!(seed.body_caption_text(owner, 0), Err(EditDocumentError::UnsupportedContent));
+            let core = &mut seed.inner.core;
+            let props = r#"{"hasCaption":true}"#;
+            if kind == BodyObjectKind::Table {
+                core.set_table_properties_native(0, anchor.paragraph, owner.control, props).unwrap();
+            } else {
+                core.set_picture_properties_native(0, 0, owner.control, props).unwrap();
+            }
+            let control = &mut core.document_mut().sections[0].paragraphs[anchor.paragraph].controls[owner.control];
+            let caption = match control {
+                Control::Table(table) => table.caption.as_mut().unwrap(),
+                Control::Picture(picture) => picture.caption.as_mut().unwrap(),
+                _ => unreachable!(),
+            };
+            caption.paragraphs.push(Paragraph::new_empty());
+            core.insert_text_in_cell_native(0, anchor.paragraph, owner.control, cell, 1, 0, "설명🙂").unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+                let objects = document.body_objects(anchor).unwrap();
+                let caption = objects.iter().find(|object| object.kind == kind).unwrap();
+                assert_eq!(caption.caption_paragraphs, Some(2));
+                let owner = caption.address;
+                let before = document.encode(format).unwrap();
+                let body: Vec<_> = document.inner.core.document().sections[0].paragraphs.iter()
+                    .map(|paragraph| paragraph.text.clone()).collect();
+                let numbered = document.body_caption_text(owner, 0).unwrap().to_owned();
+                assert_eq!(document.body_caption_text(owner, 1), Ok("설명🙂"));
+                assert_eq!(document.replace_body_caption_text(owner, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+                FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.set(Some("설명한글𐐷".into())));
+                assert_eq!(
+                    document.replace_body_caption_text(owner, 1, "설명".len().."설명🙂".len(), "한글𐐷"),
+                    Err(EditDocumentError::EditFailed),
+                    "{kind:?} {format:?}"
+                );
+                assert!(FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()).is_none());
+                assert_eq!(document.encode(format).unwrap(), before);
+                assert_eq!(
+                    document.replace_body_caption_text(owner, 1, "설명".len().."설명🙂".len(), "한글𐐷"),
+                    Ok(true), "{kind:?} {format:?}"
+                );
+                let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+                assert_eq!(reopened.body_caption_text(owner, 1), Ok("설명한글𐐷"));
+                assert_eq!(reopened.body_caption_text(owner, 0), Ok(numbered.as_str()));
+                assert!(reopened.inner.core.document().sections[0].paragraphs.iter()
+                    .map(|paragraph| &paragraph.text).eq(&body));
+                assert_eq!(reopened.body_objects(anchor).unwrap(), objects);
+                if kind == BodyObjectKind::Picture {
+                    let address = crate::PictureAddress { anchor, control: owner.control };
+                    assert_eq!(reopened.body_png_picture(address).unwrap().png, png);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn edits_only_the_addressed_text_box_in_both_formats() {
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let core = &mut seed.inner.core;
+        core.insert_text_native(0, 0, 0, "본문🙂").unwrap();
+        core.create_shape_control_native(
+            0, 0, 1, 9_000, 2_500, 0, 0, true, "Square", "textbox", false, false, &[],
+        ).unwrap();
+        for x in [1000, 3000, 5000] {
+            core.create_shape_control_native(
+                0, 0, 2, 1_000, 1_000, x, 1_000, false, "InFrontOfText", "rectangle", false, false, &[],
+            ).unwrap();
+        }
+        let objects = seed.body_objects(anchor).unwrap();
+        let shapes: Vec<_> = objects.iter().filter(|item| item.kind == BodyObjectKind::Shape)
+            .map(|item| (0, item.address.control)).collect();
+        seed.inner.core.group_shapes_native(0, &shapes[..2]).unwrap();
+        let owner = seed.body_objects(anchor).unwrap().into_iter()
+            .find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+        seed.inner.core.insert_text_in_cell_native(0, 0, owner.control, 0, 0, 0, "앞🙂뒤").unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&seed.encode(format).unwrap()).unwrap();
+            let objects = document.body_objects(anchor).unwrap();
+            assert!(objects.iter().any(|item| item.kind == BodyObjectKind::Group));
+            assert!(objects.iter().any(|item| item.kind == BodyObjectKind::Shape));
+            let owner = objects.iter().find(|item| item.kind == BodyObjectKind::TextBox).unwrap().address;
+            let before = document.encode(format).unwrap();
+            assert_eq!(document.replace_body_text_box_text(owner, 0, 1..2, "x"), Err(EditDocumentError::InvalidRange));
+            let wrong = objects.iter().find(|item| item.kind == BodyObjectKind::Group).unwrap().address;
+            assert_eq!(document.replace_body_text_box_text(wrong, 0, 0..0, "x"), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("앞🙂뒤"));
+            FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.set(Some("앞한글𐐷뒤".into())));
+            assert_eq!(
+                document.replace_body_text_box_text(owner, 0, "앞".len().."앞🙂".len(), "한글𐐷"),
+                Err(EditDocumentError::EditFailed)
+            );
+            assert!(FAIL_AFTER_TEXT_CHANGE.with(|failure| failure.take()).is_none());
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(document.body_text_box_text(owner, 0), Ok("앞🙂뒤"));
+            assert_eq!(document.replace_body_text_box_text(owner, 0, "앞".len().."앞🙂".len(), "한글𐐷"), Ok(true));
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_text_box_text(owner, 0), Ok("앞한글𐐷뒤"));
+            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "본문🙂");
+            assert_eq!(reopened.body_objects(anchor).unwrap(), objects);
+        }
+    }
+
+    #[test]
+    fn textbox_and_equation_are_reported_after_same_format_reopen() {
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut document = new_document(NewDocument::default()).unwrap();
+        assert_eq!(document.body_objects(anchor), Some(Vec::new()));
+        assert_eq!(document.body_objects(BodyParagraph { paragraph: 99, ..anchor }), None);
+
+        let core = &mut document.inner.core;
+        core.create_shape_control_native(
+            0, 0, 0, 2_250, 1_500, 0, 0, true, "Square", "textbox", false, false, &[],
+        ).unwrap();
+        core.insert_equation_native(0, 0, 0, "1 over 2", 1_000, 0).unwrap();
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let objects = reopened.body_objects(anchor).unwrap();
+            assert_eq!(objects.len(), 2);
+            let textbox = objects.iter().find(|object| object.kind == BodyObjectKind::TextBox).unwrap();
+            assert_eq!((textbox.width, textbox.height), (PageLength(2_250), PageLength(1_500)));
+            assert!(textbox.inline);
+            assert_eq!(textbox.text_box_paragraphs, Some(1));
+            let equation = objects.iter().find(|object| object.kind == BodyObjectKind::Equation).unwrap();
+            assert_eq!(equation.text_box_paragraphs, None);
+        }
+    }
+}

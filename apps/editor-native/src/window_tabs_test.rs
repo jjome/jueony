@@ -1,6 +1,8 @@
 use super::*;
 #[path = "window_agent_review_test.rs"]
 mod window_agent_review_test;
+#[path = "window_table_caption_test.rs"]
+mod window_table_caption_test;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::time::Duration;

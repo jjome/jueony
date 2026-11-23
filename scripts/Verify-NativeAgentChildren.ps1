@@ -4,13 +4,16 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$OpenAiPdf,
     [switch]$ClaudeWord,
+    [switch]$EditingCheckpoint,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($OpenAiPdf -and $ClaudeWord) { throw 'Choose one Agent verification suite.' }
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint) | Where-Object { $_ }).Count -gt 1) {
+    throw 'Choose one verification suite.'
+}
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory.' }
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
@@ -22,7 +25,7 @@ if ($OpenAiPdf) {
     $pdfInputs = Get-FileHash -LiteralPath $PdfToText, $PdfFixture
 }
 
-function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [string]$Scenario = '', [string]$Marker = '') {
+function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [string]$Scenario = '', [string]$Marker = '', [switch]$Unignored) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $output "$Id-tmp")).FullName
     $start = [Diagnostics.ProcessStartInfo]::new($executable)
     $start.CreateNoWindow = $true
@@ -31,11 +34,16 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = [Text.Encoding]::UTF8
-    foreach ($argument in '--exact', $Test, '--ignored', '--nocapture', '--test-threads=1') {
+    foreach ($argument in '--exact', $Test, '--nocapture', '--test-threads=1') {
         $start.ArgumentList.Add($argument)
     }
+    if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
+    if ($EditingCheckpoint) {
+        $start.Environment['LOCALAPPDATA'] = $scratch
+        $start.Environment['APPDATA'] = $scratch
+    }
     $start.Environment['JUEONY_VERIFY_FORMAT'] = $Format
     $start.Environment['JUEONY_VERIFY_SCENARIO'] = $Scenario
     if ($OpenAiPdf) {
@@ -82,6 +90,14 @@ if ($OpenAiPdf) {
     $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
     $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
     $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
+} elseif ($EditingCheckpoint) {
+    $results += Invoke-Scenario 'section-merge' 'window::window_section_merge_test::hidden_win32_section_merge_keeps_the_page_break_and_neighbor_in_both_formats' -Unignored
+    foreach ($extension in 'hwp', 'hwpx') {
+        $results += Invoke-Scenario "body-style-$extension" 'window::window_body_style::tests::body_style_menu_applies_and_cancels_through_win32' -Unignored -Scenario $extension -Marker "${extension}: style cancel, stale selection, apply, undo and redo, original preserved"
+    }
+    $results += Invoke-Scenario 'formula-fill' 'window::window_table_calculation::tests::native_formula_fill_menu_opens_and_saves_both_formats' -Unignored
+    $results += Invoke-Scenario 'span-delete' 'window::window_tabs_test::native_directed_body_drag_delete_roundtrips_both_formats' -Unignored
+    $results += Invoke-Scenario 'loss-notice' 'window::recovery_process_test::loss_notice_explains_the_rejection_and_same_format_save_as_works' -Unignored
 } else {
     $review = 'window::window_tabs_test::window_agent_review_test::native_agent_review_queue_integration'
     foreach ($format in 'hwp', 'hwpx') {

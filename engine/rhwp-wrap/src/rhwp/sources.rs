@@ -49,19 +49,19 @@ impl EngineDocument {
     }
 }
 
-fn supports_table_sources(host: &Paragraph) -> bool {
+pub(super) fn supports_table_sources(host: &Paragraph) -> bool {
     !has_unmapped_annotations(host) && !host.text.chars().any(char::is_control)
         && host.controls.iter().all(|control| {
             matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Table(_))
         })
 }
 
-fn supports_cell_source(cell: &Cell) -> bool {
+pub(super) fn supports_cell_source(cell: &Cell) -> bool {
     !cell.cell_protect() && !cell.editable_in_form() && cell.field_name.is_none()
         && cell.text_direction == 0
 }
 
-fn supports_cell_paragraph_source(paragraph: &Paragraph) -> bool {
+pub(super) fn supports_cell_paragraph_source(paragraph: &Paragraph) -> bool {
     paragraph.controls.is_empty() && supports_plain_body_edit(paragraph)
 }
 

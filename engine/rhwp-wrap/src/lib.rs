@@ -421,6 +421,16 @@ pub enum BodyHitTestError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellGeometryError {
+    ParagraphNotFound,
+    InvalidPosition,
+    InvalidPoint,
+    PageOutOfRange,
+    UnsupportedContent,
+    GeometryUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfExportError {
     InvalidPageRange,
     RenderFailed,
@@ -528,6 +538,14 @@ document_error!(BodyHitTestError,
     BodyHitTestError::PageOutOfRange => "Page index is out of range",
     BodyHitTestError::InvalidPoint => "Hit test coordinates must be finite",
     BodyHitTestError::GeometryUnavailable => "Could not locate a body position on the page",
+);
+document_error!(CellGeometryError,
+    CellGeometryError::ParagraphNotFound => "Table cell paragraph not found",
+    CellGeometryError::InvalidPosition => "Caret position must be a UTF-8 boundary within the cell paragraph",
+    CellGeometryError::InvalidPoint => "Hit test coordinates must be finite",
+    CellGeometryError::PageOutOfRange => "Page index is out of range",
+    CellGeometryError::UnsupportedContent => "This table cell paragraph does not support text geometry",
+    CellGeometryError::GeometryUnavailable => "Could not locate the cell text geometry on the page",
 );
 document_error!(PdfExportError,
     PdfExportError::InvalidPageRange => "PDF export requires a non-empty range of existing pages",
@@ -770,6 +788,22 @@ impl Document {
         y: f64,
     ) -> Result<Option<TextPosition>, BodyHitTestError> {
         self.inner.hit_test_body(page_index, x, y)
+    }
+
+    /// Look up the page-local caret for a UTF-8 position in a supported cell paragraph.
+    pub fn cell_caret_rect(&self, position: CellTextPosition) -> Result<CaretRect, CellGeometryError> {
+        self.inner.cell_caret_rect(position)
+    }
+
+    /// Resolve the nearest text boundary inside the supported cell that contains
+    /// this page-local DIP point. Returns no hit for other document stories.
+    pub fn hit_test_cell(
+        &self,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, CellGeometryError> {
+        self.inner.hit_test_cell(page_index, x, y)
     }
 
     /// Return a print-profile PDF for a non-empty range without writing an output file.

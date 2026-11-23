@@ -1,3 +1,4 @@
+mod cell_geometry;
 mod header_footer;
 mod page_setup;
 mod pictures;

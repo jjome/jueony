@@ -27,6 +27,7 @@
 | `Document::section_page_setup(usize)` · `set_section_page_setup(usize, SectionPageSetup)` | 현재 구역의 용지 크기, 방향과 여백을 정확한 물리 단위로 읽거나 변경한다. | 적용은 일반 가로쓰기 한 단 구역에 한정한다. 없는 구역, 본문 공간이 사라지는 값, 원본을 보존할 수 없는 구조를 구별한다. |
 | `Document::caret_rect(TextPosition) -> Result<CaretRect, CaretRectError>` | 확정된 본문 텍스트의 UTF-8 위치를 쪽 번호와 쪽 좌상단 기준 DIP 캐럿 위치·높이로 반환 | 없는 문단, 잘못된 바이트 경계, 개체가 포함된 문단과 좌표 계산 실패를 구별한다. |
 | `Document::hit_test_body(page_index, x, y) -> Result<Option<TextPosition>, BodyHitTestError>` | 쪽 좌상단 DIP 좌표에서 그 줄에 가장 가까운 일반 본문 UTF-8 위치를 반환 | 잘못된 쪽 번호, 비유한 좌표와 조판 실패를 구별한다. 쪽 밖, 표나 특별 영역의 위치는 반환하지 않는다. |
+| `Document::cell_caret_rect(CellTextPosition)` · `hit_test_cell(page_index, x, y)` | 쪽 좌상단 DIP 캐럿 좌표를 조회하거나 화면의 셀 내부 점에서 최근접 UTF-8 경계를 찾는다. | 직속 표의 보호되지 않은 가로쓰기 단일 일반 문단만 지원한다. 지원하지 않는 내용이나 셀 밖을 클릭하면 적중 결과가 없다. [셀 텍스트 좌표](cell_geometry.md) |
 | `Document::set_body_character_format(TextRange, CharacterFormat)` | 한 본문 문단의 UTF-8 범위에 굵기와 기울임 서식을 지정한다. 조판 텍스트 런은 두 속성을 반환한다. | 지정하지 않은 속성과 선택 범위 밖의 서식은 유지한다. 빈 범위와 이미 같은 서식은 변경으로 기록하지 않는다. |
 | `Document::body_character_format_at(TextPosition)` | UTF-8 경계에서 실제 굵기와 기울임을 조회한다. | 문단 끝은 앞 문자, 빈 문단은 문단의 상속 서식을 조회한다. 유효하지 않거나 지원하지 않는 위치는 오류로 반환한다. |
 | `Document::set_body_underline(TextRange, bool)` · `body_underline_at(TextPosition)` | 검정 단일 실선 밑줄을 적용하거나 해제하고 현재 상태를 조회한다. 조판 텍스트 런에도 밑줄 상태가 포함된다. | 기존 윗줄, 다른 모양이나 색의 밑줄은 `Other`로 전달한다. 해당 글자가 포함된 범위의 밑줄 변경은 거절한다. |
@@ -49,7 +50,7 @@
 
 `Page::table_cells`에 본문 직속 표의 소유 주소, 행과 열, 쪽 안에서 보이는 단일 셀 영역이 들어간다. 병합 셀과 중첩 표, 본문 밖의 표는 이 목록에서 제외한다. 쪽·본문 경계로 잘린 영역은 보이는 부분만 반환한다. 이 목록은 편집 권한이나 특정 셀의 글자 위치를 나타내지 않는다. [셀 표시 영역 검증](../tests/table_regions.rs)
 
-`CaretRect`는 현재 문서의 일반 본문 조판 좌표다. 화면 배율, 스크롤과 물리 DPI는 호출자가 적용한다. 아직 확정되지 않은 IME 문자열의 위치는 이 계약에 넘기기 전에 호출자가 현재 문서의 앵커 위치로 해석한다. [본문 캐럿 검증](../tests/caret.rs)
+`CaretRect`는 현재 문서의 일반 본문 또는 지원되는 셀의 조판 좌표다. 화면 배율, 스크롤과 물리 DPI는 호출자가 적용한다. 아직 확정되지 않은 IME 문자열의 위치는 이 계약에 넘기기 전에 호출자가 현재 문서의 앵커 위치로 해석한다. [본문 캐럿 검증](../tests/caret.rs) · [셀 캐럿 검증](../tests/cell_geometry.rs)
 
 `hit_test_body`의 쪽 경계는 좌측·상단을 포함하고 우측·하단은 제외한다. 앱은 확대·스크롤을 적용하기 전 DIP 좌표를 넘긴다. 반환값은 현재 확정된 본문의 Unicode 스칼라 경계에 대응하는 UTF-8 바이트이며, 표 셀 선택과 머리말·꼬리말 등에는 별도 위치 계약이 필요하다. [본문 클릭 검증](../tests/body_hit_test.rs)
 

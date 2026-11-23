@@ -18,7 +18,7 @@ pub use pdf_approval::{ApprovedPdfReferences, PdfReferenceExcerpt, PdfReferenceR
 pub(crate) use pdf_approval::ValidatedPdfReferences;
 #[path = "temporary_word_reference.rs"]
 mod word;
-pub use word::{ApprovedWordReference, WordCitation, WordReference, WordReferenceExcerpt, WordReferenceReview};
+pub use word::{ApprovedWordReference, WordCitation, WordReference, WordReferenceExcerpt, WordReferenceReview, extract_docx_paragraphs};
 pub(crate) use word::ValidatedWordReference;
 
 use crate::{

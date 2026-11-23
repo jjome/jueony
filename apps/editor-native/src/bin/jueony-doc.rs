@@ -14,8 +14,12 @@ fn main() -> std::process::ExitCode {
 mod mcp;
 
 #[cfg(windows)]
+#[path = "jueony_docx_copy/mod.rs"]
+mod docx_copy;
+
+#[cfg(windows)]
 mod cli {
-    use super::mcp;
+    use super::{docx_copy, mcp};
     use std::{
         ffi::OsString,
         fmt,
@@ -41,6 +45,8 @@ mod cli {
         "  jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>\n",
         "  jueony-doc replace-copy --approve <source> <new-target> <sha256> <section> <paragraph> <expected> <replacement>\n",
         "  jueony-doc mcp <absolute-document-root>\n",
+        "  jueony-doc review-docx <source.docx>\n",
+        "  jueony-doc import-docx --accept-text-loss <source.docx> <new-target.hwpx> <reviewed-sha256>\n",
         "  jueony-doc --help\n\n",
         "Page numbers start at 1. Ranges include both endpoints.\n",
         "Inspect reports format and total pages. An optional range adds page geometry.\n",
@@ -122,6 +128,8 @@ mod cli {
     enum Command<'a> {
         Help,
         ReplaceCopy(ApprovedReplacement<'a>),
+        ReviewDocx(&'a Path),
+        ImportDocx { source: &'a Path, target: &'a Path, digest: &'a str },
         Inspect { source: &'a Path, pages: Option<Pages> },
         Audit { source: &'a Path, pages: Pages },
         Convert { source: &'a Path, target: &'a Path },
@@ -135,12 +143,18 @@ mod cli {
             if (help_flag(verb) || verb == "help") && arguments.is_empty() {
                 return Ok(Self::Help);
             }
-            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy")
+            if (verb == "inspect" || verb == "audit" || verb == "export-pdf" || verb == "convert" || verb == "replace-copy" || verb == "review-docx" || verb == "import-docx")
                 && matches!(arguments, [flag] if help_flag(flag))
             {
                 return Ok(Self::Help);
             }
             match (verb.to_str(), arguments) {
+                (Some("review-docx"), [source]) => Ok(Self::ReviewDocx(Path::new(source))),
+                (Some("import-docx"), [accept, source, target, digest]) if accept == "--accept-text-loss" => {
+                    let digest = digest.to_str().filter(|value| value.len() == 64
+                        && value.bytes().all(|byte| byte.is_ascii_hexdigit())).ok_or(CliError::Usage)?;
+                    Ok(Self::ImportDocx { source: Path::new(source), target: Path::new(target), digest })
+                }
                 (Some("replace-copy"), args) => ApprovedReplacement::parse(args).map(Self::ReplaceCopy),
                 (Some("inspect"), [source]) => {
                     Ok(Self::Inspect { source: Path::new(source), pages: None })
@@ -168,6 +182,7 @@ mod cli {
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub(super) enum CliError {
         ApprovalCancelled,
+        Docx(&'static str),
         Usage,
         InvalidRange,
         OutsidePages(u32),
@@ -200,6 +215,7 @@ mod cli {
     impl fmt::Display for CliError {
         fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
+                Self::Docx(message) => output.write_str(message),
                 Self::ApprovalCancelled => output.write_str("Local approval was cancelled."),
                 Self::Usage => output.write_str("Expected a valid subcommand and argument count."),
                 Self::InvalidRange => output.write_str("Use a positive page number or range such as 2-4."),
@@ -252,6 +268,8 @@ mod cli {
             Command::Help => return output.write_all(HELP.as_bytes()).map_err(|_| CliError::Output),
             Command::Inspect { source, pages } => inspect(source, pages)?,
             Command::Audit { source, pages } => audit(source, pages)?,
+            Command::ReviewDocx(source) => docx_copy::review(source)?,
+            Command::ImportDocx { source, target, digest } => docx_copy::save(source, target, digest)?,
             Command::ReplaceCopy(approved) => replace_copy(approved)?,
             Command::Convert { source, target } => convert(source, target)?,
             Command::ExportPdf { source, target, pages } => export_pdf(source, target, pages)?,
@@ -260,7 +278,7 @@ mod cli {
         output.write_all(b"\n").map_err(|_| CliError::Output)
     }
 
-    fn file_path(path: &Path, failure: CliError) -> Result<PathBuf, CliError> {
+    pub(super) fn file_path(path: &Path, failure: CliError) -> Result<PathBuf, CliError> {
         let resolved = absolute(path).map_err(|_| failure)?;
         // Do not resolve Windows device paths or alternate streams as ordinary files.
         if path.components().chain(resolved.components()).any(|component| match component {

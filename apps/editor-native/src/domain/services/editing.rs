@@ -67,6 +67,28 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn paragraph_style(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<u8, DocumentError> {
+        self.engine.paragraph_style(&document.document, paragraph)
+    }
+
+    pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.paragraph_style_declarations(&document.document)
+    }
+
+    pub(crate) fn set_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        style_id: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_style(doc, paragraph, style_id).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_alignment(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<ParagraphAlignment, DocumentError> {
@@ -305,6 +327,18 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn merge_section_boundary(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, right_section: usize,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.merge_section_boundary(document, right_section)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_table(
         &self,
         document: &mut EngineDocument<E>,
@@ -408,6 +442,12 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, dimensions) =
             self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
+    }
+
+    pub(crate) fn preview_table_formulas(
+        &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_formulas(&document.document, request)
     }
 
     pub(crate) fn fill_table_formulas(
@@ -852,6 +892,10 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn merge_section_boundary(&self, _: &mut String, _: usize) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn join_paragraphs(&self, _: &mut String, _: Paragraph) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -897,6 +941,12 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_formulas(
+            &self, _: &String, _: crate::model::TableFormulaFill<'_>,
+        ) -> Result<Vec<String>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

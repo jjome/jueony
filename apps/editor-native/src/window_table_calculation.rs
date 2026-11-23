@@ -4,6 +4,40 @@ use super::*;
 mod dialog;
 
 impl WindowState {
+    pub(super) fn run_table_formula_fill(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "현재 수식 채우기를 실행할 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let target = self.preview.borrow().formula_fill_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "같은 행이나 열의 셀 블록을 선택하세요.");
+        };
+        let approval = dialog::approve_formula_fill(hwnd, &|template| {
+            self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
+                .preview_formula_fill(target, template).map_err(|error| match error {
+                    DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 선택하세요.",
+                    DocumentError::InvalidTableFormula => "수식 또는 표 범위 밖의 참조를 확인하세요.",
+                    _ => "선택한 셀을 채울 수 없습니다.",
+                })
+        });
+        let approval = match approval {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "수식 채우기 창을 열 수 없습니다."),
+        };
+        if self.file_prompt.get() || self.tsf_is_composing() {
+            return;
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_formula_fill(target, &approval.formula, &approval.value) {
+                Ok(()) => preview.show_notice("수식 채우기를 적용했습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                Err(_) => preview.show_notice("선택한 셀에 수식을 저장할 수 없습니다."),
+            }
+        });
+    }
+
     pub(super) fn run_table_calculation(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() {
             return self.set_notice(hwnd, "현재 표 계산을 실행할 수 없습니다.");
@@ -42,6 +76,7 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+    use super::super::window_tabs_test::{click_table_cell, shortcut};
     use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -51,7 +86,7 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Mode { Apply, Stale }
+    enum Mode { Apply, Stale, FormulaApply, FormulaCancel }
 
     struct Driver {
         preview: *const RefCell<Preview>,
@@ -124,6 +159,76 @@ mod tests {
         ) }.unwrap()
     }
 
+    #[test]
+    fn native_formula_fill_menu_opens_and_saves_both_formats() {
+        on_test_desktop("FormulaFill", |_| {
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(owner).unwrap();
+            let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let command = |menu: MenuCommand| unsafe {
+                SendMessageW(owner, WM_COMMAND, Some(WPARAM(menu as usize)), None)
+            };
+            for extension in ["hwp", "hwpx"] {
+                let input = scratch.path().join(format!("source.{extension}"));
+                let output = scratch.path().join(format!("filled.{extension}"));
+                let original = {
+                    let mut fixture = Preview::new().unwrap();
+                    fixture.insert_table(fixture.body_insertion().unwrap(), TableDimensions { rows: 3, columns: 2 }, None).unwrap();
+                    assert!(fixture.committed_unit(u16::from(b'2')));
+                    fixture.move_table_cell(false);
+                    fixture.move_table_cell(false);
+                    assert!(fixture.committed_unit(u16::from(b'4')));
+                    fixture.save_new_file(input.clone()).unwrap();
+                    std::fs::read(&input).unwrap()
+                };
+                state.open_document_path(owner, input.clone());
+                click_table_cell(&window, 0, 1, false);
+                shortcut(state, owner, VK_F5.0, false, false);
+                shortcut(state, owner, VK_DOWN.0, false, false);
+                assert!(state.preview.borrow().formula_fill_target().is_some());
+
+                let revision = || state.preview.borrow().page_with_version().unwrap().0.revision;
+                let has_result = || state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "6.00");
+                let original_revision = revision();
+                for mode in [Mode::FormulaCancel, Mode::FormulaApply] {
+                    DRIVER.with(|driver| driver.replace(Some(Driver {
+                        preview: &state.preview, mode, attempts: 0, observed: false,
+                    })));
+                    assert_ne!(unsafe { SetTimer(Some(owner), 222, 25, Some(drive)) }, 0);
+                    command(MenuCommand::FillTableFormulas);
+                    let _ = unsafe { KillTimer(Some(owner), 222) };
+                    assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                    let applied = matches!(mode, Mode::FormulaApply);
+                    assert_eq!(revision(), original_revision + u64::from(applied));
+                    assert_eq!(has_result(), applied);
+                }
+                command(MenuCommand::Undo);
+                assert!(!has_result());
+                command(MenuCommand::Redo);
+                assert!(has_result());
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reopened_preview = Preview::new().unwrap();
+                reopened_preview.open_file(output.clone()).unwrap();
+                let page = reopened_preview.page().unwrap();
+                for result in ["4.00", "6.00"] {
+                    assert!(page.text.iter().any(|run| run.text == result));
+                }
+                let mut editor = jueony_editor_native::open();
+                let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+                let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
+                for (row, value) in [(0, "2"), (1, "4")] {
+                    let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
+                    assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);
+                }
+                assert_eq!(std::fs::read(input).unwrap(), original);
+            }
+        });
+    }
+
     fn exercise(extension: &str, mode: Mode) {
         let owner = create_owner();
         let _ = unsafe { ShowWindow(owner, SW_SHOWNOACTIVATE) };
@@ -170,6 +275,7 @@ mod tests {
                 assert_eq!(apply, Err(DocumentError::StaleVersion));
                 assert_eq!(current, original);
             }
+            Mode::FormulaApply | Mode::FormulaCancel => unreachable!("formula scenarios dispatch the editor menu"),
         }
         preview.save_file().unwrap();
         unsafe { DestroyWindow(owner) }.unwrap();
@@ -213,14 +319,21 @@ mod tests {
             String::from_utf16(&text[..count]).ok()
         };
         let owner_disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
+        let mode = DRIVER.with(|driver| driver.borrow().as_ref().map(|driver| driver.mode));
+        let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
+        let (expression, expected) = if formula {
+            (w!("=A1+$A$1"), "=A2+A1")
+        } else {
+            (w!("=A1+1"), "3.00")
+        };
         let observed = (|| {
-            if !set(w!("=A1+1")) { return false; }
+            if !set(expression) { return false; }
             press(dialog::PREVIEW.into());
-            if !label().is_some_and(|text| text.contains("3.00")) { return false; }
+            if !label().is_some_and(|text| text.contains(expected)) { return false; }
             if !set(w!("=A1+2")) { return false; }
             press(IDOK.0 as usize);
             if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
-            if !set(w!("=A1+1")) { return false; }
+            if !set(expression) { return false; }
             press(dialog::PREVIEW.into());
             owner_disabled
         })();
@@ -234,6 +347,6 @@ mod tests {
                 }
             }
         });
-        press(if observed { IDOK.0 as usize } else { IDCANCEL.0 as usize });
+        press(if observed && !matches!(mode, Some(Mode::FormulaCancel)) { IDOK.0 as usize } else { IDCANCEL.0 as usize });
     }
 }

@@ -1,0 +1,132 @@
+use ::rhwp::model::{control::Control, paragraph::ColumnBreakType};
+
+use super::page_setup::matches_updated_section;
+use super::preservation::{
+    character_shapes, copy_section_model, doc_info_can_rebuild, document_resource_state,
+    other_section_state, raw_section_can_rebuild, resource_state,
+};
+use super::{EngineDocument, supports_plain_body_edit};
+use crate::{AppliedEdit, BodyParagraph, EditDocumentError, TextPosition};
+
+impl EngineDocument {
+    pub(crate) fn merge_section_boundary(&mut self, right: usize) -> Result<AppliedEdit, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let failed = EditDocumentError::EditFailed;
+        let left = right.checked_sub(1).ok_or(EditDocumentError::InvalidRange)?;
+        let document = self.core.document();
+        let right_model = document.sections.get(right).ok_or(EditDocumentError::InvalidRange)?;
+        let left_model = &document.sections[left];
+        let mut expected = copy_section_model(left_model);
+        let right_copy = copy_section_model(right_model);
+        if [left_model, right_model].into_iter().any(|section| {
+            let definition = &section.section_def;
+            definition.text_direction != 0 || !definition.master_pages.is_empty() || definition.line_numbers.enabled
+                || !definition.extra_child_records.is_empty() || !section.paragraphs.iter().all(supports_plain_body_edit)
+                || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
+                    matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
+                })
+        })
+            || !doc_info_can_rebuild(document)
+            || !raw_section_can_rebuild(left_model, &expected)
+            || !raw_section_can_rebuild(right_model, &right_copy)
+        {
+            return Err(unsupported);
+        }
+        let paragraph = expected.paragraphs.len().checked_sub(1).ok_or(unsupported)?;
+        let prefix = &mut expected.paragraphs[paragraph];
+        let mut suffix = right_copy.paragraphs.first().cloned().ok_or(unsupported)?;
+        if prefix.text.is_empty() || suffix.text.is_empty() {
+            return Err(unsupported);
+        }
+        let byte = prefix.text.len();
+        let mut shapes = character_shapes(prefix).ok_or(unsupported)?;
+        shapes.extend(character_shapes(&suffix).ok_or(unsupported)?);
+        let definitions = suffix.controls.len();
+        let released = (definitions * 8) as u32;
+        if definitions > 2 || suffix.char_offsets.first() != Some(&released) || !suffix.char_offsets.is_sorted() {
+            return Err(unsupported);
+        }
+        suffix.controls.clear();
+        suffix.ctrl_data_records.clear();
+        if released != 0 {
+            for offset in &mut suffix.char_offsets {
+                *offset -= released;
+            }
+            if let Some(first) = suffix.char_shapes.iter().rposition(|shape| shape.start_pos <= released) {
+                suffix.char_shapes.drain(..first);
+            }
+            for shape in &mut suffix.char_shapes {
+                shape.start_pos = shape.start_pos.saturating_sub(released);
+            }
+            suffix.char_count = suffix.char_count.checked_sub(released).ok_or(unsupported)?;
+        }
+        suffix.column_type = ColumnBreakType::None;
+        suffix.raw_break_type = 0;
+        suffix.page_break_synthesized = false;
+        prefix.merge_from(&suffix);
+        prefix.invalidate_layout_inputs();
+        if character_shapes(prefix).as_deref() != Some(shapes.as_slice()) {
+            return Err(unsupported);
+        }
+        expected.paragraphs.extend(right_copy.paragraphs.into_iter().skip(1));
+        let mut properties = document.doc_properties.clone();
+        properties.section_count = u16::try_from(document.sections.len() - 1).map_err(|_| unsupported)?;
+        properties.raw_data = None;
+        let resources = resource_state(document, &document.doc_info, &properties);
+        let neighbors = other_section_state(document, right);
+        self.atomic_edit(|core| {
+            core.merge_section_boundary_native(right).map_err(|_| unsupported)?;
+            let document = core.document();
+            let actual = document.sections.get(left).ok_or(failed)?;
+            if !matches_updated_section(expected, actual, true)
+                || other_section_state(document, left).into_iter().ne(
+                    neighbors.into_iter().enumerate().filter(|(index, _)| *index != left).map(|(_, state)| state),
+                )
+                || document_resource_state(document) != resources
+            {
+                return Err(failed);
+            }
+            Ok(())
+        })?;
+        let paragraph = BodyParagraph { section: left, paragraph };
+        Ok(AppliedEdit { changed: true, affected_from: paragraph, insertion_end: Some(TextPosition { paragraph, byte }) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, DocumentFormat, FontWeight, NewDocument, PageRange};
+
+    #[test]
+    fn merged_boundary_keeps_left_settings_and_both_character_shapes() {
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let core = &mut source.inner.core;
+        core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        core.apply_char_format_native(0, 0, 2, 3, r#"{"bold":true}"#).unwrap();
+        core.insert_section_break_native(0, 0, 2).unwrap();
+        core.insert_section_break_native(1, 0, 1).unwrap();
+        core.insert_text_native(2, 0, 0, "이후 구역").unwrap();
+        let first = BodyParagraph { section: 0, paragraph: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = open_document(&source.encode(format).unwrap()).unwrap();
+            let setup = document.section_page_setup(0).unwrap();
+            let mut neighbor = document.layout(PageRange(2..3)).unwrap().pages.remove(0);
+            let before = document.encode(format).unwrap();
+            assert_eq!(document.merge_section_boundary(0), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.encode(format).unwrap(), before);
+            assert_eq!(
+                document.merge_section_boundary(1).unwrap().insertion_end,
+                Some(TextPosition { paragraph: first, byte: "앞🙂".len() }),
+            );
+            let document = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(document.section_page_setup(0).unwrap(), setup);
+            assert_eq!(document.paragraph_text(first).unwrap(), "앞🙂뒤");
+            let layout = document.layout(PageRange(0..2)).unwrap();
+            assert_eq!(layout.total_pages, 2);
+            assert!(layout.pages[0].text.iter().any(|run| run.text == "뒤" && run.font_weight == FontWeight::Bold));
+            neighbor.index = 1;
+            assert_eq!(layout.pages[1], neighbor);
+        }
+    }
+}

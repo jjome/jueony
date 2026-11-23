@@ -32,7 +32,7 @@ impl WindowState {
 }
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-mod tests {
+pub(super) mod tests {
     use std::cell::Cell;
 
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange};
@@ -53,11 +53,18 @@ mod tests {
     const TIMER: usize = 871;
     thread_local! {
         static ACTION: Cell<u8> = const { Cell::new(0) };
+        static KEY: Cell<u8> = const { Cell::new(b'1') };
+        static BEFORE_KEY: Cell<Option<fn(HWND)>> = const { Cell::new(None) };
     }
 
     unsafe extern "system" fn drive_popup(hwnd: HWND, _: u32, timer: usize, _: u32) {
         match ACTION.with(|action| action.replace(action.get() + 1)) {
-            1 => unsafe { let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(usize::from(b'1')), LPARAM(1)); },
+            1 => {
+                if let Some(callback) = BEFORE_KEY.with(Cell::take) {
+                    callback(hwnd);
+                }
+                unsafe { let _ = PostMessageW(Some(hwnd), WM_CHAR, WPARAM(usize::from(KEY.with(Cell::get))), LPARAM(1)); }
+            }
             _ => unsafe {
                 let _ = KillTimer(Some(hwnd), timer);
                 let _ = EndMenu();
@@ -65,16 +72,27 @@ mod tests {
         }
     }
 
-    fn send_command(hwnd: HWND, command: MenuCommand) {
+    pub(in crate::window) fn send_command(hwnd: HWND, command: MenuCommand) {
         unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0))) };
     }
 
-    fn operate_popup(hwnd: HWND, command: MenuCommand, select: bool) {
-        ACTION.with(|action| action.set(if select { 1 } else { 3 }));
+    pub(in crate::window) fn operate_popup(hwnd: HWND, command: MenuCommand, key: Option<u8>) {
+        operate_popup_with(hwnd, command, key, None);
+    }
+
+    pub(in crate::window) fn operate_popup_with(
+        hwnd: HWND, command: MenuCommand, key: Option<u8>, before_key: Option<fn(HWND)>,
+    ) {
+        if let Some(key) = key {
+            KEY.with(|value| value.set(key));
+        }
+        BEFORE_KEY.with(|callback| callback.set(before_key));
+        ACTION.with(|action| action.set(if key.is_some() { 1 } else { 3 }));
         assert_ne!(unsafe { SetTimer(Some(hwnd), TIMER, 100, Some(drive_popup)) }, 0);
         send_command(hwnd, command);
         let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
-        assert!(ACTION.with(Cell::get) > if select { 1 } else { 3 }, "popup timer ran");
+        BEFORE_KEY.with(Cell::take);
+        assert!(ACTION.with(Cell::get) > if key.is_some() { 1 } else { 3 }, "popup timer ran");
     }
 
     #[test]
@@ -126,10 +144,10 @@ mod tests {
             let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
             let selected = selection();
             assert_eq!((selected.start, selected.end), (1, 4));
-            operate_popup(hwnd, MenuCommand::FontLatin, false);
+            operate_popup(hwnd, MenuCommand::FontLatin, None);
             assert_eq!(revision(), before);
             assert_eq!(selection(), selected);
-            operate_popup(hwnd, MenuCommand::FontLatin, true);
+            operate_popup(hwnd, MenuCommand::FontLatin, Some(b'1'));
             assert_eq!(revision().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
             assert_eq!(selection(), selected);
             for extension in ["hwp", "hwpx"] {

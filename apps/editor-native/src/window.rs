@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
-use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -706,7 +706,7 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
-                let instruction = if provider == ProviderId::OpenAiResponses {
+                let instruction = if matches!(provider, ProviderId::OpenAiResponses | ProviderId::AnthropicMessages) {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
@@ -801,6 +801,10 @@ impl WindowState {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
+                Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -2257,6 +2261,17 @@ fn spawn_window_model(
             return window_model_agent_test::spawn_openai_fixture(selection, prompt, consent);
         }
         return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
+    }
+    if rewrite && selection.provider() == ProviderId::AnthropicMessages {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            #[cfg(feature = "model-loopback-tests")]
+            if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+                return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::loopback(port), selection, prompt, consent, key);
+            }
+            return Err(std::io::Error::other("missing synthetic Claude transport"));
+        }
+        return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
     }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {

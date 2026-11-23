@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_claude_agent_test.rs"]
+mod window_claude_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -26,6 +29,13 @@ thread_local! {
     static REVIEW_ACTION: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
     static CHAT_SWITCH: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
     static OPENAI_WIRE: RefCell<Option<OpenAiWire>> = const { RefCell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_claude_loopback_port() -> Option<u16> {
+    CLAUDE_PORT.take()
 }
 
 struct OpenAiWire {
@@ -38,7 +48,7 @@ pub(super) fn spawn_openai_fixture(
 ) -> std::io::Result<ModelJob> {
     let wire = OPENAI_WIRE.take()
         .ok_or_else(|| std::io::Error::other("missing synthetic OpenAI transport"))?;
-    ModelJob::spawn_openai_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
         OpenAiResponses::new().generate_body_tools_with(request, cancellation, |payload| {
             wire.sent.send(payload).unwrap();
             Ok(wire.response)

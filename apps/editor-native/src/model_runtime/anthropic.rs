@@ -38,6 +38,35 @@ impl AnthropicMessages {
         Self { endpoint: Endpoint::Official(ProviderId::AnthropicMessages) }
     }
 
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::AnthropicMessages)?;
+        let mut payload = request_payload(&request, json!(request.prompt));
+        payload["tools"] = json!([{
+            "name": REPLACE_BODY_TOOL,
+            "description": "Propose replacement text for the user's selected body range. Applying it requires local approval.",
+            "input_schema": {
+                "type": "object",
+                "properties": {
+                    "slot": { "type": "integer", "enum": [0] },
+                    "replacement": { "type": "string" }
+                },
+                "required": ["slot", "replacement"],
+                "additionalProperties": false
+            }
+        }]);
+        payload["tool_choice"] = json!({
+            "type": "tool", "name": REPLACE_BODY_TOOL, "disable_parallel_tool_use": true,
+        });
+        let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
+        budget.remaining()?;
+        Ok(response)
+    }
+
     /// Reads a complete Messages response without I/O. Only tool_use blocks produce calls.
     pub fn decode_body_tool_response(bytes: &[u8], cancellation: &Cancellation) -> Result<Vec<BodyToolCall>, ModelFailure> {
         if cancellation.is_cancelled() {
@@ -76,8 +105,8 @@ impl AnthropicMessages {
         Ok(calls)
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
-    pub(super) fn loopback(port: u16) -> Self {
+    #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
+    pub fn loopback(port: u16) -> Self {
         Self { endpoint: Endpoint::Loopback(ProviderId::AnthropicMessages, port) }
     }
 }
@@ -124,17 +153,22 @@ impl AnthropicMessages {
         budget.remaining()?;
         request.validate(ProviderId::AnthropicMessages)?;
         let content = request.user_message_content(references)?;
-        let payload = serde_json::to_vec(&json!({
-            "model": request.selection.name(),
-            "messages": [{ "role": "user", "content": content }],
-            "max_tokens": MAX_OUTPUT_TOKENS,
-            "stream": false,
-        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&request_payload(&request, content))
+            .map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+fn request_payload(request: &GenerationRequest<'_>, content: Value) -> Value {
+    json!({
+        "model": request.selection.name(),
+        "messages": [{ "role": "user", "content": content }],
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "stream": false,
+    })
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {

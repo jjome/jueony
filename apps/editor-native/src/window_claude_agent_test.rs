@@ -1,0 +1,147 @@
+use super::*;
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
+
+#[test]
+#[ignore = "requires Windows loopback and permission to create an inactive desktop"]
+fn native_claude_rewrite_winhttp_integration() {
+    on_test_desktop("ClaudeRewriteWinHttp", |_| {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback) }));
+        let provider = ProviderId::AnthropicMessages;
+        state.last_provider.set(provider);
+        let model = "claude-synthetic-wire";
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
+        });
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "ABCD",
+        }).unwrap();
+        let original = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+        let call = |id: &str, slot: usize| json!({
+            "type":"tool_use", "id":id, "name":REPLACE_BODY_TOOL,
+            "input":{"slot":slot,"replacement":"Claude 합성 교체"},
+        });
+        for (scenario, content, review) in [
+            ("decline", vec![call("toolu_one", 0)], Some(false)),
+            ("wrong-slot", vec![call("toolu_one", 1)], None),
+            ("same-slot", vec![call("toolu_one", 0), call("toolu_two", 0)], None),
+            ("duplicate", vec![call("toolu_one", 0), call("toolu_one", 0)], None),
+            ("cancel", vec![call("toolu_one", 0)], Some(true)),
+            ("stale", vec![call("toolu_one", 0)], Some(true)),
+            ("apply", vec![call("toolu_one", 0)], Some(true)),
+        ] {
+            let path = scratch.path().join(format!("claude-{scenario}.hwpx"));
+            std::fs::write(&path, &original).unwrap();
+            state.open_document_path(owner, path);
+            for _ in 0..4 {
+                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
+            }
+            let response = json!({"type":"message", "role":"assistant", "stop_reason":"tool_use", "content":content});
+            let (port, request, server) = serve_claude(response);
+            CLAUDE_PORT.set(Some(port));
+            with_review_driver(owner, provider, Some(model), None, None, || {
+                menu(owner, MenuCommand::ModelRewrite);
+            });
+            let payload = request.recv_timeout(Duration::from_secs(3)).unwrap();
+            server.join().unwrap();
+            assert_eq!(payload["model"], model);
+            assert!(payload["messages"][0]["content"].as_str().unwrap().ends_with("ABCD"));
+            assert_eq!(payload["messages"][0]["role"], "user");
+            assert_eq!(payload["stream"], false);
+            let tools = payload["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0]["name"], REPLACE_BODY_TOOL);
+            assert_eq!(tools[0]["input_schema"], json!({
+                "type":"object", "properties":{"slot":{"type":"integer","enum":[0]},"replacement":{"type":"string"}},
+                "required":["slot","replacement"], "additionalProperties":false,
+            }));
+            assert_eq!(payload["tool_choice"], json!({
+                "type":"tool", "name":REPLACE_BODY_TOOL, "disable_parallel_tool_use":true,
+            }));
+            wait_for_worker(state);
+            let cancellation = state.model_job.borrow().as_ref().unwrap().worker.cancellation();
+            let timer = review.map(|accept| {
+                REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+                assert_ne!(timer, 0);
+                timer
+            });
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            if let Some(timer) = timer {
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert!(REVIEW_ACTION.take().is_none());
+            }
+            let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
+            assert_eq!(text(), "ABCD");
+            let mut message = MSG::default();
+            let queued = unsafe {
+                PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)
+            }.as_bool();
+            assert_eq!(queued, review == Some(true), "{scenario}");
+            if !queued {
+                continue;
+            }
+            if scenario == "cancel" {
+                cancellation.cancel();
+            }
+            if scenario == "stale" {
+                unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+            }
+            unsafe { DispatchMessageW(&message); }
+            assert_eq!(text(), match scenario { "apply" => "Claude 합성 교체", "stale" => "X", _ => "ABCD" });
+            if matches!(scenario, "apply" | "stale") {
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(text(), "ABCD");
+            }
+        }
+        FIXTURE.take();
+    });
+}
+
+fn serve_claude(response: Value) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (send, receive) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, peer) = listener.accept().unwrap();
+        assert!(peer.ip().is_loopback());
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let request = {
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), "POST /v1/messages HTTP/1.1");
+            let mut length = None;
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                let (name, value) = line.split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            let mut bytes = vec![0; length.unwrap()];
+            reader.read_exact(&mut bytes).unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        let bytes = serde_json::to_vec(&response).unwrap();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        stream.write_all(&bytes).unwrap();
+        send.send(request).unwrap();
+    });
+    (port, receive, worker)
+}

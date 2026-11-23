@@ -25,6 +25,9 @@ const STATUS: u16 = 615;
 const NEW: u16 = 616;
 const RUN: u16 = 617;
 const DELETE: u16 = 618;
+const RUN_CELL: u16 = 619;
+const RECORD_SECTION: u16 = 620;
+const RUN_SECTION: u16 = 621;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
 const FAILED: isize = 3;
@@ -34,6 +37,9 @@ const STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((size_of::<isize>() *
 pub(crate) enum MacroLibraryAction {
     NewDefinition,
     Run(usize),
+    RunCell(usize),
+    RecordSection(usize),
+    RunSection(usize),
     Delete(usize),
 }
 
@@ -143,7 +149,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     let result = match (id, notification) {
         (DEFINITIONS, LBN_SELCHANGE) => refresh_selection(window, state),
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
-        (RUN | DELETE, 0) => choose_displayed(window, state, id),
+        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -188,7 +194,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, false) => "정의를 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, DELETE] {
+    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, index.is_some()) };
     }
@@ -206,7 +212,13 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
     for (id, value) in detail_fields(&state.definitions[index]) {
         verify_text(window, id, &terminated(value))?;
     }
-    let action = if command == RUN { MacroLibraryAction::Run(index) } else { MacroLibraryAction::Delete(index) };
+    let action = match command {
+        RUN => MacroLibraryAction::Run(index),
+        RUN_CELL => MacroLibraryAction::RunCell(index),
+        RECORD_SECTION => MacroLibraryAction::RecordSection(index),
+        RUN_SECTION => MacroLibraryAction::RunSection(index),
+        _ => MacroLibraryAction::Delete(index),
+    };
     close_with(window, state, action)
 }
 
@@ -271,12 +283,15 @@ fn native_template() -> Vec<u32> {
         (REPLACEMENT, EDIT, [145, 147, 225, 52], WRAPPED, ""),
         (STATUS, STATIC, [12, 210, 358, 17], 0, ""),
         (NEW, BUTTON, [12, 233, 78, 18], TAB, "새 정의"),
-        (RUN, BUTTON, [118, 233, 78, 18], TAB, "실행 준비"),
-        (DELETE, BUTTON, [204, 233, 78, 18], TAB, "삭제 요청"),
+        (RUN, BUTTON, [92, 233, 66, 18], TAB, "본문 실행"),
+        (RUN_CELL, BUTTON, [162, 233, 66, 18], TAB, "셀 치환 기록"),
+        (DELETE, BUTTON, [232, 233, 56, 18], TAB, "삭제 요청"),
         (CANCEL, BUTTON, [292, 233, 78, 18], TAB | BS_DEFPUSHBUTTON as u32, "취소"),
+        (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
+        (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 262, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 286, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

@@ -24,6 +24,8 @@ use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit}
 use jueony_editor_native::view_preferences::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
 };
+use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
+use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -245,13 +247,47 @@ impl Preview {
         if updated == version {
             return Ok(false);
         }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_section_macro(
+        &self, version: DocumentVersion, section: usize, updated: SectionPageSetup,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        if section != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        SectionPageSetupProposal::preview(&self.editor, version, section, updated)
+    }
+
+    pub(crate) fn preview_recorded_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        recording.preview_recorded_section(&self.editor, self.version, self.active_section())
+    }
+
+    pub(crate) fn apply_section_macro(
+        &mut self, approved: ApprovedSectionPageSetup,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if approved.section() != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_page_setup(&mut self.editor, self.version, approved)?;
+        if updated != self.version {
+            self.cancel_pending_input();
+            self.publish_page_setup(updated);
+        }
+        Ok(recording)
+    }
+
+    fn publish_page_setup(&mut self, updated: DocumentVersion) {
         let displayed = self.page().map_or(0, |page| page.index);
         self.version = updated;
         let index = self.active_caret_at(self.active_byte()).map_or(displayed, |rect| rect.page_index);
         self.page = document_page(&self.editor, updated, index)
             .or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
-        Ok(true)
     }
 
     fn active_section(&self) -> usize {
@@ -1319,6 +1355,34 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    pub(crate) fn preview_cell_macro(
+        &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        let (needle, replacement) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        let current = self.editor.cell_paragraph(self.version, target)
+            .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
+        // This command replaces the selected cell paragraph as one unit.
+        if current != needle || current == replacement {
+            return Err(ReplayError::MissingMatch);
+        }
+        CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
+    }
+
+    pub(crate) fn apply_cell_macro(
+        &mut self, approved: ApprovedCellParagraph,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let caret = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret;
+        if caret.paragraph != approved.target() {
+            return Err(ReplayError::ChangedCellText);
+        }
+        let mut recording = DocumentMacro::default();
+        let version = recording.record_cell_paragraph(&mut self.editor, self.version, approved)?;
+        self.cancel_pending_input();
+        self.publish_cell_caret(version, CellTextPosition { byte: 0, ..caret });
+        Ok(recording)
+    }
+
     pub(crate) fn apply_macro(&mut self, approved: ApprovedMacro) -> Result<(), MacroRecipeError> {
         let receipt = approved.apply(&mut self.editor, self.version)?;
         if receipt.replaced != 0 {
@@ -2067,6 +2131,218 @@ mod tests {
         }).unwrap();
         assert!(preview.begin_text_drag(other.x, hit_y(other)).is_some());
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘");
+    }
+
+    #[test]
+    fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        use sha2::{Digest, Sha256};
+        use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
+            model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};
+        use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
+            workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
+        use std::{cell::RefCell, time::{Duration, Instant}};
+        use windows::{
+            core::{PCWSTR, w},
+            Win32::{Foundation::{HWND, LPARAM, WPARAM}, UI::WindowsAndMessaging::*},
+        };
+
+        struct Step {
+            title: Vec<u16>,
+            command: usize,
+            started: Instant,
+            observed: bool,
+        }
+        thread_local! { static STEP: RefCell<Option<Step>> = const { RefCell::new(None) }; }
+
+        unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
+            let action = STEP.with_borrow_mut(|state| {
+                let step = state.as_mut()?;
+                if let Some(popup) = unsafe {
+                    FindWindowExW(None, None, w!("#32770"), PCWSTR(step.title.as_ptr())).ok()
+                        .filter(|popup| GetWindow(*popup, GW_OWNER).ok() == Some(owner))
+                } {
+                    if step.started.elapsed() >= Duration::from_secs(5) {
+                        return Some((popup, IDCANCEL.0 as usize));
+                    }
+                    if !step.observed {
+                        step.observed = true;
+                        return Some((popup, step.command));
+                    }
+                    return None;
+                }
+                if step.started.elapsed() >= Duration::from_secs(5) {
+                    unsafe { PostQuitMessage(1); }
+                }
+                None
+            });
+            if let Some((popup, command)) = action {
+                unsafe {
+                    if matches!(command, 619..=621) {
+                        let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
+                        let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+                    } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
+                        let _ = SetDlgItemTextW(popup, 592, w!("old=원본\r\nnew=승인"));
+                    }
+                    let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(command)), Some(LPARAM(0)));
+                }
+            }
+        }
+
+        fn modal<T>(owner: HWND, title: &str, command: usize, invoke: impl FnOnce() -> T) -> T {
+            STEP.set(Some(Step {
+                title: title.encode_utf16().chain([0]).collect(), command,
+                started: Instant::now(), observed: false,
+            }));
+            let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive)) };
+            assert_ne!(timer, 0);
+            let result = invoke();
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            assert!(STEP.take().unwrap().observed, "modal did not open: {title}");
+            result
+        }
+
+        struct Owner(HWND);
+        impl Drop for Owner {
+            fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } }
+        }
+        let owner = Owner(unsafe {
+            CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("NR23 test owner"), WS_OVERLAPPED,
+                0, 0, 240, 180, None, None, None, None)
+        }.unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "합성 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        let store = MacroStore::open(scratch.path()).unwrap();
+        store.save(workspace, "셀 정의", "${old}", "${new}").unwrap();
+
+        let mut source = Preview::new().unwrap();
+        let version = source.editor.insert_table(source.version, START, 2, 2).unwrap();
+        let table = source.editor.tables(version, START.paragraph).unwrap()[0];
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let populated = source.editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: target, bytes: 0..0 }, replacement: "원본",
+        }).unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = scratch.path().join(format!("original.{ext}"));
+            let bytes = source.editor.encode_document(populated, format).unwrap();
+            let original_hash = Sha256::digest(&bytes);
+            std::fs::write(&original, &bytes).unwrap();
+            let mut view = Preview::new().unwrap();
+            view.open_file(original.clone()).unwrap();
+            view.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 619, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunCell(0)));
+            let definition = &definitions[0];
+            let input = modal(owner.0, "본문 반복 치환", IDOK.0 as usize, ||
+                read_template_recipe(owner.0, Some((definition.needle_template(), definition.replacement_template()))))
+                .unwrap().unwrap();
+            let version = view.version;
+            for accept in [false, true] {
+                let proposal = view.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+                let review = proposal.review();
+                assert_eq!((&*review.before, &*review.after), ("원본", "승인"));
+                let command = if accept { IDOK } else { IDCANCEL };
+                let accepted = modal(owner.0, "표 셀 반복 치환 확인", command.0 as usize, ||
+                    confirm_cell_macro_edit(owner.0, &review.before, &review.after)).unwrap();
+                assert_eq!(accepted, accept);
+                if accepted {
+                    let recording = view.apply_cell_macro(proposal.approve()).unwrap();
+                    let name = format!("셀 정의 {ext}");
+                    store.save_recording(workspace, &name, &recording).unwrap();
+                    assert_eq!(MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap(),
+                        Some(recording));
+                } else {
+                    assert_eq!(view.version, version);
+                    assert_eq!(view.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+                }
+            }
+            assert_eq!(view.version.revision, version.revision + 1);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "승인");
+            let output = scratch.path().join(format!("output.{ext}"));
+            view.save_new_file(output.clone()).unwrap();
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(output).unwrap();
+            assert_eq!(consumer.editor.cell_paragraph(consumer.version, target).unwrap(), "승인");
+            view.restore_history(false);
+            assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "원본");
+            assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(Sha256::digest(std::fs::read(original).unwrap()), original_hash);
+
+            let mut untitled = Preview::new().unwrap();
+            untitled.version = untitled.editor.open_document(&bytes).unwrap();
+            untitled.page = Some(first_page(&untitled.editor, untitled.version).unwrap());
+            untitled.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            assert!(untitled.file_path().is_none());
+            let start = untitled.version;
+            let proposal = untitled.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+            assert!(!modal(owner.0, "표 셀 반복 치환 확인", IDCANCEL.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            assert_eq!(untitled.version, start);
+            assert!(untitled.file_path().is_none());
+            assert!(modal(owner.0, "표 셀 반복 치환 확인", IDOK.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            untitled.apply_cell_macro(proposal.approve()).unwrap();
+            assert!(untitled.file_path().is_none());
+            let first_save = scratch.path().join(format!("first-save.{ext}"));
+            untitled.save_new_file(first_save.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(first_save).unwrap();
+            assert_eq!(reopened.editor.cell_paragraph(reopened.version, target).unwrap(), "승인");
+            untitled.restore_history(false);
+            assert_eq!(untitled.editor.cell_paragraph(untitled.version, target).unwrap(), "원본");
+            assert_eq!(untitled.editor.undo(untitled.version), Err(DocumentError::HistoryUnavailable));
+
+            let blank = Preview::new().unwrap();
+            let section_bytes = blank.editor.encode_document(blank.version, format).unwrap();
+            let section_hash = Sha256::digest(&section_bytes);
+            let section_file = scratch.path().join(format!("section-source.{ext}"));
+            std::fs::write(&section_file, &section_bytes).unwrap();
+            let mut author = blank;
+            assert!(author.file_path().is_none());
+            let (version, section, before) = author.current_page_setup().unwrap();
+            let mut after = before;
+            after.margins.left = PageLength(before.margins.left.0 + 700);
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 620, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordSection(0)));
+            let proposal = author.preview_section_macro(version, section, after).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, proposal.review())).unwrap());
+            let recording = author.apply_section_macro(proposal.approve()).unwrap();
+            let name = format!("구역 정의 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            let recording = MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap().unwrap();
+
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(section_file.clone()).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 621, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunSection(0)));
+            let original_version = consumer.version;
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(!modal(owner.0, "구역 용지 기록 확인", IDCANCEL.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            drop(preview);
+            assert_eq!(consumer.editor.undo(original_version), Err(DocumentError::HistoryUnavailable));
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            consumer.apply_section_macro(preview.approve()).unwrap();
+            assert_eq!(consumer.version.revision, original_version.revision + 1);
+            assert_eq!(consumer.current_page_setup().unwrap().2, after);
+            assert!(consumer.preview_recorded_section(&recording).is_err());
+            let output = scratch.path().join(format!("section-output.{ext}"));
+            consumer.save_new_file(output.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(output).unwrap();
+            assert_eq!(reopened.current_page_setup().unwrap().2, after);
+            consumer.restore_history(false);
+            assert_eq!(consumer.current_page_setup().unwrap().2, before);
+            assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
+        }
     }
 
     #[test]

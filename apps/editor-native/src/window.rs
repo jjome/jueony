@@ -100,7 +100,7 @@ use crate::{
     macro_dialog::{MacroDialogInput, read_macro_definition, read_macro_recipe, read_template_recipe},
     macro_library_dialog::{MacroLibraryAction, show_macro_library},
     model_dialog::{
-        ApprovedModelRequest, confirm_macro_edit, confirm_model_request,
+        ApprovedModelRequest, confirm_cell_macro_edit, confirm_macro_edit, confirm_model_request, confirm_section_macro_edit,
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
@@ -2022,6 +2022,62 @@ impl WindowState {
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     self.apply_reviewed_macro(hwnd, input);
                     Ok(None)
+                }
+                MacroLibraryAction::RunCell(index) => {
+                    let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
+                    let input = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?;
+                    let Some(input) = input else { return Ok(None) };
+                    let proposal = self.preview.borrow().preview_cell_macro(&input.recipe, &input.variables)
+                        .map_err(|error| match error {
+                            jueony_editor_native::macro_replay::ReplayError::MissingMatch =>
+                                "찾을 문구가 셀 문단 전체와 일치하고 바꿀 내용이 달라야 합니다.",
+                            _ => "선택한 표 셀의 문구와 위치를 확인하세요.",
+                        })?;
+                    let review = proposal.review();
+                    if !confirm_cell_macro_edit(hwnd, &review.before, &review.after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let store = store.ok_or("선택한 치환 정의 저장소를 찾을 수 없습니다.")?;
+                    let recording = self.preview.borrow_mut().apply_cell_macro(proposal.approve())
+                        .map_err(|_| "승인한 셀 변경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some("셀을 변경하고 업무에 기록했습니다."))
+                }
+                MacroLibraryAction::RecordSection(index) | MacroLibraryAction::RunSection(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordSection(_));
+                    let proposal = if record {
+                        let (version, section, before) = self.preview.borrow().current_page_setup()
+                            .map_err(|_| "현재 구역의 용지 설정을 읽을 수 없습니다.")?;
+                        let Some(updated) = edit_page_setup(hwnd, before)? else { return Ok(None) };
+                        if updated == before {
+                            return Ok(Some("구역 용지 설정이 변경되지 않았습니다."));
+                        }
+                        self.preview.borrow().preview_section_macro(version, section, updated)
+                    } else {
+                        let recording = store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 구역 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_section(&recording)
+                    }.map_err(|_| "현재 구역의 위치와 변경 전 용지 설정을 확인하세요.")?;
+                    if !confirm_section_macro_edit(hwnd, proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let recording = self.preview.borrow_mut().apply_section_macro(proposal.approve())
+                        .map_err(|_| "승인한 구역 변경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.view.set(View::fit());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("구역을 변경했지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "구역을 변경하고 업무에 기록했습니다." } else { "저장된 구역 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::Delete(index) => {
                     let definition = definitions.get(index).ok_or("삭제할 치환 정의를 다시 선택하세요.")?;

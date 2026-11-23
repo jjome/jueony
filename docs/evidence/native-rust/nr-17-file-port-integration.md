@@ -56,3 +56,31 @@ cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --ta
 ```powershell
 cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --lib --test native_file_flow --test native_recovery_flow --test native_conversion_loss --test native_multipage_storage
 ```
+
+## af6a8b3a · 작업 01의 파일 소유 교차 검증
+
+고정 main `af6a8b3a7a0f8346cbd13d6dd5d390bb0485a93b`가 포함된 작업 01 병합 `71ea27431ea0e8f93c834eba0d789f043ad20195`에서 `codex/jueony-parallel-08-storage-af6-check`를 만들었다. `ea16d34..af6a8b3a`의 OpenAI/PDF 변경과 `ea16d34..580915e7`의 파일 후보 변경 경로 교집합은 0개다.
+
+HWP와 HWPX 모두 직접 연 파일을 다른 경로로 옮긴 뒤 기존 경로에 동일 바이트의 새 파일을 넣었다. 기존 편집 세션의 경로 지문 조회와 일반 저장은 `ExternalChange`로 실패했다. 직접 다시 연 세션은 새 파일을 읽었고 기존 편집의 새 사본 저장 후에는 편집 내용이 재열렸다. 기존 대상에 대한 저장은 `TargetExists`였다. 기존 경로 파일, 이동한 이전 파일, 기존 대상의 바이트가 모두 유지됐다.
+
+오프라인 Cargo 표적은 130개 통과, 0개 실패, 5개 기본 제외였다. 비표시 Win32 창에서 문서·업무별 직접 경로 재열기와 양형식 강제 종료 후 이전 경로 보존 및 새 복원 사본 재열기가 통과했다. 로그는 `build/nr-17/integration-af6`의 `cargo-targeted.log`, `isolated-direct-path.log`, `isolated-recovery-save.log`다.
+
+```powershell
+cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --lib --bin jueony-doc --test native_file_flow --test native_recovery_flow --test native_conversion_loss --test native_multipage_storage
+```
+
+### 손실 거절 안내
+
+공용 Window의 파일 오류 매핑에 `FileError::Document(DocumentError::ContentLoss)`를 추가했다. 저장 중단의 이유를 알리고, 형식 변환을 시도했다면 현재 문서 형식과 새 이름으로 재시도하도록 안내한다. 실제 변환 실패를 `Preview`에서 받아 안내를 대조했다. 안내에 따라 HWPX 사본을 저장한 뒤 중첩 셀 텍스트를 다시 읽었고, 원본 바이트와 거절된 대상의 부재를 확인했다. 로그는 `build/nr-17/integration-af6/loss-notice-retry.log`에 있다.
+
+```powershell
+cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::recovery_process_test::loss_notice_explains_the_rejection_and_same_format_save_as_works --exact
+```
+
+## 1248b38f Win32 손실 안내 후보
+
+고정 기준은 `1248b38f8159bce950c0f741eded51e910bf960c`이고 파일 보호 병합 `c3b4fa7f39ba653676c17eed17572d5159daa9f0`를 포함한다. 이 기준에 안내 후보 `878cb189`만 반영했다. 오프라인 파일 보호 표적 9개가 통과했다. HWP·HWPX 원본과 기존 대상 보호, 중첩 표 사본·복구, 손실 변환 차단을 포함한다. 비표시 Win32에서 양형식 강제 종료 후 실제 시작 복구 모달, 새 이름 저장과 재열기도 통과했다. 로그 디렉터리는 `build/nr-17/integration-1248`이다.
+
+손실 안내 회귀는 실제 HWP 변환에서 발생한 `FileError::Document(DocumentError::ContentLoss)`를 Win32 메시지 상자에 전달한다. 비표시 데스크톱의 테스트 UI 스레드에서 메시지 상자의 문자열을 읽고 닫은 뒤 기존 HWPX 형식으로 새 사본을 저장했다. 거절된 HWP는 생성되지 않았고, 기존 대상에 대한 별도 시도는 `TargetExists`를 반환했다. 기존 대상과 원본 바이트가 유지됐고, 사본에서 중첩 셀 텍스트를 확인했다. `isolated-loss-dialog-final.log`가 안내와 재시도 결과를, `cargo-file-protection.log`가 표적 9개 결과를 기록한다.
+
+NR-17의 후속 검증은 여러 겹침 개체의 페이지 간 배치와 독립 한글 복합 코퍼스, 실제 권한 조합, Word·PDF의 HWPX 변환 사본을 포함한다.

@@ -2339,6 +2339,9 @@ fn file_error_message(error: FileError) -> &'static str {
         FileError::ReadFailed => "파일을 읽지 못했습니다.",
         FileError::WriteFailed => "파일을 쓰지 못했습니다.",
         FileError::NoFileBinding => "새 파일 이름을 선택하세요.",
+        FileError::Document(DocumentError::ContentLoss) => {
+            "문서 내용이 손실될 수 있어 저장을 중단했습니다. 다른 형식으로 변환하려던 경우 현재 문서 형식으로 새 이름을 지정해 다시 시도하세요."
+        }
         FileError::Document(_) => "선택한 문서를 처리하지 못했습니다.",
     }
 }

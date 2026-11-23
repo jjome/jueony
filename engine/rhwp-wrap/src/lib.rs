@@ -1112,6 +1112,12 @@ impl Document {
         self.inner.can_insert_page_break(at)
     }
 
+    /// Splits inside a plain body paragraph and starts a new section with the
+    /// current section's page setup. The resulting caret is at the new start.
+    pub fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_section_break(at)
+    }
+
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
     /// paragraphs. Every range refers to the document before the first edit.
     /// The return value counts ranges whose text changed.
@@ -1194,6 +1200,20 @@ impl Document {
         position: TextPosition,
     ) -> Result<BodyUnderline, CharacterFormatQueryError> {
         self.inner.body_underline_at(position)
+    }
+
+    /// Read the seven document-local font references at a UTF-8 body position.
+    pub fn body_font_ids_at(&self, position: TextPosition) -> Result<[u16; 7], CharacterFormatQueryError> {
+        self.inner.body_font_ids_at(position)
+    }
+
+    pub fn font_declarations(&self, language: usize) -> Result<Vec<(u16, String)>, EditDocumentError> {
+        self.inner.font_declarations(language)
+    }
+
+    /// Apply existing font references without changing other character properties.
+    pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_font_ids(range, font_ids)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

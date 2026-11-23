@@ -8,7 +8,7 @@ use crate::model::{
     TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
-    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
+    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, EncodeDocumentError, NewDocument, OpenDocumentError,
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
@@ -658,6 +658,14 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.apply(DocumentEdit::JoinParagraphs { first }).map_err(edit_error)?)
     }
 
+    fn insert_section_break(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition {
+            paragraph: body_paragraph(at.paragraph),
+            byte: at.byte,
+        };
+        returned_caret(document.insert_section_break(at).map_err(edit_error)?)
+    }
+
     fn insert_table(
         &self,
         document: &mut Document,
@@ -759,7 +767,10 @@ impl DocumentEngine for RhwpWrap {
             DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
             DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
         };
-        document.encode(format).map_err(|_| DocumentError::EngineFailure)
+        document.encode(format).map_err(|error| match error {
+            EncodeDocumentError::ContentLoss => DocumentError::ContentLoss,
+            EncodeDocumentError::SerializationFailed => DocumentError::EngineFailure,
+        })
     }
 
     fn layout(&self, document: &Document, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
@@ -866,6 +877,19 @@ impl DocumentEngine for RhwpWrap {
     fn set_body_underline(&self, document: &mut Document, range: TextRange, enabled: bool) -> Result<bool, DocumentError> {
         let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
         document.set_body_underline(range, enabled).map(|result| result.changed).map_err(edit_error)
+    }
+
+    fn body_font_ids_at(&self, document: &Document, at: TextPosition) -> Result<[u16; 7], DocumentError> {
+        document.body_font_ids_at(engine_position(at)).map_err(character_query_error)
+    }
+
+    fn font_declarations(&self, document: &Document, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        document.font_declarations(language).map_err(edit_error)
+    }
+
+    fn set_body_font_ids(&self, document: &mut Document, range: TextRange, font_ids: [u16; 7]) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_font_ids(range, font_ids).map(|result| result.changed).map_err(edit_error)
     }
 
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {

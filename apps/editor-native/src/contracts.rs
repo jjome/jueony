@@ -47,6 +47,11 @@ pub(crate) trait DocumentEngine {
         paragraph: Paragraph,
     ) -> Result<&'a str, DocumentError>;
 
+    fn editable_body_paragraphs<'a>(
+        &self,
+        document: &'a Self::Document,
+    ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
+
     // On failure the open document retains its original contents.
     fn replace(
         &self,

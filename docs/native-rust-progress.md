@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 27 · 검증 1/246 · 부분 26 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 28 · 검증 1/246 · 부분 27 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -26,7 +26,7 @@
 | [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 | 0/11 | 0/7 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 5 | 0/26 · 부분 5 | 0/6 | [NR-06](#nr-06) |
-| [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 5 | 0/15 · 부분 5 | 0/4 | [NR-03](#nr-03) |
+| [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 6 | 0/15 · 부분 6 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 1 | 0/25 · 부분 1 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 3 | 0/43 · 부분 3 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
@@ -62,7 +62,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 일반 본문 순회와 한 번에 교체·실패 원상복원 래퍼 검증. 앱 명령·찾기 창·표 검색과 서식 클립보드 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체 엔진](evidence/native-rust/nr-10-editable-body.md) |
+| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 일반 본문 순회·일괄 교체의 래퍼와 앱 버전형 일반 본문 찾기 검증. 앱 교체 명령·창 및 표 검색 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) |
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 앱 서식 명령·현재 위치 조회와 Undo/Redo·두 형식 재열기·DirectWrite 표시 검증. 창 토글·다른 서식 진행 중. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 직속 표 삽입·셀 주소·텍스트·이력의 공개 앱 경로 검증. 화면 셀 선택·복합 표 기능 대기. · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -213,7 +213,7 @@
 | [G023](<features/06-editing-and-selection.md#g023>) 특수 공백·하이픈 입력 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G024](<features/06-editing-and-selection.md#g024>) 본문 책갈피와 탐색 이력 | [NR-10](#nr-10) · [NR-14](#nr-14) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G108](<features/06-editing-and-selection.md#g108>) 본문 모양 복사 원자적 되돌리기 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G109](<features/06-editing-and-selection.md#g109>) 본문·표·중첩 표 찾기와 안전한 바꾸기 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G109](<features/06-editing-and-selection.md#g109>) 본문·표·중첩 표 찾기와 안전한 바꾸기 | [NR-10](#nr-10) | ◐ 진행 | ◐ 부분 | — | [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) |
 | [G114](<features/06-editing-and-selection.md#g114>) 선택한 표·그림·도형 잘라내기 실패 보호 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G115](<features/06-editing-and-selection.md#g115>) Unicode 단어 삭제와 블록 선택 경계 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G117](<features/06-editing-and-selection.md#g117>) 본문·셀 잘라내기의 rich clipboard 성공 확인 | [NR-10](#nr-10) | ☐ 계획 | ☐ 미검증 | — | — |

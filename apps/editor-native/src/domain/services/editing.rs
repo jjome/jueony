@@ -1,10 +1,12 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
+    BodyCaretRect, BodyCharacterFormat, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
+    EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition, TextRange,
 };
 use std::ops::Range;
+
+const MAX_BODY_MATCHES: usize = 4096;
 
 pub(crate) struct Editing<E> {
     engine: E,
@@ -55,6 +57,24 @@ impl<E: DocumentEngine> Editing<E> {
         paragraph: Paragraph,
     ) -> Result<&'a str, DocumentError> {
         self.engine.paragraph(&document.document, paragraph)
+    }
+
+    pub(crate) fn find_body_text(
+        &self,
+        document: &EngineDocument<E>,
+        needle: &str,
+    ) -> Result<BodyTextMatches, DocumentError> {
+        if needle.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let ranges = self.engine.editable_body_paragraphs(&document.document)
+            .flat_map(|(paragraph, text)| text.match_indices(needle).map(move |(start, matched)| {
+                TextRange { paragraph, bytes: start..start + matched.len() }
+            }));
+        let mut ranges: Vec<_> = ranges.take(MAX_BODY_MATCHES + 1).collect();
+        let has_more = ranges.len() > MAX_BODY_MATCHES;
+        ranges.truncate(MAX_BODY_MATCHES);
+        Ok(BodyTextMatches { version: document.version(), ranges, has_more })
     }
 
     pub(crate) fn replace(
@@ -363,10 +383,28 @@ mod tests {
         fn body_character_format_at(&self, _: &String, _: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
             Err(DocumentError::Unsupported)
         }
+
+        fn editable_body_paragraphs<'a>(&self, document: &'a String) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
+            std::iter::once((FIRST_PARAGRAPH, document.as_str()))
+        }
     }
 
     fn replace(version: DocumentVersion, bytes: Range<usize>, replacement: &str) -> ReplaceText<'_> {
         ReplaceText { version, range: TextRange { paragraph: FIRST_PARAGRAPH, bytes }, replacement }
+    }
+
+    #[test]
+    fn literal_body_search_reports_when_the_match_limit_is_exceeded() {
+        let editing = Editing::new(TestEngine);
+        let mut document = editing.create(DocumentId(1)).unwrap();
+        let text = "한".repeat(MAX_BODY_MATCHES + 1);
+        let original = document.version();
+        let version = editing.replace(&mut document, replace(original, 0..0, &text)).unwrap();
+        let matches = editing.find_body_text(&document, "한").unwrap();
+        assert_eq!(matches.version, version);
+        assert!(matches.has_more);
+        assert_eq!(matches.ranges.len(), MAX_BODY_MATCHES);
+        assert_eq!(matches.ranges.last().unwrap().bytes.end, MAX_BODY_MATCHES * "한".len());
     }
 
     #[test]

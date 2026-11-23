@@ -111,6 +111,14 @@ pub struct ReplaceText<'a> {
     pub replacement: &'a str,
 }
 
+/// Literal body matches anchored to a particular document version.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BodyTextMatches {
+    pub version: DocumentVersion,
+    pub ranges: Vec<TextRange>,
+    pub has_more: bool,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FontWeight {
     Regular,

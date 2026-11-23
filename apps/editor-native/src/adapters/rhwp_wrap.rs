@@ -290,4 +290,11 @@ impl DocumentEngine for RhwpWrap {
         })?;
         Ok(BodyCharacterFormat { weight: app_weight(format.weight), slant: app_slant(format.slant) })
     }
+
+    fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {
+        document.editable_body_paragraphs().map(|entry| (
+            Paragraph { section: entry.paragraph.section, index: entry.paragraph.paragraph },
+            entry.text,
+        ))
+    }
 }

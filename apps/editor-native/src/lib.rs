@@ -12,7 +12,7 @@ mod history;
 mod jueony;
 #[path = "domain/model.rs"]
 mod model;
-#[cfg(test)]
+mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
 #[allow(dead_code)]
@@ -22,6 +22,7 @@ mod native_storage;
 pub use contracts::{DocumentError, DocumentFormat};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
+pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 pub use model::{
     BodyCaretRect, BodyCharacterFormat, BodyTextMatches, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentId, DocumentPage,

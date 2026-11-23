@@ -5,3 +5,5 @@
 자동 복구 저장소는 전용 폴더에 버전·형식·바이트를 저장한다. 원본 경로 없이 SHA-256으로 검증하고 같은 폴더에서 원자적으로 게시한다. 손상·절단과 버전 충돌을 거절하고 지정 복구본만 폐기한다. 앱 라이브러리 저장소 검사 4개가 통과했다. 별도 프로세스 게시와 재열기, 임시 파일을 쓰던 합성 프로세스 종료, Windows 교체 잠금 해제 후 재시도를 확인했다. 독립 검사에서는 실제 HWP·HWPX 샘플도 이 저장소에서 동일한 바이트로 읽었다. 실제 사용자 복구 폴더는 사용하지 않았다. 창 연결과 전체 앱 재시작 복원은 후속 작업이다. [복구 저장소 계약](../../../apps/editor-native/.dosa/adapters/recovery_store.md)
 
 `build/native-main-migration/undo-probe/app-recovery-store.log`의 SHA-256은 `1a3467a093f4aac5b26a7a4049961a27b8952dc03bf2531899412ded19a0c792`다. 실제 두 형식 샘플을 포함한 `build/rhwp-wrap/recovery-store-probe/test.log`의 SHA-256은 `c068c1cc6fe8857f26d230e8be6c0440746c3e0fdd24abddbbbd1e68a53ccbe7`다.
+
+앱 통합 검사 1개에서 실제 HWP·HWPX 복구본을 새 문서 ID와 첫 버전으로 여는 것을 확인했다. 두 형식 모두 기존 경로에 저장할 수 없고 새 이름으로 저장할 수 있었다. 복구본 폐기 뒤에도 원본과 새 파일이 그대로 남았다. `build/rhwp-wrap/test-editor-recovery-flow.log` SHA-256은 `a245493d7566bf58bab80b8aa43f4698704a38092def8b5b3c86fbf3a17f72cb`다. [새 초안 복구 통합 검사](../../../apps/editor-native/tests/native_recovery_flow.rs)

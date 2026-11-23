@@ -71,6 +71,9 @@ pub(crate) enum MenuCommand {
     OpenInNewTab,
     CloseTab,
     InsertPageBreak,
+    MarkMergeStart,
+    MergeTableCells,
+    SplitTableCell,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -120,6 +123,9 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
+        (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
+        (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::SplitTableCell, w!("셀 나누기")),
         (MenuCommand::InsertRowAbove, w!("표 위에 행 넣기")),
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),

@@ -530,6 +530,9 @@ impl WindowState {
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
+            MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
+            MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
@@ -1410,10 +1413,21 @@ impl WindowState {
         if menu.0.is_null() || menu.0.addr() != popup.0 {
             return false;
         }
-        let available = !self.file_prompt.get() && !self.tsf_is_composing()
-            && self.preview.try_borrow().is_ok_and(|preview| preview.can_insert_page_break());
-        MenuCommand::InsertPageBreak.set_available(menu, available);
+        let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
+        let preview = preview.as_deref();
+        MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+        MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
+        MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         true
+    }
+
+    fn run_table_span_command(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 셀 구조를 바꾸세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, edit);
     }
 
     fn insert_page_break(&self, hwnd: HWND) {

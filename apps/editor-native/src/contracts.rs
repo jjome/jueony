@@ -168,6 +168,13 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
+
+    /// Apply one table-span transaction. Errors preserve the document.
+    fn edit_table_span(
+        &self, document: &mut Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<(), DocumentError>;
+
     /// Returns the new column index and table dimensions. On failure the document is unchanged.
     fn insert_table_column(
         &self,

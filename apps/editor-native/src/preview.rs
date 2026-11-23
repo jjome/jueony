@@ -8,7 +8,7 @@ use jueony_editor_native::{
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
-    TableColumnSide, TableDimensions, TextPosition, TextRange, open,
+    TableAddress, TableColumnSide, TableDimensions, TableSpanEdit, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -33,6 +33,8 @@ pub struct Preview {
     caret: TextPosition,
     selection: BodySelection,
     cell_focus: Option<CellFocus>,
+    merge_start: Option<(DocumentVersion, CellParagraph)>,
+    merged_cell: Option<(DocumentVersion, CellParagraph)>,
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
     page: Option<DocumentPage>,
@@ -57,6 +59,7 @@ pub struct TextDrag {
 enum PointerPosition {
     Body(TextPosition),
     Cell(CellTextPosition),
+    MergedCell,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -77,6 +80,8 @@ impl Preview {
             caret: START,
             selection: BodySelection::default(),
             cell_focus: None,
+            merge_start: None,
+            merged_cell: None,
             file: None,
             recovered_format: None,
             page: Some(page),
@@ -296,6 +301,7 @@ impl Preview {
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
         self.cancel_pending_input();
+        self.merged_cell = None;
         if let Some(cell) = self.cell_focus {
             let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
                 horizontal_span(cell.caret.byte, cell.anchor, text, direction, extend)
@@ -327,6 +333,14 @@ impl Preview {
         let anchor = if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
+        } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
+            let caret = TextPosition { paragraph: region.table.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.merged_cell = Some((version, CellParagraph {
+                table: region.table, row: region.row, column: region.column, paragraph: 0,
+            }));
+            self.show_notice("병합 셀을 선택했습니다.");
+            PointerPosition::MergedCell
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;
@@ -345,6 +359,7 @@ impl Preview {
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
             PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
+            PointerPosition::MergedCell => None,
         }.unwrap_or(false)
     }
 
@@ -365,6 +380,7 @@ impl Preview {
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
+        self.merged_cell = None;
         self.notice = None;
         self.cancel_pending_input();
         Some(changed)
@@ -372,6 +388,7 @@ impl Preview {
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
+        self.merged_cell = None;
         let range = text_span(caret.byte, Some(anchor), text).ok()?;
         let next = CellFocus { caret, anchor: range.map(|_| anchor) };
         let changed = self.cell_focus != Some(next);
@@ -384,6 +401,58 @@ impl Preview {
 
     pub(crate) fn cell_has_focus(&self) -> bool {
         self.cell_focus.is_some()
+    }
+
+    pub(crate) fn mark_table_merge_start(&mut self) {
+        let Some(cell) = self.cell_focus else {
+            return self.show_notice("병합할 첫 셀을 선택하세요.");
+        };
+        self.merge_start = Some((self.version, cell.caret.paragraph));
+        self.show_notice("같은 표의 끝 셀을 선택한 뒤 셀 병합을 실행하세요.");
+    }
+
+    fn table_span_request(&self, split: bool) -> Option<(TableAddress, TableSpanEdit)> {
+        if split {
+            let (version, cell) = self.merged_cell?;
+            let visible = self.page.as_ref()?.merged_cells.iter().any(|region| {
+                region.table == cell.table && (region.row, region.column) == (cell.row, cell.column)
+            });
+            return (version == self.version && visible && self.caret.paragraph == cell.table.anchor
+                && self.cell_focus.is_none()).then_some((
+                    cell.table, TableSpanEdit::Split { cell: (cell.row, cell.column) },
+                ));
+        }
+        let (version, anchor) = self.merge_start?;
+        let focus = self.cell_focus?.caret.paragraph;
+        if version != self.version || anchor.table != focus.table
+            || (anchor.row, anchor.column) == (focus.row, focus.column) {
+            return None;
+        }
+        let start = (anchor.row.min(focus.row), anchor.column.min(focus.column));
+        let end = (anchor.row.max(focus.row), anchor.column.max(focus.column));
+        Some((focus.table, TableSpanEdit::Merge { start, end }))
+    }
+
+    pub(crate) fn can_edit_table_span(&self, split: bool) -> bool {
+        self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
+    }
+
+    pub(crate) fn edit_table_span(&mut self, split: bool) {
+        let Some((table, edit)) = self.table_span_request(split) else {
+            return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");
+        };
+        let Ok(version) = self.editor.edit_table_span(self.version, table, edit) else {
+            return self.show_notice("현재 표의 셀을 병합하거나 나눌 수 없습니다.");
+        };
+        self.merge_start = None;
+        let caret = TextPosition { paragraph: table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.merged_cell = match edit {
+            TableSpanEdit::Merge { start: (row, column), .. } => Some((
+                version, CellParagraph { table, row, column, paragraph: 0 },
+            )),
+            TableSpanEdit::Split { .. } => None,
+        };
     }
 
     pub(crate) fn move_table_cell(&mut self, backwards: bool) {

@@ -326,6 +326,8 @@ pub struct Page {
     pub tables: Vec<Rect>,
     /// Visible regions of unmerged cells in top-level body tables.
     pub table_cells: Vec<TableCellRegion>,
+    /// Visible direct merged cells for structure commands only.
+    pub merged_cells: Vec<TableCellRegion>,
     /// Bounded embedded inline PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
 }
@@ -741,6 +743,27 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Merge the inclusive rectangle of a flat table that fits on one page.
+    pub fn merge_table_cells(
+        &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, start, Some(end))
+    }
+
+    /// Restore the grid of a merged cell, leaving its paragraphs in the primary cell.
+    /// The address must identify the cell's top-left corner.
+    pub fn split_table_cell(
+        &mut self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_table_span(table, cell, None)
+    }
+
+    pub fn can_edit_table_span(
+        &self, table: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+    ) -> bool {
+        self.inner.can_edit_table_span(table, start, end)
     }
 
     /// Insert a blank row at a zero-based position in an ordinary direct table.

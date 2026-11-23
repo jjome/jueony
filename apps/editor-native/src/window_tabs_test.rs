@@ -13,6 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const CANCEL_TIMER_ID: usize = 112;
+static TEST_WINDOWS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
 fn native_document_tabs_isolate_document_state() {
@@ -82,6 +83,96 @@ fn native_page_break_updates_caret_and_round_trips_both_formats() {
     });
 }
 
+#[test]
+fn native_table_span_menus_edit_one_history_step_and_reopen_both_formats() {
+    on_test_desktop("TableSpans", |_| {
+        use jueony_editor_native::DocumentFormat;
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/narrow-table.hwpx")).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("table.{ext}"));
+            let original = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let structure = || {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                (page.table_cells.len(), page.merged_cells.len())
+            };
+            let revision = || state.preview.borrow().text_snapshot().unwrap().version.revision;
+            assert_eq!(structure(), (4, 0));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::MarkMergeStart));
+            click_table_cell(&window, 0, 1, false);
+            assert!(edit_menu_enabled(hwnd, MenuCommand::MarkMergeStart));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::InsertPageBreak));
+            command(hwnd, MenuCommand::MarkMergeStart);
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+            click_table_cell(&window, 0, 0, false);
+            assert!(edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+            let before = revision();
+            command(hwnd, MenuCommand::MergeTableCells);
+            assert_eq!(revision(), before + 1);
+            assert_eq!(structure(), (2, 1));
+            assert!(edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(structure(), (4, 0));
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(structure(), (2, 1));
+
+            let merged = scratch.path().join(format!("merged.{ext}"));
+            state.preview.borrow_mut().save_new_file(merged.clone()).unwrap();
+            state.open_document_path(hwnd, merged);
+            assert_eq!(structure(), (2, 1));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            click_table_cell(&window, 0, 0, true);
+            assert!(edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            let before = revision();
+            command(hwnd, MenuCommand::SplitTableCell);
+            assert_eq!(revision(), before + 1);
+            assert_eq!(structure(), (4, 0));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(structure(), (2, 1));
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(structure(), (4, 0));
+            let split = scratch.path().join(format!("split.{ext}"));
+            state.preview.borrow_mut().save_new_file(split.clone()).unwrap();
+            state.open_document_path(hwnd, split);
+            assert_eq!(structure(), (4, 0));
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    });
+}
+
+fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+    let state = &window.state;
+    let (width, height) = state.document_viewport(window.hwnd).unwrap();
+    let (x, y) = {
+        let preview = state.preview.borrow();
+        let page = preview.page().unwrap();
+        let regions = if merged { &page.merged_cells } else { &page.table_cells };
+        let bounds = regions.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap().bounds;
+        let view = state.view.get().page(width, height, preview.sheet());
+        let pixels = f64::from(dpi(window.hwnd)) / 96.0;
+        let x = (f64::from(view.left) + (bounds.x + bounds.width / 2.0) * f64::from(view.zoom)) * pixels;
+        let y = (f64::from(view.top) + (bounds.y + bounds.height / 2.0) * f64::from(view.zoom)) * pixels;
+        (x.round() as u16, y.round() as u16 + state.tab_height.get() as u16)
+    };
+    let point = LPARAM(((y as isize) << 16) | x as isize);
+    unsafe {
+        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
+
 fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuState, GetSubMenu, MF_BYCOMMAND, MF_GRAYED};
     let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
@@ -93,6 +184,7 @@ fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
 }
 
 fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
+    let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
     windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);

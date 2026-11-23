@@ -238,6 +238,19 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn can_edit_table_span(
+        &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_edit_table_span(document, table, edit))
+    }
+
+    pub(crate) fn edit_table_span(
+        &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_table_span(doc, version, table, edit)
+    }
+
     pub(crate) fn insert_table_column(
         &mut self,
         version: DocumentVersion,

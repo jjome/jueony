@@ -2,7 +2,7 @@ use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ParagraphTabs,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -105,16 +105,6 @@ pub(crate) trait DocumentEngine {
 
     fn set_paragraph_numbering(
         &self, _: &mut Self::Document, _: Paragraph, _: Option<ParagraphNumbering>,
-    ) -> Result<bool, DocumentError> {
-        Err(DocumentError::Unsupported)
-    }
-
-    fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
-        Err(DocumentError::Unsupported)
-    }
-
-    fn set_paragraph_tabs(
-        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

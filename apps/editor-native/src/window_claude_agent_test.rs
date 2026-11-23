@@ -21,7 +21,7 @@ fn native_claude_rewrite_winhttp_integration() {
         state.model_preferences.borrow_mut().push(ModelPreferences {
             provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-loopback-only".into()).unwrap()),
         });
-        let (port, request, server) = serve_claude(json!({
+        let (port, request, server) = serve_wire("POST /v1/messages HTTP/1.1", json!({
             "type": "message", "role": "assistant", "stop_reason": "end_turn",
             "content": [{"type": "text", "text": "Claude 일반 합성 응답"}]
         }));
@@ -62,11 +62,9 @@ fn native_claude_rewrite_winhttp_integration() {
             let path = scratch.path().join(format!("claude-{scenario}.hwpx"));
             std::fs::write(&path, &original).unwrap();
             state.open_document_path(owner, path.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             let response = json!({"type":"message", "role":"assistant", "stop_reason":"tool_use", "content":content});
-            let (port, request, server) = serve_claude(response);
+            let (port, request, server) = serve_wire("POST /v1/messages HTTP/1.1", response);
             CLAUDE_PORT.set(Some(port));
             with_review_driver(owner, provider, Some(model), None, None, || {
                 menu(owner, MenuCommand::ModelRewrite);
@@ -129,7 +127,9 @@ fn native_claude_rewrite_winhttp_integration() {
     });
 }
 
-fn serve_claude(response: Value) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+pub(super) fn serve_wire(
+    request_line: &'static str, response: Value,
+) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (send, receive) = mpsc::channel();
@@ -141,7 +141,7 @@ fn serve_claude(response: Value) -> (u16, Receiver<Value>, std::thread::JoinHand
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
-            assert_eq!(line.trim_end(), "POST /v1/messages HTTP/1.1");
+            assert_eq!(line.trim_end(), request_line);
             let mut length = None;
             loop {
                 line.clear();

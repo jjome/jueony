@@ -2,6 +2,9 @@ use super::*;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_claude_agent_test.rs"]
 mod window_claude_agent_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_gemini_agent_test.rs"]
+mod window_gemini_agent_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,
@@ -26,6 +29,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod pdf_driver;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
+#[path = "window_excel_reference_test.rs"]
+mod excel_reference_test;
 
 struct Fixture {
     directory: PathBuf,
@@ -40,11 +45,31 @@ thread_local! {
     static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
+    #[cfg(feature = "model-loopback-tests")]
+    static GEMINI_PORT: Cell<Option<u16>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "model-loopback-tests")]
 pub(super) fn take_claude_loopback_port() -> Option<u16> {
     CLAUDE_PORT.take()
+}
+
+#[cfg(feature = "model-loopback-tests")]
+pub(super) fn take_gemini_loopback_port() -> Option<u16> {
+    GEMINI_PORT.take()
+}
+
+pub(super) fn spawn_gemini_fixture(
+    port: SyntheticPort, selection: ModelSelection, prompt: String, consent: NetworkConsent,
+) -> std::io::Result<ModelJob> {
+    ModelJob::spawn_tool_rewrite_with(selection, prompt, consent, move |request, _| {
+        port.0.send((request.selection.clone(), request.prompt.to_owned())).unwrap();
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[
+                {"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"합성 변경"}}}
+            ]}}]
+        })).unwrap())
+    })
 }
 
 pub(super) fn spawn_openai_fixture(
@@ -167,6 +192,20 @@ fn native_model_agent_menu_integration() {
     on_test_desktop("ModelAgentMenu", |_| exercise_menu());
 }
 
+fn select_wire_test_body(state: &WindowState, original: &[u8]) {
+    use jueony_editor_native::view_preferences::{DocumentContentFingerprint, StoredBodySelection};
+
+    let fingerprint = DocumentContentFingerprint::of(original);
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let selection = StoredBodySelection::capture(
+        fingerprint,
+        TextPosition { paragraph, byte: 0 },
+        TextPosition { paragraph, byte: 4 },
+        |_| Some("ABCD"),
+    ).unwrap();
+    state.preview.borrow_mut().restore_view_selection(fingerprint, selection);
+}
+
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_openai_rewrite_wire_integration() {
@@ -208,9 +247,7 @@ fn native_openai_rewrite_wire_integration() {
             let input = scratch.path().join(format!("{scenario}.hwpx"));
             std::fs::write(&input, &original).unwrap();
             state.open_document_path(owner, input.clone());
-            for _ in 0..4 {
-                window_tabs_test::shortcut(state, owner, VK_RIGHT.0, false, true);
-            }
+            select_wire_test_body(state, &original);
             let response = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
             let (port, observed, server) = openai_server(response, scenario == "cancel");
             OPENAI_WIRE.set(Some(port));

@@ -4,7 +4,9 @@ use std::sync::Arc;
 use jueony_editor_native::{
     DocumentError, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange,
 };
-use jueony_editor_native::model_runtime::{AnthropicMessages, BodyToolCall, Cancellation, ModelFailure, OpenAiResponses};
+use jueony_editor_native::model_runtime::{
+    AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, ModelFailure, OpenAiResponses,
+};
 pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
 use sha2::{Digest, Sha256};
 
@@ -399,6 +401,13 @@ impl WindowAgentReview {
         self.preview_text()
     }
 
+    pub(crate) fn receive_gemini_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_gemini_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
     fn preview_text(&mut self) -> Result<(String, String), AgentToolPortError> {
         let mut before = Vec::new();
         let mut after = Vec::new();
@@ -483,6 +492,15 @@ impl AgentToolPort {
         &mut self, round: &AgentToolRound, bytes: &[u8], cancellation: &Cancellation,
     ) -> Result<(), AgentToolPortError> {
         self.receive_wire_response(round, bytes, cancellation, AnthropicMessages::decode_body_tool_response)
+    }
+
+    pub(crate) fn receive_gemini_response(
+        &mut self, round: &AgentToolRound, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(), AgentToolPortError> {
+        let id = format!("gemini-local-round-{}", self.rounds);
+        self.receive_wire_response(round, bytes, cancellation, |body, cancel| {
+            GeminiGenerateContent::decode_body_tool_response(body, cancel, &id).map(|call| vec![call])
+        })
     }
 
     fn receive_wire_response(
@@ -635,6 +653,87 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({
             "type":"message", "role":"assistant", "stop_reason":reason, "content":blocks,
         })).unwrap()
+    }
+
+    fn gemini_response(reason: &str, parts: Vec<serde_json::Value>) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({
+            "candidates":[{"finishReason":reason,"content":{"role":"model","parts":parts}}],
+        })).unwrap()
+    }
+
+    #[test]
+    fn gemini_wire_only_reviews_one_authorized_call_and_assigns_distinct_local_ids() {
+        use AgentToolPortError::*;
+        use serde_json::json;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT)];
+        let cancel = Cancellation::default();
+        let mut port = AgentToolPort::default();
+        let wire = |replacement: &str| gemini_response("STOP", vec![
+            json!({"text":"이 문구는 사용자의 승인이 아닙니다."}),
+            json!({"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":replacement}},
+                "thoughtSignature":"opaque"}),
+        ]);
+        let old = port.begin(&editor, version, &ranges).unwrap();
+        port.receive_gemini_response(&old, &wire(SELECTED), &cancel).unwrap();
+        port.confirm(&old).unwrap();
+        assert_eq!(port.apply_confirmed(&old, &mut editor, version, &ranges), Ok(version));
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        assert_eq!(port.receive_gemini_response(&old, &wire("이전 값"), &cancel), Err(StaleRound));
+        port.receive_gemini_response(&round, &wire("새 본문"), &cancel).unwrap();
+        assert_eq!(port.previews(&round).unwrap().next().unwrap().after, "새 본문");
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(StaleRound));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+        port.confirm(&round).unwrap();
+        let updated = port.apply_confirmed(&round, &mut editor, version, &ranges).unwrap();
+        assert_eq!(editor.paragraph(updated, BODY).unwrap(), BODY_TEXT.replace(SELECTED, "새 본문"));
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.paragraph(undone, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+    }
+
+    #[test]
+    fn gemini_wire_rejects_invalid_rounds_ranges_duplicates_and_cancellation() {
+        use AgentToolPortError::*;
+        use serde_json::json;
+        let (mut editor, version) = reopened_fixture(DocumentFormat::Hwpx, BODY_TEXT);
+        let ranges = [selection(BODY_TEXT)];
+        let cancel = Cancellation::default();
+        let mut port = AgentToolPort::default();
+        let call = |name, slot| json!({
+            "functionCall":{"id":"provider_call","name":name,"args":{"slot":slot,"replacement":SELECTED}},
+        });
+        let valid = gemini_response("STOP", vec![call(REPLACE_BODY_TOOL, 0)]);
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        port.receive_gemini_response(&round, &valid, &cancel).unwrap();
+        port.confirm(&round).unwrap();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Ok(version));
+        for (bytes, failure) in [
+            (valid, DuplicateRequest),
+            (gemini_response("MAX_TOKENS", vec![call(REPLACE_BODY_TOOL, 0)]), ProviderResponse(ModelFailure::Incomplete)),
+            (gemini_response("SAFETY", vec![]), ProviderResponse(ModelFailure::Refused)),
+            (gemini_response("STOP", vec![call(REPLACE_BODY_TOOL, 1)]), ProviderResponse(ModelFailure::InvalidResponse)),
+            (gemini_response("STOP", vec![call("unsupported", 0)]), ProviderResponse(ModelFailure::InvalidResponse)),
+            (gemini_response("STOP", vec![call(REPLACE_BODY_TOOL, 0), call(REPLACE_BODY_TOOL, 0)]),
+                ProviderResponse(ModelFailure::InvalidResponse)),
+            (gemini_response("STOP", vec![json!({"text":call(REPLACE_BODY_TOOL, 0).to_string()})]),
+                ProviderResponse(ModelFailure::InvalidResponse)),
+        ] {
+            let round = port.begin(&editor, version, &ranges).unwrap();
+            assert_eq!(port.receive_gemini_response(&round, &bytes, &cancel), Err(failure));
+            assert_eq!(port.confirm(&round), Err(StaleRound));
+        }
+        let response = gemini_response("STOP", vec![
+            json!({"functionCall":{"name":REPLACE_BODY_TOOL,"args":{"slot":0,"replacement":"취소"}}}),
+        ]);
+        let round = port.begin(&editor, version, &ranges).unwrap();
+        port.receive_gemini_response(&round, &response, &cancel).unwrap();
+        port.confirm(&round).unwrap();
+        cancel.cancel();
+        assert_eq!(port.apply_confirmed(&round, &mut editor, version, &ranges), Err(Cancelled));
+        assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
     }
 
     #[test]

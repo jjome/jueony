@@ -323,15 +323,18 @@ pub struct FormatBodyText {
 
 /// Exact physical length in 1/7200 inch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize))]
 pub struct PageLength(pub u32);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum PageOrientation {
     Portrait,
     Landscape,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct PageMargins {
     pub left: PageLength,
     pub right: PageLength,
@@ -344,6 +347,7 @@ pub struct PageMargins {
 
 /// Paper stock dimensions before orientation and the section's exact margins.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct SectionPageSetup {
     pub paper_width: PageLength,
     pub paper_height: PageLength,

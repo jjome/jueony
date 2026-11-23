@@ -12,6 +12,7 @@ use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 const SCHEMA: u32 = 1;
+const SECTION_RECORDING_SCHEMA: u32 = 2;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -246,7 +247,12 @@ impl MacroStore {
             return Err(MacroStoreError::TooLarge);
         }
         recordings.insert(insertion, Recording { name: name.into(), recipe: recipe.clone() });
-        self.publish(&path, previous.as_deref(), workspace, &recordings, decode_recordings)
+        let schema = if recordings.iter().any(|entry| entry.recipe.has_section_page_setup()) {
+            SECTION_RECORDING_SCHEMA
+        } else {
+            SCHEMA
+        };
+        self.publish(&path, previous.as_deref(), workspace, schema, &recordings, decode_recordings)
     }
 
     fn update<T>(
@@ -261,16 +267,16 @@ impl MacroStore {
         let mut definitions = decode_snapshot(previous.as_deref(), workspace)?;
         let (result, changed) = edit(&mut definitions)?;
         if changed {
-            self.publish(&path, previous.as_deref(), workspace, &definitions, decode_snapshot)?;
+            self.publish(&path, previous.as_deref(), workspace, SCHEMA, &definitions, decode_snapshot)?;
         }
         Ok(result)
     }
 
     fn publish<T: Serialize + PartialEq>(
-        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, definitions: &[T],
+        &self, path: &Path, previous: Option<&[u8]>, workspace: WorkspaceId, schema: u32, definitions: &[T],
         decode: impl FnOnce(Option<&[u8]>, WorkspaceId) -> Result<Vec<T>, MacroStoreError>,
     ) -> Result<(), MacroStoreError> {
-        let data = serde_json::to_vec(&Snapshot { schema: SCHEMA, workspace, definitions })
+        let data = serde_json::to_vec(&Snapshot { schema, workspace, definitions })
             .map_err(|_| MacroStoreError::CorruptSnapshot)?;
         if data.len() > MAX_SNAPSHOT_BYTES {
             return Err(MacroStoreError::TooLarge);
@@ -328,13 +334,16 @@ fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<E
 fn decode_recordings(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Recording>, MacroStoreError> {
     let Some(bytes) = bytes else { return Ok(Vec::new()) };
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
-    if header.schema != SCHEMA {
+    if !matches!(header.schema, SCHEMA | SECTION_RECORDING_SCHEMA) {
         return Err(MacroStoreError::UnsupportedSchema(header.schema));
     }
     let saved: Snapshot<Vec<Recording>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
     if saved.workspace != workspace || saved.definitions.len() > MAX_DEFINITIONS
         || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
-        || saved.definitions.iter().any(|entry| !valid_name(&entry.name) || !entry.recipe.is_valid_recording())
+        || saved.definitions.iter().any(|entry| {
+            !valid_name(&entry.name) || !entry.recipe.is_valid_recording()
+                || (saved.schema == SCHEMA && entry.recipe.has_section_page_setup())
+        })
     {
         return Err(MacroStoreError::CorruptSnapshot);
     }

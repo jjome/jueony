@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, TextRange};
-use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, valid_variable_name};
+use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
+use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, document_error, valid_variable_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
@@ -16,6 +17,7 @@ pub enum ReplayError {
     Recipe(MacroRecipeError),
     InvalidVariable(String),
     ChangedText,
+    ChangedSectionPageSetup,
     MissingMatch,
 }
 
@@ -38,9 +40,83 @@ enum Command {
         replacement: String,
     },
     ReplaceAll { needle: String, replacement: String },
+    SetSectionPageSetup(SectionPageSetupChange),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub struct SectionPageSetupChange {
+    pub section: usize,
+    pub before: SectionPageSetup,
+    pub after: SectionPageSetup,
+}
+
+impl SectionPageSetupChange {
+    fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let current = editor.section_page_setup(version, self.section)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        if current != self.before {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        editor.set_section_page_setup(version, self.section, self.after)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))
+    }
+}
+
+pub struct SectionPageSetupProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: SectionPageSetupChange,
+}
+
+impl SectionPageSetupProposal {
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, section: usize, after: SectionPageSetup,
+    ) -> Result<Self, ReplayError> {
+        let before = editor.section_page_setup(version, section)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        Ok(Self {
+            owner: editor.host_identity(),
+            version,
+            change: SectionPageSetupChange { section, before, after },
+        })
+    }
+
+    pub fn review(&self) -> SectionPageSetupChange {
+        self.change
+    }
+
+    pub fn approve(self) -> ApprovedSectionPageSetup {
+        ApprovedSectionPageSetup(self)
+    }
+}
+
+pub struct ApprovedSectionPageSetup(SectionPageSetupProposal);
+
 impl DocumentMacro {
+    /// Apply one approved change and record it only after the document port commits it.
+    pub fn record_section_page_setup(
+        &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedSectionPageSetup,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let proposal = approved.0;
+        if !Arc::ptr_eq(&proposal.owner, &editor.host_identity()) || proposal.version.document != current.document {
+            return Err(ReplayError::Recipe(MacroRecipeError::StaleDocument));
+        }
+        if proposal.version != current {
+            return Err(ReplayError::Recipe(MacroRecipeError::StaleRevision));
+        }
+        let updated = proposal.change.apply(editor, current)?;
+        if updated != current {
+            self.commands.push(Command::SetSectionPageSetup(proposal.change));
+        }
+        Ok(updated)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn has_section_page_setup(&self) -> bool {
+        self.commands.iter().any(|command| matches!(command, Command::SetSectionPageSetup(_)))
+    }
+
     pub fn declare_variable(&mut self, name: &str, kind: VariableType) -> Result<(), ReplayError> {
         if !valid_variable_name(name) || self.variables.contains_key(name) {
             return Err(ReplayError::InvalidVariable(name.into()));
@@ -96,6 +172,7 @@ impl DocumentMacro {
                     BodyReplacementRecipe::new(needle, replacement)
                         .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
                 }
+                Command::SetSectionPageSetup(change) => change.before != change.after,
             })
     }
 
@@ -161,8 +238,92 @@ impl DocumentMacro {
                     proposal.approve().apply(&mut editor, version)
                         .map_err(ReplayError::Recipe)?.version
                 }
+                Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
             };
         }
         Ok((editor, version))
+    }
+}
+
+#[cfg(test)]
+mod section_tests {
+    use super::*;
+    use crate::business_form::BusinessForm;
+    use crate::{DocumentError, PageLength, open};
+
+    #[test]
+    fn nr23_section_setup_approval_and_form_replay_in_both_formats() {
+        let empty = BTreeMap::new();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join(format!("source.{ext}"));
+            let output = dir.path().join(format!("output.{ext}"));
+            let mut original = open();
+            let version = original.create_document().unwrap();
+            original.save_new_file(version, source.clone()).unwrap();
+            let bytes = std::fs::read(&source).unwrap();
+
+            let mut editor = open();
+            let version = editor.open_document(&bytes).unwrap();
+            let before = editor.section_page_setup(version, 0).unwrap();
+            let mut after = before;
+            after.margins.left = PageLength(before.margins.left.0 + 700);
+            let preview = || SectionPageSetupProposal::preview(&editor, version, 0, after).unwrap();
+            assert_eq!(preview().review(), SectionPageSetupChange { section: 0, before, after });
+            drop(preview());
+            let approved = preview().approve();
+            let concurrent = preview().approve();
+            let forged_current = preview().approve();
+            let foreign = preview().approve();
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            let mut other = open();
+            let other_version = other.open_document(&bytes).unwrap();
+            assert_eq!(other_version, version);
+            let mut recording = DocumentMacro::default();
+            assert_eq!(recording.record_section_page_setup(&mut other, other_version, foreign),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleDocument)));
+            assert_eq!(other.section_page_setup(other_version, 0).unwrap(), before);
+            assert_eq!(other.undo(other_version), Err(DocumentError::HistoryUnavailable));
+
+            let edited = recording.record_section_page_setup(&mut editor, version, approved).unwrap();
+            assert_eq!(edited.revision, version.revision + 1);
+            for (current, stale) in [(edited, concurrent), (version, forged_current)] {
+                assert_eq!(recording.record_section_page_setup(&mut editor, current, stale),
+                    Err(ReplayError::Recipe(MacroRecipeError::StaleRevision)));
+            }
+            assert_eq!(editor.section_page_setup(edited, 0).unwrap(), after);
+            assert_eq!(recording.commands.len(), 1);
+            let undone = editor.undo(edited).unwrap();
+            assert_eq!(editor.section_page_setup(undone, 0).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.section_page_setup(redone, 0).unwrap(), after);
+
+            let invalid = SectionPageSetup { paper_width: PageLength(1), ..after };
+            let rejected = SectionPageSetupProposal::preview(&editor, redone, 0, invalid).unwrap().approve();
+            assert_eq!(recording.record_section_page_setup(&mut editor, redone, rejected),
+                Err(ReplayError::Recipe(MacroRecipeError::Document(DocumentError::InvalidPageGeometry))));
+            assert_eq!(recording.commands.len(), 1);
+
+            let (mut staged, staged_version) = recording.stage(&bytes, &empty).unwrap();
+            assert_eq!(staged.section_page_setup(staged_version, 0).unwrap(), after);
+            let undone = staged.undo(staged_version).unwrap();
+            assert_eq!(staged.section_page_setup(undone, 0).unwrap(), before);
+            assert_eq!(staged.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = staged.redo(undone).unwrap();
+            assert_eq!(staged.section_page_setup(redone, 0).unwrap(), after);
+
+            let incompatible = staged.encode_document(redone, format).unwrap();
+            assert_eq!(recording.replay(&incompatible, format, &empty), Err(ReplayError::ChangedSectionPageSetup));
+            let form = BusinessForm::new(bytes.clone(), recording);
+            let review = form.preview(&empty).unwrap();
+            let reviewed = other.open_document(&review.document_bytes(format).unwrap()).unwrap();
+            assert_eq!(other.section_page_setup(reviewed, 0).unwrap(), after);
+            review.approve().save_new_file(output.clone()).unwrap();
+            let saved = other.open_file(output).unwrap();
+            assert_eq!(other.section_page_setup(saved, 0).unwrap(), after);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
     }
 }

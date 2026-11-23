@@ -152,7 +152,7 @@ fn failed_windows_replacement_preserves_bytes_and_retry_succeeds() {
     let pinned = snapshot_bytes(&path).unwrap().unwrap();
     store.save(workspace, "둘째 정의", "c", "d").unwrap();
     let latest = fs::read(&path).unwrap();
-    assert!(matches!(store.publish(&path, Some(&pinned), workspace, &[], decode_snapshot), Err(MacroStoreError::ChangedSnapshot)));
+    assert!(matches!(store.publish(&path, Some(&pinned), workspace, SCHEMA, &[], decode_snapshot), Err(MacroStoreError::ChangedSnapshot)));
     assert_eq!(fs::read(path).unwrap(), latest);
     assert_eq!(store.list(workspace).unwrap().len(), 2);
 }
@@ -342,18 +342,67 @@ fn nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_sna
     drop(blocker);
     reopened.save_recording(workspace, "새 이름", &loaded).unwrap();
 
-    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":2}"#.as_slice(), true)] {
+    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":3}"#.as_slice(), true)] {
         fs::write(&snapshot, invalid).unwrap();
         for result in [
             reopened.load_recording(workspace, name).map(|_| ()),
             reopened.save_recording(workspace, "다른 이름", &loaded),
         ] {
             if future {
-                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(2))));
+                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(3))));
             } else {
                 assert!(matches!(result, Err(MacroStoreError::CorruptSnapshot)));
             }
         }
         assert_eq!(fs::read(&snapshot).unwrap(), invalid);
     }
+}
+
+#[test]
+fn nr23_section_recording_upgrades_only_the_recording_schema() {
+    use crate::macro_replay::SectionPageSetupProposal;
+    use crate::{DocumentFormat, PageLength, open};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("macros");
+    fs::create_dir(&profile).unwrap();
+    let workspace = new_workspace(scratch.path(), "구역 기록 업무");
+    let store = MacroStore::open(&profile).unwrap();
+    store.save(workspace, "기존 정의", "a", "b").unwrap();
+    let definitions = store.workspace_path(workspace, "json").unwrap();
+    let definition_bytes = fs::read(&definitions).unwrap();
+    let old = DocumentMacro::default();
+    store.save_recording(workspace, "이전 기록", &old).unwrap();
+    let path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let schema = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["schema"].as_u64().unwrap();
+    assert_eq!(schema(&fs::read(&path).unwrap()), 1);
+
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let source = editor.encode_document(blank, DocumentFormat::Hwp).unwrap();
+    let mut after = editor.section_page_setup(blank, 0).unwrap();
+    after.margins.right = PageLength(after.margins.right.0 + 700);
+    let mut recording = DocumentMacro::default();
+    let approved = SectionPageSetupProposal::preview(&editor, blank, 0, after).unwrap().approve();
+    recording.record_section_page_setup(&mut editor, blank, approved).unwrap();
+    store.save_recording(workspace, "구역 기록", &recording).unwrap();
+
+    let upgraded = fs::read(&path).unwrap();
+    assert_eq!(schema(&upgraded), 2);
+    assert_eq!(fs::read(definitions).unwrap(), definition_bytes);
+    let reopened = MacroStore::open(&profile).unwrap();
+    assert_eq!(reopened.load_recording(workspace, "이전 기록").unwrap(), Some(old));
+    let loaded = reopened.load_recording(workspace, "구역 기록").unwrap().unwrap();
+    assert_eq!(loaded, recording);
+    let output = loaded.replay(&source, DocumentFormat::Hwp, &Default::default()).unwrap();
+    let replayed = editor.open_document(&output).unwrap();
+    assert_eq!(editor.section_page_setup(replayed, 0).unwrap(), after);
+
+    let mut malformed: Value = serde_json::from_slice(&upgraded).unwrap();
+    malformed["schema"] = json!(1);
+    let malformed = serde_json::to_vec(&malformed).unwrap();
+    fs::write(&path, &malformed).unwrap();
+    assert!(matches!(reopened.load_recording(workspace, "구역 기록"), Err(MacroStoreError::CorruptSnapshot)));
+    assert!(matches!(reopened.save_recording(workspace, "구역 기록", &loaded), Err(MacroStoreError::CorruptSnapshot)));
+    assert_eq!(fs::read(path).unwrap(), malformed);
 }

@@ -287,7 +287,7 @@ fn match_context(editor: &Jueony, found: &BodyTextMatches) -> Result<[u8; 32], M
     Ok(digest.finalize().into())
 }
 
-fn document_error(error: DocumentError) -> MacroRecipeError {
+pub(crate) fn document_error(error: DocumentError) -> MacroRecipeError {
     match error {
         DocumentError::DocumentNotFound => MacroRecipeError::StaleDocument,
         DocumentError::StaleVersion => MacroRecipeError::StaleRevision,

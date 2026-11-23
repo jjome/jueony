@@ -1,5 +1,5 @@
 use super::*;
-use jueony_editor_native::{BodyObjectStory, DocumentFormat, PageLength, Paragraph, TableAddress};
+use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, DocumentFormat, PageLength, Paragraph, TableAddress};
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_ENABLEDPOPUP, GetDlgItem, GetWindow, IDOK, PostQuitMessage, SetDlgItemTextW, WM_QUIT,
@@ -136,16 +136,30 @@ fn exercise(format: DocumentFormat, ext: &str, fixture: &[u8]) {
     assert!(state.preview.borrow().is_current_version(version));
 
     click(hwnd, first_point);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    let selection = {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (snapshot.paragraph, snapshot.caret, snapshot.anchor)
+    };
     modal(&window, Action::Apply);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!((snapshot.paragraph, snapshot.caret, snapshot.anchor), selection);
+    }
     assert_eq!(caption(), REPLACEMENT);
     assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
     let edited = scratch.path().join(format!("edited.{ext}"));
     state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
     let output = editor.open_document(&std::fs::read(edited).unwrap()).unwrap();
-    let owner = editor.body_object_owners(output, first.anchor, BodyObjectStory::Caption).unwrap()[0];
+    let owner = BodyObjectAddress { anchor: first.anchor, control: first.control };
+    assert!(editor.body_object_owners(output, first.anchor, BodyObjectStory::Caption).unwrap().contains(&owner));
     assert_eq!(editor.body_object_text(output, owner, BodyObjectStory::Caption, 1), Ok(REPLACEMENT));
     assert_eq!(editor.tables(output, second.table.anchor).unwrap(), [second.table]);
     command(hwnd, MenuCommand::Undo);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
     click(hwnd, first_point);
     assert_eq!(caption(), "가😀다");
     let undone = scratch.path().join(format!("undone.{ext}"));

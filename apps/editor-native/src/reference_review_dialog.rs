@@ -3,6 +3,7 @@ use std::{cell::Cell, fmt};
 use jueony_editor_native::{
     DocumentSourceLocation,
     reference_transfer::{ApprovedReferenceTransfer, ReferenceTransferReview},
+    temporary_references::{ApprovedPdfReferences, PdfReferenceReview},
 };
 use windows::{
     Win32::{
@@ -57,6 +58,27 @@ pub(crate) fn confirm_reference_transfer(
     owner: HWND,
     review: ReferenceTransferReview,
 ) -> Result<Option<ApprovedReferenceTransfer>, ReferenceReviewDialogError> {
+    let approved = confirm(owner, review.model().name(), review.destination(), &review_text(&review)?)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+pub(crate) fn confirm_pdf_reference_transfer(
+    owner: HWND, review: PdfReferenceReview,
+) -> Result<Option<ApprovedPdfReferences>, ReferenceReviewDialogError> {
+    use fmt::Write;
+    let mut text = String::new();
+    for (number, entry) in review.entries().iter().enumerate() {
+        let _ = write!(text, "인용문 {}\r\n자료 이름\r\n", number + 1);
+        append_quote(&mut text, &entry.label)?;
+        let _ = write!(text, "문서 위치  {}쪽  ·  UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n",
+            entry.page, entry.bytes.start, entry.bytes.end);
+        append_quote(&mut text, &entry.excerpt)?;
+    }
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+fn confirm(owner: HWND, model: &str, destination: &str, excerpts: &str) -> Result<bool, ReferenceReviewDialogError> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut process)) };
@@ -66,9 +88,9 @@ pub(crate) fn confirm_reference_transfer(
 
     let state = DialogState {
         fields: [
-            (MODEL, checked_units(review.model().name())?),
-            (DESTINATION, checked_units(review.destination())?),
-            (EXCERPTS, checked_units(&review_text(&review)?)?),
+            (MODEL, checked_units(model)?),
+            (DESTINATION, checked_units(destination)?),
+            (EXCERPTS, checked_units(excerpts)?),
         ],
         approved: Cell::new(false),
         failure: Cell::new(None),
@@ -89,8 +111,8 @@ pub(crate) fn confirm_reference_transfer(
         return Err(error);
     }
     match result {
-        result if result == CANCEL as isize => Ok(None),
-        result if result == APPROVE as isize && state.approved.get() => Ok(Some(review.approve())),
+        result if result == CANCEL as isize => Ok(false),
+        result if result == APPROVE as isize && state.approved.get() => Ok(true),
         -1 => Err(windows_error(Error::from_thread())),
         _ => Err(ReferenceReviewDialogError::TextUnavailable),
     }

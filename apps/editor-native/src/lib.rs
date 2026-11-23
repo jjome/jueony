@@ -23,7 +23,11 @@ pub mod model_runtime;
 #[cfg(windows)]
 pub mod reference_index;
 #[cfg(windows)]
+pub mod pdf_reference;
+#[cfg(windows)]
 pub mod reference_transfer;
+#[cfg(windows)]
+pub mod temporary_references;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;

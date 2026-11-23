@@ -92,6 +92,10 @@ struct TextBlock {
 }
 
 impl ReferenceIndex {
+    pub(crate) fn identity(&self) -> u64 {
+        self.id
+    }
+
     pub fn new(workspace: WorkspaceId) -> Result<Self, ReferenceError> {
         let id = NEXT_INDEX.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |next| next.checked_add(1))
             .map_err(|_| ReferenceError::LimitReached)?;
@@ -289,7 +293,7 @@ mod tests {
             let reopened = editor.open_document(&bytes).unwrap();
             let mut index = ReferenceIndex::new(office).unwrap();
             let approved = index.attach(office, "선택 자료".to_owned(), &editor, reopened).unwrap();
-            index.attach(office, "다른 자료".to_owned(), &editor, excluded).unwrap();
+            let second = index.attach(office, "다른 자료".to_owned(), &editor, excluded).unwrap();
             assert!(matches!(index.find(other, &[approved], "일정"), Err(ReferenceError::WrongWorkspace)));
             let matches = index.find(office, &[approved, approved], "일정 😀").unwrap();
             assert_eq!(matches.citations.len(), 2);
@@ -298,9 +302,72 @@ mod tests {
             assert_eq!(matches.citations[1].location(), DocumentSourceLocation::Cell(cell));
             assert!(matches.citations.iter().all(|citation| citation.reference() == approved));
             assert_eq!(index.read(office, &matches.citations[1]).unwrap(), ("선택 자료", "일정 😀"));
+            let combined = index.find(office, &[approved, second, approved], "일정 😀").unwrap();
+            assert_eq!(combined.citations.len(), 3);
+            let second_citation = &combined.citations[2];
+            assert_eq!(second_citation.reference(), second);
+            assert_eq!(second_citation.location(), DocumentSourceLocation::Body(BODY));
+            assert_eq!(second_citation.bytes(), 0.."일정 😀".len());
+            assert_eq!(index.read(office, second_citation).unwrap(), ("다른 자료", "일정 😀"));
+            assert_eq!(index.read(other, second_citation), Err(ReferenceError::WrongWorkspace));
+            index.remove(office, second).unwrap();
+            assert_eq!(index.read(office, second_citation), Err(ReferenceError::StaleCitation));
+            assert_eq!(index.read(office, &combined.citations[1]).unwrap(), ("선택 자료", "일정 😀"));
             assert!(index.find(office, &[approved], "없는 문구").unwrap().citations.is_empty());
             assert!(index.find(office, &[], "일정").unwrap().citations.is_empty());
         }
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn native_corpus_preserves_expected_evidence_in_both_formats() {
+        use serde_json::Value;
+        use std::{fs, path::Path};
+
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/rag-evaluation");
+        let read_json = |name: &str| -> Value {
+            serde_json::from_slice(&fs::read(corpus.join(name)).unwrap()).unwrap()
+        };
+        let manifest = read_json("manifest.json");
+        let evaluation = read_json("evaluation-cases.json");
+        let (office, other) = workspaces();
+        let mut index = ReferenceIndex::new(office).unwrap();
+        let mut other_index = ReferenceIndex::new(other).unwrap();
+        let mut cases_checked = 0;
+        for case in evaluation["cases"].as_array().unwrap() {
+            let mut checked = false;
+            for expected in case["expectedDocs"].as_array().unwrap() {
+                let document = manifest["documents"].as_array().unwrap().iter()
+                    .find(|document| document["id"] == *expected).unwrap();
+                let files = document["files"].as_array().unwrap();
+                let (workspace, index) = if case["workspace"] == "workspace-other" {
+                    (other, &mut other_index)
+                } else {
+                    (office, &mut index)
+                };
+                for file in files.iter().filter(|file| matches!(file["format"].as_str(), Some("hwp" | "hwpx"))) {
+                    let path = file["path"].as_str().unwrap();
+                    let bytes = fs::read(corpus.join(path)).unwrap();
+                    let mut editor = open();
+                    let version = editor.open_document(&bytes).unwrap_or_else(|error| {
+                        panic!("{path}: {error:?}")
+                    });
+                    let source = index.attach(workspace, path.to_owned(), &editor, version).unwrap();
+                    for evidence in case["expectedEvidence"].as_array().unwrap() {
+                        let evidence = evidence.as_str().unwrap();
+                        let matches = index.find(workspace, &[source], evidence).unwrap();
+                        assert!(!matches.citations.is_empty(), "{path}: {evidence}");
+                        for citation in matches.citations {
+                            assert_eq!(index.read(workspace, &citation).unwrap(), (path, evidence));
+                        }
+                    }
+                    index.remove(workspace, source).unwrap();
+                    checked = true;
+                }
+            }
+            cases_checked += usize::from(checked);
+        }
+        assert_eq!(cases_checked, 9);
     }
 
     #[test]

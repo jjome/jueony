@@ -72,17 +72,6 @@ pub(crate) fn confirm_pdf_reference_transfer(
     Ok(approved.then(|| review.approve()))
 }
 
-pub(crate) fn confirm_word_reference_transfer(
-    owner: HWND, review: WordReferenceReview,
-) -> Result<Option<ApprovedWordReference>, ReferenceReviewDialogError> {
-    let text = location_review_text(review.entries().iter().map(|entry| {
-        (entry.label.as_str(), format!("{}번째 문단", entry.paragraph), &entry.bytes, entry.excerpt.as_str())
-    }))?;
-    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
-    Ok(approved.then(|| review.approve()))
-}
-
-
 pub(crate) fn confirm_excel_reference_transfer(
     owner: HWND, review: ExcelReferenceReview,
 ) -> Result<Option<ApprovedExcelReference>, ReferenceReviewDialogError> {
@@ -95,6 +84,16 @@ pub(crate) fn confirm_excel_reference_transfer(
     let range = citation.bytes();
     let _ = write!(text, "UTF-8 바이트 {}~{} (끝 제외)\r\n원문\r\n", range.start, range.end);
     append_quote(&mut text, review.excerpt())?;
+    let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
+    Ok(approved.then(|| review.approve()))
+}
+
+pub(crate) fn confirm_word_reference_transfer(
+    owner: HWND, review: WordReferenceReview,
+) -> Result<Option<ApprovedWordReference>, ReferenceReviewDialogError> {
+    let text = location_review_text(review.entries().iter().map(|entry| {
+        (entry.label.as_str(), format!("{}번째 문단", entry.paragraph), &entry.bytes, entry.excerpt.as_str())
+    }))?;
     let approved = confirm(owner, review.model().name(), review.destination(), &text)?;
     Ok(approved.then(|| review.approve()))
 }

@@ -74,6 +74,10 @@ impl ValidatedWordReference {
 }
 
 impl WordReference {
+    pub fn indexed_text_bytes(&self) -> usize {
+        self.paragraphs.iter().map(String::len).sum()
+    }
+
     pub fn attach(store: &mut WorkspaceStore, path: &Path) -> Result<Self, TemporaryReferenceError> {
         let scope = TemporaryReferences::new(store)?;
         if !path.is_absolute() {

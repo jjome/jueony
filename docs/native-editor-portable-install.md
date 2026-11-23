@@ -6,6 +6,21 @@
 
 ## 설치
 
+저장소가 없는 Windows x64 환경으로 옮길 때는 준비 환경에서 설치 키트를 만든다. 대상에는 PowerShell 7이 필요하다. 키트에는 검증된 패키지와 설치·검증·연결 파일 생성 스크립트가 들어간다. 스크립트는 신뢰할 수 있는 소스에서 확보하고, 패키지 지문은 별도 경로로 전달한다. 지문은 `package` 폴더에 적용된다.
+
+```powershell
+$kit = & ./scripts/New-NativeEditorOfflineKit.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -OutputDirectory $kitDirectory
+
+# 대상 환경에서 키트 폴더를 현재 위치로 설정한 뒤 실행한다.
+$installed = & ./Install-NativeEditorPortable.ps1 `
+  -PackageDirectory ./package `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot
+```
+
 `$packageDirectory`는 검증할 릴리스 폴더다. `$trustedManifestSha256`은 따로 보관한 지문이며 `$installRoot`는 설치할 기존 로컬 폴더다. 부모 경로나 패키지 파일에 재분석 지점이 있으면 설치할 수 없다. 새 버전 폴더가 이미 있으면 기존 데이터를 보존하고 실패한다.
 
 ```powershell

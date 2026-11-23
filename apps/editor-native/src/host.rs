@@ -436,6 +436,20 @@ impl Host {
         self.editing.set_body_underline(doc, version, range, enabled)
     }
 
+    pub(crate) fn body_font_ids_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u16; 7], DocumentError> {
+        self.editing.body_font_ids_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_font_ids(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_font_ids(doc, version, range, font_ids)
+    }
+
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)

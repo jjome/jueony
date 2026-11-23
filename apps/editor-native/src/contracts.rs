@@ -347,4 +347,17 @@ pub(crate) trait DocumentEngine {
         range: TextRange,
         enabled: bool,
     ) -> Result<bool, DocumentError>;
+
+    fn body_font_ids_at(&self, _: &Self::Document, _: TextPosition) -> Result<[u16; 7], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_body_font_ids(
+        &self,
+        _: &mut Self::Document,
+        _: TextRange,
+        _: [u16; 7],
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 }

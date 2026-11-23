@@ -1188,6 +1188,16 @@ impl Document {
         self.inner.body_underline_at(position)
     }
 
+    /// Read the seven document-local font references at a UTF-8 body position.
+    pub fn body_font_ids_at(&self, position: TextPosition) -> Result<[u16; 7], CharacterFormatQueryError> {
+        self.inner.body_font_ids_at(position)
+    }
+
+    /// Apply existing font references without changing other character properties.
+    pub fn set_body_font_ids(&mut self, range: TextRange, font_ids: [u16; 7]) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_font_ids(range, font_ids)
+    }
+
     /// Save document content and formatting. Dropped checkpoints are reclaimed
     /// on a subsequent edit or checkpoint creation.
     pub fn checkpoint(&mut self) -> Result<DocumentCheckpoint, CheckpointError> {

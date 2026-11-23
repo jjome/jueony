@@ -101,7 +101,7 @@ function Assert-InstalledGui($Install, [string]$Document, [string]$Directory) {
             }
             Start-Sleep -Milliseconds 50
         } while ([DateTime]::UtcNow -lt $deadline)
-        throw 'Installed GUI did not show the synthetic document title in 20 seconds.'
+        throw "Installed GUI did not show the synthetic document title in 20 seconds (window handle: $($gui.MainWindowHandle))."
     } finally { Stop-TestProcess $gui; $gui.Dispose() }
 }
 
@@ -163,11 +163,15 @@ if ($GuiSmoke) {
     $profile = Get-LocalExistingItem $DisposableProfileRoot -Directory
     $knownProfile = Get-EffectiveLocalAppData
     $prefix = $profile.FullName + '\'
-    if (!$knownProfile -or !$knownProfile.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
-        !$scratch.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'GUI smoke requires both the Windows Known Folder and scratch inside the explicit disposable profile.'
+    if (!$knownProfile -or
+        (!$knownProfile.Equals($profile.FullName, [StringComparison]::OrdinalIgnoreCase) -and
+         !$knownProfile.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) {
+        throw 'GUI smoke requires the Windows Known Folder inside the explicit disposable profile.'
     }
     $null = Get-LocalExistingItem $knownProfile -Directory
+    if (Test-Path -LiteralPath (Join-Path $knownProfile 'Jueony')) {
+        throw 'GUI smoke requires an empty Jueony profile.'
+    }
 }
 $inputs = @(Get-LocalExistingItem $HwpFixture; Get-LocalExistingItem $HwpxFixture)
 if ($inputs[0].Extension -ine '.hwp' -or $inputs[1].Extension -ine '.hwpx') { throw 'Provide synthetic HWP and HWPX fixtures.' }

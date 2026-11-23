@@ -58,6 +58,6 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 테스트는 잘못된 지문, 변조된 입력 파일과 기존 버전의 중복 설치를 거절하는지 확인한다. 새 버전의 사본 검증을 마치고 게시하기 직전에 테스트 자식 프로세스만 강제 종료한다. 이전 복사본의 지문과 두 형식의 실제 CLI 열기를 다시 확인하고, 새 설치를 재시도해 양쪽 버전을 검증한다. Windows가 검수 폴더 내부 정션 생성을 허용하면 입력·설치 루트의 링크 거절도 확인한다.
 
-`-GuiSmoke -DisposableProfileRoot $profileRoot`는 대화형이고 폐기 가능한 Windows 검수 프로필에서 사용한다. 실제 Windows `LocalApplicationData` Known Folder와 새 검수 폴더가 모두 지정한 프로필 루트 아래에 있을 때 합성 문서 경로로 각 설치판 창을 열고 문서 제목을 확인한다. GUI 스모크에는 명시한 문서 시작 인수를 지원하는 릴리스가 필요하다. 해당 Windows 격리 환경과 재분석 지점 생성 권한을 사용할 수 없는 검수에서는 각각 `NOT_RUN`으로 남긴다. [명시적 문서 시작 계약](../apps/editor-native/.dosa/launch_arguments.md)
+`-GuiSmoke -DisposableProfileRoot $profileRoot`는 대화형이고 폐기 가능한 Windows 검수 프로필에서 사용한다. 실제 Windows `LocalApplicationData` Known Folder가 지정한 프로필 루트와 같거나 그 하위에 있고 기존 Jueony 데이터가 없을 때 합성 문서 경로로 각 설치판 창을 열고 문서 제목을 확인한다. GUI 스모크에는 명시한 문서 시작 인수를 지원하는 릴리스가 필요하다. 해당 Windows 격리 환경과 재분석 지점 생성 권한을 사용할 수 없는 검수에서는 각각 `NOT_RUN`으로 남긴다. [명시적 문서 시작 계약](../apps/editor-native/.dosa/launch_arguments.md)
 
 실제 Windows 릴리스 바이트의 두 시험 버전에서 검증한 설치를 게시 직전에 중단했다. 이전 버전으로 HWP·HWPX를 다시 열고, 재시도해 새 버전을 설치했다. `build/rhwp-wrap/test-native-editor-portable-install.log` SHA-256은 `88a1a217289ef41f15c634eb5a7d19cad6a39fc75a9e1313ccce5a42807b92b3`다. 실제 GUI와 정션 검사는 보고서에 미실행으로 표시했다.

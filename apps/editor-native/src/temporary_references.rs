@@ -7,6 +7,11 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
+use crate::pdf_reference::PdfReferenceError;
+
+#[path = "temporary_pdf_references.rs"]
+mod pdf;
+pub use pdf::{MixedReferenceCitation, MixedReferenceId, MixedReferenceMatches};
 
 use crate::{
     model_runtime::ModelSelection,
@@ -29,6 +34,7 @@ pub enum TemporaryReferenceError {
     InvalidPath,
     SourceChanged,
     SourceTooLarge,
+    Pdf(PdfReferenceError),
     Read(io::Error),
     Workspace(WorkspaceStoreError),
     Index(ReferenceError),
@@ -44,6 +50,7 @@ impl fmt::Display for TemporaryReferenceError {
             Self::InvalidPath => output.write_str("첨부할 파일 경로를 확인하세요."),
             Self::SourceChanged => output.write_str("참고 자료가 바뀌었습니다. 파일을 다시 첨부하세요."),
             Self::SourceTooLarge => output.write_str("참고 자료가 32 MiB를 초과합니다."),
+            Self::Pdf(error) => write!(output, "{error}"),
             Self::Read(error) => write!(output, "참고 자료를 읽을 수 없습니다. {error}"),
             Self::Workspace(error) => write!(output, "{error}"),
             Self::Index(error) => write!(output, "{error}"),
@@ -66,6 +73,7 @@ pub struct TemporaryReferences {
     thread: ThreadId,
     index: Option<ReferenceIndex>,
     sources: BTreeMap<ReferenceId, Source>,
+    pdfs: pdf::PdfAttachments,
 }
 
 struct Source {
@@ -106,6 +114,7 @@ impl TemporaryReferences {
             thread,
             index: Some(ReferenceIndex::new(workspace).map_err(TemporaryReferenceError::Index)?),
             sources: BTreeMap::new(),
+            pdfs: pdf::PdfAttachments::default(),
         })
     }
 
@@ -151,6 +160,7 @@ impl TemporaryReferences {
     pub fn close(&mut self) {
         self.index = None;
         self.sources.clear();
+        self.pdfs = pdf::PdfAttachments::default();
     }
 
     pub fn find(
@@ -218,12 +228,7 @@ impl TemporaryReferences {
     fn verified_bytes(&self, id: ReferenceId) -> Result<Vec<u8>, TemporaryReferenceError> {
         let source = self.sources.get(&id)
             .ok_or(TemporaryReferenceError::Index(ReferenceError::UnknownReference))?;
-        let bytes = read_source(&source.path)?;
-        let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
-        if fingerprint != source.fingerprint {
-            return Err(TemporaryReferenceError::SourceChanged);
-        }
-        Ok(bytes)
+        verified_source(source)
     }
 }
 
@@ -251,6 +256,15 @@ fn read_source(path: &Path) -> Result<Vec<u8>, TemporaryReferenceError> {
     file.take(MAX_SOURCE_BYTES + 1).read_to_end(&mut bytes).map_err(TemporaryReferenceError::Read)?;
     if bytes.len() as u64 > MAX_SOURCE_BYTES {
         return Err(TemporaryReferenceError::SourceTooLarge);
+    }
+    Ok(bytes)
+}
+
+fn verified_source(source: &Source) -> Result<Vec<u8>, TemporaryReferenceError> {
+    let bytes = read_source(&source.path)?;
+    let fingerprint: [u8; 32] = Sha256::digest(&bytes).into();
+    if fingerprint != source.fingerprint {
+        return Err(TemporaryReferenceError::SourceChanged);
     }
     Ok(bytes)
 }

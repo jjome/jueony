@@ -1,7 +1,7 @@
 use super::*;
 
 // Build a deterministic synthetic three-page PDF with a blank middle page.
-fn document(first: &str, last: &str) -> Vec<u8> {
+pub(crate) fn document(first: &str, last: &str) -> Vec<u8> {
     let page = |contents| format!(
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Resources << /Font << /F1 6 0 R >> >> /Contents {contents} 0 R >>"
     );

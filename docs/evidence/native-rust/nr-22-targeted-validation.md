@@ -40,4 +40,10 @@ pwsh -NoProfile -File scripts/test-native-reference.ps1 -ToolsRoot "$root/.tools
 
 실행에는 기존 시험용 Poppler 26.07.0을 사용했다. `pdftotext.exe` SHA-256은 `1d1007cd28967c616282a6b29c2daac7902d68ba4563f8c57fcc8e153bb0466f`다. Windows GNU `rustc --test` 표적 하니스에서 3개 테스트를 통과했다. 생성한 PDF에서 빈 중간 페이지 보존, 정확한 인용 범위, 원문 교체와 실패한 갱신, 빈 검색 결과를 검사했다. 기존 합성 한영 PDF의 두 번째 페이지에서 한글 인용과 원본 바이트 보존을 추가로 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/pdf-reference-tests.log`에 있다.
 
-이 포트는 HWP·HWPX의 인용 위치 계약과 별도로 사용할 수 있다. 제품 진입점에서 PDF 환경 구성, 업무·채팅별 소유권과 인용 표시를 연결해야 한다.
+## PDF와 HWP·HWPX 혼합 조회 연결 계약
+
+- 채팅 연결부는 기존 `TemporaryReferences` 세션에 해당 채팅에서 고른 파일을 등록한다. PDF는 앱에서 구성한 신뢰된 로컬 도구로 `attach_pdf`를 호출하고, HWP·HWPX는 기존 `attach`의 반환 ID를 `MixedReferenceId`로 변환한다.
+- `mixed_attachments`로 목록을 구성하고, 선택한 ID로 `find_mixed`를 호출한다. PDF는 `pdf()`의 1 기반 페이지와 바이트 범위를, HWP·HWPX는 `native()`의 문단 또는 셀 주소를 표시한다. 결과의 정확한 인용문은 `read_mixed`, 다시 열 원본 바이트는 `load_mixed_source`에서 가져온다.
+- 활성 프로필·업무·채팅과 발급 세션을 대조한다. 파일 교체가 감지되면 인용과 로드를 거절한다. 제거한 첨부를 다시 등록하면 새 ID로 검색해야 한다. 채팅 종료 시 기존 세션과 함께 PDF 색인을 폐기한다.
+- 이 연결 계약은 조회와 원본 열기에 적용한다. 공용 Window 연결과 PDF의 모델 전달 승인은 별도 통합 범위다.
+- Windows GNU `rustc --test --target x86_64-pc-windows-gnu`로 작업공간과 참고 자료의 현재 소스를 기존 엔진 캐시에 연결하고, `--include-ignored`와 위 로컬 Poppler로 실행했다. 28개가 통과했다. 신규 합성 PDF·HWPX 혼합 테스트에서 정확한 3쪽 인용과 원본 바이트, 타 업무·타 채팅 및 타 세션의 접근 거절, 원본 교체와 첨부 제거 뒤 인용 무효화를 확인했다. 로그는 `build/rhwp-wrap/nr22-validation/cached-scoped-pdf-tests.log`에 있다.

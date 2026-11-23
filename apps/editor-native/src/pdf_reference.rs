@@ -161,6 +161,10 @@ pub struct PdfMatches {
 }
 
 impl PdfReferenceIndex {
+    pub(crate) fn text_bytes(&self) -> usize {
+        self.pages.iter().map(String::len).sum()
+    }
+
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }
@@ -216,4 +220,4 @@ fn pdf_fingerprint(source: &[u8]) -> Result<[u8; 32], PdfReferenceError> {
 
 #[cfg(test)]
 #[path = "pdf_reference_tests.rs"]
-mod tests;
+pub(crate) mod tests;

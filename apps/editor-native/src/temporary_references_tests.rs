@@ -108,3 +108,51 @@ fn temporary_references_invalidate_on_attachment_removal_or_chat_close() {
     assert!(matches!(references.consume_approval(&mut fixture.store, &fixture.model, approval), Err(TemporaryReferenceError::Closed)));
     assert_eq!(std::fs::read(&fixture.source).unwrap(), DOCUMENT);
 }
+
+#[test]
+#[ignore = "requires a trusted local pdftotext path in JUEONY_PDFTOTEXT"]
+fn scoped_pdf_citations_survive_mixed_lookup_but_not_file_or_scope_changes() {
+    use crate::pdf_reference::{PopplerPdfExtractor, tests::document};
+
+    let executable = std::env::var_os("JUEONY_PDFTOTEXT").expect("set JUEONY_PDFTOTEXT");
+    let extractor = PopplerPdfExtractor::new(Path::new(&executable)).unwrap();
+    let mut fixture = Fixture::new();
+    let (mut references, hwp, _) = fixture.attach();
+    let path = fixture._directory.path().join("budget.pdf");
+    let original = document("Other budget", "Budget 48,000,000");
+    std::fs::write(&path, &original).unwrap();
+    let pdf = references.attach_pdf(&mut fixture.store, &path, &extractor).unwrap();
+    assert_eq!(references.mixed_attachments(&mut fixture.store).unwrap().len(), 2);
+    let selected = [hwp.into(), pdf, pdf];
+    let results = references.find_mixed(&mut fixture.store, &selected, EVIDENCE).unwrap();
+    assert!(!results.has_more);
+    assert!(results.citations.iter().any(|hit| hit.native().is_some()));
+    let pdf_hits: Vec<_> = results.citations.iter().filter(|hit| hit.reference() == pdf).collect();
+    assert_eq!(pdf_hits.len(), 1);
+    let hit = pdf_hits[0];
+    assert_eq!(hit.pdf().unwrap().page(), 3);
+    assert_eq!(references.read_mixed(&mut fixture.store, hit).unwrap(), EVIDENCE);
+    assert_eq!(references.load_mixed_source(&mut fixture.store, hit).unwrap(), original);
+
+    let WorkspaceChange::WorkspaceCreated(other) =
+        fixture.store.apply(WorkspaceCommand::CreateWorkspace { name: "별개 업무" }).unwrap()
+    else { panic!("workspace was not created") };
+    assert_ne!(other, fixture.workspace);
+    assert!(matches!(references.read_mixed(&mut fixture.store, hit), Err(TemporaryReferenceError::WrongChat)));
+    assert!(matches!(references.load_mixed_source(&mut fixture.store, hit), Err(TemporaryReferenceError::WrongChat)));
+    let foreign = TemporaryReferences::new(&mut fixture.store).unwrap();
+    assert!(matches!(foreign.read_mixed(&mut fixture.store, hit), Err(TemporaryReferenceError::Index(ReferenceError::UnknownReference))));
+
+    fixture.store.apply(WorkspaceCommand::SwitchWorkspace { workspace: fixture.workspace }).unwrap();
+    fixture.store.apply(WorkspaceCommand::CreateThread { workspace: fixture.workspace, title: "다른 채팅" }).unwrap();
+    assert!(matches!(references.find_mixed(&mut fixture.store, &selected, EVIDENCE), Err(TemporaryReferenceError::WrongChat)));
+    fixture.store.apply(WorkspaceCommand::SwitchThread { workspace: fixture.workspace, thread: fixture.thread }).unwrap();
+    let replacement = document("Other budget", "Budget 51,000,000");
+    std::fs::write(&path, &replacement).unwrap();
+    assert!(matches!(references.read_mixed(&mut fixture.store, hit), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(references.load_mixed_source(&mut fixture.store, hit), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(references.find_mixed(&mut fixture.store, &selected, EVIDENCE), Err(TemporaryReferenceError::SourceChanged)));
+    references.remove_mixed(&mut fixture.store, pdf).unwrap();
+    assert!(matches!(references.read_mixed(&mut fixture.store, hit), Err(TemporaryReferenceError::Index(ReferenceError::StaleCitation))));
+    assert_eq!(std::fs::read(path).unwrap(), replacement);
+}

@@ -878,6 +878,20 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
+        self.inner.body_paragraph_style(paragraph)
+    }
+
+    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.paragraph_style_declarations()
+    }
+
+    pub fn set_body_paragraph_style(
+        &mut self, paragraph: BodyParagraph, style: u8,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }
@@ -1108,6 +1122,12 @@ impl Document {
         self.inner.insert_page_break(at)
     }
 
+    /// Merges an eligible body section into its preceding section.
+    /// The preceding section's settings are kept and the caret is at the join.
+    pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.merge_section_boundary(right_section)
+    }
+
     pub fn can_insert_page_break(&self, at: TextPosition) -> bool {
         self.inner.can_insert_page_break(at)
     }
@@ -1141,6 +1161,12 @@ impl Document {
 
     pub fn cell_search_fragments(&self, range: &CellTextRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
         self.inner.cell_search_fragments(range)
+    }
+
+    pub fn body_span_fragments(
+        &self, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<CellSearchFragment>, EditDocumentError> {
+        self.inner.body_span_fragments(page, start, end)
     }
 
     pub fn nested_cell_search_fragments(&self, range: &NestedCellRange) -> Result<Vec<CellSearchFragment>, EditDocumentError> {

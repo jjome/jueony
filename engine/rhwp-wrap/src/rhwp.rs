@@ -9,6 +9,7 @@ mod header_footer;
 mod page_break;
 mod page_setup;
 mod section_tabs;
+mod section_merge;
 mod paragraph_alignment;
 mod pictures;
 mod section_break;

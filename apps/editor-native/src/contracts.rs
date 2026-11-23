@@ -77,6 +77,20 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_style(&self, _: &Self::Document, _: Paragraph) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_style(
+        &self, _: &mut Self::Document, _: Paragraph, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 
     fn set_paragraph_alignment(
@@ -109,6 +123,12 @@ pub(crate) trait DocumentEngine {
         ranges: &[TextRange],
         replacement: &str,
     ) -> Result<usize, DocumentError>;
+
+    fn body_span_fragments(
+        &self, _document: &Self::Document, _page: u32, _start: TextPosition, _end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn cell_search_fragments(
         &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
@@ -165,6 +185,10 @@ pub(crate) trait DocumentEngine {
 
     fn insert_section_break(
         &self, document: &mut Self::Document, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
+    fn merge_section_boundary(
+        &self, document: &mut Self::Document, right_section: usize,
     ) -> Result<TextPosition, DocumentError>;
 
     fn insert_table(

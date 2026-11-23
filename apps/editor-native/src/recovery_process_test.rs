@@ -173,6 +173,125 @@ fn restored_path(root: &Path, format: DocumentFormat) -> PathBuf {
     root.join(format!("복원 사본.{}", extension(format)))
 }
 
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn loss_notice_explains_the_rejection_and_same_format_save_as_works() {
+    super::window_tabs_test::on_test_desktop("LossNotice", exercise_loss_notice);
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_loss_notice(_: usize) {
+    use jueony_editor_native::DocumentError;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        KillTimer, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_CALLWNDPROCRET,
+    };
+
+    let window = show_test_window();
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("원본.hwpx");
+    let input = include_bytes!("../tests/fixtures/nr17-multipage-nested-auto.hwpx");
+    fs::write(&source, input).unwrap();
+    let mut preview = window.state.preview.borrow_mut();
+    preview.open_file(source.clone()).unwrap();
+
+    let rejected = scratch.path().join("변환.hwp");
+    let error = preview.save_new_file(rejected.clone()).unwrap_err();
+    assert_eq!(error, FileError::Document(DocumentError::ContentLoss));
+    let notice = super::file_error_message(error);
+    assert_eq!(notice, "문서 내용이 손실될 수 있어 저장을 중단했습니다. 다른 형식으로 변환하려던 경우 현재 문서 형식으로 새 이름을 지정해 다시 시도하세요.");
+    assert_ne!(notice, super::file_error_message(FileError::Document(DocumentError::EngineFailure)));
+    assert!(!rejected.exists());
+    assert_eq!(preview.file_path(), Some(source.as_path()));
+
+    let occupied = scratch.path().join("기존 대상.hwp");
+    let existing = b"protected existing file";
+    fs::write(&occupied, existing).unwrap();
+    assert_eq!(preview.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+    assert_eq!(fs::read(occupied).unwrap(), existing);
+    drop(preview);
+
+    let ui_thread = unsafe { GetWindowThreadProcessId(window.hwnd, None) };
+    let hook = unsafe { SetWindowsHookExW(WH_CALLWNDPROCRET, Some(inspect_loss_dialog), None, ui_thread) }.unwrap();
+    let timer = unsafe { SetTimer(Some(window.hwnd), 125, 25, Some(loss_dialog_timeout)) };
+    assert_ne!(timer, 0);
+    super::show_file_error(window.hwnd, notice);
+    let _ = unsafe { KillTimer(Some(window.hwnd), timer) };
+    unsafe { UnhookWindowsHookEx(hook) }.unwrap();
+    let captions = LOSS_DIALOG_CAPTIONS.with(|captions| captions.take())
+        .expect("the owned Jueony message box did not appear");
+    assert!(captions.iter().any(|caption| caption == notice), "unexpected Win32 dialog captions: {captions:?}");
+
+    let mut preview = window.state.preview.borrow_mut();
+    let recovered = scratch.path().join("원본 형식 사본.hwpx");
+    preview.save_new_file(recovered.clone()).unwrap();
+    assert_eq!(preview.file_path(), Some(recovered.as_path()));
+    assert_eq!(preview.preferred_format(), DocumentFormat::Hwpx);
+    let mut reopened = open();
+    let document = reopened.open_file(recovered).unwrap();
+    let matches = reopened.find_nested_cell_text(document, "중첩 셀 🧩").unwrap();
+    assert_eq!(matches.matches.len(), 1);
+    assert_eq!(fs::read(source).unwrap(), input);
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+thread_local! {
+    static LOSS_DIALOG_CAPTIONS: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+    static LOSS_DIALOG_ATTEMPTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+unsafe extern "system" fn loss_dialog_timeout(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostQuitMessage};
+    let attempt = LOSS_DIALOG_ATTEMPTS.with(|count| {
+        let next = count.get() + 1;
+        count.set(next);
+        next
+    });
+    if attempt >= 400 {
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        unsafe { PostQuitMessage(0) };
+    }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+unsafe extern "system" fn inspect_loss_dialog(code: i32, sent: WPARAM, state: LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, CWPRETSTRUCT, WM_INITDIALOG, WM_SHOWWINDOW};
+    if code >= 0 && LOSS_DIALOG_CAPTIONS.with(|captions| captions.borrow().is_none()) {
+        // This thread-local hook only observes the test's own Win32 window messages.
+        let message = unsafe { &*(state.0 as *const CWPRETSTRUCT) };
+        if matches!(message.message, WM_INITDIALOG | WM_SHOWWINDOW) && class_is(message.hwnd, "#32770") {
+            read_loss_dialog(message.hwnd);
+        }
+    }
+    unsafe { CallNextHookEx(None, code, sent, state) }
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn read_loss_dialog(dialog: HWND) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_CHILD, GW_HWNDNEXT, WM_CLOSE};
+
+    let mut title = [0_u16; 80];
+    let count = unsafe { GetWindowTextW(dialog, &mut title) } as usize;
+    if !title[..count].iter().copied().eq("Jueony".encode_utf16()) {
+        return;
+    }
+    let mut child = unsafe { GetWindow(dialog, GW_CHILD) }.ok();
+    let mut captions = Vec::new();
+    while let Some(hwnd) = child {
+        let mut text = [0_u16; 512];
+        let count = unsafe { GetWindowTextW(hwnd, &mut text) } as usize;
+        captions.push(String::from_utf16_lossy(&text[..count]));
+        child = unsafe { GetWindow(hwnd, GW_HWNDNEXT) }.ok();
+    }
+    if !captions.iter().any(|caption| caption.contains("저장을 중단했습니다")) {
+        return;
+    }
+    let posted = unsafe { PostMessageW(Some(dialog), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    if posted.is_ok() {
+        LOSS_DIALOG_CAPTIONS.with(|value| value.replace(Some(captions)));
+    }
+}
+
 fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
     let mut editor = open();
     let empty = editor.create_document().unwrap();

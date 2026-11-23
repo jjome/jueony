@@ -26,6 +26,15 @@ fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
 }
 
+fn app_search_fragment(fragment: rhwp_wrap::CellSearchFragment) -> crate::CellSearchFragment {
+    crate::CellSearchFragment {
+        page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
+        bounds: crate::PageRect {
+            x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
+        },
+    }
+}
+
 fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
     let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
         control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
@@ -325,6 +334,21 @@ impl DocumentEngine for RhwpWrap {
             .map(|edit| edit.changed).map_err(edit_error)
     }
 
+    fn paragraph_style(&self, document: &Document, paragraph: Paragraph) -> Result<u8, DocumentError> {
+        document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Ok(document.paragraph_style_declarations())
+    }
+
+    fn set_paragraph_style(
+        &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_style(body_paragraph(paragraph), style_id)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_alignment(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         document.body_paragraph_alignment(body_paragraph(paragraph)).map(app_paragraph_alignment).map_err(edit_error)
     }
@@ -368,6 +392,10 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::SourceReadError::NotFound => DocumentError::InvalidRange,
             rhwp_wrap::SourceReadError::UnsupportedContent => DocumentError::Unsupported,
         })
+    }
+
+    fn merge_section_boundary(&self, document: &mut Document, right_section: usize) -> Result<TextPosition, DocumentError> {
+        returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
     }
 
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
@@ -563,6 +591,14 @@ impl DocumentEngine for RhwpWrap {
             .map_err(edit_error)
     }
 
+    fn body_span_fragments(
+        &self, document: &Document, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        let position = |at: TextPosition| rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        let fragments = document.body_span_fragments(page, position(start), position(end)).map_err(edit_error)?;
+        Ok(fragments.into_iter().map(app_search_fragment).collect())
+    }
+
     fn cell_search_fragments(
         &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
@@ -574,12 +610,7 @@ impl DocumentEngine for RhwpWrap {
                 address: engine_nested_cell(cell), bytes,
             }),
         }.map_err(edit_error)?;
-        Ok(fragments.into_iter().map(|fragment| crate::CellSearchFragment {
-            page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
-            bounds: crate::PageRect {
-                x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
-            },
-        }).collect())
+        Ok(fragments.into_iter().map(app_search_fragment).collect())
     }
 
     fn nested_cell_sources<'a>(

@@ -91,6 +91,8 @@ pub(crate) enum MenuCommand {
     FontOther,
     FontSymbol,
     FontUser,
+    MergeBodySection = 1508,
+    ParagraphStyle = 1509,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -146,12 +148,14 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
-        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
+        (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
@@ -336,6 +340,15 @@ mod tests {
                     assert_eq!(command.font_language(), Some(language));
                 }
             }
+        }
+        for (id, command) in [
+            (1016, MenuCommand::Find),
+            (1017, MenuCommand::Replace),
+            (1070, MenuCommand::CalculateTableCell),
+            (1500, MenuCommand::InsertSectionBreak),
+        ] {
+            assert!(ids.contains(&id));
+            assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());
         let recent_paths = [PathBuf::from(r"C:\회의 A&B\보고서.hwp"), PathBuf::from(r"D:\초안\보고서.hwpx")];

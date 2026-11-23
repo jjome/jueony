@@ -37,6 +37,7 @@ const REFRESH: u16 = 310;
 const STATUS: u16 = 311;
 const THREAD_HEADING: u16 = 312;
 const MANAGE_FOLDERS: u16 = 313;
+const IMPORT_WORKSPACES: u16 = 314;
 const CLOSE: u16 = IDCANCEL.0 as u16;
 const FAILED: isize = 3;
 const MAX_NAME_UNITS: usize = 512;
@@ -154,7 +155,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     }
     if message != WM_COMMAND || word.0 >> 16 != 0
         || !matches!(command, ADD_WORKSPACE | RENAME_WORKSPACE | SWITCH_WORKSPACE
-            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS)
+            | ADD_THREAD | RENAME_THREAD | SWITCH_THREAD | REFRESH | MANAGE_FOLDERS | IMPORT_WORKSPACES)
     {
         return 0;
     }
@@ -187,6 +188,22 @@ fn fail(window: HWND, state: &DialogState<'_>, error: Error) {
 }
 
 fn run_command(window: HWND, state: &DialogState<'_>, command: u16) -> windows::core::Result<()> {
+    if command == IMPORT_WORKSPACES {
+        let source = match crate::file_dialog::open_workspace_export(window) {
+            Ok(Some(source)) => source,
+            Ok(None) => return Ok(()),
+            Err(error) => return set_text(window, STATUS, &error.to_string()),
+        };
+        let result = review_workspace_import(window, &mut state.store.borrow_mut(), &source);
+        return match result {
+            Ok(true) => {
+                populate(window, state, Selection::default())?;
+                set_text(window, STATUS, "이전 업무와 채팅을 가져왔습니다.")
+            }
+            Ok(false) => set_text(window, STATUS, "가져오기를 취소했습니다."),
+            Err(error) => set_text(window, STATUS, &error.to_string()),
+        };
+    }
     if command == MANAGE_FOLDERS {
         let mut store = state.store.borrow_mut();
         let Some(workspace) = store.state().active_workspace() else {
@@ -619,6 +636,38 @@ fn display_path(path: &Path) -> String {
     path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
 }
 
+fn review_workspace_import(
+    owner: HWND, store: &mut WorkspaceStore, source: &Path,
+) -> Result<bool, WorkspaceDialogError> {
+    use WorkspaceDialogError::{Storage, Windows};
+
+    let preview = WorkspaceStore::preview_legacy_profile(source).map_err(Storage)?;
+    let chats: usize = preview.workspaces.iter().map(|workspace| workspace.chats).sum();
+    let messages: usize = preview.workspaces.iter().map(|workspace| workspace.messages).sum();
+    let mut body = format!("업무 {}개 · 채팅 {chats}개 · 메시지 {messages}개\n", preview.workspaces.len());
+    for workspace in preview.workspaces.iter().take(6) {
+        let label: String = workspace.name.chars().take(40).collect();
+        body.push_str(&format!("\n{label} · 채팅 {}개{}", workspace.chats, if workspace.active { " (활성)" } else { "" }));
+    }
+    if preview.workspaces.len() > 6 {
+        body.push_str(&format!("\n외 {}개 업무", preview.workspaces.len() - 6));
+    }
+    body.push_str("\n\n기존 업무 저장 파일이 없는 프로필에 가져옵니다.");
+    let body: Vec<_> = body.encode_utf16().chain([0]).collect();
+    let result = unsafe {
+        MessageBoxW(Some(owner), PCWSTR(body.as_ptr()), w!("이전 업무 가져오기 미리 보기"),
+            MB_OKCANCEL | MB_DEFBUTTON2)
+    };
+    if result.0 == 0 {
+        return Err(Windows(Error::from_thread()));
+    }
+    if result != IDOK {
+        return Ok(false);
+    }
+    store.import_previewed_legacy_profile(source, &preview.sha256).map_err(Storage)?;
+    Ok(true)
+}
+
 const LABEL: u16 = u16::MAX;
 const STATIC: u16 = 0x0082;
 const LIST: u16 = 0x0083;
@@ -630,7 +679,7 @@ const BUTTON_STYLE: u32 = WS_TABSTOP.0;
 
 type ControlSpec = (u16, u16, [u16; 4], u32, &'static str);
 
-const CONTROLS: [ControlSpec; 18] = [
+const CONTROLS: [ControlSpec; 19] = [
     (LABEL, STATIC, [12, 14, 178, 11], 0, "업무"),
     (WORKSPACES, LIST, [12, 28, 178, 104], LIST_STYLE, ""),
     (THREAD_HEADING, STATIC, [202, 14, 178, 11], 0, "채팅"),
@@ -648,6 +697,7 @@ const CONTROLS: [ControlSpec; 18] = [
     (STATUS, STATIC, [12, 199, 368, 18], 0, ""),
     (REFRESH, BUTTON, [12, 224, 74, 16], BUTTON_STYLE, "새로 고침"),
     (MANAGE_FOLDERS, BUTTON, [92, 224, 74, 16], BUTTON_STYLE, "연결 폴더"),
+    (IMPORT_WORKSPACES, BUTTON, [172, 224, 104, 16], BUTTON_STYLE, "이전 업무 가져오기"),
     (CLOSE, BUTTON, [306, 224, 74, 16], BUTTON_STYLE | BS_DEFPUSHBUTTON as u32, "닫기"),
 ];
 
@@ -696,6 +746,50 @@ mod tests {
         WS_OVERLAPPEDWINDOW,
     };
     use windows::core::w;
+
+    #[test]
+    #[ignore = "requires a Windows desktop"]
+    fn legacy_import_native_preview_cancel_approve_and_conflict() {
+        thread_local! { static CHOICE: Cell<usize> = const { Cell::new(0) }; }
+        unsafe extern "system" fn reply(owner: HWND, _: u32, _: usize, _: u32) {
+            if let Ok(popup) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) } {
+                if popup != owner {
+                    let choice = CHOICE.get();
+                    unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(choice)), None) };
+                }
+            }
+        }
+        let owner = unsafe { CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("합성 업무 검사"),
+            WS_POPUP, 0, 0, 300, 200, None, None, None, None) }.unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let source = scratch.path().join("synthetic.json");
+        let data = r#"{"format":"jueony-webview-workspace-export","exportVersion":1,"state":{"version":1,"activeWorkspaceId":"a","workspaces":[{"id":"a","name":"합성 A","activeChatId":"a1"},{"id":"b","name":"합성 B","activeChatId":"b1"}],"chats":[{"id":"a1","workspaceId":"a","title":"채팅 A","messages":[]},{"id":"b1","workspaceId":"b","title":"채팅 B","messages":[]}]}}"#;
+        std::fs::write(&source, data).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let run = |store: &mut WorkspaceStore, choice| {
+            CHOICE.set(choice);
+            let timer = unsafe { SetTimer(Some(owner), 2, 20, Some(reply)) };
+            assert_ne!(timer, 0);
+            let result = review_workspace_import(owner, store, &source);
+            unsafe { let _ = KillTimer(Some(owner), timer); }
+            result
+        };
+        let target = scratch.path().join("workspaces.json");
+        assert!(!run(&mut store, IDCANCEL.0 as usize).unwrap());
+        assert!(!target.exists());
+        assert!(run(&mut store, IDOK.0 as usize).unwrap());
+        let bytes = std::fs::read(&target).unwrap();
+        assert!(matches!(run(&mut store, IDOK.0 as usize),
+            Err(WorkspaceDialogError::Storage(WorkspaceStoreError::ImportDestinationExists))));
+        assert_eq!(std::fs::read(&target).unwrap(), bytes);
+        assert_eq!(std::fs::read(&source).unwrap(), data.as_bytes());
+        let reopened = WorkspaceStore::open(scratch.path()).unwrap();
+        let [a, b] = reopened.state().workspaces() else { panic!("expected two workspaces") };
+        assert!(reopened.state().thread(a.id(), b.active_thread()).is_none());
+        assert!(WorkspaceStore::open(other.path()).unwrap().state().workspaces().is_empty());
+        unsafe { DestroyWindow(owner).unwrap() };
+    }
 
     #[test]
     fn rejects_a_missing_owner() {

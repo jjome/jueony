@@ -192,6 +192,13 @@ impl Host {
         self.editing.join_paragraphs(doc, version, first)
     }
 
+    pub(crate) fn insert_section_break(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.insert_section_break(document, version, at)
+    }
+
     pub(crate) fn insert_table(
         &mut self,
         version: DocumentVersion,
@@ -262,6 +269,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.fill_table_formulas(doc, version, request)
+    }
+
+    pub(crate) fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.editing.preview_table_calculation(self.current_document(version)?, target, formula, precision, group_thousands)
     }
 
     pub(crate) fn preview_table_dates(
@@ -427,6 +441,24 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_body_underline(doc, version, range, enabled)
+    }
+
+    pub(crate) fn body_font_ids_at(&self, version: DocumentVersion, at: TextPosition) -> Result<[u16; 7], DocumentError> {
+        self.editing.body_font_ids_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn font_declarations(&self, version: DocumentVersion, language: usize) -> Result<Vec<(u16, String)>, DocumentError> {
+        self.editing.font_declarations(self.current_document(version)?, language)
+    }
+
+    pub(crate) fn set_body_font_ids(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        font_ids: [u16; 7],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_font_ids(doc, version, range, font_ids)
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

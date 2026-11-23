@@ -1,6 +1,10 @@
 use std::ops::Range;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+#[path = "preview/body_font_menu.rs"]
+pub(crate) mod body_font_menu;
 
 use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
@@ -28,10 +32,15 @@ use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 #[cfg(test)]
 use crate::text_store::ParagraphSnapshot;
 
+#[path = "preview_table_calculation.rs"]
+mod table_calculation;
+
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
 pub struct Preview {
+    font_menu_owner: Arc<()>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
@@ -123,6 +132,7 @@ impl Preview {
         let version = editor.create_document()?;
         let page = first_page(&editor, version)?;
         Ok(Self {
+            font_menu_owner: Arc::new(()),
             editor,
             version,
             saved_version: Some(version),
@@ -258,6 +268,23 @@ impl Preview {
         self.version = updated;
         self.page = document_page(&self.editor, updated, index).or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+    }
+
+    pub(crate) fn insert_section_break(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문 문단 안에 캐럿을 놓고 구역을 나누세요.");
+            return false;
+        };
+        match self.editor.insert_section_break(version, at) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(_) => {
+                self.show_notice("현재 위치에서 구역을 나눌 수 없습니다.");
+                false
+            }
+        }
     }
 
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {

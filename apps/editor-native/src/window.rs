@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
-use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -53,6 +53,10 @@ mod window_document_view;
 use window_document_view::DocumentViewBinding;
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
+#[path = "window_body_font.rs"]
+mod window_body_font;
+#[path = "window_table_calculation.rs"]
+mod window_table_calculation;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -100,7 +104,7 @@ use crate::{
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
-    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer},
+    reference_review_dialog::{confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
     reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
@@ -553,10 +557,12 @@ impl WindowState {
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
+            MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -587,6 +593,9 @@ impl WindowState {
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
+            | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
+            | MenuCommand::FontUser => self.choose_body_font(hwnd, command),
             MenuCommand::ParagraphLeft => self.align_body_paragraph(hwnd, ParagraphAlignment::Left),
             MenuCommand::ParagraphCenter => self.align_body_paragraph(hwnd, ParagraphAlignment::Center),
             MenuCommand::ParagraphRight => self.align_body_paragraph(hwnd, ParagraphAlignment::Right),
@@ -722,7 +731,7 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
-                let instruction = if provider == ProviderId::OpenAiResponses {
+                let instruction = if matches!(provider, ProviderId::OpenAiResponses | ProviderId::AnthropicMessages) {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
@@ -817,6 +826,10 @@ impl WindowState {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
+                Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -1481,6 +1494,20 @@ impl WindowState {
         }
     }
 
+    fn insert_section_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 나누세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_section_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
+    }
+
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if self.cell_view_active() {
             return;
@@ -1500,6 +1527,7 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| preview.calculation_target().is_some()));
         MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
         let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
         for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
@@ -2323,8 +2351,8 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Option<(WorkspaceStore, SelectedReference)>, Box<dyn std::error::Error>,
 > {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_pdf_source() {
-        return select_reference_from_directory(hwnd, &directory, Some(pdf_tool));
+    if let Some((directory, pdf_tool)) = window_model_agent_test::fixture_reference_source() {
+        return select_reference_from_directory(hwnd, &directory, pdf_tool);
     }
     let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
     let directory = profile.existing()?.ok_or("먼저 업무를 만들고 참고 자료 폴더를 연결하세요.")?;
@@ -2369,6 +2397,23 @@ fn spawn_window_model(
         }
         return ModelJob::spawn_openai_rewrite(selection, prompt, consent, key);
     }
+    if rewrite && selection.provider() == ProviderId::AnthropicMessages {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if window_model_agent_test::fixture_active() {
+            #[cfg(feature = "model-loopback-tests")]
+            if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+                return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::loopback(port), selection, prompt, consent, key);
+            }
+            return Err(std::io::Error::other("missing synthetic Claude transport"));
+        }
+        return ModelJob::spawn_anthropic_rewrite(AnthropicMessages::new(), selection, prompt, consent, key);
+    }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::AnthropicMessages {
+        if let Some(port) = window_model_agent_test::take_claude_loopback_port() {
+            return ModelJob::spawn_with(AnthropicMessages::loopback(port), selection, prompt, consent, key, references);
+        }
+    }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {
         return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
@@ -2409,6 +2454,11 @@ fn approve_reference_request(
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
+        }
+        SelectedReference::Word { reference, citation } => {
+            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };
     let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;
@@ -2504,6 +2554,10 @@ mod recovery_process_test;
 #[cfg(all(test, feature = "native-window-performance"))]
 #[path = "window_performance_test.rs"]
 mod window_performance_test;
+
+#[cfg(test)]
+#[path = "window_section_break_test.rs"]
+mod window_section_break_test;
 
 #[cfg(test)]
 mod tests {

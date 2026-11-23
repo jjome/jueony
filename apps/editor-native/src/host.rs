@@ -156,6 +156,12 @@ impl Host {
         self.editing.restore(doc, version, direction)
     }
 
+    pub(crate) fn body_span_fragments(
+        &self, version: DocumentVersion, page: u32, start: TextPosition, end: TextPosition,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.editing.body_span_fragments(self.current_document(version)?, page, start, end)
+    }
+
     pub(crate) fn paste_body(
         &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
     ) -> Result<EditReceipt, DocumentError> {

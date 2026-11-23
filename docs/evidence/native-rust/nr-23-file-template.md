@@ -11,3 +11,11 @@
 고정 후보는 `07600cbe`이며 양식 복제 변경 직전의 부모다. 기준 커밋의 메뉴, 파일 보호, OpenAI·PDF 코드를 유지했다. Git 소스 스냅샷으로 Windows GNU 실행 파일을 만들고 셀·구역 모달, 메뉴 ID, 기존 대상 보호, 모델 메뉴, OpenAI 로컬 루프백, 합성 PDF 메뉴를 확인했다. 격리 데스크톱 검사는 로컬 합성 데이터로 실행했다.
 
 후보 로그는 `build/rhwp-wrap/nr23-1248-snapshot/build/rhwp-wrap/nr23-1248`의 `production.log`, `verification.log`, `neighbors.log`에 있다. 소스 스냅샷에 기존 PDF 참고자료 라이브러리 검사가 컴파일 시점에 포함하는 HWPX 경로를 복원해 라이브러리 검사를 다시 빌드했다.
+
+## f34a0f3a 후보 및 Win32 취소 증거
+
+양식 복제 기능은 `8b4eb786`에 있다. 기관 등록 파일 없이 테스트가 합성한 HWP·HWPX를 사용했다. 같은 라이브러리 흐름을 기존 Win32 승인 컨트롤에 연결하는 테스트 전용 진입점에서 사용자가 누를 승인·취소 명령을 보냈다. 승인 취소 뒤 출력이 없고, 승인 뒤 기존 대상 쓰기는 거절되며, 새 파일은 재열 수 있다. 잘못된 정수는 검토 전에 거절되고 모든 경로에서 원본 SHA-256과 경쟁 대상의 바이트를 확인한다. 앱의 양식 복제 전용 메뉴와 기관 배포 흐름은 남아 있다.
+
+Windows GNU 앱·테스트 빌드와 `modal-tests.exe nr23_win32`, `latest-library-tests.exe nr23_`의 로그는 `build/rhwp-wrap/nr23-f34/verification.log`에 있다. 인접 메뉴·파일 보호·합성 공급자 검사는 같은 폴더의 `neighbors.log`에 기록한다.
+
+결과는 Win32 모달 1개와 NR-23 라이브러리 6개 통과다. 격리 데스크톱에서 메뉴 ID, 다른 이름 저장의 기존 대상 보호, 실제 파일 대화 상자 취소, OpenAI·Claude·Gemini 루프백, Excel 참고 메뉴 검사 7개가 통과했다.

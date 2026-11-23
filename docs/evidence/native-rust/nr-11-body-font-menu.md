@@ -15,4 +15,16 @@
 cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/font-menu-target --bin jueony-editor-native body_font_menu
 ```
 
-준비된 Windows GNU 컴파일러와 고정 엔진 캐시로 현재 편집기 테스트를 빌드했다. `build/rhwp-wrap/font-menu-windows-tests.exe body_font_menu --nocapture`는 1건 통과했다. 실제 Win32 메뉴 항목의 이름과 ID, 본문 `앞한📝끝`에서 `한📝`의 UTF-8 범위 3..10, 캐럿과 앵커 유지, 잘못된 ID·범위·리비전 거절, HWP·HWPX 파일 저장·재열기와 Undo/Redo를 확인했다. 테스트에서는 메뉴 항목의 ID를 적용 콜백에 전달했다. 공용 Window에 연결한 뒤 팝업에서 직접 선택·취소하는 검사가 남아 있다.
+후보 단계의 `build/rhwp-wrap/font-menu-windows-tests.exe body_font_menu --nocapture`는 1건 통과했다. 실제 Win32 메뉴 항목의 이름과 ID, 본문 `앞한📝끝`에서 `한📝`의 UTF-8 범위 3..10, 캐럿과 앵커 유지, 잘못된 ID·범위·리비전 거절, HWP·HWPX 파일 저장·재열기와 Undo/Redo를 확인했다. 이 단계에서는 메뉴 항목의 ID를 적용 콜백에 전달했다.
+
+## f71f6bae 기준 공용 메뉴 연동
+
+`편집 > 글꼴 선택`의 하위 7개 명령 ID는 한글부터 사용자까지 `1501`~`1507`이다. 04의 구역 나누기 명령 `1500`과 최근 문서 범위 `1600`~`1609`를 유지한다. 서식 메뉴 수신기는 `MenuCommand::font_language()`로 언어 슬롯을 구하고, `WindowState::choose_body_font`에서 TSF 입력을 정리한 뒤 팝업을 연다. 팝업을 기다리는 동안 Preview를 빌리지 않으며, 취소하면 편집하지 않는다.
+
+첫 아홉 항목에는 숫자 접근 키를 표시한다. 테스트는 실제 `WM_COMMAND`로 라틴 슬롯을 열고, `EndMenu`를 호출해 닫은 뒤 같은 팝업의 접근 키 `1`로 첫 선언을 선택했다. 범위가 없으면 명령을 거절했다. 취소 후 리비전과 TSF 선택을 비교했고, 적용 후 리비전이 한 번 증가하고 캐럿 방향과 선택 범위가 유지되는 것을 확인했다. HWP와 HWPX를 각각 저장·재열기해 `한📝`의 라틴 참조만 변경됐음을 확인했다.
+
+```powershell
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/font-menu-target --features native-isolated-desktop-tests --bin jueony-editor-native font_menu
+```
+
+Windows GNU 도구와 고정 엔진 캐시로 빌드한 `build/rhwp-wrap/font-entry-windows-tests.exe --nocapture --test-threads=1 font_menu win32_menu_ids_match_only_genuine_menu_commands`는 **3건 통과**했다. 격리 데스크톱 생성에 필요한 권한으로 실행했다.

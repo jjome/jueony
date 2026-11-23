@@ -53,6 +53,8 @@ mod window_document_view;
 use window_document_view::DocumentViewBinding;
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
+#[path = "window_body_font.rs"]
+mod window_body_font;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -588,6 +590,9 @@ impl WindowState {
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
+            | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
+            | MenuCommand::FontUser => self.choose_body_font(hwnd, command),
             MenuCommand::ParagraphLeft => self.align_body_paragraph(hwnd, ParagraphAlignment::Left),
             MenuCommand::ParagraphCenter => self.align_body_paragraph(hwnd, ParagraphAlignment::Center),
             MenuCommand::ParagraphRight => self.align_body_paragraph(hwnd, ParagraphAlignment::Right),

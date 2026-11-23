@@ -11,6 +11,9 @@ use crate::model::{
 };
 use std::ops::Range;
 
+#[path = "body_paste.rs"]
+mod body_paste;
+
 const MAX_BODY_MATCHES: usize = 4096;
 
 pub(crate) struct Editing<E> {
@@ -26,6 +29,11 @@ pub(crate) struct OpenDocument<D, C> {
 impl<D, C> OpenDocument<D, C> {
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn engine_document(&self) -> &D {
+        &self.document
     }
 }
 
@@ -165,6 +173,20 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
+        self.engine.can_insert_page_break(&document.document, at)
+    }
+
+    pub(crate) fn insert_page_break(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| engine.insert_page_break(document, at))?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn split_paragraph(
         &self,
         document: &mut EngineDocument<E>,
@@ -301,6 +323,25 @@ impl<E: DocumentEngine> Editing<E> {
         let (version, dimensions) =
             self.record_change(document, |engine, document| engine.insert_table_row(document, table, row))?;
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
+    }
+
+    pub(crate) fn can_edit_table_span(
+        &self, document: &EngineDocument<E>, table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.engine.can_edit_table_span(&document.document, table, edit)
+    }
+
+    pub(crate) fn edit_table_span(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.edit_table_span(document, table, edit)
+        })?;
+        Ok(version)
     }
 
     pub(crate) fn insert_table_column(
@@ -591,6 +632,12 @@ mod tests {
             Ok(())
         }
 
+        fn can_insert_page_break(&self, _: &String, _: TextPosition) -> bool { false }
+
+        fn insert_page_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn split_paragraph(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -640,6 +687,14 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
+
+        fn edit_table_span(
+            &self, _: &mut String, _: TableAddress, _: crate::model::TableSpanEdit,
+        ) -> Result<(), DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

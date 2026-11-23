@@ -3,7 +3,7 @@ use jueony_editor_native::{BodyCaretRect, BodyUnderline, DocumentPage, FontSlant
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES, D2D1CreateFactory,
     ID2D1Factory, ID2D1HwndRenderTarget, ID2D1SolidColorBrush, ID2D1StrokeStyle,
@@ -55,6 +55,7 @@ pub struct Frame<'a> {
     pub caret: Option<TextCaret>,
     pub anchor: Option<TextCaret>,
     pub preedit: Option<&'a LocatedPreedit>,
+    pub cell_block: &'a [jueony_editor_native::PageRect],
 }
 
 pub struct Renderer {
@@ -93,17 +94,26 @@ impl Renderer {
         }
     }
 
+    #[cfg(test)]
     pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
-        match self.draw_once(hwnd, size, dpi, frame) {
+        self.draw_with_content_top(hwnd, size, dpi, frame, 0)
+    }
+
+    pub fn draw_with_content_top(
+        &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
+    ) -> Result<Vec<DrawnCaret>> {
+        match self.draw_once(hwnd, size, dpi, frame, top_pixels) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
                 self.surface = None;
-                self.draw_once(hwnd, size, dpi, frame)
+                self.draw_once(hwnd, size, dpi, frame, top_pixels)
             }
             result => result,
         }
     }
 
-    fn draw_once(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
+    fn draw_once(
+        &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
+    ) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
             self.surface = Some(Surface::new(
                 &self.factory, hwnd, size, dpi,
@@ -114,7 +124,7 @@ impl Renderer {
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
         let carets = surface.paint(
-            &mut self.text_formats, &self.status_format, frame,
+            &mut self.text_formats, &self.status_format, frame, top_pixels,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
         )?;
@@ -194,22 +204,48 @@ impl Surface {
         formats: &mut TextFormats,
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
+        top_pixels: u32,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
         unsafe {
             let size = self.target.GetSize();
-            let page = frame.view.page(size.width, size.height, frame.sheet);
+            let reserved = top_pixels.min(self.size.height);
+            let dip_per_pixel = if self.dpi == 0 {
+                size.height / self.size.height.max(1) as f32
+            } else {
+                96.0 / self.dpi as f32
+            };
+            let top = (reserved as f32 * dip_per_pixel).min(size.height);
+            let view_height = if top_pixels == 0 {
+                size.height
+            } else {
+                (self.size.height - reserved) as f32 * dip_per_pixel
+            };
+            let mut page = frame.view.page(size.width, view_height, frame.sheet);
+            page.top += top;
+            page.bottom += top;
             let paper = page_rect(&page);
-            if frame.preedit.is_some() || frame.document_page.is_some_and(|page| !page.text.is_empty()) {
+            let status = D2D_RECT_F {
+                left: 0.0,
+                top: (size.height - STATUS_HEIGHT).max(0.0),
+                right: size.width,
+                bottom: size.height,
+            };
+            let viewport = D2D_RECT_F { top, bottom: status.top, ..status };
+            let clipped_viewport = (top_pixels != 0).then_some(viewport);
+            let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
+            let document_page = frame.document_page.filter(|_| draw_body);
+            let preedit = frame.preedit.filter(|_| draw_body);
+            if preedit.is_some() || document_page.is_some_and(|page| !page.text.is_empty()) {
                 formats.refresh_system_fonts();
             }
             let body_caret = frame.caret.as_ref().and_then(|caret| {
-                let shown_page = frame.document_page?.index;
+                let shown_page = document_page?.index;
                 page_body_caret(&page, shown_page, caret)
             });
             let selected = if let (Some(active), Some(anchor), Some(document)) =
-                (body_caret, frame.anchor.as_ref(), frame.document_page)
+                (body_caret, frame.anchor.as_ref(), document_page)
             {
                 page_body_caret(&page, document.index, anchor).and_then(|anchor| {
                     selected_line(anchor.bounds, active.bounds).map(|rect| (rect, anchor))
@@ -217,7 +253,7 @@ impl Surface {
             } else {
                 None
             };
-            let composition = if let (Some(preedit), Some(anchor)) = (frame.preedit, body_caret) {
+            let composition = if let (Some(preedit), Some(anchor)) = (preedit, body_caret) {
                 CompositionLayout::new(formats, &paper, preedit, anchor.bounds)?
             } else {
                 None
@@ -226,7 +262,7 @@ impl Surface {
                 || body_caret.into_iter().chain(selected.map(|(_, anchor)| anchor)).collect::<Vec<_>>(),
                 |overlay| overlay.carets.clone(),
             );
-            let spans = frame.document_page.map_or_else(
+            let spans = document_page.map_or_else(
                 || Ok(Vec::new()),
                 |document| document.text.iter().filter(|run| !run.text.is_empty())
                     .map(|run| TextSpan::with_formats(formats, run, &page)).collect::<Result<Vec<_>>>(),
@@ -237,17 +273,11 @@ impl Surface {
                 right: paper.right + 3.0,
                 bottom: paper.bottom + 4.0,
             };
-            let status = D2D_RECT_F {
-                left: 0.0,
-                top: (size.height - STATUS_HEIGHT).max(0.0),
-                right: size.width,
-                bottom: size.height,
-            };
             let pictures = self.pictures.prepare(
                 &self.target,
                 &page,
-                D2D_RECT_F { top: 0.0, bottom: status.top, ..status },
-                frame.document_page.map_or(&[], |document| document.pictures.as_slice()),
+                viewport,
+                document_page.map_or(&[], |document| document.pictures.as_slice()),
             )?;
             let mode = if page.fit { "쪽 맞춤 " } else { "" };
             let label: Vec<_> = match frame.notice {
@@ -256,54 +286,65 @@ impl Surface {
             };
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(227, 233, 240)));
-            self.target.FillRectangle(&shadow, &self.shadow);
-            self.target.FillRectangle(&paper, &self.paper);
-            self.target.DrawRectangle(
-                &paper,
-                if frame.focused { &self.focus } else { &self.outline },
-                1.0,
-                None::<&ID2D1StrokeStyle>,
-            );
-            self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            for picture in pictures {
-                picture.draw(&self.target);
-            }
-            if let Some((selected, _)) = selected {
-                self.target.FillRectangle(&selected, &self.selection);
-            }
-            for span in spans {
-                self.target.DrawTextLayout(
-                    span.origin,
-                    &span.layout,
-                    &self.text,
-                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            if draw_body {
+                if let Some(clip) = &clipped_viewport {
+                    self.target.PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+                }
+                self.target.FillRectangle(&shadow, &self.shadow);
+                self.target.FillRectangle(&paper, &self.paper);
+                self.target.DrawRectangle(
+                    &paper,
+                    if frame.focused { &self.focus } else { &self.outline },
+                    1.0,
+                    None::<&ID2D1StrokeStyle>,
                 );
-            }
-            if let Some(document) = frame.document_page {
-                for bounds in &document.tables {
-                    self.target.DrawRectangle(
-                        &document_rect(*bounds, &page),
+                self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                for picture in pictures {
+                    picture.draw(&self.target);
+                }
+                if let Some((selected, _)) = selected {
+                    self.target.FillRectangle(&selected, &self.selection);
+                }
+                for &bounds in frame.cell_block {
+                    self.target.FillRectangle(&document_rect(bounds, &page), &self.selection);
+                }
+                for span in spans {
+                    self.target.DrawTextLayout(
+                        span.origin,
+                        &span.layout,
                         &self.text,
-                        1.0,
-                        None::<&ID2D1StrokeStyle>,
+                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                     );
                 }
-            }
-            if let Some(composition) = &composition {
-                self.target.DrawTextLayout(
-                    composition.origin, &composition.layout, &self.text,
-                    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                );
-                self.target.FillRectangle(&composition.underline, &self.focus);
-            }
-            let active = frame.preedit.map(|preedit| preedit.caret)
-                .or_else(|| body_caret.map(|caret| caret.position));
-            if frame.focused {
-                if let Some(caret) = carets.iter().find(|caret| Some(caret.position) == active) {
-                    self.target.FillRectangle(&caret.bounds, &self.text);
+                if let Some(document) = document_page {
+                    for bounds in &document.tables {
+                        self.target.DrawRectangle(
+                            &document_rect(*bounds, &page),
+                            &self.text,
+                            1.0,
+                            None::<&ID2D1StrokeStyle>,
+                        );
+                    }
+                }
+                if let Some(composition) = &composition {
+                    self.target.DrawTextLayout(
+                        composition.origin, &composition.layout, &self.text,
+                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                    );
+                    self.target.FillRectangle(&composition.underline, &self.focus);
+                }
+                let active = preedit.map(|preedit| preedit.caret)
+                    .or_else(|| body_caret.map(|caret| caret.position));
+                if frame.focused {
+                    if let Some(caret) = carets.iter().find(|caret| Some(caret.position) == active) {
+                        self.target.FillRectangle(&caret.bounds, &self.text);
+                    }
+                }
+                self.target.PopAxisAlignedClip();
+                if clipped_viewport.is_some() {
+                    self.target.PopAxisAlignedClip();
                 }
             }
-            self.target.PopAxisAlignedClip();
             self.target.FillRectangle(&status, &self.status);
             self.target.DrawText(
                 &label,

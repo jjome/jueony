@@ -104,7 +104,7 @@ pub struct TextStore {
     committed: String,
     units: Vec<u16>,
     selection: Selection,
-    composing: bool,
+    composition_selection: Option<Selection>,
 }
 
 impl TextStore {
@@ -118,7 +118,7 @@ impl TextStore {
             committed: snapshot.text.to_owned(),
             units,
             selection,
-            composing: false,
+            composition_selection: None,
         })
     }
 
@@ -167,11 +167,15 @@ impl TextStore {
     }
 
     pub fn begin_composition(&mut self) -> bool {
-        !std::mem::replace(&mut self.composing, true)
+        if self.is_composing() {
+            return false;
+        }
+        self.composition_selection = Some(self.selection);
+        true
     }
 
     pub fn is_composing(&self) -> bool {
-        self.composing
+        self.composition_selection.is_some()
     }
 
     pub fn appended_preedit(&self) -> Option<Preedit> {
@@ -205,8 +209,15 @@ impl TextStore {
         })
     }
 
-    pub fn end_composition(&mut self) {
-        self.composing = false;
+    pub fn end_composition(&mut self) -> bool {
+        let Some(selection) = self.composition_selection.take() else { return false };
+        // TSF reports composition end for both a commit and a cancellation.
+        // When the text is unchanged, keep the original selection as well.
+        if self.selection != selection && self.units.iter().copied().eq(self.committed.encode_utf16()) {
+            self.selection = selection;
+            return true;
+        }
+        false
     }
 
     pub fn pending_edit(&self, current: DocumentVersion, paragraph: Paragraph) -> Result<Option<PendingEdit>, StoreError> {
@@ -264,7 +275,7 @@ impl TextStore {
         }
         self.version = snapshot.version;
         self.location = snapshot.paragraph;
-        self.end_composition();
+        self.composition_selection = None;
         self.selection = selection;
         Ok(change)
     }
@@ -424,6 +435,23 @@ mod tests {
         text.replace(1, 1, &[0x3131]).unwrap();
         assert_eq!(text.synchronize(snapshot(version, "한")).unwrap(), Some(TextChange { start: 0, old_end: 2, new_end: 1 }));
         assert_eq!(text.selection(), Selection::caret(1));
+        assert!(text.pending_edit(version, FIRST).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_composition_that_restores_the_original_text_restores_the_backward_selection() {
+        let version = open().create_document().unwrap();
+        let mut text = TextStore::new(ParagraphSnapshot {
+            caret: 3, anchor: Some(7), ..snapshot(version, "한📝글")
+        }).unwrap();
+        let before = text.selection();
+        assert_eq!((before.start, before.end, before.active), (1, 3, ActiveEnd::Start));
+        assert!(text.begin_composition());
+        text.replace(1, 3, &[0xac00]).unwrap();
+        let original: Vec<_> = "📝".encode_utf16().collect();
+        text.replace(1, 2, &original).unwrap();
+        assert!(text.end_composition());
+        assert_eq!(text.selection(), before);
         assert!(text.pending_edit(version, FIRST).unwrap().is_none());
     }
 

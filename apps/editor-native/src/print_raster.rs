@@ -51,18 +51,28 @@ pub(crate) fn render_pages(
     pdf: &[u8],
     pages: Range<u32>,
     dpi: u32,
+    consume: impl FnMut(PrintRasterPage) -> ControlFlow<()>,
+) -> Result<(), PrintRasterError> {
+    render_page_sequence(pdf, pages, dpi, consume)
+}
+
+pub(crate) fn render_page_sequence(
+    pdf: &[u8],
+    pages: impl Iterator<Item = u32> + Clone,
+    dpi: u32,
     mut consume: impl FnMut(PrintRasterPage) -> ControlFlow<()>,
 ) -> Result<(), PrintRasterError> {
     if dpi == 0 {
         return Err(PrintRasterError::InvalidDpi);
     }
-    if pages.is_empty() {
+    if pages.clone().next().is_none() {
         return Err(PrintRasterError::InvalidPageRange);
     }
     let _apartment = RuntimeApartment::enter()?;
     let input = input_stream(pdf)?;
     let document = PdfDocument::LoadFromStreamAsync(&input)?.join()?;
-    if pages.end > document.PageCount()? {
+    let count = document.PageCount()?;
+    if pages.clone().any(|index| index >= count) {
         return Err(PrintRasterError::InvalidPageRange);
     }
     let options = PdfPageRenderOptions::new()?;

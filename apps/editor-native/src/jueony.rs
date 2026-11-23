@@ -225,6 +225,13 @@ impl Jueony {
     }
 
     /// Inserts one static PNG in editable body text and records one undo step.
+    /// Make a floating body PNG inline at its existing anchor in one history entry.
+    pub fn make_body_png_inline(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.make_body_png_inline(version, owner)
+    }
+
     /// Read the stored physical size of an inline PNG at the given revision.
     pub fn inline_png_size(&self, version: DocumentVersion, owner: BodyObjectAddress)
         -> Result<(PageLength, PageLength), DocumentError>

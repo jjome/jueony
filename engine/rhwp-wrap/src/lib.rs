@@ -1175,6 +1175,12 @@ impl Document {
         self.inner.body_png_picture(address)
     }
 
+    /// Make a direct floating PNG inline at its existing text anchor.
+    /// Returns whether its placement changed.
+    pub fn make_body_png_inline(&mut self, address: PictureAddress) -> Result<bool, PictureError> {
+        self.inner.make_body_png_inline(address)
+    }
+
     /// Resize a direct inline PNG without replacing its embedded image.
     pub fn resize_inline_png(
         &mut self,

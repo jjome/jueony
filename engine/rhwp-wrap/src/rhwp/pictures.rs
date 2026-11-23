@@ -23,6 +23,9 @@ const MAX_PNG_SIDE: u32 = 4096;
 const MAX_DECODED_BYTES: usize = MAX_PNG_SIDE as usize * MAX_PNG_SIDE as usize * 4;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+#[path = "picture_placement.rs"]
+mod placement;
+
 impl EngineDocument {
     pub(crate) fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         let parent = body_paragraph(&self.core, paragraph).ok_or(PictureError::ParagraphNotFound)?;

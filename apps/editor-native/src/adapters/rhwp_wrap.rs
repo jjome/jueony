@@ -796,6 +796,12 @@ impl DocumentEngine for RhwpWrap {
         Ok(addresses.into_iter().map(app_table).collect())
     }
 
+    fn make_body_png_inline(
+        &self, document: &mut Document, owner: BodyObjectAddress,
+    ) -> Result<bool, DocumentError> {
+        document.make_body_png_inline(picture_address(owner)).map_err(picture_error)
+    }
+
     fn inline_png_size(
         &self, document: &Document, owner: BodyObjectAddress,
     ) -> Result<(PageLength, PageLength), DocumentError> {

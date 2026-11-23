@@ -2,7 +2,8 @@ use crate::adapters::RhwpWrap;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
-use crate::file_storage::{FileBinding, FileError, SaveReceipt};
+use crate::file_storage::pdf_file::write_new_pdf;
+use crate::file_storage::{FileBinding, FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::model::{
     CellEditReceipt, CellParagraph, DocumentId, DocumentVersion, EditReceipt, PageLayout,
@@ -136,6 +137,21 @@ impl Host {
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.layout(doc, pages)
+    }
+
+    pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        self.editing.pdf(self.current_document(version)?, pages)
+    }
+
+    pub(crate) fn export_new_pdf(
+        &self,
+        version: DocumentVersion,
+        pages: Range<u32>,
+        path: PathBuf,
+    ) -> Result<PdfReceipt, FileError> {
+        let bytes = self.pdf_bytes(version, pages).map_err(FileError::Document)?;
+        let path = write_new_pdf(path, &bytes)?;
+        Ok(PdfReceipt { version, path })
     }
 
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {

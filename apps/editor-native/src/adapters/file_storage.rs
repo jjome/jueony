@@ -4,6 +4,9 @@ use crate::native_storage::{BoundDocumentSourceConflict, DocumentFile, Unverifie
 use std::io::{Error, ErrorKind};
 use std::path::{Path, PathBuf};
 
+#[path = "pdf_file.rs"]
+pub(crate) mod pdf_file;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileError {
     Document(DocumentError),
@@ -23,6 +26,12 @@ pub enum FileError {
 pub struct SaveReceipt {
     pub version: DocumentVersion,
     pub format: DocumentFormat,
+    pub path: PathBuf,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PdfReceipt {
+    pub version: DocumentVersion,
     pub path: PathBuf,
 }
 

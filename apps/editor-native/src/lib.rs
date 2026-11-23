@@ -17,7 +17,7 @@ mod model;
 mod native_storage;
 
 pub use contracts::{DocumentError, DocumentFormat};
-pub use file_storage::{FileError, SaveReceipt};
+pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use model::{
     CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, DocumentId, DocumentPage,

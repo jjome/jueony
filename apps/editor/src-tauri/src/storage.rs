@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::{fs, io::{self, Read, Write}, path::PathBuf};
+use std::{fs, io::{self, Read, Write}, path::{Path, PathBuf}};
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -89,7 +89,7 @@ impl FileContents {
     }
 }
 
-fn read_optional(path: &PathBuf) -> io::Result<Option<FileContents>> {
+fn read_optional(path: &Path) -> io::Result<Option<FileContents>> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if !meta.file_type().is_file() { return Err(invalid("일반 파일만 선택할 수 있습니다.")); }
@@ -108,6 +108,42 @@ fn read_optional(path: &PathBuf) -> io::Result<Option<FileContents>> {
 }
 
 fn hash(bytes: &[u8]) -> [u8; 32] { Sha256::digest(bytes).into() }
+
+fn validate_write_size(size: u64) -> io::Result<()> {
+    if size == 0 || size > MAX_BYTES { return Err(invalid("저장 데이터 크기가 올바르지 않습니다.")); }
+    Ok(())
+}
+
+fn stage_write(path: &Path, bytes: &[u8]) -> io::Result<(tempfile::NamedTempFile, EntryIdentity)> {
+    let parent = path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    let identity = entry_identity(staged.as_file())?;
+    Ok((staged, identity))
+}
+
+fn verify_written_bytes(
+    written_identity: EntryIdentity,
+    bytes: &[u8],
+    observed: io::Result<Option<FileContents>>,
+) -> io::Result<()> {
+    if !matches!(observed, Ok(Some(file)) if file.identity == written_identity && file.bytes.as_slice() == bytes) {
+        return Err(io::Error::other(UnverifiedDocumentCommit));
+    }
+    Ok(())
+}
+
+/// Publishes generated output at a validated destination without acquiring a document binding.
+pub fn write_new_output(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !path.is_absolute() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "출력 파일의 절대 경로를 선택해 주세요."));
+    }
+    validate_write_size(bytes.len() as u64)?;
+    let (staged, identity) = stage_write(path, bytes)?;
+    staged.persist_noclobber(path).map_err(|error| error.error)?;
+    verify_written_bytes(identity, bytes, read_optional(path))
+}
 
 impl DocumentFile {
     pub fn open(path: PathBuf) -> io::Result<Self> {
@@ -193,14 +229,10 @@ impl DocumentFile {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        if bytes.is_empty() || bytes.len() as u64 > MAX_BYTES { return Err(invalid("저장 데이터 크기가 올바르지 않습니다.")); }
+        validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
-        let parent = self.path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        staged.write_all(bytes)?;
-        staged.as_file().sync_all()?;
-        let written_identity = entry_identity(staged.as_file())?;
+        let (staged, written_identity) = stage_write(&self.path, bytes)?;
         // 새 파일은 다른 프로세스가 먼저 만들었을 때 덮어쓰지 않는다.
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
@@ -223,9 +255,7 @@ impl DocumentFile {
         bytes: &[u8],
         committed: io::Result<Option<FileContents>>,
     ) -> io::Result<()> {
-        if !matches!(committed, Ok(Some(file)) if file.identity == written_identity && file.bytes.as_slice() == bytes) {
-            return Err(io::Error::other(UnverifiedDocumentCommit));
-        }
+        verify_written_bytes(written_identity, bytes, committed)?;
         self.fingerprint = Some(FileFingerprint { hash: hash(bytes), identity: written_identity });
         Ok(())
     }
@@ -234,6 +264,16 @@ impl DocumentFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_output_uses_the_existing_byte_limit_before_staging() {
+        assert!(validate_write_size(0).is_err());
+        assert!(validate_write_size(MAX_BYTES).is_ok());
+        assert!(validate_write_size(MAX_BYTES + 1).is_err());
+        let directory = tempfile::tempdir().unwrap();
+        assert!(write_new_output(&directory.path().join("출력.pdf"), &[]).is_err());
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn bound_source_removal_and_change_are_typed_without_advancing_the_baseline() {

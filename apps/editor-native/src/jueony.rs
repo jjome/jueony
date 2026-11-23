@@ -1,5 +1,5 @@
 use crate::contracts::{DocumentError, DocumentFormat};
-use crate::file_storage::{FileError, SaveReceipt};
+use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
@@ -82,6 +82,21 @@ impl Jueony {
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
+    }
+
+    /// Renders the specified zero-based, half-open page range at the requested version.
+    pub fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        self.host.pdf_bytes(version, pages)
+    }
+
+    /// Creates and verifies a new PDF file without changing the editing document's file binding.
+    pub fn export_new_pdf(
+        &self,
+        version: DocumentVersion,
+        pages: Range<u32>,
+        path: PathBuf,
+    ) -> Result<PdfReceipt, FileError> {
+        self.host.export_new_pdf(version, pages, path)
     }
 
     pub fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {

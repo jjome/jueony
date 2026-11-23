@@ -22,6 +22,8 @@
 
 `insert_table`과 `tables`는 본문에 직속 표를 넣고 현재 버전의 표 주소를 조회한다. `cell_paragraph`와 `replace_cell_text`는 표·행·열·문단 주소를 사용해 지원되는 셀의 텍스트를 읽거나 바꾼다. 변경 성공에서만 새 버전을 만든다. 셀 주소는 조회한 버전의 구조 안에서 유효하다. 마우스 위치를 셀에 연결하는 화면 편집은 후속 작업이다. [표 명령 통합 테스트](../tests/native_table_flow.rs)
 
+`pdf_bytes`는 현재 문서 버전에서 지정한 쪽의 PDF 바이트를 반환한다. `export_new_pdf`는 새 PDF 경로에 쓰고 읽기 검증을 마치면 출력 버전과 경로를 반환한다. HWP·HWPX 편집 문서와 저장 바인딩은 계속 같은 버전을 사용한다. [PDF 저장 어댑터](adapters/pdf_file.md) · [출력 통합 테스트](../tests/native_pdf_flow.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

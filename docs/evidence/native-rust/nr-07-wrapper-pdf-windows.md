@@ -6,4 +6,6 @@
 
 독립 PDF 검사 도구에서 모든 페이지가 `595.28 × 841.86 pt`였고, 각 페이지의 한글 구절을 추출했다. Poppler가 전체 PDF의 두 번째 쪽과 부분 PDF의 한 쪽을 같은 픽셀로 렌더링했다. 두 페이지에서 한글이 잘리지 않고 읽히는 것도 확인했다.
 
-엔진의 문서 페이지와 용지 치수를 사용하며 PDF는 엔진의 인쇄용 렌더링 경로를 따른다. DirectWrite 화면과 글리프 위치 비교, 사용자 선택 파일 저장 연결, 실제 Windows 인쇄는 후속 검증이다. [PDF 래퍼 검증 코드](../../../engine/rhwp-wrap/tests/pdf_export.rs)
+엔진의 문서 페이지와 용지 치수를 사용하며 PDF는 엔진의 인쇄용 렌더링 경로를 따른다. DirectWrite 화면과 글리프 위치 비교 및 실제 Windows 인쇄는 후속 검증이다. [PDF 래퍼 검증 코드](../../../engine/rhwp-wrap/tests/pdf_export.rs)
+
+Jueony 공개 내보내기와 저장 로직의 Windows 검증 23개도 통과했다. 현재 문서 버전에서 지정 쪽의 PDF를 새 파일로 쓰고 내용을 다시 확인했다. 오래된 버전, 잘못된 쪽 범위와 이미 있는 PDF 대상은 거절했다. 내보낸 뒤에도 원래 HWPX는 그 경로로 저장됐다. `build/native-main-migration/undo-probe/pdf-app-test.log`의 SHA-256은 `0b913adebe483389745a76c687b8c99e59f72cca5df572d55a1b22c178482021`다. Windows 창의 내보내기 동작은 이 공개 경로를 연결하는 별도 작업이다. [PDF 앱 검증](../../../apps/editor-native/tests/native_pdf_flow.rs)

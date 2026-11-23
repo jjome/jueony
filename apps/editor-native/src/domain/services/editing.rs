@@ -215,6 +215,14 @@ impl<E: DocumentEngine> Editing<E> {
     ) -> Result<PageLayout, DocumentError> {
         self.engine.layout(&document.document, pages)
     }
+
+    pub(crate) fn pdf(
+        &self,
+        document: &EngineDocument<E>,
+        pages: Range<u32>,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.engine.pdf(&document.document, pages)
+    }
 }
 
 #[cfg(test)]
@@ -288,6 +296,10 @@ mod tests {
         }
 
         fn layout(&self, _: &String, _: Range<u32>) -> Result<PageLayout, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn pdf(&self, _: &String, _: Range<u32>) -> Result<Vec<u8>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
     }

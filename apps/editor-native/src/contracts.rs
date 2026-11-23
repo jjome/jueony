@@ -105,4 +105,6 @@ pub(crate) trait DocumentEngine {
         document: &Self::Document,
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError>;
+
+    fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 }

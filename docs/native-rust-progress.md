@@ -53,7 +53,7 @@
 | <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 본문 확정 문자·문단 나누기·합치기와 이력 키 연결 검증. TSF 조합·선택·클립보드 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 첫 A4 표시와 공개 표 생성·셀 입력·두 형식 확인. 화면 표 선택·쪽 나눔·글꼴 비교 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ◐ 진행 | ◐ 부분 | — | 실제 Windows 열기·저장 모달 선택과 취소 확인. 두 형식 앱 프로세스 재실행 전체 흐름 추가 검증 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택 연결·실측](evidence/native-rust/nr-06-file-dialog-windows.md) |
-| <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ◐ 진행 | ◐ 부분 | — | 래퍼 PDF, 전체·지정 쪽과 한글 추출 검증. 앱 내보내기·글리프 비교·인쇄 대기. · [Windows PDF·한글 추출](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
+| <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ◐ 진행 | ◐ 부분 | — | 선택 쪽 래퍼 PDF·한글 추출과 공개 앱 PDF 저장 검증. 창 내보내기·출력 비교·인쇄 진행 중. · [Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
 | <a id="nr-08"></a>NR-08 | 새 문서 한글 2024 비교 | [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-07](#nr-07) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-09"></a>NR-09 | 네이티브 성능 실측 | [NR-02](#nr-02) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 
@@ -445,7 +445,7 @@
 | [R03](<features/16-architecture-and-validation.md#r03>) Composition Root와 호환 진입점 준비 | [NR-02](#nr-02) · [NR-06](#nr-06) · [NR-25](#nr-25) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R01](<features/16-architecture-and-validation.md#r01>) 모듈별 공개 계약과 상태 소유권 고정 | [NR-03](#nr-03) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R04](<features/16-architecture-and-validation.md#r04>) Document facade와 rhwp adapter 분리 | [NR-03](#nr-03) · [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| [N042](<features/16-architecture-and-validation.md#n042>) 한글·Jueony 인쇄/PDF 조판 비교 | [NR-07](#nr-07) · [NR-08](#nr-08) · [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [Windows PDF·한글 추출](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
+| [N042](<features/16-architecture-and-validation.md#n042>) 한글·Jueony 인쇄/PDF 조판 비교 | [NR-07](#nr-07) · [NR-08](#nr-08) · [NR-19](#nr-19) | ◐ 진행 | ◐ 부분 | — | [Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) |
 | [R12](<features/16-architecture-and-validation.md#r12>) Session과 UI controller로 shell 해체 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N043](<features/16-architecture-and-validation.md#n043>) 실제 Windows 파일 picker·권한·외부 수정 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택 연결·실측](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |

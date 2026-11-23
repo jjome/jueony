@@ -201,4 +201,11 @@ impl DocumentEngine for RhwpWrap {
         }).collect();
         Ok(PageLayout { total_pages: layout.total_pages, pages })
     }
+
+    fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        document.export_pdf(PageRange(pages)).map_err(|error| match error {
+            rhwp_wrap::PdfExportError::InvalidPageRange => DocumentError::InvalidPageRange,
+            rhwp_wrap::PdfExportError::RenderFailed => DocumentError::EngineFailure,
+        })
+    }
 }

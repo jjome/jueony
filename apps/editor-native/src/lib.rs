@@ -17,6 +17,8 @@ pub mod model_runtime;
 mod recovery;
 #[path = "adapters/recovery_store.rs"]
 mod recovery_store;
+#[cfg(windows)]
+pub mod workspaces;
 #[allow(dead_code)]
 #[path = "../../editor/src-tauri/src/storage.rs"]
 mod native_storage;

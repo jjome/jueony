@@ -1,0 +1,189 @@
+use std::fmt;
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use super::model::{WorkspaceChange, WorkspaceCommand, WorkspaceError, WorkspaceState};
+
+const SCHEMA_VERSION: u32 = 1;
+const SNAPSHOT_FILE: &str = "workspaces.json";
+const LOCK_FILE: &str = "workspaces.lock";
+const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug)]
+pub enum WorkspaceStoreError {
+    InvalidDirectory,
+    InvalidEntry,
+    UnsupportedSchema(u32),
+    CorruptSnapshot,
+    TooLarge,
+    Busy,
+    StaleState,
+    Command(WorkspaceError),
+    Io(io::Error),
+}
+
+impl From<io::Error> for WorkspaceStoreError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl fmt::Display for WorkspaceStoreError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use WorkspaceStoreError::*;
+        output.write_str(match self {
+            InvalidDirectory | InvalidEntry => "업무 저장 폴더를 확인하세요.",
+            UnsupportedSchema(_) => "이 버전의 업무 저장 데이터를 열 수 없습니다.",
+            CorruptSnapshot => "업무 저장 데이터를 확인할 수 없습니다.",
+            TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
+            Busy => "다른 창에서 업무를 저장하고 있습니다.",
+            StaleState => "다른 창에서 업무를 변경했습니다. 목록을 다시 읽으세요.",
+            Command(_) => "업무 변경 요청을 적용할 수 없습니다.",
+            Io(_) => "업무 저장 데이터를 읽거나 쓸 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for WorkspaceStoreError {}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot<T> {
+    schema: u32,
+    state: T,
+}
+
+#[derive(Deserialize)]
+struct SnapshotHeader {
+    schema: u32,
+}
+
+pub struct WorkspaceStore {
+    directory: PathBuf,
+    state: WorkspaceState,
+}
+
+impl WorkspaceStore {
+    pub fn open(directory: &Path) -> Result<Self, WorkspaceStoreError> {
+        use std::os::windows::fs::MetadataExt;
+        if !directory.is_absolute() {
+            return Err(WorkspaceStoreError::InvalidDirectory);
+        }
+        let metadata = fs::symlink_metadata(directory)?;
+        if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
+            return Err(WorkspaceStoreError::InvalidDirectory);
+        }
+        let directory = fs::canonicalize(directory)?;
+        let state = load_snapshot(&directory.join(SNAPSHOT_FILE))?;
+        Ok(Self { directory, state })
+    }
+
+    pub fn state(&self) -> &WorkspaceState {
+        &self.state
+    }
+
+    pub fn refresh(&mut self) -> Result<(), WorkspaceStoreError> {
+        self.state = load_snapshot(&self.directory.join(SNAPSHOT_FILE))?;
+        Ok(())
+    }
+
+    pub fn apply(&mut self, command: WorkspaceCommand<'_>) -> Result<WorkspaceChange, WorkspaceStoreError> {
+        let _lock = self.lock_for_write()?;
+        let destination = self.directory.join(SNAPSHOT_FILE);
+        if load_snapshot(&destination)? != self.state {
+            return Err(WorkspaceStoreError::StaleState);
+        }
+        let mut next = self.state.clone();
+        let change = next.apply(command).map_err(WorkspaceStoreError::Command)?;
+        if change != WorkspaceChange::Unchanged {
+            next.advance_revision().map_err(WorkspaceStoreError::Command)?;
+            self.publish(&destination, &next)?;
+            self.state = next;
+        }
+        Ok(change)
+    }
+
+    fn lock_for_write(&self) -> Result<File, WorkspaceStoreError> {
+        let path = self.directory.join(LOCK_FILE);
+        regular_metadata(&path)?;
+        let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+        if !lock.metadata()?.is_file() {
+            return Err(WorkspaceStoreError::InvalidEntry);
+        }
+        match lock.try_lock() {
+            Ok(()) => Ok(lock),
+            Err(TryLockError::WouldBlock) => Err(WorkspaceStoreError::Busy),
+            Err(TryLockError::Error(error)) => Err(WorkspaceStoreError::Io(error)),
+        }
+    }
+
+    fn publish(&self, path: &Path, state: &WorkspaceState) -> Result<(), WorkspaceStoreError> {
+        if !state.is_valid() {
+            return Err(WorkspaceStoreError::CorruptSnapshot);
+        }
+        let data = serde_json::to_vec(&Snapshot { schema: SCHEMA_VERSION, state })
+            .map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+        if data.len() > MAX_SNAPSHOT_BYTES {
+            return Err(WorkspaceStoreError::TooLarge);
+        }
+        let mut staged = NamedTempFile::new_in(&self.directory)?;
+        let file = staged.as_file_mut();
+        file.write_all(&data)?;
+        file.sync_all()?;
+        file.seek(SeekFrom::Start(0))?;
+        if &read_snapshot(file)? != state {
+            return Err(WorkspaceStoreError::CorruptSnapshot);
+        }
+        staged.persist(path).map_err(|error| WorkspaceStoreError::Io(error.error))?;
+        Ok(())
+    }
+}
+
+fn regular_metadata(path: &Path) -> Result<Option<Metadata>, WorkspaceStoreError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_file() => Ok(Some(metadata)),
+        Ok(_) => Err(WorkspaceStoreError::InvalidEntry),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn load_snapshot(path: &Path) -> Result<WorkspaceState, WorkspaceStoreError> {
+    let Some(metadata) = regular_metadata(path)? else {
+        return Ok(WorkspaceState::default());
+    };
+    if metadata.len() > MAX_SNAPSHOT_BYTES as u64 {
+        return Err(WorkspaceStoreError::TooLarge);
+    }
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(WorkspaceStoreError::InvalidEntry);
+    }
+    read_snapshot(file)
+}
+
+fn read_snapshot(read: impl Read) -> Result<WorkspaceState, WorkspaceStoreError> {
+    let mut data = Vec::new();
+    read.take(MAX_SNAPSHOT_BYTES as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_SNAPSHOT_BYTES {
+        return Err(WorkspaceStoreError::TooLarge);
+    }
+    let header: SnapshotHeader = serde_json::from_slice(&data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+    if header.schema != SCHEMA_VERSION {
+        return Err(WorkspaceStoreError::UnsupportedSchema(header.schema));
+    }
+    let Snapshot { state, .. }: Snapshot<WorkspaceState> =
+        serde_json::from_slice(&data).map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+    if !state.is_valid() {
+        return Err(WorkspaceStoreError::CorruptSnapshot);
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

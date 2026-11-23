@@ -1,0 +1,290 @@
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+
+const MAX_WORKSPACES: usize = 128;
+const MAX_THREADS_PER_WORKSPACE: usize = 128;
+const MAX_MESSAGES_PER_THREAD: usize = 1024;
+const MAX_LABEL_BYTES: usize = 512;
+const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct WorkspaceId(u64);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct ThreadId(u64);
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageRole {
+    User,
+    Assistant,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatMessage {
+    role: MessageRole,
+    text: String,
+}
+
+impl ChatMessage {
+    pub fn role(&self) -> MessageRole {
+        self.role
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatThread {
+    id: ThreadId,
+    title: String,
+    messages: Vec<ChatMessage>,
+}
+
+impl ChatThread {
+    pub fn id(&self) -> ThreadId {
+        self.id
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn messages(&self) -> &[ChatMessage] {
+        &self.messages
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Workspace {
+    id: WorkspaceId,
+    name: String,
+    active_thread: ThreadId,
+    threads: Vec<ChatThread>,
+}
+
+impl Workspace {
+    pub fn id(&self) -> WorkspaceId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn active_thread(&self) -> ThreadId {
+        self.active_thread
+    }
+
+    pub fn threads(&self) -> &[ChatThread] {
+        &self.threads
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceState {
+    revision: u64,
+    next_id: u64,
+    active_workspace: Option<WorkspaceId>,
+    workspaces: Vec<Workspace>,
+}
+
+impl Default for WorkspaceState {
+    fn default() -> Self {
+        Self { revision: 0, next_id: 1, active_workspace: None, workspaces: Vec::new() }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum WorkspaceCommand<'a> {
+    CreateWorkspace { name: &'a str },
+    RenameWorkspace { workspace: WorkspaceId, name: &'a str },
+    SwitchWorkspace { workspace: WorkspaceId },
+    CreateThread { workspace: WorkspaceId, title: &'a str },
+    RenameThread { workspace: WorkspaceId, thread: ThreadId, title: &'a str },
+    SwitchThread { workspace: WorkspaceId, thread: ThreadId },
+    AppendMessage { workspace: WorkspaceId, thread: ThreadId, role: MessageRole, text: &'a str },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceChange {
+    WorkspaceCreated(WorkspaceId),
+    ThreadCreated(ThreadId),
+    Updated,
+    Unchanged,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceError {
+    InvalidLabel,
+    InvalidMessage,
+    UnknownWorkspace,
+    ThreadNotInWorkspace,
+    LimitReached,
+    IdExhausted,
+    RevisionExhausted,
+}
+
+impl WorkspaceState {
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn active_workspace(&self) -> Option<WorkspaceId> {
+        self.active_workspace
+    }
+
+    pub fn workspaces(&self) -> &[Workspace] {
+        &self.workspaces
+    }
+
+    pub fn workspace(&self, id: WorkspaceId) -> Option<&Workspace> {
+        self.workspaces.iter().find(|item| item.id == id)
+    }
+
+    pub fn thread(&self, workspace: WorkspaceId, thread: ThreadId) -> Option<&ChatThread> {
+        self.workspace(workspace)?.threads.iter().find(|item| item.id == thread)
+    }
+
+    pub(super) fn apply(&mut self, command: WorkspaceCommand<'_>) -> Result<WorkspaceChange, WorkspaceError> {
+        match command {
+            WorkspaceCommand::CreateWorkspace { name } => self.create_workspace(name),
+            WorkspaceCommand::RenameWorkspace { workspace, name } => {
+                let name = checked_name(name.trim())?;
+                let workspace = self.workspace_mut(workspace)?;
+                Ok(set_if_changed(&mut workspace.name, name.to_owned()))
+            }
+            WorkspaceCommand::SwitchWorkspace { workspace } => {
+                self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?;
+                Ok(set_if_changed(&mut self.active_workspace, Some(workspace)))
+            }
+            WorkspaceCommand::CreateThread { workspace, title } => self.create_thread(workspace, title),
+            WorkspaceCommand::RenameThread { workspace, thread, title } => {
+                let title = checked_name(title.trim())?;
+                let thread = find_thread(self.workspace_mut(workspace)?, thread)?;
+                Ok(set_if_changed(&mut thread.title, title.to_owned()))
+            }
+            WorkspaceCommand::SwitchThread { workspace, thread } => {
+                let workspace = self.workspace_mut(workspace)?;
+                find_thread(workspace, thread)?;
+                Ok(set_if_changed(&mut workspace.active_thread, thread))
+            }
+            WorkspaceCommand::AppendMessage { workspace, thread, role, text } => {
+                if !valid_message(text) {
+                    return Err(WorkspaceError::InvalidMessage);
+                }
+                let thread = find_thread(self.workspace_mut(workspace)?, thread)?;
+                if thread.messages.len() >= MAX_MESSAGES_PER_THREAD {
+                    return Err(WorkspaceError::LimitReached);
+                }
+                thread.messages.push(ChatMessage { role, text: text.to_owned() });
+                Ok(WorkspaceChange::Updated)
+            }
+        }
+    }
+
+    fn create_workspace(&mut self, name: &str) -> Result<WorkspaceChange, WorkspaceError> {
+        let name = name.trim();
+        let name = checked_name(if name.is_empty() { "새 업무" } else { name })?;
+        if self.workspaces.len() >= MAX_WORKSPACES {
+            return Err(WorkspaceError::LimitReached);
+        }
+        let id = self.reserve_ids(2)?;
+        let workspace = WorkspaceId(id);
+        let thread = ThreadId(id + 1);
+        self.workspaces.push(Workspace {
+            id: workspace,
+            name: name.to_owned(),
+            active_thread: thread,
+            threads: vec![ChatThread { id: thread, title: "첫 채팅".to_owned(), messages: Vec::new() }],
+        });
+        self.active_workspace = Some(workspace);
+        Ok(WorkspaceChange::WorkspaceCreated(workspace))
+    }
+
+    fn create_thread(&mut self, workspace: WorkspaceId, title: &str) -> Result<WorkspaceChange, WorkspaceError> {
+        let title = title.trim();
+        let title = checked_name(if title.is_empty() { "새 채팅" } else { title })?;
+        let count = self.workspace(workspace).ok_or(WorkspaceError::UnknownWorkspace)?.threads.len();
+        if count >= MAX_THREADS_PER_WORKSPACE {
+            return Err(WorkspaceError::LimitReached);
+        }
+        let id = ThreadId(self.reserve_ids(1)?);
+        let workspace = self.workspace_mut(workspace)?;
+        workspace.threads.push(ChatThread { id, title: title.to_owned(), messages: Vec::new() });
+        workspace.active_thread = id;
+        Ok(WorkspaceChange::ThreadCreated(id))
+    }
+
+    fn workspace_mut(&mut self, id: WorkspaceId) -> Result<&mut Workspace, WorkspaceError> {
+        self.workspaces.iter_mut().find(|item| item.id == id).ok_or(WorkspaceError::UnknownWorkspace)
+    }
+
+    fn reserve_ids(&mut self, count: u64) -> Result<u64, WorkspaceError> {
+        let first = self.next_id;
+        self.next_id = first.checked_add(count).ok_or(WorkspaceError::IdExhausted)?;
+        Ok(first)
+    }
+
+    pub(super) fn advance_revision(&mut self) -> Result<(), WorkspaceError> {
+        self.revision = self.revision.checked_add(1).ok_or(WorkspaceError::RevisionExhausted)?;
+        Ok(())
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        if self.next_id == 0 || self.workspaces.len() > MAX_WORKSPACES
+            || self.active_workspace.map_or(!self.workspaces.is_empty(), |id| self.workspace(id).is_none())
+        {
+            return false;
+        }
+        let mut ids = HashSet::new();
+        let mut add_id = |id| id > 0 && id < self.next_id && ids.insert(id);
+        self.workspaces.iter().all(|workspace| {
+            add_id(workspace.id.0)
+                && checked_name(&workspace.name).is_ok()
+                && workspace.threads.len() <= MAX_THREADS_PER_WORKSPACE
+                && workspace.threads.iter().any(|thread| thread.id == workspace.active_thread)
+                && workspace.threads.iter().all(|thread| {
+                    add_id(thread.id.0)
+                        && checked_name(&thread.title).is_ok()
+                        && thread.messages.len() <= MAX_MESSAGES_PER_THREAD
+                        && thread.messages.iter().all(|message| valid_message(&message.text))
+                })
+        })
+    }
+}
+
+fn find_thread(workspace: &mut Workspace, id: ThreadId) -> Result<&mut ChatThread, WorkspaceError> {
+    workspace.threads.iter_mut().find(|thread| thread.id == id).ok_or(WorkspaceError::ThreadNotInWorkspace)
+}
+
+fn checked_name(value: &str) -> Result<&str, WorkspaceError> {
+    if value.is_empty() || value.len() > MAX_LABEL_BYTES || value != value.trim()
+        || value.chars().any(char::is_control)
+    {
+        return Err(WorkspaceError::InvalidLabel);
+    }
+    Ok(value)
+}
+
+fn valid_message(text: &str) -> bool {
+    text.len() <= MAX_MESSAGE_BYTES && !text.trim().is_empty() && !text.contains('\0')
+}
+
+fn set_if_changed<T: Eq>(current: &mut T, next: T) -> WorkspaceChange {
+    if *current == next {
+        WorkspaceChange::Unchanged
+    } else {
+        *current = next;
+        WorkspaceChange::Updated
+    }
+}

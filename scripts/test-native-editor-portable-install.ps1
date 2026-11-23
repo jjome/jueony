@@ -8,6 +8,7 @@ param(
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [switch]$GuiSmoke,
     [switch]$ProfileSmoke,
+    [switch]$TabbedPageBreakSmoke,
     [string]$DisposableProfileRoot
 )
 
@@ -15,6 +16,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows) { throw 'Portable installation regression requires Windows.' }
 if ($ProfileSmoke -and !$GuiSmoke) { throw 'Profile smoke requires GUI smoke.' }
+if ($TabbedPageBreakSmoke -and !$GuiSmoke) { throw 'Tabbed page break smoke requires GUI smoke.' }
 
 function Get-LocalExistingItem([string]$Path, [switch]$Directory) {
     $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path, (Get-Location).ProviderPath))
@@ -111,7 +113,7 @@ function Assert-InstalledGui($Install, [string]$Document, [string]$Directory, [s
     } finally { Stop-TestProcess $gui; $gui.Dispose() }
 }
 
-function Invoke-ViewProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
+function Initialize-TestMenu {
     if (!('JueonyPortableQa.Menu' -as [type])) {
         Add-Type -TypeDefinition @'
 using System;
@@ -135,6 +137,8 @@ namespace JueonyPortableQa {
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder title, int size);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr parameter,
             string text, uint flags, uint timeout, out UIntPtr result);
@@ -205,6 +209,14 @@ namespace JueonyPortableQa {
                 SendMessageTimeout(field, 0x000c, UIntPtr.Zero, filename, 2, 1000, out _) != IntPtr.Zero;
         }
 
+        public static int TabCount(IntPtr owner) {
+            IntPtr strip = FindWindowEx(owner, IntPtr.Zero, "SysTabControl32", null);
+            if (strip == IntPtr.Zero ||
+                SendMessageTimeout(strip, 0x1304, UIntPtr.Zero, null, 2, 1000, out UIntPtr count) == IntPtr.Zero)
+                return -1;
+            return (int)count.ToUInt32();
+        }
+
         public static bool SetDialogText(IntPtr dialog, int id, string text) {
             IntPtr field = GetDlgItem(dialog, id);
             return field != IntPtr.Zero &&
@@ -230,6 +242,9 @@ namespace JueonyPortableQa {
 }
 '@
     }
+}
+
+function Invoke-ViewProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
     $folder = Join-Path $KnownProfile 'Jueony/ViewPreferences'
     if (Test-Path -LiteralPath $folder) { throw 'Choose a profile without an existing view snapshot.' }
     $null = New-Item -Path $folder -ItemType Directory -Force
@@ -314,6 +329,51 @@ function Wait-EditorWindow([Diagnostics.Process]$Process, [string]$Title) {
     throw "The editor did not open '$Title'."
 }
 
+function Save-TestDocument([IntPtr]$Window, [Diagnostics.Process]$Process, [string]$Output) {
+    [JueonyPortableQa.Menu]::Invoke($Window, '새 이름으로 저장')
+    $dialog = Wait-EditorWindow $Process '새 파일로 저장'
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    while (![JueonyPortableQa.Menu]::SetFilename($dialog, $Output)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The save filename field was unavailable.' }
+        Start-Sleep -Milliseconds 100
+    }
+    [JueonyPortableQa.Menu]::Command($dialog, 1) # IDOK publishes the selected new path.
+    $null = Wait-EditorWindow $Process "$([IO.Path]::GetFileName($Output)) — Jueony"
+}
+
+function Assert-WindowTabCount([IntPtr]$Window, [int]$Expected) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $count = [JueonyPortableQa.Menu]::TabCount($Window)
+        if ($count -eq $Expected) { return }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Expected $Expected editor tabs, observed $count."
+}
+
+function Invoke-TabbedPageBreakSmoke($Install, [string]$Document, [string]$Directory) {
+    $editor = Start-TestProcess $Install.EditorExecutable @($Document) $Directory
+    try {
+        $title = "$([IO.Path]::GetFileName($Document)) — Jueony"
+        $window = Wait-EditorWindow $editor $title
+        Assert-WindowTabCount $window 1
+        [JueonyPortableQa.Menu]::Invoke($window, '새 문서 탭')
+        Assert-WindowTabCount $window 2
+        $null = Wait-EditorWindow $editor 'Jueony'
+        [JueonyPortableQa.Menu]::Invoke($window, '쪽 나누기')
+        $output = Join-Path $Directory '탭 쪽 나누기.hwpx'
+        Save-TestDocument $window $editor $output
+        $result = Assert-InstalledCli $Install @($output) $Directory -Report
+        if ($result.page_count -ne 2) { throw 'The saved blank tab did not contain exactly two pages after page break.' }
+        [JueonyPortableQa.Menu]::Invoke($window, '현재 문서 탭 닫기')
+        Assert-WindowTabCount $window 1
+        $null = Wait-EditorWindow $editor $title
+        if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) {
+            throw 'The tabbed editor did not close normally.'
+        }
+    } finally { Stop-TestProcess $editor; $editor.Dispose() }
+}
+
 function Invoke-RecoveryProfileSmoke($Install, [string]$Document, [string]$Directory, [string]$KnownProfile) {
     $folder = Join-Path $KnownProfile 'Jueony/NativeRecovery'
     $null = New-Item -Path $folder -ItemType Directory -Force
@@ -346,16 +406,8 @@ function Invoke-RecoveryProfileSmoke($Install, [string]$Document, [string]$Direc
             if ([DateTime]::UtcNow -ge $deadline) { throw 'The recovery prompt did not close.' }
             Start-Sleep -Milliseconds 100
         }
-        [JueonyPortableQa.Menu]::Invoke($owner, '새 이름으로 저장')
-        $dialog = Wait-EditorWindow $editor '새 파일로 저장'
         $output = Join-Path $Directory '복구 검수.hwpx'
-        $deadline = [DateTime]::UtcNow.AddSeconds(10)
-        while (![JueonyPortableQa.Menu]::SetFilename($dialog, $output)) {
-            if ([DateTime]::UtcNow -ge $deadline) { throw 'The save filename field was unavailable.' }
-            Start-Sleep -Milliseconds 100
-        }
-        [JueonyPortableQa.Menu]::Command($dialog, 1) # IDOK publishes the selected new path.
-        $null = Wait-EditorWindow $editor '복구 검수.hwpx — Jueony'
+        Save-TestDocument $owner $editor $output
         $source = Assert-InstalledCli $Install @($Document) $Directory -Report
         $restored = Assert-InstalledCli $Install @($output) $Directory -Report
         if (($source | ConvertTo-Json -Depth 10 -Compress) -cne ($restored | ConvertTo-Json -Depth 10 -Compress)) {
@@ -501,10 +553,10 @@ $pwsh = (Get-Process -Id $PID).Path
 $process = Start-TestProcess $pwsh @('-NoProfile', '-NonInteractive', '-File', $pauseScript, $installer,
     [string]$publisher[0].LineNumber, $upgrade, $upgradeSha, $root, $signal) $scratch
 try {
-    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while (!(Test-Path -LiteralPath $signal)) {
         if ($process.HasExited) { throw "Update child exited before its verified stage: $($process.ExitCode)" }
-        if ([DateTime]::UtcNow -ge $deadline) { throw 'The update did not reach its publication pause in 25 seconds.' }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'The update did not reach its publication pause in 60 seconds.' }
         Start-Sleep -Milliseconds 25
     }
     Stop-TestProcess $process
@@ -526,9 +578,15 @@ $guiStatus = 'NOT_RUN'
 $viewStatus = 'NOT_RUN'
 $workspaceStatus = 'NOT_RUN'
 $recoveryStatus = 'NOT_RUN'
+$tabStatus = 'NOT_RUN'
 if ($GuiSmoke) {
     foreach ($document in $docs) { Assert-InstalledGui $older $document $scratch; Assert-InstalledGui $newer $document $scratch }
     $guiStatus = 'PASS'
+    if ($TabbedPageBreakSmoke -or $ProfileSmoke) { Initialize-TestMenu }
+    if ($TabbedPageBreakSmoke) {
+        Invoke-TabbedPageBreakSmoke $newer $docs[1] $scratch
+        $tabStatus = 'PASS'
+    }
     if ($ProfileSmoke) {
         $profileErrors = @()
         try {
@@ -569,6 +627,7 @@ $reparseOutput = Test-ReparseRejection $root $outputJunction {
     ViewProfileSmoke = $viewStatus
     WorkspaceProfileSmoke = $workspaceStatus
     RecoveryProfileSmoke = $recoveryStatus
+    TabbedPageBreakSmoke = $tabStatus
     ReparseInput = $reparseInput
     ReparseOutput = $reparseOutput
 }

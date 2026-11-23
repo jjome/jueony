@@ -9,11 +9,21 @@
 | 산출물 | SHA-256 |
 |---|---|
 | `kit/package/package.json` | `63086fe7e40b307b815edcafe6a00100d5a1350cbd18610a2a666ffd600d2e17` |
+| `kit/package/jueony-editor-native.exe` | `df3c9e79aa5cacd1e35e3c90898aeccc6ce3c0ba0f93dd7a152cd6f63a464041` |
+| `kit/package/jueony-doc.exe` | `b2d5b2d96d46858c28c78ed1cb58a4a05041e500f0ea8e07c0dd462b15987beb` |
 | `verification-editor-build.json` | `00d273f4072fd0d3af817d2ae82801f2a7fc5966bc35dd0c4796ab46dbbff7e4` |
 | `build.log` | `0e0a62e1e77c8d85496719e7d635141eceaa22fd8f65536f609506881f347d2d` |
 | `release-qa/release-check.json` | `dfc76f2b39f3474fc40ee8ca9dd75692bab5610ae4314493a8b6cc9552ca5cbc` |
 
 `Verify-NativeRelease.ps1 -ProbePage 2`는 `AUTOMATED_PASS`였다. 합성 HWP·HWPX의 2쪽을 검사하고 두 번째 쪽을 1쪽 PDF로 내보냈다. 패키지와 원본 해시를 보존했다. `test-native-editor-association.ps1`은 합성 Open With 등록·제거 파일을 검증했다. 로그는 `association-qa.log`다.
+
+## 설치와 탭·쪽 나누기 GUI
+
+키트에 복사한 `test-native-editor-portable-install.ps1 -GuiSmoke -TabbedPageBreakSmoke -DisposableProfileRoot $profileRoot`에 위 패키지와 신뢰 지문, 합성 HWP·HWPX 및 새 검수 폴더를 지정했다. 첫 실행은 컴파일과 병행하는 동안 설치 게시 직전의 검증본을 기다리는 25초 제한에 도달했다. 해당 제한을 60초로 늘리고 새 작업 폴더에서 다시 실행했다.
+
+재실행은 `PASS`였다. 강제 중단 직후 이전 설치가 계속 열렸고 재시도 후 두 설치판의 해시, HWP·HWPX 창 제목과 정상 종료를 확인했다. 두 설치판은 같은 릴리스 바이트를 사용했다. 실제 탭 컨트롤에서 탭 수 1→2를 확인한 뒤 새 탭에서 쪽 나누기 메뉴를 실행했다. Windows 저장 대화상자에서 새 HWPX를 저장했고 설치 CLI는 2쪽을 보고했다. 새 탭을 닫으니 탭 수가 1로 돌아오고 원문 제목이 나타났다. 두 합성 입력의 해시는 유지됐다.
+
+`gui-retry.log` SHA-256은 `2507a535a6d34725eb351f3c9a8cc747fd57688c22bff463535d9ceebd19726c`, `gui-retry/탭 쪽 나누기.hwpx` SHA-256은 `d88ea85803eff3ea01b87e93c5242d5de0b00c8003746af7f20fd488c2a72527`이다. 정션 생성 제한으로 재분석 지점 두 검사는 `NOT_RUN`이었다.
 
 ## 이전 스키마의 저장 경로
 

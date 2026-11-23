@@ -62,4 +62,6 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 `-ProfileSmoke`를 `-GuiSmoke`와 함께 지정하면 합성 schema 1 보기·업무 스냅샷을 같은 폐기 프로필에 만들고 GUI에서 실제 저장을 시도한다. 합성 HWPX 복구 스냅샷도 시작 복구 메뉴에서 열어 새 HWPX로 저장하고, CLI로 원본과 저장본을 대조한다. 보기·업무 검사는 보기 설정 저장 명령을 제공하는 릴리스와 Known Folder 내 원자적 파일 교체 권한이 필요하다. 성공한 스냅샷과 복구 문서는 검수 폴더에 남긴다.
 
+탭과 쪽 나누기 명령을 제공하는 릴리스에서는 `-GuiSmoke -TabbedPageBreakSmoke`로 새 탭의 쪽 나누기를 검사할 수 있다. 원본을 연 뒤 빈 탭에 쪽 나누기를 삽입하고 새 HWPX로 저장한다. CLI에서 저장본이 2쪽인지 확인하고, 새 탭을 닫은 뒤 원래 문서 제목과 원본 해시를 대조한다.
+
 실제 Windows 릴리스 바이트의 두 시험 버전에서 검증한 설치를 게시 직전에 중단했다. 이전 버전으로 HWP·HWPX를 다시 열고, 재시도해 새 버전을 설치했다. `build/rhwp-wrap/test-native-editor-portable-install.log` SHA-256은 `88a1a217289ef41f15c634eb5a7d19cad6a39fc75a9e1313ccce5a42807b92b3`다. 실제 GUI와 정션 검사는 보고서에 미실행으로 표시했다.

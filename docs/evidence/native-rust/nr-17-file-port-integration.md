@@ -28,3 +28,17 @@ cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --bin jueony-editor-native -- window::recovery_process_test::forced_editor_exit_restores_both_native_formats --exact --ignored --nocapture
 cargo test --locked --offline --jobs 1 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::window_tabs_test::native_document_view_restores_only_for_the_bound_file_and_workspace --exact --nocapture
 ```
+
+## 81d2abc5 중첩 셀·인쇄 통합
+
+고정 main `81d2abc5fa886362090fc178f4889d2f0aaf2c29`를 이전 후보 `9fa73aabecb042fbcd05dc654e20f3d3e91982cf`에 병합했다. 병합 커밋은 `66346a41ec92829e5d036b2d7c931d3b21aea6c7`이다. 겹친 어댑터는 자동 병합됐고, `ContentLoss` 매핑과 새 중첩 셀 해석 포트를 함께 유지한다. 이 기준에 대한 공유 Window 소스의 후보 변경은 없다.
+
+중첩 AUTO 시료에서 변환 거절 전후와 HWPX 복구 후 동일한 중첩 셀 경로의 페이지와 선택 사각형을 대조한다. 원본 바인딩 및 SHA-256과 기존 대상 SHA-256 검사도 함께 실행한다. 로그 경로는 `build/nr-17/integration-81d2`다.
+
+현재 `rhwp-wrap`, 앱 라이브러리 및 Win32 테스트를 Windows GNU 캐시 의존성에 링크해서 다시 빌드했다. 파일·복구·변환 9개와 별도 Win32·인쇄 표적 5개가 통과했다. `isolated-recovery.log`는 양형식 강제 종료 복구를 기록한다. `isolated-f5.log`는 두 형식의 중첩 셀 캐럿과 F5 블록 재열기를 기록한다. `isolated-print-dialog.log`, `print-order.log`, `print-memory.log`는 인쇄 옵션 선택·취소, 승인 범위 내 홀짝·역순, 스풀 없이 메모리 DC에서 페이지 순서가 유지되는 것을 기록한다.
+
+```powershell
+cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target
+cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- window::window_tabs_test::native_nested_caret_and_f5_block_restore_in_both_formats --exact --nocapture
+cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native -- print_dialog::tests::page_order_dialog_accepts_radio_checkbox_and_cancel_clicks --exact --nocapture
+```

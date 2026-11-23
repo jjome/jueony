@@ -6,7 +6,9 @@ use jueony_editor_native::{
     TextRange, open,
 };
 use sha2::{Digest, Sha256};
-use jueony_editor_native::view_preferences::DocumentContentFingerprint;
+use jueony_editor_native::view_preferences::{
+    CellCoordinate, CellTablePath, DocumentContentFingerprint, NestedTableOwner,
+};
 use std::{fs, os::windows::fs::OpenOptionsExt, path::Path};
 
 const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
@@ -244,6 +246,17 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     assert_eq!(editor.view_source(version).unwrap(), binding);
     let expected = document_structure(&editor, version);
     assert_nested_page(&expected);
+    let anchor = CellCoordinate { row: 0, column: 0 };
+    let root = editor.tables(version, FIRST).unwrap()[0];
+    let path = CellTablePath::new(root, &[NestedTableOwner {
+        cell: CellCoordinate { row: 1, column: 0 },
+        paragraph: 1,
+        control: 0,
+    }]).unwrap();
+    let view = editor.cell_view_resolver(version).unwrap().block(&path, anchor, anchor)
+        .expect("nested selection resolves in the bound document");
+    assert_eq!(view.0, 0);
+    assert_eq!(view.1.len(), 1);
 
     let absent = dir.path().join("nested-auto.hwp");
     assert_eq!(editor.save_new_file(version, absent.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
@@ -258,6 +271,7 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     assert_eq!(Sha256::digest(fs::read(occupied).unwrap()), target_hash);
     assert_eq!(fs::read(&source).unwrap(), NESTED_AUTO);
     assert_eq!(editor.view_source(version).unwrap(), binding);
+    assert_eq!(editor.cell_view_resolver(version).unwrap().block(&path, anchor, anchor), Some(view.clone()));
 
     let store = DraftRecovery::open(dir.path()).unwrap();
     let snapshot = DraftSnapshot::capture(&editor, version, DocumentFormat::Hwpx).unwrap();
@@ -265,6 +279,7 @@ fn nested_table_conversion_loss_keeps_source_binding_and_target_bytes() {
     let mut recovery = open();
     let restored = store.read(&id).unwrap().unwrap().restore(&mut recovery).unwrap();
     assert_eq!(document_structure(&recovery, restored), expected);
+    assert_eq!(recovery.cell_view_resolver(restored).unwrap().block(&path, anchor, anchor), Some(view));
     assert_eq!(recovery.encode_document(restored, DocumentFormat::Hwp), Err(DocumentError::ContentLoss));
 
     let original_binding = editor.save_document(version).unwrap();

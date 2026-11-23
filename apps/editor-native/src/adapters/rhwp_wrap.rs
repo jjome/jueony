@@ -105,11 +105,11 @@ fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
     }
 }
 
-fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
+pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
 
-fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
+pub(crate) fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
     TableAddress { anchor: app_paragraph(table.anchor), control: table.control }
 }
 
@@ -142,7 +142,7 @@ fn read_error(_: ReadDocumentError) -> DocumentError {
     DocumentError::InvalidRange
 }
 
-fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
+pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 

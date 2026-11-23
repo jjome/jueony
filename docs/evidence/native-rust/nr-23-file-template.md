@@ -33,3 +33,11 @@ Windows GNU 앱을 빌드했고 `modal-tests.exe nr23_win32` 1개와 `latest-lib
 `form-e2e-tests.exe native_business_form_menu_saves_only_approved_new_paths --include-ignored --test-threads=1`이 격리 Win32 데스크톱에서 통과했다. 테스트는 실제 업무 메뉴에 명령을 보내고 임시 프로필의 정의를 선택한다. 변수·검토 창을 거친 후 실제 Shell 파일 저장 대화 상자를 연다. 파일 미연결 문서는 저장 안내를 표시하고, 승인 취소 때 저장 창을 열지 않는다. 승인 뒤 저장 창을 취소하면 새 파일이 생기지 않는다. 기존 파일 이름은 실제 대상 검사에서 거절했다. 두 형식의 새 사본을 재열어 결과를 확인했고, 기존 대상 바이트와 원본 SHA-256, 활성 문서의 파일 경로와 리비전은 유지됐다.
 
 로그는 `build/rhwp-wrap/nr23-form-menu/form-e2e-result.log`에 있다. 임시 프로필과 저장 창 구동 코드는 테스트 빌드에서만 사용한다.
+
+## 837175fd 양식 UI 합류 후보
+
+이미 합류한 셀·구역 커밋을 기준 브랜치에서 사용하고 양식 복제 전용 커밋 4개만 적용했다. 실제 업무 창 테스트에서 합성 HWP·HWPX 원본, 업무 정의, 변수 입력, 승인·취소, Shell 저장 경로 선택을 실행한다. 사본 저장 뒤 활성 원본에서 실제 Undo 명령을 보내 원본 본문·리비전·SHA-256을 대조한다. 사본 저장 자체가 활성 원본의 편집 이력에 들어가지 않는 동작을 확인한다.
+
+표적 명령은 `modal-tests.exe native_business_form_menu_saves_only_approved_new_paths --include-ignored --test-threads=1`이다. 같은 테스트 바이너리에서 기존 DOCX, PDF 및 복합 Office 참고자료 승인과 메뉴 ID를 따로 실행한다. 로그는 `build/rhwp-wrap/nr23-837/verification.log`와 `desktop.log`에 있다.
+
+Windows GNU 앱 빌드와 양식 업무 창 종단간 검사 1개, 셀·구역 모달 1개, NR-23 라이브러리 6개가 통과했다. 기존 DOCX·PDF·복합 Office 자료 승인과 메뉴 ID는 각각 1개 통과했다. 기본 샌드박스에서 격리 데스크톱 생성은 접근 거부됐으며 권한을 받은 재실행 결과는 desktop.log에 있다. 이 후보의 기준은 요청된 837175fd다.

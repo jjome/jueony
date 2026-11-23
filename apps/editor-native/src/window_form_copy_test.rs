@@ -121,9 +121,13 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             let saved = editor.open_file(target).unwrap();
             assert!(editor.encode_document(saved, format).is_ok());
             assert_eq!(editor.paragraph(saved, paragraph).unwrap(), "상태: 검토 완료");
+            unsafe {
+                SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), Some(LPARAM(0)));
+            }
             let view = window.state.preview.borrow();
             assert_eq!(view.file_path(), Some(source.as_path()));
             assert_eq!(view.paragraph_snapshot().unwrap().version, original_version);
+            assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: PLACEHOLDER");
             assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
         }
         MACRO_TEST_PROFILE.set(None);

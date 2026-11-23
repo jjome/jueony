@@ -53,6 +53,8 @@ mod window_document_view;
 use window_document_view::DocumentViewBinding;
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
+#[path = "window_table_calculation.rs"]
+mod window_table_calculation;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -557,6 +559,7 @@ impl WindowState {
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -1488,6 +1491,7 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::CalculateTableCell.set_available(menu, preview.is_some_and(|preview| preview.calculation_target().is_some()));
         MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
         let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
         for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {

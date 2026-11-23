@@ -28,6 +28,10 @@ use crate::text_store::{LocatedPendingEdit, TextSnapshot};
 #[cfg(test)]
 use crate::text_store::ParagraphSnapshot;
 
+#[path = "preview_table_calculation.rs"]
+mod table_calculation;
+
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 

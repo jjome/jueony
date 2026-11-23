@@ -81,6 +81,7 @@ pub(crate) enum MenuCommand {
     FillTableDatesDaily,
     FillTableDatesMonthly,
     FillTableDatesYearly,
+    CalculateTableCell,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -135,6 +136,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
+        (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
         (MenuCommand::FillTableDatesDaily, w!("날짜 채우기 (하루씩)...")),
         (MenuCommand::FillTableDatesMonthly, w!("날짜 채우기 (한 달씩)...")),

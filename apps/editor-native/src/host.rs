@@ -264,6 +264,13 @@ impl Host {
         self.editing.fill_table_formulas(doc, version, request)
     }
 
+    pub(crate) fn preview_table_calculation(
+        &self, version: DocumentVersion, target: CellParagraph, formula: &str,
+        precision: crate::model::TablePrecision, group_thousands: bool,
+    ) -> Result<String, DocumentError> {
+        self.editing.preview_table_calculation(self.current_document(version)?, target, formula, precision, group_thousands)
+    }
+
     pub(crate) fn preview_table_dates(
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
     ) -> Result<Vec<String>, DocumentError> {

@@ -62,3 +62,13 @@ jueony-workspace inspect <existing-profile-directory>
 같은 변경에서 업무 저장 라이브러리 검사 18건을 다시 실행했으며 모두 통과했다. 로그는 `build/rhwp-wrap/nr18-legacy-cli-store.log`에 있다.
 
 전용 WebView 내보내기 계약 적용 후 같은 CLI 검사에서 3건이 통과했다. 래퍼 없는 JSON, 다른 형식, 미지원 버전, 중복 키, 지원하지 않는 필드, 객체 대신 위치 배열을 넣은 입력, `.json` 외의 원본을 거절했다. 잘못된 JSON의 SHA-256을 정확히 제공해도 대상에 파일을 만들지 않았고 원본을 보존했다. CLI 로그는 `build/rhwp-wrap/nr18-webview-export-cli.log`, 저장 계층 로그는 `build/rhwp-wrap/nr18-webview-export-store.log`에 있다. 검사에는 합성 내보내기와 임시 프로필만 사용했다.
+
+### 합성 내보내기 왕복 검사
+
+```powershell
+pwsh -NoProfile -File scripts/Test-NativeWorkspaceExport.ps1 -Executable <jueony-workspace.exe>
+```
+
+독립 PowerShell 검사기는 메모리에서 구형 레코드를 만들고, 공개 형식의 지원 필드만 골라 UTF-8 JSON으로 쓴다. 같은 실행기로 `preview`, `import`, 새 프로세스의 `inspect`를 호출한다. PowerShell에서 계산한 원본 SHA-256과 미리 보기의 값, 새 프로세스의 업무 요약, 메시지 소유 관계, 별도 프로필 격리와 원본 보존을 검사한다. 실제 테스트는 통과했다. 로그는 `build/rhwp-wrap/nr18-synthetic-export.log`이며 생성된 합성 파일은 로그의 `evidenceDirectory`에 남는다.
+
+이 검사기는 합성 파일만 만든다. 기존 WebView 설치에서 실제 사용자 레코드를 추출하는 내보내기 기능은 지원되지 않는다.

@@ -7,6 +7,7 @@ mod nested_cell;
 mod body_fonts;
 mod columns;
 mod header_footer;
+mod master_page;
 mod page_break;
 mod page_setup;
 mod section_tabs;

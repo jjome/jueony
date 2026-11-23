@@ -18,16 +18,19 @@ fn scoped_cell_find_on_native_desktop() {
             CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), std::ptr::null(), 0, 0x0087, std::ptr::null())
         };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        let result = std::panic::catch_unwind(exercise_scoped_find);
+        let result = std::panic::catch_unwind(|| {
+            exercise_scoped_find(DocumentFormat::Hwp, "hwp");
+            exercise_scoped_find(DocumentFormat::Hwpx, "hwpx");
+        });
         (desktop.0.addr(), result)
     }).join().unwrap();
     assert!(unsafe { CloseDesktop(HANDLE(address as *mut _)) }.as_bool(), "{}", Error::from_thread());
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
 }
 
-fn exercise_scoped_find() {
+fn exercise_scoped_find(format: DocumentFormat, extension: &str) {
     let scratch = tempfile::tempdir().unwrap();
-    let file = scratch.path().join("scoped-search.hwpx");
+    let file = scratch.path().join("scoped-search").with_extension(extension);
     let mut editor = open();
     let version = editor.open_document(include_bytes!("../tests/fixtures/nested-cell-search.hwpx")).unwrap();
     let direct = editor.source_locations(version).unwrap().find_map(|source| match source {
@@ -38,7 +41,8 @@ fn exercise_scoped_find() {
         version, range: CellTextRange { paragraph: direct, bytes: 0..0 }, replacement: "직접한📝",
     }).unwrap().version;
     let direct_caret = editor.cell_caret_rect(version, CellTextPosition { paragraph: direct, byte: 0 }).unwrap();
-    std::fs::write(&file, editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
+    let original = editor.encode_document(version, format).unwrap();
+    std::fs::write(&file, &original).unwrap();
 
     let window = Window::create().unwrap();
     window.state.enable_document_tabs(window.hwnd).unwrap();
@@ -89,7 +93,7 @@ fn exercise_scoped_find() {
     command(IDOK.0 as u32);
     assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().anchor, Some(0));
     assert!(window.state.close_find_dialog());
-    window.state.open_document_path(window.hwnd, file);
+    window.state.open_document_path(window.hwnd, file.clone());
     let (width, height) = window.state.document_viewport(window.hwnd).unwrap();
     let page = window.state.view.get().page(width, height, window.state.preview.borrow().sheet());
     let scale = f64::from(dpi(window.hwnd)) / 96.0;
@@ -153,5 +157,6 @@ fn exercise_scoped_find() {
     command(psh2);
     assert!(text().contains("직접가"));
     assert!(text().contains("가📝가"));
-    println!("Ctrl+F/H, native scope selection, exact match draw calls, nested navigation, F5 block coexistence, replacements, protected cell, Undo/Redo");
+    assert_eq!(std::fs::read(file).unwrap(), original);
+    println!("{extension}: Ctrl+F/H, native scope selection, exact match draw calls, nested navigation, F5 block coexistence, replacements, protected cell, Undo/Redo");
 }

@@ -628,6 +628,12 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn project_table_cells(
+        &self, document: &EngineDocument<E>, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        self.engine.project_table_cells(&document.document, pages)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,

@@ -783,6 +783,15 @@ impl DocumentEngine for RhwpWrap {
         Ok(PageLayout { total_pages: layout.total_pages, pages })
     }
 
+    fn project_table_cells(
+        &self, document: &Document, pages: Range<u32>,
+    ) -> Result<Vec<rhwp_wrap::TableCellPage>, DocumentError> {
+        document.project_table_cells(PageRange(pages)).map_err(|error| match error {
+            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
+            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
+        })
+    }
+
     fn pdf(&self, document: &Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
         document.export_pdf(PageRange(pages)).map_err(|error| match error {
             rhwp_wrap::PdfExportError::InvalidPageRange => DocumentError::InvalidPageRange,

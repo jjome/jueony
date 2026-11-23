@@ -1,0 +1,348 @@
+use ::rhwp::model::{
+    bin_data::BinDataType,
+    control::Control,
+    document::{Document as EngineModel, Section},
+    image::Picture,
+    page::PageAreas,
+    raw_provenance::section_model_digest,
+};
+use ::rhwp::parser::tags::HWPTAG_DOCUMENT_PROPERTIES;
+use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+use ::rhwp::serializer::doc_info::serialize_doc_info;
+use ::rhwp::DocumentCore;
+use std::io::Cursor;
+
+use super::preservation::{
+    character_shapes, copy_section_model, document_resource_state, other_section_state,
+    raw_section_can_rebuild, resource_state_without_new_asset,
+};
+use super::{body_paragraph, page_rect, structurally_editable_paragraph, EngineDocument};
+use crate::{BodyParagraph, BodyPngPicture, EditDocumentError, PageLength, PictureAddress, PictureError, Rect, TextPosition};
+
+const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_PNG_SIDE: u32 = 4096;
+const MAX_DECODED_BYTES: usize = MAX_PNG_SIDE as usize * MAX_PNG_SIDE as usize * 4;
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+impl EngineDocument {
+    pub(crate) fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
+        let parent = body_paragraph(&self.core, paragraph).ok_or(PictureError::ParagraphNotFound)?;
+        Ok(parent.controls.iter().enumerate().filter_map(|(control, node)| {
+            matches!(node, Control::Picture(_)).then_some(PictureAddress { anchor: paragraph, control })
+        }).collect())
+    }
+
+    pub(crate) fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
+        let picture = body_picture(&self.core, address)?;
+        if picture.image_attr.external_path.is_some() {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let asset = picture_asset(&self.core, picture.image_attr.bin_data_id).ok_or(PictureError::ImageLoadFailed)?;
+        let png = asset.data.load_limited(MAX_PNG_BYTES).ok_or(PictureError::ImageLoadFailed)?;
+        let (natural_width_px, natural_height_px) = validate_static_png(&png)?;
+        Ok(BodyPngPicture {
+            width: PageLength(picture.common.width), height: PageLength(picture.common.height),
+            natural_width_px, natural_height_px, inline: picture.common.treat_as_char, png,
+        })
+    }
+
+    pub(crate) fn insert_inline_png(
+        &mut self,
+        at: TextPosition,
+        width: PageLength,
+        height: PageLength,
+        bytes: &[u8],
+    ) -> Result<PictureAddress, PictureError> {
+        let paragraph = structurally_editable_paragraph(&self.core, at.paragraph).map_err(|error| match error {
+            EditDocumentError::ParagraphNotFound => PictureError::ParagraphNotFound,
+            _ => PictureError::UnsupportedContent,
+        })?;
+        let start = paragraph.text.get(..at.byte).ok_or(PictureError::InvalidPosition)?.chars().count();
+        let styles = character_shapes(paragraph).ok_or(PictureError::UnsupportedContent)?;
+        let count = paragraph.char_count.checked_add(8).ok_or(PictureError::UnsupportedContent)?;
+
+        let document = self.core.document();
+        let section = &document.sections[at.paragraph.section];
+        let settings = self.section_page_setup(at.paragraph.section).map_err(|_| PictureError::InvalidSize)?;
+        if !super::page_setup::valid_geometry(settings) || section.section_def.text_direction != 0
+            || section.paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
+                matches!(control, Control::ColumnDef(columns) if columns.column_count > 1)
+            })
+        {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let area = PageAreas::from_page_def(&section.section_def.page_def).body_area;
+        if width.0 == 0 || width.0 > area.width() as u32 || height.0 == 0 || height.0 > area.height() as u32 {
+            return Err(PictureError::InvalidSize);
+        }
+        let (natural_width, natural_height) = validate_static_png(bytes)?;
+        if document.bin_data_content.len() >= usize::from(u16::MAX)
+            || document.bin_data_content.iter().any(|asset| asset.id == u16::MAX)
+            || document.doc_info.bin_data_list.iter().any(|asset| asset.storage_id == u16::MAX)
+        {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) || !doc_info_can_rebuild(document) {
+            return Err(PictureError::UnsupportedContent);
+        }
+        expected.paragraphs[at.paragraph.paragraph].align_ctrl_data_records();
+        let resource_state = document_resource_state(document);
+        let neighbors = other_section_state(document, at.paragraph.section);
+        let new_asset_position = document.bin_data_content.len() as u16 + 1;
+        let BodyParagraph { section, paragraph } = at.paragraph;
+        let mut address = None;
+        self.atomic_edit(|core| {
+            core.insert_picture_native(section, paragraph, start, &[], bytes, width.0, height.0,
+                natural_width, natural_height, "png", "", None, None)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let parent = body_paragraph(core, at.paragraph).ok_or(EditDocumentError::EditFailed)?;
+            let control = parent.controls.iter().position(|node| matches!(node, Control::Picture(_)))
+                .ok_or(EditDocumentError::EditFailed)?;
+            core.set_picture_properties_native(section, paragraph, control, r#"{"treatAsChar":true}"#)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let target = PictureAddress { anchor: at.paragraph, control };
+            let picture = body_picture(core, target).map_err(|_| EditDocumentError::EditFailed)?;
+            let parent = body_paragraph(core, at.paragraph).ok_or(EditDocumentError::EditFailed)?;
+            if !picture.common.treat_as_char || picture.common.width != width.0 || picture.common.height != height.0
+                || picture.img_dim != (natural_width * 75, natural_height * 75)
+                || picture.image_attr.bin_data_id != new_asset_position
+                || parent.control_text_positions().get(control) != Some(&start)
+                || parent.char_count != count || character_shapes(parent).as_ref() != Some(&styles)
+                || !reconstructed_section_matches(expected, &core.document().sections[section], target)
+                || other_section_state(core.document(), section) != neighbors
+                || resource_state_without_new_asset(core.document()).as_ref() != Some(&resource_state)
+                || !inserted_png_matches(core, new_asset_position, bytes)
+                || !fits_body_layout(core, target, (width, height))?
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            address = Some(target);
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PictureError::RecoveryFailed,
+            _ => PictureError::UpdateFailed,
+        })?;
+        address.ok_or(PictureError::UpdateFailed)
+    }
+}
+
+fn doc_info_can_rebuild(document: &EngineModel) -> bool {
+    let original = &document.doc_info;
+    if original.raw_stream.is_none() {
+        return true;
+    }
+    let mut regenerated = original.clone();
+    regenerated.raw_stream = None;
+    let before = serialize_doc_info(original, &document.doc_properties);
+    let after = serialize_doc_info(&regenerated, &document.doc_properties);
+    if before == after {
+        return true;
+    }
+
+    // A body edit updates the typed caret independently of the original raw
+    // DocInfo. Its first standard record holds 14 bytes of document fields
+    // then 12 bytes of caret coordinates. Only that cached caret may differ.
+    const PROPERTIES_HEADER_BYTES: usize = 4;
+    const PROPERTIES_CARET_OFFSET: usize = PROPERTIES_HEADER_BYTES + 14;
+    const PROPERTIES_END: usize = PROPERTIES_HEADER_BYTES + 26;
+    let properties_header = ((26u32 << 20) | u32::from(HWPTAG_DOCUMENT_PROPERTIES)).to_le_bytes();
+    before.len() >= PROPERTIES_END && before.len() == after.len()
+        && before.starts_with(&properties_header)
+        && before[..PROPERTIES_CARET_OFFSET] == after[..PROPERTIES_CARET_OFFSET]
+        && before[PROPERTIES_END..] == after[PROPERTIES_END..]
+}
+
+fn validate_static_png(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+    if bytes.len() > MAX_PNG_BYTES {
+        return Err(PictureError::ImageLimit);
+    }
+    let invalid = PictureError::InvalidPng;
+    let chunks = bytes.strip_prefix(PNG_SIGNATURE).ok_or(invalid)?;
+    if chunks.get(..8) != Some(b"\0\0\0\x0dIHDR") {
+        return Err(invalid);
+    }
+    let width = u32::from_be_bytes(chunks.get(8..12).ok_or(invalid)?.try_into().map_err(|_| invalid)?);
+    let height = u32::from_be_bytes(chunks.get(12..16).ok_or(invalid)?.try_into().map_err(|_| invalid)?);
+    if width == 0 || height == 0 {
+        return Err(invalid);
+    }
+    if width > MAX_PNG_SIDE || height > MAX_PNG_SIDE {
+        return Err(PictureError::ImageLimit);
+    }
+    let mut tail = chunks;
+    loop {
+        let len = u32::from_be_bytes(tail.get(..4).ok_or(invalid)?.try_into().map_err(|_| invalid)?) as usize;
+        let name = tail.get(4..8).ok_or(invalid)?;
+        tail = tail.get(len.checked_add(12).ok_or(invalid)?..).ok_or(invalid)?;
+        match name {
+            b"acTL" | b"fcTL" | b"fdAT" => return Err(PictureError::UnsupportedContent),
+            b"IEND" if len == 0 && tail.is_empty() => break,
+            b"IEND" => return Err(invalid),
+            _ => {}
+        }
+    }
+
+    let mut decoder = png::Decoder::new_with_limits(Cursor::new(bytes), png::Limits { bytes: MAX_DECODED_BYTES });
+    decoder.set_ignore_text_chunk(true);
+    decoder.set_transformations(png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| invalid)?;
+    let size = reader.output_buffer_size().filter(|&size| size <= MAX_DECODED_BYTES).ok_or(PictureError::ImageLimit)?;
+    let frame = reader.next_frame(&mut vec![0; size]).map_err(|_| invalid)?;
+    reader.finish().map_err(|_| invalid)?;
+    if (frame.width, frame.height) != (width, height) {
+        return Err(invalid);
+    }
+    Ok((width, height))
+}
+
+fn body_picture(core: &DocumentCore, address: PictureAddress) -> Result<&Picture, PictureError> {
+    let paragraph = body_paragraph(core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;
+    match paragraph.controls.get(address.control) {
+        Some(Control::Picture(picture)) => Ok(picture),
+        _ => Err(PictureError::PictureNotFound),
+    }
+}
+
+fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {
+    core.document().bin_data_content.get(usize::from(position.checked_sub(1)?))
+}
+
+fn inserted_png_matches(core: &DocumentCore, position: u16, bytes: &[u8]) -> bool {
+    let Some(asset) = picture_asset(core, position) else { return false };
+    let Some(record) = core.document().doc_info.bin_data_list.last() else { return false };
+    record.data_type == BinDataType::Embedding && record.storage_id == asset.id && asset.extension == "png"
+        && asset.data.load_limited_shared(MAX_PNG_BYTES).is_some_and(|data| data.as_ref() == bytes)
+}
+
+fn reconstructed_section_matches(mut expected: Section, after: &Section, target: PictureAddress) -> bool {
+    let mut actual = copy_section_model(after);
+    let parent = &mut actual.paragraphs[target.anchor.paragraph];
+    parent.controls.remove(target.control);
+    if parent.ctrl_data_records.get(target.control).is_none_or(Option::is_some) {
+        return false;
+    }
+    parent.ctrl_data_records.remove(target.control);
+    let baseline = &mut expected.paragraphs[target.anchor.paragraph];
+    baseline.char_count = parent.char_count;
+    baseline.char_offsets.clone_from(&parent.char_offsets);
+    baseline.char_shapes.clone_from(&parent.char_shapes);
+    for (expected, actual) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+        expected.line_segs.clone_from(&actual.line_segs);
+        expected.layout_only_fill_lines = actual.layout_only_fill_lines;
+        expected.hwpx_axis_shift = actual.hwpx_axis_shift;
+    }
+    section_model_digest(&expected) == section_model_digest(&actual)
+}
+
+fn fits_body_layout(core: &DocumentCore, address: PictureAddress, size: (PageLength, PageLength)) -> Result<bool, EditDocumentError> {
+    let mut count = 0;
+    for index in 0..core.page_count() {
+        let tree = core.build_page_render_tree(index).map_err(|_| EditDocumentError::EditFailed)?;
+        check_picture_box(&tree.root, address, size, None, &mut count)?;
+    }
+    Ok(count == 1)
+}
+
+fn check_picture_box(
+    node: &RenderNode,
+    address: PictureAddress,
+    size: (PageLength, PageLength),
+    body: Option<Rect>,
+    count: &mut usize,
+) -> Result<(), EditDocumentError> {
+    if !node.visible || node.editor_only {
+        return Ok(());
+    }
+    let body = match &node.node_type {
+        RenderNodeType::Body { .. } => Some(page_rect(node.bbox)),
+        RenderNodeType::Image(image) if image.section_index == Some(address.anchor.section)
+            && image.para_index == Some(address.anchor.paragraph)
+            && image.control_index == Some(address.control)
+            && image.header_footer_ref.is_none() && image.cell_index.is_none()
+            && image.fill_mode.is_none() => {
+                let bbox = page_rect(node.bbox);
+                let tolerance = 0.02;
+                let (PageLength(width), PageLength(height)) = size;
+                let body = body.ok_or(EditDocumentError::EditFailed)?;
+                if (bbox.width - f64::from(width) / 75.0).abs() > tolerance
+                    || (bbox.height - f64::from(height) / 75.0).abs() > tolerance
+                    || bbox.x < body.x - tolerance || bbox.y < body.y - tolerance
+                    || bbox.x + bbox.width > body.x + body.width + tolerance
+                    || bbox.y + bbox.height > body.y + body.height + tolerance
+                {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                *count += 1;
+                return Ok(());
+            }
+        _ => body,
+    };
+    for child in &node.children {
+        check_picture_box(child, address, size, body, count)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
+    const SECOND: BodyParagraph = BodyParagraph { section: 0, paragraph: 1 };
+    const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    fn encode_pixel(rgb: [u8; 3]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&rgb).unwrap();
+        writer.finish().unwrap();
+        bytes
+    }
+
+    #[test]
+    fn inserting_an_inline_picture_after_an_astral_scalar_keeps_an_earlier_asset() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        document.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.inner.core.split_paragraph_native(0, 0, 3, None).unwrap();
+        document.inner.core.insert_text_native(0, 1, 0, "이웃본문").unwrap();
+        let other = encode_pixel([245, 0, 34]);
+        let existing = document.insert_inline_png(TextPosition { paragraph: SECOND, byte: 0 }, PageLength(750), PageLength(750), &other).unwrap();
+        let png = encode_pixel([0, 9, 245]);
+        let position = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        let size = (PageLength(1_800), PageLength(1_200));
+        let picture = document.insert_inline_png(position, size.0, size.1, &png).unwrap();
+        assert_eq!(picture.anchor, FIRST);
+        assert_eq!(document.body_png_picture(existing).unwrap().png, other);
+        for format in FORMATS {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let own = reopened.pictures_in_paragraph(FIRST).unwrap()[0];
+            let previous = reopened.pictures_in_paragraph(SECOND).unwrap()[0];
+            assert_eq!(reopened.body_png_picture(own).unwrap().png, png);
+            assert_eq!(reopened.body_png_picture(previous).unwrap().png, other);
+            assert_eq!(reopened.paragraph_text(SECOND).unwrap(), "이웃본문");
+            let core = &reopened.inner.core;
+            assert_eq!(body_paragraph(core, FIRST).unwrap().control_text_positions()[own.control], 2);
+            assert!(fits_body_layout(core, own, size).unwrap());
+        }
+    }
+
+    #[test]
+    fn nonfitting_inline_picture_rolls_back_asset_registration_and_paragraph() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let png = encode_pixel([0, 9, 245]);
+        document.inner.core.insert_text_native(0, 0, 0, "앞🙂뒤").unwrap();
+        document.inner.core.apply_para_format_native(0, 0, r#"{"marginLeft":8000}"#).unwrap();
+        let setup = document.section_page_setup(0).unwrap();
+        let width = setup.paper_width.0 - setup.margins.left.0 - setup.margins.right.0 - setup.margins.gutter.0;
+        let before = FORMATS.map(|format| document.encode(format).unwrap());
+        let at = TextPosition { paragraph: FIRST, byte: "앞🙂".len() };
+        assert_eq!(document.insert_inline_png(at, PageLength(width), PageLength(1_500), &png), Err(PictureError::UpdateFailed));
+        assert!(document.pictures_in_paragraph(FIRST).unwrap().is_empty());
+        assert!(document.inner.core.document().bin_data_content.is_empty());
+        assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
+    }
+}

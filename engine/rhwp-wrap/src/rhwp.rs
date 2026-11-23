@@ -1,5 +1,6 @@
 mod header_footer;
 mod page_setup;
+mod pictures;
 mod preservation;
 mod table_rows;
 

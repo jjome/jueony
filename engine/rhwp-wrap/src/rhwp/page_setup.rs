@@ -81,7 +81,7 @@ fn read_page_setup(page: &PageDef) -> SectionPageSetup {
     }
 }
 
-fn valid_geometry(setup: SectionPageSetup) -> bool {
+pub(super) fn valid_geometry(setup: SectionPageSetup) -> bool {
     let (PageLength(width), PageLength(height)) = setup.oriented_size();
     let PageMargins {
         left: PageLength(left), right: PageLength(right), gutter: PageLength(gutter),

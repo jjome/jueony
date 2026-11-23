@@ -135,6 +135,23 @@ pub struct AppliedTableRowInsertion {
     pub columns: u16,
 }
 
+/// A top-level picture control in a body paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyPngPicture {
+    pub width: PageLength,
+    pub height: PageLength,
+    pub natural_width_px: u32,
+    pub natural_height_px: u32,
+    pub inline: bool,
+    pub png: Vec<u8>,
+}
+
 /// A paragraph inside an unmerged cell of a top-level table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellParagraph {
@@ -340,6 +357,20 @@ pub enum HeaderFooterError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureError {
+    ParagraphNotFound,
+    PictureNotFound,
+    InvalidPosition,
+    InvalidPng,
+    ImageLimit,
+    ImageLoadFailed,
+    InvalidSize,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CharacterFormatQueryError {
     ParagraphNotFound,
     InvalidPosition,
@@ -441,6 +472,18 @@ document_error!(HeaderFooterError,
     HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
     HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
     HeaderFooterError::RecoveryFailed => "Could not restore the header or footer after a failed edit",
+);
+document_error!(PictureError,
+    PictureError::ParagraphNotFound => "Body paragraph not found",
+    PictureError::PictureNotFound => "Body picture not found at this address",
+    PictureError::InvalidPosition => "Picture position must be a UTF-8 boundary within the paragraph",
+    PictureError::InvalidPng => "Invalid PNG image data",
+    PictureError::ImageLimit => "PNG exceeds the supported image limits",
+    PictureError::ImageLoadFailed => "Embedded PNG bytes could not be loaded within limits",
+    PictureError::InvalidSize => "The picture size must fit inside the section body",
+    PictureError::UnsupportedContent => "This image or paragraph requires a different picture command",
+    PictureError::UpdateFailed => "Could not insert and verify the body picture",
+    PictureError::RecoveryFailed => "Could not restore the document after a failed picture edit",
 );
 document_error!(CharacterFormatQueryError,
     CharacterFormatQueryError::ParagraphNotFound => "Body paragraph not found",
@@ -550,6 +593,28 @@ impl Document {
         index: u16,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
         self.inner.insert_table_row(table, index)
+    }
+
+    /// List direct picture controls in one body paragraph in control order.
+    pub fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
+        self.inner.pictures_in_paragraph(paragraph)
+    }
+
+    /// Read a direct embedded static PNG and its stored physical dimensions.
+    pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
+        self.inner.body_png_picture(address)
+    }
+
+    /// Insert a bounded static PNG inline at a plain body UTF-8 byte boundary.
+    /// Physical width and height are separate from the PNG's pixel dimensions.
+    pub fn insert_inline_png(
+        &mut self,
+        at: TextPosition,
+        width: PageLength,
+        height: PageLength,
+        png: &[u8],
+    ) -> Result<PictureAddress, PictureError> {
+        self.inner.insert_inline_png(at, width, height, png)
     }
 
     pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {

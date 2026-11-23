@@ -8,7 +8,7 @@ use ::rhwp::model::{
 use ::rhwp::DocumentCore;
 use std::ops::Range;
 
-use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
+use super::preservation::{character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
 use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages};
 
@@ -179,19 +179,6 @@ fn remove_story_paragraph(section: &mut Section, address: HeaderFooterAddress) -
         _ => return None,
     };
     (paragraphs.len() == 1).then(|| paragraphs.pop()).flatten()
-}
-
-fn character_shapes(paragraph: &Paragraph) -> Option<Vec<u32>> {
-    if paragraph.text.chars().count() != paragraph.char_offsets.len()
-        || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos)
-    {
-        return None;
-    }
-    let initial = paragraph.char_shapes.first().map_or(0, |shape| shape.char_shape_id);
-    Some(paragraph.char_offsets.iter().map(|&offset| {
-        let index = paragraph.char_shapes.partition_point(|shape| shape.start_pos <= offset);
-        paragraph.char_shapes.get(index.saturating_sub(1)).map_or(initial, |shape| shape.char_shape_id)
-    }).collect())
 }
 
 fn paragraph_properties_preserved(mut expected: Paragraph, actual: &Paragraph) -> bool {

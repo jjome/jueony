@@ -9,6 +9,7 @@ publish = false
 resolver = "2"
 
 [dependencies]
+png = "=0.18.1"
 rhwp = { version = "=0.8.7", path = "../../build/rhwp-wrap/pinned-rhwp", default-features = false }
 
 [patch.crates-io]

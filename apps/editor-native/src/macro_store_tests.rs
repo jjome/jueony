@@ -342,14 +342,14 @@ fn nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_sna
     drop(blocker);
     reopened.save_recording(workspace, "새 이름", &loaded).unwrap();
 
-    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":4}"#.as_slice(), true)] {
+    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":5}"#.as_slice(), true)] {
         fs::write(&snapshot, invalid).unwrap();
         for result in [
             reopened.load_recording(workspace, name).map(|_| ()),
             reopened.save_recording(workspace, "다른 이름", &loaded),
         ] {
             if future {
-                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(4))));
+                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(5))));
             } else {
                 assert!(matches!(result, Err(MacroStoreError::CorruptSnapshot)));
             }
@@ -470,7 +470,7 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
         store.save_recording(workspace, "표", &record).unwrap();
         let upgraded = fs::read(&snapshot).unwrap();
         let mut wire: Value = serde_json::from_slice(&upgraded).unwrap();
-        assert_eq!(wire["schema"], 3);
+        assert_eq!(wire["schema"], 4);
         let reopened = MacroStore::open(&profile).unwrap();
         assert_eq!(reopened.load_recording(workspace, "본문").unwrap(), Some(body));
         assert_eq!(reopened.load_recording(workspace, "구역").unwrap(), Some(section));
@@ -478,6 +478,17 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
         assert_eq!(loaded, record);
         let empty = Default::default();
         assert_eq!(loaded.replay(&wrong_context, format, &empty), Err(ReplayError::ChangedCellText));
+        let mut different = open();
+        let blank = different.create_document().unwrap();
+        let narrow = different.insert_table_with_width(
+            blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(21_501),
+        ).unwrap();
+        let wrong_path = scratch.path().join(format!("different.{ext}"));
+        different.save_new_file(narrow.version, wrong_path.clone()).unwrap();
+        let wrong_geometry = fs::read(&wrong_path).unwrap();
+        assert_eq!(loaded.replay(&wrong_geometry, format, &empty), Err(ReplayError::ChangedCellGeometry));
+        assert_eq!(fs::read(&wrong_path).unwrap(), wrong_geometry);
+        assert_eq!(fs::read(&snapshot).unwrap(), upgraded);
         let (mut staged, applied) = loaded.stage(&bytes, &empty).unwrap();
         let undone = staged.undo(applied).unwrap();
         assert_eq!(staged.cell_paragraph(undone, target).unwrap(), "");
@@ -492,10 +503,20 @@ fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
         assert_eq!(other.cell_paragraph(reopened_output, target).unwrap(), text);
         assert_eq!(fs::read(source).unwrap(), bytes);
 
-        wire["schema"] = json!(2);
+        wire["schema"] = json!(3);
         let invalid = serde_json::to_vec(&wire).unwrap();
         fs::write(&snapshot, &invalid).unwrap();
         assert!(matches!(reopened.save_recording(workspace, "표", &record), Err(MacroStoreError::CorruptSnapshot)));
-        assert_eq!(fs::read(snapshot).unwrap(), invalid);
+        assert_eq!(fs::read(&snapshot).unwrap(), invalid);
+
+        let commands = wire["definitions"].as_array_mut().unwrap().iter_mut()
+            .find(|entry| entry["name"] == "표").unwrap()["recipe"]["commands"].as_array_mut().unwrap();
+        commands[0].as_object_mut().unwrap().remove("geometry").unwrap();
+        let legacy_bytes = serde_json::to_vec(&wire).unwrap();
+        fs::write(&snapshot, &legacy_bytes).unwrap();
+        let legacy = reopened.load_recording(workspace, "표").unwrap().unwrap();
+        assert_eq!(legacy.replay(&wrong_geometry, format, &empty), Err(ReplayError::MissingCellGeometry));
+        assert_eq!(fs::read(snapshot).unwrap(), legacy_bytes);
+        assert_eq!(fs::read(wrong_path).unwrap(), wrong_geometry);
     }
 }

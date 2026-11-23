@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use sha2::{Digest, Sha256};
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
-use crate::{CellParagraph, CellTextRange, ReplaceCellText};
+use crate::{CellParagraph, CellTextPosition, CellTextRange, ReplaceCellText};
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, document_error, valid_variable_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub enum ReplayError {
     ChangedText,
     ChangedSectionPageSetup,
     ChangedCellText,
+    MissingCellGeometry,
+    ChangedCellGeometry,
     MissingMatch,
 }
 
@@ -53,6 +56,37 @@ pub struct CellParagraphChange {
     pub anchor_text: String,
     pub before: String,
     pub after: String,
+    #[cfg_attr(windows, serde(default, skip_serializing_if = "Option::is_none"))]
+    geometry: Option<[u8; 32]>,
+}
+
+fn cell_geometry(
+    editor: &Jueony, version: DocumentVersion, target: CellParagraph,
+) -> Result<[u8; 32], ReplayError> {
+    let caret = editor.cell_caret_rect(version, CellTextPosition { paragraph: target, byte: 0 })
+        .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+    let index = caret.page_index;
+    let layout = editor.page_layout(version, index..index + 1)
+        .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+    let page = layout.pages.first().ok_or(ReplayError::MissingCellGeometry)?;
+    let mut regions: Vec<_> = page.table_cells.iter().filter(|cell| cell.table == target.table)
+        .map(|cell| (cell.row, cell.column,
+            [cell.bounds.x, cell.bounds.y, cell.bounds.width, cell.bounds.height].map(f64::to_bits)))
+        .collect();
+    if !regions.iter().any(|(row, column, _)| (*row, *column) == (target.row, target.column)) {
+        return Err(ReplayError::MissingCellGeometry);
+    }
+    regions.sort_unstable();
+    let mut digest = Sha256::new();
+    digest.update(index.to_le_bytes());
+    for (row, column, bounds) in regions {
+        digest.update(row.to_le_bytes());
+        digest.update(column.to_le_bytes());
+        for value in bounds {
+            digest.update(value.to_le_bytes());
+        }
+    }
+    Ok(digest.finalize().into())
 }
 
 impl CellParagraphChange {
@@ -63,6 +97,10 @@ impl CellParagraphChange {
             .map_err(|error| ReplayError::Recipe(document_error(error)))?;
         if anchor != self.anchor_text || cell != self.before {
             return Err(ReplayError::ChangedCellText);
+        }
+        let geometry = self.geometry.ok_or(ReplayError::MissingCellGeometry)?;
+        if cell_geometry(editor, version, self.target)? != geometry {
+            return Err(ReplayError::ChangedCellGeometry);
         }
         editor.replace_cell_text(ReplaceCellText {
             version,
@@ -89,7 +127,10 @@ impl CellParagraphProposal {
         Ok(Self {
             owner: editor.host_identity(),
             version,
-            change: CellParagraphChange { target, anchor_text, before, after: after.into() },
+            change: CellParagraphChange {
+                target, anchor_text, before, after: after.into(),
+                geometry: Some(cell_geometry(editor, version, target)?),
+            },
         })
     }
 
@@ -185,7 +226,7 @@ impl DocumentMacro {
         self.commands.iter().map(|command| match command {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
-            Command::ReplaceCellParagraph(_) => 3,
+            Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
         }).max().unwrap_or(1)
     }
 

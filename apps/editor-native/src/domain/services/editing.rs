@@ -87,6 +87,17 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, doc| engine.create_paragraph_style(doc, source, name))
     }
 
+    pub(crate) fn import_paragraph_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, source_bytes: &[u8],
+        style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let source = self.engine.open(source_bytes)?;
+        self.record_change(document, |engine, doc| engine.import_paragraph_style(doc, &source, style, name))
+    }
+
     pub(crate) fn set_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         style_id: u8,

@@ -89,6 +89,13 @@ impl Jueony {
 
     /// Applies an existing paragraph style to one body paragraph.
     /// Reapplying its current style leaves the version unchanged.
+    /// Import a paragraph style using matching resources already in the target document.
+    pub fn import_paragraph_style(
+        &mut self, version: DocumentVersion, source_bytes: &[u8], style: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        self.host.import_paragraph_style(version, source_bytes, style, name)
+    }
+
     pub fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

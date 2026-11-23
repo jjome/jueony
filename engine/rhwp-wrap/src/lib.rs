@@ -1052,6 +1052,12 @@ impl Document {
         self.inner.create_paragraph_style(source, name)
     }
 
+    pub fn import_paragraph_style(
+        &mut self, source: &Self, style: u8, name: &str,
+    ) -> Result<u8, EditDocumentError> {
+        self.inner.import_paragraph_style(&source.inner, style, name)
+    }
+
     pub fn set_body_paragraph_style(
         &mut self, paragraph: BodyParagraph, style: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {

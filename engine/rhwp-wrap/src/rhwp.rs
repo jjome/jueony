@@ -2,6 +2,7 @@ mod header_footer;
 mod page_setup;
 mod pictures;
 mod preservation;
+mod sources;
 mod table_rows;
 
 use ::rhwp::model::{

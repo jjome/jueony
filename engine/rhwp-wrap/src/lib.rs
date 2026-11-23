@@ -161,6 +161,13 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+/// A plain source paragraph at a current document address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentSourceLocation {
+    Body(BodyParagraph),
+    Cell(CellParagraph),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellTextPosition {
     pub paragraph: CellParagraph,
@@ -327,6 +334,12 @@ pub enum ReadDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceReadError {
+    NotFound,
+    UnsupportedContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditDocumentError {
     ParagraphNotFound,
     InvalidRange,
@@ -449,6 +462,10 @@ document_error!(ReadDocumentError,
     ReadDocumentError::ParagraphNotFound => "Body paragraph not found",
     ReadDocumentError::InvalidRange => "Invalid text range",
 );
+document_error!(SourceReadError,
+    SourceReadError::NotFound => "No source paragraph at this address",
+    SourceReadError::UnsupportedContent => "Content at this address is outside the source selection scope",
+);
 document_error!(EditDocumentError,
     EditDocumentError::ParagraphNotFound => "Body paragraph not found",
     EditDocumentError::InvalidRange => "Invalid text range",
@@ -546,6 +563,19 @@ impl Document {
     /// and the addresses of following paragraphs retain their original indices.
     pub fn editable_body_paragraphs(&self) -> impl Iterator<Item = EditableBodyParagraph<'_>> + '_ {
         self.inner.editable_body_paragraphs()
+    }
+
+    /// Enumerate source addresses without reading the listed text into the result.
+    /// Present direct tables at their host paragraph in control order, then
+    /// rows, columns and paragraphs within each supported cell.
+    pub fn source_locations(&self) -> impl Iterator<Item = DocumentSourceLocation> + '_ {
+        self.inner.source_locations()
+    }
+
+    /// Borrow text only for the explicitly selected location. The same source
+    /// eligibility rules apply even if a location was built by the caller.
+    pub fn source_text(&self, location: DocumentSourceLocation) -> Result<&str, SourceReadError> {
+        self.inner.source_text(location)
     }
 
     /// List declarations owned directly by the section in body control order.

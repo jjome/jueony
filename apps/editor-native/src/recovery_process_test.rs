@@ -1,18 +1,20 @@
 use std::{
-    env, fs,
+    env, ffi::c_void, fs,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
     thread,
     time::{Duration, Instant},
 };
 
-use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, Paragraph, ReplaceText, TextRange, open};
+use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, FileError, Paragraph, ReplaceText, TextRange, open};
 use windows::{
     Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
-        GetWindowThreadProcessId, IsWindowVisible, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW,
+        GetWindowThreadProcessId, PostMessageW, SW_SHOWNOACTIVATE, SendMessageW,
     },
-    core::BOOL,
+    Win32::Foundation::HANDLE,
+    core::{BOOL, Error, PCWSTR},
 };
 
 use super::{
@@ -25,11 +27,14 @@ const TEST_NAME: &str = "window::recovery_process_test::forced_editor_exit_resto
 const ROOT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROOT";
 const ROLE_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_ROLE";
 const FORMAT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_FORMAT";
+const DESKTOP_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_DESKTOP";
 const SCRATCH_PREFIX: &str = "jueony-recovery-process-";
 const FIXTURE_MARKER: &str = "synthetic-recovery-profile";
 const PUBLISHED_MARKER: &str = "verified-publication";
-const OWNER_MARKER: &str = "recovery-window-owner";
+const SOURCE_CHANGED_MARKER: &str = "external-source-committed";
+const CONFLICT_MARKER: &str = "verified-save-conflict";
 const ORIGINAL: &str = "기존 원문";
+const EXTERNAL: &str = "외부에서 저장한 원문";
 const INSERTED: &str = "자동 복구 한글🙂 ";
 const RECOVERED: &str = "자동 복구 한글🙂 기존 원문";
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
@@ -37,7 +42,7 @@ const WAIT_LIMIT: Duration = Duration::from_secs(25);
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[test]
-#[ignore = "requires an interactive Windows desktop"]
+#[ignore = "requires permission to create a private desktop in the Windows window station"]
 fn forced_editor_exit_restores_both_native_formats() {
     if let Some(root) = env::var_os(ROOT_ENV) {
         let root = isolated_child_profile(Path::new(&root));
@@ -46,14 +51,48 @@ fn forced_editor_exit_restores_both_native_formats() {
             Ok("hwpx") => DocumentFormat::Hwpx,
             _ => panic!("test child needs a synthetic document format"),
         };
+        let desktop = env::var(DESKTOP_ENV).unwrap();
+        join_test_desktop(&desktop);
         match env::var(ROLE_ENV).as_deref() {
             Ok("writer") => run_writer(&root, format),
-            Ok("restore") => run_restore(&root, format),
+            Ok("restore") => run_restore(&root, format, &desktop),
             _ => panic!("test child needs an explicit recovery role"),
         }
         return;
     }
 
+    let desktop = format!("Jueony-Recovery-{}", std::process::id());
+    let (handle, result) = thread::spawn(move || {
+        let name: Vec<_> = desktop.encode_utf16().chain([0]).collect();
+        // The spawned thread owns the private desktop and never switches the input desktop.
+        let handle = unsafe {
+            CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), std::ptr::null(), 0, DESKTOP_ACCESS, std::ptr::null())
+        };
+        assert!(!handle.is_invalid(), "CreateDesktopW: {}", Error::from_thread());
+        (handle.0.addr(), std::panic::catch_unwind(|| run_cases(&desktop)))
+    }).join().unwrap();
+    assert!(unsafe { CloseDesktop(HANDLE(handle as *mut c_void)) }.as_bool(), "CloseDesktop: {}", Error::from_thread());
+    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+// DESKTOP_READOBJECTS | CREATEWINDOW | CREATEMENU | WRITEOBJECTS.
+const DESKTOP_ACCESS: u32 = 0x0087;
+windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+    mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+windows::core::link!("user32.dll" "system" fn OpenDesktopW(name: PCWSTR, flags: u32, inherit: BOOL, access: u32) -> HANDLE);
+windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> BOOL);
+windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> BOOL);
+
+fn join_test_desktop(desktop: &str) {
+    assert!(desktop.starts_with("Jueony-Recovery-"));
+    let name: Vec<_> = desktop.encode_utf16().chain([0]).collect();
+    let handle = unsafe { OpenDesktopW(PCWSTR(name.as_ptr()), 0, BOOL(0), DESKTOP_ACCESS) };
+    assert!(!handle.is_invalid(), "OpenDesktopW: {}", Error::from_thread());
+    // Keep the desktop handle associated with this thread until the test child exits.
+    assert!(unsafe { SetThreadDesktop(handle) }.as_bool(), "SetThreadDesktop: {}", Error::from_thread());
+}
+
+fn run_cases(desktop: &str) {
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
@@ -63,36 +102,52 @@ fn forced_editor_exit_restores_both_native_formats() {
         let location = ProfileDirectory::from_local_app_data(&root, ProfileArea::Recovery).unwrap();
         assert!(location.existing().unwrap().is_none());
 
-        let mut writer = TestChild::start(&root, format, "writer");
+        let mut writer = TestChild::start(&root, format, "writer", desktop);
         wait_until(WAIT_LIMIT, || {
             if let Some(status) = writer.0.try_wait().unwrap() {
                 panic!("{format:?} editor exited before it published a draft: {status}");
             }
             root.join(PUBLISHED_MARKER).is_file().then_some(())
         }).expect("editor did not publish the draft using the real Windows timer");
+        let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+        let draft = verify_published_snapshot(&store, format);
+        assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
+
+        let mut external = open();
+        let opened = external.open_file(source.clone()).unwrap();
+        let changed = external.replace_text(ReplaceText {
+            version: opened,
+            range: TextRange { paragraph: BODY, bytes: 0..ORIGINAL.len() },
+            replacement: EXTERNAL,
+        }).unwrap();
+        external.save_document(changed).unwrap();
+        let external_bytes = fs::read(&source).unwrap();
+        assert_ne!(external_bytes, original);
+        write_signal(&root, SOURCE_CHANGED_MARKER, b"external save verified");
+        wait_until(WAIT_LIMIT, || {
+            if let Some(status) = writer.0.try_wait().unwrap() {
+                panic!("{format:?} editor exited before rejecting the external change: {status}");
+            }
+            root.join(CONFLICT_MARKER).is_file().then_some(())
+        }).expect("editor did not reject saving over the external change");
         writer.0.kill().expect("force exit of the exact editor child");
         let killed = writer.wait_for_exit(Duration::from_secs(5)).expect("terminated editor did not exit");
         assert!(!killed.success(), "writing editor exited normally instead of being terminated");
 
-        let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
-        let draft = verify_published_snapshot(&store, format);
-        assert_eq!(fs::read(&source).unwrap(), original, "the interrupted editor changed its source");
+        assert_eq!(verify_published_snapshot(&store, format), draft);
+        assert_eq!(fs::read(&source).unwrap(), external_bytes, "the interrupted editor changed its source");
 
-        let mut reopened = TestChild::start(&root, format, "restore");
-        wait_until(WAIT_LIMIT, || {
-            if let Some(status) = reopened.0.try_wait().unwrap() {
-                panic!("{format:?} editor exited before showing its recovery dialog: {status}");
-            }
-            let (dialog, button) = find_recovery_yes(&root, reopened.0.id())?;
-            // Send the actual command to this child editor's owned recovery dialog.
-            unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDYES.0 as usize), LPARAM(button.0 as isize)) }.unwrap();
-            Some(())
-        }).expect("the test editor did not show its own startup recovery dialog");
+        let saved_copy = restored_path(&root, format);
+        assert!(!saved_copy.exists());
+        let mut reopened = TestChild::start(&root, format, "restore", desktop);
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
-        assert_eq!(fs::read(&source).unwrap(), original, "startup recovery changed the original file");
-        eprintln!("{format:?}: verified timer publication, forced exit, startup dialog restore and preserved source");
+        assert_eq!(fs::read(&source).unwrap(), external_bytes, "startup recovery changed the original file");
+        let mut readback = open();
+        let saved = readback.open_file(saved_copy).unwrap();
+        assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
+        eprintln!("{format:?}: verified timer publication, locked save, external conflict, forced exit and startup restore");
     }
 }
 
@@ -112,6 +167,10 @@ fn extension(format: DocumentFormat) -> &'static str {
 
 fn source_path(root: &Path, format: DocumentFormat) -> PathBuf {
     root.join(format!("합성 원본.{}", extension(format)))
+}
+
+fn restored_path(root: &Path, format: DocumentFormat) -> PathBuf {
+    root.join(format!("복원 사본.{}", extension(format)))
 }
 
 fn write_fixture(path: &Path, format: DocumentFormat) -> Vec<u8> {
@@ -151,6 +210,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     }
     let mut recovery_ticks = 0;
     let mut published = false;
+    let mut checked_conflict = false;
     let mut message = MSG::default();
     loop {
         let received = unsafe { GetMessageW(&mut message, None, 0, 0) }.0;
@@ -170,26 +230,59 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                 if !store.drafts().unwrap().is_empty() {
                     verify_published_snapshot(&store, format);
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
+                    let source = source_path(root, format);
+                    // Allow reads and writes while denying replacement of the bound file.
+                    let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+                    let mut preview = window.state.preview.borrow_mut();
+                    assert!(matches!(preview.save_file(), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+                    assert_eq!(preview.file_path(), Some(source.as_path()));
+                    assert!(preview.has_unsaved_changes());
+                    drop(lock);
                     write_signal(root, PUBLISHED_MARKER, b"validated WM_TIMER draft");
                     published = true;
                 }
             }
         }
+        if recovery_tick && published && !checked_conflict && root.join(SOURCE_CHANGED_MARKER).is_file() {
+            let mut preview = window.state.preview.borrow_mut();
+            assert_eq!(preview.save_file(), Err(FileError::ExternalChange));
+            assert_eq!(preview.file_path(), Some(source_path(root, format).as_path()));
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+            assert!(preview.has_unsaved_changes());
+            write_signal(root, CONFLICT_MARKER, b"stale binding rejected");
+            checked_conflict = true;
+        }
     }
 }
 
-fn run_restore(root: &Path, format: DocumentFormat) {
+fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap();
-    write_signal(root, OWNER_MARKER, (window.hwnd.0 as usize).to_string().as_bytes());
+    let owner_address = window.hwnd.0.addr();
+    let desktop = desktop.to_owned();
+    let driver = thread::spawn(move || {
+        join_test_desktop(&desktop);
+        let owner = HWND(owner_address as *mut c_void);
+        let (dialog, button) = wait_until(WAIT_LIMIT - Duration::from_secs(5), || {
+            find_recovery_yes(owner, std::process::id())
+        }).expect("the test editor did not create its owned startup recovery dialog");
+        // Post directly to this test process's modal without using the input desktop.
+        unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDYES.0 as usize), LPARAM(button.0 as isize)) }.unwrap();
+    });
     window.state.restore_on_startup_with(window.hwnd, Ok(location));
-    let preview = window.state.preview.borrow();
+    driver.join().unwrap();
+    let mut preview = window.state.preview.borrow_mut();
     assert!(preview.file_path().is_none(), "startup must restore a separate untitled document");
     assert!(preview.has_unsaved_changes());
     assert_eq!(preview.preferred_format(), format);
     assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
     let visible_text: String = preview.page().unwrap().text.iter().map(|run| run.text.as_str()).collect();
     assert_eq!(visible_text, RECOVERED);
+    assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
+    let copy = restored_path(root, format);
+    preview.save_new_file(copy.clone()).unwrap();
+    assert_eq!(preview.file_path(), Some(copy.as_path()));
+    assert!(!preview.has_unsaved_changes());
 }
 
 fn show_test_window() -> Window {
@@ -218,9 +311,7 @@ fn write_signal(root: &Path, filename: &str, bytes: &[u8]) {
     fs::rename(temporary, root.join(filename)).unwrap();
 }
 
-fn find_recovery_yes(root: &Path, process: u32) -> Option<(HWND, HWND)> {
-    let owner_value = fs::read_to_string(root.join(OWNER_MARKER)).ok()?.parse::<usize>().ok()?;
-    let owner = HWND(owner_value as _);
+fn find_recovery_yes(owner: HWND, process: u32) -> Option<(HWND, HWND)> {
     let mut actual_process = 0;
     let thread = unsafe { GetWindowThreadProcessId(owner, Some(&mut actual_process)) };
     if thread == 0 || actual_process != process || !class_is(owner, "JueonyNativeWindow") {
@@ -245,7 +336,7 @@ unsafe extern "system" fn recovery_dialog(hwnd: HWND, state: LPARAM) -> BOOL {
     let mut process = 0;
     let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
     if thread != 0 && process == probe.process && unsafe { GetWindow(hwnd, GW_OWNER) }.ok() == Some(probe.owner)
-        && unsafe { IsWindowVisible(hwnd) }.as_bool() && class_is(hwnd, "#32770")
+        && class_is(hwnd, "#32770")
     {
         let mut title = [0; 80];
         let count = unsafe { GetWindowTextW(hwnd, &mut title) };
@@ -275,12 +366,13 @@ fn wait_until<T>(duration: Duration, mut poll: impl FnMut() -> Option<T>) -> Opt
 struct TestChild(Child);
 
 impl TestChild {
-    fn start(root: &Path, format: DocumentFormat, role: &str) -> Self {
+    fn start(root: &Path, format: DocumentFormat, role: &str, desktop: &str) -> Self {
         Self(Command::new(env::current_exe().unwrap())
             .args(["--exact", TEST_NAME, "--ignored", "--nocapture"])
             .env(ROOT_ENV, root)
             .env(FORMAT_ENV, extension(format))
             .env(ROLE_ENV, role)
+            .env(DESKTOP_ENV, desktop)
             .spawn().unwrap())
     }
 

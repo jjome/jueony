@@ -1,6 +1,6 @@
 use ::rhwp::model::{
     bin_data::BinDataBytes,
-    document::{DocInfo, Document as EngineModel, Section},
+    document::{DocInfo, DocProperties, Document as EngineModel, Section},
     paragraph::Paragraph,
     raw_provenance::{bytes_digest, doc_info_model_digest, section_model_digest, SectionSeal},
 };
@@ -78,6 +78,10 @@ pub(super) fn document_resource_state(document: &EngineModel) -> ResourceState {
 }
 
 pub(super) fn document_resource_state_with_doc_info(document: &EngineModel, doc_info: &DocInfo) -> ResourceState {
+    resource_state(document, doc_info, &document.doc_properties)
+}
+
+pub(super) fn resource_state(document: &EngineModel, doc_info: &DocInfo, properties: &DocProperties) -> ResourceState {
     let streams = |entries: &[(String, Vec<u8>)]| entries.iter().map(|(path, bytes)| {
         (path.clone(), bytes_digest(bytes))
     }).collect();
@@ -91,7 +95,7 @@ pub(super) fn document_resource_state_with_doc_info(document: &EngineModel, doc_
         (asset.id, asset.extension.clone(), source)
     }).collect();
     ResourceState {
-        doc_info: doc_info_model_digest(doc_info, &document.doc_properties),
+        doc_info: doc_info_model_digest(doc_info, properties),
         assets,
         hwp_streams: streams(&document.extra_streams),
         hwpx_entries: streams(&document.hwpx_aux_entries),

@@ -142,6 +142,53 @@ pub enum TableColumnSide {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableFormulaFill<'a> {
+    pub first: CellParagraph,
+    pub through: (u16, u16),
+    pub template: &'a str,
+    pub precision: TablePrecision,
+    pub group_thousands: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TableIntegerFillReceipt {
+    pub version: DocumentVersion,
+    pub changed_cells: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableDateStep {
+    Days(i32),
+    Months(i32),
+    Years(i32),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TablePrecision {
+    Integer,
+    OneDecimal,
+    TwoDecimals,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TableValueEdit<'a> {
+    Calculate { target: CellParagraph, formula: &'a str, precision: TablePrecision, group_thousands: bool },
+    FillDates { seed: CellParagraph, through: (u16, u16), step: TableDateStep },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum TableValueOutcome {
+    Calculated(String),
+    DatesFilled(usize),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TableValueReceipt {
+    pub version: DocumentVersion,
+    pub outcome: TableValueOutcome,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TableSpanEdit {
     Merge { start: (u16, u16), end: (u16, u16) },
     Split { cell: (u16, u16) },

@@ -107,6 +107,15 @@ Assert-Condition ($one.ManifestSha256 -ceq $two.ManifestSha256) 'Package manifes
 Assert-Condition ($one.Target -ceq 'x86_64-pc-windows-gnu') 'Wrong target in result.'
 $verified = & $packager -VerifyDirectory $first -ExpectedManifestSha256 $one.ManifestSha256
 Assert-Condition ($verified.ManifestSha256 -ceq $one.ManifestSha256) 'Trusted-digest verification failed.'
+$kitBuilder = Join-Path $PSScriptRoot 'New-NativeEditorOfflineKit.ps1'
+$kitPath = Join-Path $scratch '오프라인 키트'
+Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 ('0' * 64) -OutputDirectory $kitPath } 'differs from the expected digest'
+Assert-Condition (!(Test-Path -LiteralPath $kitPath)) 'A digest mismatch published a kit.'
+$kit = & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath
+$installRoot = (New-Item -Path (Join-Path $scratch 'kit install') -ItemType Directory).FullName
+$installed = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $one.ManifestSha256 -InstallRoot $installRoot
+Assert-Condition ($installed.ManifestSha256 -ceq $one.ManifestSha256) 'Kit installation changed the package digest.'
+Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath } 'destination already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'rhwp-LICENSE.txt')) -ceq (File-Hash (Join-Path $engine 'LICENSE'))) 'License was not copied verbatim.'
 Assert-Failure { & $packager @options -OutputDirectory $first } 'already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'package.json')) -ceq $one.ManifestSha256) 'Existing destination was changed.'

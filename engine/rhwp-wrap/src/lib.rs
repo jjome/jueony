@@ -16,6 +16,10 @@ pub struct ParagraphTabs {
 
 mod rhwp;
 
+pub use rhwp::table_projection::{
+    ProjectedCellText, ProjectedTableCell, ProjectedTableOwner, TableCellPage, TableOwnerStep,
+};
+
 use std::fmt;
 use std::ops::Range;
 
@@ -275,6 +279,13 @@ pub struct CellParagraph {
     pub paragraph: usize,
 }
 
+/// A table directly inside a paragraph of an unmerged body-table cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestedTableAddress {
+    pub parent: CellParagraph,
+    pub control: usize,
+}
+
 /// A plain source paragraph at a current document address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocumentSourceLocation {
@@ -471,6 +482,55 @@ pub enum EditDocumentError {
     InvalidTableSize,
     EditFailed,
     RecoveryFailed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDateStep {
+    Days(i32),
+    Months(i32),
+    Years(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDateFillError {
+    InvalidRange,
+    InvalidDate,
+    Edit(EditDocumentError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePrecision {
+    Integer,
+    OneDecimal,
+    TwoDecimals,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableNumberFormat {
+    pub precision: TablePrecision,
+    pub group_thousands: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableCalculationError {
+    InvalidTarget,
+    InvalidFormula,
+    Edit(EditDocumentError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TablePageBreak {
+    None,
+    Cell,
+    Row,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TablePagination {
+    pub page_break: TablePageBreak,
+    /// Count of contiguous heading rows, starting at the top of the table.
+    pub header_rows: u16,
+    pub repeat_header: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -836,6 +896,81 @@ impl Document {
         self.inner.tables_in_paragraph(anchor)
     }
 
+    /// Find tables directly inside the identified cell paragraph.
+    pub fn nested_tables_in_cell(&self, parent: CellParagraph) -> Result<Vec<NestedTableAddress>, TableStructureError> {
+        self.inner.nested_tables_in_cell(parent)
+    }
+
+    /// Merge adjacent columns of a single row of a nested table.
+    pub fn merge_nested_table_cells(
+        &mut self, table: NestedTableAddress, row: u16, column: u16, last_column: u16,
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_nested_table_span(table, row, column, Some(last_column))
+    }
+
+    /// Split a horizontally merged nested cell with witnessed track widths.
+    pub fn split_nested_table_cell(
+        &mut self, table: NestedTableAddress, row: u16, column: u16,
+    ) -> Result<(), TableStructureError> {
+        self.inner.edit_nested_table_span(table, row, column, None)
+    }
+
+    /// Fill a row or column with native stored formulas. Dollar markers in the
+    /// template fix the corresponding axes while resolving each A1 expression.
+    pub fn fill_table_formulas(
+        &mut self, first: CellParagraph, through: (u16, u16), template: &str, format: TableNumberFormat,
+    ) -> Result<usize, TableCalculationError> {
+        self.inner.fill_table_formulas(first, through, template, format)
+    }
+
+    /// Preview the destination values inferred from the first two signed integers.
+    pub fn preview_table_integers(
+        &self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, EditDocumentError> {
+        self.inner.preview_table_integers(first, through)
+    }
+
+    /// Fill the rest of one row or column and return the number of changed cells.
+    pub fn fill_table_integers(
+        &mut self, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.fill_table_integers(first, through)
+    }
+
+    /// Read the proposed dates without changing the document.
+    pub fn preview_table_dates(
+        &self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<Vec<String>, TableDateFillError> {
+        self.inner.preview_table_dates(seed, through, step)
+    }
+
+    /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD seed.
+    /// Month and year steps clamp to the last day of each destination month.
+    /// Returns the number of cells whose text changed.
+    pub fn fill_table_dates(
+        &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_table_dates(seed, through, step)
+    }
+
+    /// Evaluate a formula at the cell's logical location and write the formatted result as text.
+    pub fn calculate_table_cell(
+        &mut self, target: CellParagraph, formula: &str, format: TableNumberFormat,
+    ) -> Result<String, TableCalculationError> {
+        self.inner.calculate_table_cell(target, formula, format)
+    }
+
+    pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {
+        self.inner.table_pagination(table)
+    }
+
+    /// Set the page-break policy and leading heading rows of a flat table.
+    pub fn set_table_pagination(
+        &mut self, table: TableAddress, options: TablePagination,
+    ) -> Result<(), TableStructureError> {
+        self.inner.set_table_pagination(table, options)
+    }
+
     /// Merge the inclusive rectangle of a flat table that fits on one page.
     pub fn merge_table_cells(
         &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),
@@ -1066,6 +1201,11 @@ impl Document {
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
+    }
+
+    /// Read source-validated visible body table cells, including nested and merged cells.
+    pub fn project_table_cells(&self, range: PageRange) -> Result<Vec<TableCellPage>, LayoutDocumentError> {
+        self.inner.project_table_cells(range)
     }
 
     /// Read the exact stored paper geometry of a zero-based section.

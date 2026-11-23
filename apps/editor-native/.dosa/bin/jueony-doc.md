@@ -8,8 +8,11 @@
 jueony-doc inspect <source.hwp|source.hwpx> [page|first-last]
 jueony-doc audit <source.hwp|source.hwpx> <page|first-last>
 jueony-doc export-pdf <source.hwp|source.hwpx> <new-target.pdf> [page|first-last]
+jueony-doc convert <source.hwp|source.hwpx> <new-target.hwp|new-target.hwpx>
 jueony-doc --help
 ```
+
+`convert`는 대상 확장자로 저장 형식을 선택하고 새 파일 저장 계약을 사용한다. 원본 파일은 읽기만 한다. 대상이 이미 있거나 엔진이 저장을 거절하면 실패를 반환한다. 성공 JSON은 `source_format`과 `format`을 반환한다.
 
 - 쪽 번호는 1부터 센다. 연속 범위는 양 끝을 포함한다. 시작값 0, 역순, 문서 밖 번호 및 인수 반복은 오류다. 상대 경로는 명령을 실행한 폴더를 기준으로 해석한다.
 - `inspect`는 표준 출력에 `format`과 `page_count`를 담은 JSON을 기록한다. 쪽을 지정하면 `pages`에 각 쪽 번호, DIP 너비·높이, 표와 셀 개수를 추가한다. 출력 필드는 문서 본문과 경로를 포함하지 않는다.
@@ -28,3 +31,15 @@ jueony-doc --help
 3. PDF 출력은 기존 생성·검증 파사드에 선택 범위와 새 경로를 넘긴다. 결과가 확인되면 원본 범위와 출력 개수를 보고한다.
 
 Windows 검증은 실제 HWP와 HWPX를 작성해 구조와 쪽 배치, 반복 검사 JSON, 선택 및 전체 PDF 내보내기를 확인한다. Windows PDF 파서로 생성된 파일의 쪽 수를 다시 검사하고 범위 오류, 잘못된 원본과 이전 문서 버전, 재출력 거부 및 원본 바이트 보존을 확인한다. 합성 관측은 셀 주소와 그림 좌표에서 비유한 값의 JSON `null` 변환을 확인한다.
+
+## HWP·HWPX 변환 검증
+
+2026-11-24 · `cargo test --locked --offline --target x86_64-pc-windows-gnu --bin jueony-doc` CLI 테스트 6건 통과. 합성 두 쪽 문서를 양방향으로 변환하고 `inspect 1-2`로 다시 열었다. 두 형식에서 기존 대상과 동일 경로를 거절했고, 손상 입력을 처리할 때 기존 대상과 원본의 SHA-256이 유지됐다. 검증 자료의 병합 표 HWPX는 HWP 저장 중 엔진 오류를 반환했으며 새 대상이 생기지 않고 원본 해시가 유지됐다.
+
+작업 트리의 `build/rhwp-wrap/task13`에 `verify-conversion.ps1`, `conversion-smoke.log`, `conversion-engine-failure.log`를 남겼다.
+
+## 중첩·병합 셀 검사
+
+`audit`의 기존 `issues`, `overlap_scan_limited`, `cell_overlap_scope`는 종전 투영을 유지한다. 추가 `projected_cell_issues`에는 중첩·병합 셀과 같은 표의 다른 셀 사이 겹침 및 해당 셀의 원문 글줄 경계 초과를 담는다. `projected_cell_scan_limited`는 추가 검사에서 셀, 비교 쌍, 텍스트 구간 또는 결과 상한에 걸렸는지를 나타낸다.
+
+`table.ancestors`는 바깥 표에서 안쪽 표까지의 순서를 유지한다. 쪽 번호는 1부터 시작한다. 구역·문단·컨트롤·모델 셀·행·열 및 문자 위치는 0부터 시작한다. `row_end`, `column_end`, `text.end`는 끝을 포함하지 않는다. `text.start`와 `text.end`는 소유 셀 문단의 유니코드 스칼라 범위다. 쪽으로 분할된 셀의 글줄은 쪽 절단 경계 때문에 넘침 검사에서 제외한다. 위치 확인에는 원문 대신 범위와 DIP 경계를 반환한다.

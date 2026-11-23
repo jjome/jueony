@@ -8,7 +8,7 @@ use jueony_editor_native::{
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
     HeaderFooterPages, Jueony,
     PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
-    TableAddress, TableColumnSide, TableDimensions, TableSpanEdit, TextPosition, TextRange, open,
+    TableAddress, TableColumnSide, TableDateStep, TableDimensions, TableValueEdit, TableValueOutcome, TableSpanEdit, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview};
@@ -86,6 +86,35 @@ struct CellViewFocus {
 struct CellFocus {
     caret: CellTextPosition,
     anchor: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TableFillSelection {
+    version: DocumentVersion,
+    page: u32,
+    first: CellParagraph,
+    through: (u16, u16),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum TableFillKind {
+    Integers,
+    Dates(TableDateStep),
+}
+
+impl TableFillKind {
+    fn minimum_distance(self) -> u16 {
+        match self {
+            Self::Integers => 2,
+            Self::Dates(_) => 1,
+        }
+    }
+}
+
+pub(crate) struct TableFillPreview {
+    kind: TableFillKind,
+    selection: TableFillSelection,
+    pub(crate) values: Vec<String>,
 }
 
 impl Preview {
@@ -574,6 +603,68 @@ impl Preview {
         if let Some((path, location)) = validated {
             self.set_cell_view(path, location);
         }
+    }
+
+    fn table_fill_selection(&self, kind: TableFillKind) -> Option<TableFillSelection> {
+        let selected = self.active_cell_view()?;
+        let CellViewLocation::Block { anchor, focus } = selected.location else { return None };
+        let rows = anchor.row.abs_diff(focus.row);
+        let columns = anchor.column.abs_diff(focus.column);
+        if !selected.path.owners().is_empty() || (rows == 0) == (columns == 0)
+            || !(kind.minimum_distance()..1000).contains(&rows.max(columns))
+        {
+            return None;
+        }
+        let first = CellParagraph {
+            table: selected.path.root(), row: anchor.row, column: anchor.column, paragraph: 0,
+        };
+        Some(TableFillSelection {
+            version: self.version, page: selected.page, first, through: (focus.row, focus.column),
+        })
+    }
+
+    pub(crate) fn can_fill_table(&self, kind: TableFillKind) -> bool {
+        self.table_fill_selection(kind).is_some()
+    }
+
+    pub(crate) fn preview_table_fill(&self, kind: TableFillKind) -> Result<TableFillPreview, DocumentError> {
+        let selection = self.table_fill_selection(kind).ok_or(DocumentError::InvalidRange)?;
+        let TableFillSelection { version, first, through, .. } = selection;
+        let values = match kind {
+            TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
+            TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
+        }?;
+        Ok(TableFillPreview { kind, selection, values })
+    }
+
+    pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
+        if self.table_fill_selection(proposal.kind) != Some(proposal.selection) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let TableFillSelection { version, first, through, .. } = proposal.selection;
+        let view = self.active_cell_view().map(|view| (view.path.clone(), view.location));
+        let (version, changed_cells) = match proposal.kind {
+            TableFillKind::Integers => {
+                let receipt = self.editor.fill_table_integers(version, first, through)?;
+                (receipt.version, receipt.changed_cells)
+            }
+            TableFillKind::Dates(step) => {
+                let edit = TableValueEdit::FillDates { seed: first, through, step };
+                let receipt = self.editor.edit_table_values(version, edit)?;
+                let TableValueOutcome::DatesFilled(changed) = receipt.outcome else {
+                    return Err(DocumentError::EngineFailure);
+                };
+                (receipt.version, changed)
+            }
+        };
+        if changed_cells != 0 {
+            let caret = TextPosition { paragraph: first.table.anchor, byte: 0 };
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            if let Some((path, location)) = view {
+                self.set_cell_view(path, location);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn mark_table_merge_start(&mut self) {
@@ -1648,6 +1739,133 @@ mod tests {
         let mut clipboard = TestClipboard { text: Some(" 새".into()), reject_writes: false };
         preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
         assert!(preview.text_snapshot().unwrap().text.contains(" 새"));
+    }
+
+    fn integer_fill_fixture(seeds: [&str; 2]) -> (Preview, TableAddress) {
+        let mut preview = Preview::new().unwrap();
+        let base = preview.body_insertion().unwrap();
+        preview.insert_table(base, TableDimensions { rows: 2, columns: 4 }, None).unwrap();
+        let table = preview.cell_focus.unwrap().caret.paragraph.table;
+        for (column, seed) in seeds.into_iter().enumerate() {
+            if column != 0 { preview.move_table_cell(false); }
+            for unit in seed.encode_utf16() { assert!(preview.committed_unit(unit)); }
+        }
+        preview.move_table_cell(true);
+        assert!(preview.toggle_cell_block());
+        preview.move_cell_view(3, 0);
+        (preview, table)
+    }
+
+    fn integer_fill_bytes(preview: &Preview) -> [Vec<u8>; 2] {
+        [DocumentFormat::Hwp, DocumentFormat::Hwpx]
+            .map(|format| preview.editor.encode_document(preview.version, format).unwrap())
+    }
+
+    #[test]
+    fn integer_fill_menu_flow_uses_f5_selection_and_saves_both_formats() {
+        let (mut preview, table) = integer_fill_fixture(["007", "010"]);
+        let base = preview.version;
+        let original = integer_fill_bytes(&preview);
+        let approved = preview.preview_table_fill(TableFillKind::Integers).unwrap();
+        assert_eq!(approved.values, ["013", "016"]);
+        preview.move_cell_view(-1, 0);
+        assert_eq!(preview.apply_table_fill(approved), Err(DocumentError::StaleVersion));
+        assert_eq!(preview.version, base);
+        assert_eq!(integer_fill_bytes(&preview), original);
+        preview.move_cell_view(1, 0);
+        let approved = preview.preview_table_fill(TableFillKind::Integers).unwrap();
+        preview.apply_table_fill(approved).unwrap();
+        assert_eq!(preview.version.revision, base.revision + 1);
+        let after = integer_fill_bytes(&preview);
+        preview.restore_history(false);
+        assert_eq!(integer_fill_bytes(&preview), original);
+        preview.restore_history(true);
+        assert_eq!(integer_fill_bytes(&preview), after);
+
+        let folder = tempfile::tempdir().unwrap();
+        for extension in ["hwp", "hwpx"] {
+            let file = folder.path().join(format!("integer-fill.{extension}"));
+            preview.save_new_file(file.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(file).unwrap();
+            let table = reopened.editor.tables(reopened.version, table.anchor).unwrap()[0];
+            for (column, value) in ["007", "010", "013", "016"].into_iter().enumerate() {
+                let cell = CellParagraph { table, row: 0, column: column as u16, paragraph: 0 };
+                assert_eq!(reopened.editor.cell_paragraph(reopened.version, cell).unwrap(), value);
+            }
+        }
+    }
+
+    #[test]
+    fn integer_fill_menu_flow_refuses_rectangles_and_numeric_overflow() {
+        let (mut preview, _) = integer_fill_fixture(["999999999998", "999999999999"]);
+        let base = preview.version;
+        let original = integer_fill_bytes(&preview);
+        assert!(preview.can_fill_table(TableFillKind::Integers));
+        assert!(matches!(preview.preview_table_fill(TableFillKind::Integers), Err(DocumentError::InvalidRange)));
+        preview.move_cell_view(0, 1);
+        assert!(!preview.can_fill_table(TableFillKind::Integers));
+        assert!(matches!(preview.preview_table_fill(TableFillKind::Integers), Err(DocumentError::InvalidRange)));
+        assert_eq!(preview.version, base);
+        assert_eq!(integer_fill_bytes(&preview), original);
+    }
+
+    #[test]
+    fn date_fill_menu_flow_reuses_f5_selection_history_and_both_file_formats() {
+        for (step, expected) in [
+            (TableDateStep::Days(1), ["2024-02-01", "2024-02-02", "2024-02-03"]),
+            (TableDateStep::Months(1), ["2024-02-29", "2024-03-31", "2024-04-30"]),
+            (TableDateStep::Years(1), ["2025-01-31", "2026-01-31", "2027-01-31"]),
+        ] {
+            let (mut preview, table) = integer_fill_fixture(["2024-01-31", "old"]);
+            let kind = TableFillKind::Dates(step);
+            let base = preview.version;
+            let original = integer_fill_bytes(&preview);
+            let proposal = preview.preview_table_fill(kind).unwrap();
+            assert_eq!(proposal.values, expected);
+            preview.move_cell_view(-1, 0);
+            assert_eq!(preview.apply_table_fill(proposal), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, base);
+            assert_eq!(integer_fill_bytes(&preview), original);
+            preview.move_cell_view(1, 0);
+
+            let proposal = preview.preview_table_fill(kind).unwrap();
+            preview.apply_table_fill(proposal).unwrap();
+            assert_eq!(preview.version.revision, base.revision + 1);
+            let after = integer_fill_bytes(&preview);
+            preview.restore_history(false);
+            assert_eq!(integer_fill_bytes(&preview), original);
+            preview.restore_history(true);
+            assert_eq!(integer_fill_bytes(&preview), after);
+
+            let folder = tempfile::tempdir().unwrap();
+            for extension in ["hwp", "hwpx"] {
+                let file = folder.path().join(format!("date-fill.{extension}"));
+                preview.save_new_file(file.clone()).unwrap();
+                let mut reopened = Preview::new().unwrap();
+                reopened.open_file(file).unwrap();
+                let table = reopened.editor.tables(reopened.version, table.anchor).unwrap()[0];
+                for (column, value) in std::iter::once("2024-01-31").chain(expected).enumerate() {
+                    let cell = CellParagraph { table, row: 0, column: column as u16, paragraph: 0 };
+                    assert_eq!(reopened.editor.cell_paragraph(reopened.version, cell).unwrap(), value);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn date_fill_menu_flow_rejects_dates_outside_the_calendar() {
+        let (mut preview, _) = integer_fill_fixture(["9999-12-31", "keep"]);
+        let kind = TableFillKind::Dates(TableDateStep::Days(1));
+        let before = integer_fill_bytes(&preview);
+        let version = preview.version;
+        assert!(preview.can_fill_table(kind));
+        assert!(matches!(preview.preview_table_fill(kind), Err(DocumentError::InvalidTableDate)));
+        preview.move_cell_view(0, 1);
+        assert!(!preview.can_fill_table(kind));
+        assert!(matches!(preview.preview_table_fill(kind), Err(DocumentError::InvalidRange)));
+        assert_eq!(preview.version, version);
+        assert_eq!(integer_fill_bytes(&preview), before);
     }
 
     #[test]

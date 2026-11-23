@@ -2,8 +2,8 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
-    CellParagraph, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
+    CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
+    EditReceipt, FormatBodyText, PageCaretRect, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -224,6 +224,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.cell_paragraph(&document.document, address)
     }
 
+    pub(crate) fn cell_caret_rect(
+        &self,
+        document: &EngineDocument<E>,
+        at: CellTextPosition,
+    ) -> Result<PageCaretRect, DocumentError> {
+        self.engine.cell_caret_rect(&document.document, at)
+    }
+
+    pub(crate) fn hit_test_cell(
+        &self,
+        document: &EngineDocument<E>,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, DocumentError> {
+        self.engine.hit_test_cell(&document.document, page_index, x, y)
+    }
+
     pub(crate) fn replace_cell_text(
         &self,
         document: &mut EngineDocument<E>,
@@ -415,6 +433,14 @@ mod tests {
     impl DocumentEngine for TestEngine {
         type Document = String;
         type Checkpoint = String;
+
+        fn cell_caret_rect(&self, _: &String, _: CellTextPosition) -> Result<PageCaretRect, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
 
         fn section_page_setup(&self, _: &String, _: usize) -> Result<SectionPageSetup, DocumentError> {
             Err(DocumentError::Unsupported)

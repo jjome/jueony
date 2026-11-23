@@ -2,7 +2,7 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation,
-    FontSlant, FontWeight, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
+    FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
     PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
@@ -43,6 +43,21 @@ fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
 
 fn app_cell(cell: rhwp_wrap::CellParagraph) -> CellParagraph {
     CellParagraph { table: app_table(cell.table), row: cell.row, column: cell.column, paragraph: cell.paragraph }
+}
+
+fn app_caret(rect: rhwp_wrap::CaretRect) -> PageCaretRect {
+    PageCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height }
+}
+
+fn cell_geometry_error(error: rhwp_wrap::CellGeometryError) -> DocumentError {
+    use rhwp_wrap::CellGeometryError::*;
+    match error {
+        ParagraphNotFound | InvalidPosition => DocumentError::InvalidRange,
+        InvalidPoint => DocumentError::InvalidPoint,
+        PageOutOfRange => DocumentError::InvalidPageRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        GeometryUnavailable => DocumentError::EngineFailure,
+    }
 }
 
 fn read_error(_: ReadDocumentError) -> DocumentError {
@@ -164,6 +179,22 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+
+    fn cell_caret_rect(&self, document: &Document, at: CellTextPosition) -> Result<PageCaretRect, DocumentError> {
+        let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };
+        document.cell_caret_rect(at).map(app_caret).map_err(cell_geometry_error)
+    }
+
+    fn hit_test_cell(
+        &self,
+        document: &Document,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, DocumentError> {
+        let position = document.hit_test_cell(page_index, x, y).map_err(cell_geometry_error)?;
+        Ok(position.map(|at| CellTextPosition { paragraph: app_cell(at.paragraph), byte: at.byte }))
+    }
 
     fn source_locations<'a>(&self, document: &'a Document) -> impl Iterator<Item = DocumentSourceLocation> + 'a {
         document.source_locations().map(|location| match location {
@@ -360,7 +391,7 @@ impl DocumentEngine for RhwpWrap {
             rhwp_wrap::CaretRectError::UnsupportedContent => DocumentError::Unsupported,
             rhwp_wrap::CaretRectError::GeometryUnavailable => DocumentError::EngineFailure,
         })?;
-        Ok(BodyCaretRect { page_index: rect.page_index, x: rect.x, y: rect.y, height: rect.height })
+        Ok(app_caret(rect))
     }
 
     fn hit_test_body(

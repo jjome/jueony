@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, PageLayout, Paragraph,
+    CharacterFormat, DocumentSourceLocation, PageCaretRect, PageLayout, Paragraph,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -128,6 +128,20 @@ pub(crate) trait DocumentEngine {
         range: CellTextRange,
         replacement: &str,
     ) -> Result<(CellTextPosition, bool), DocumentError>;
+
+    fn cell_caret_rect(
+        &self,
+        document: &Self::Document,
+        at: CellTextPosition,
+    ) -> Result<PageCaretRect, DocumentError>;
+
+    fn hit_test_cell(
+        &self,
+        document: &Self::Document,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, DocumentError>;
 
     fn encode(
         &self,

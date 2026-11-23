@@ -44,6 +44,8 @@
 
 `source_locations`는 현재 문서 버전의 읽을 수 있는 본문·표 셀 위치를 반환한다. 호출자는 `source_text`에 조회할 위치를 지정한다. 읽기는 새 버전과 이력을 만들지 않는다. [앱 문서 원문 검사](../tests/native_source_flow.rs)
 
+`cell_caret_rect`와 `hit_test_cell`은 현재 버전의 직접 표 셀을 대상으로 한다. 캐럿은 일반 본문과 같은 쪽 안 DIP 좌표를 쓰며 셀 위치는 별도 주소로 표현한다. [셀 위치 통합 검사](../tests/native_cell_geometry.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

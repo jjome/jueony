@@ -6,8 +6,9 @@ use crate::file_storage::pdf_file::write_new_pdf;
 use crate::file_storage::{FileBinding, FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph,
-    DocumentId, DocumentSourceLocation, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
+    CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
+    EditReceipt, FormatBodyText, PageCaretRect, PageLayout,
     Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
@@ -162,6 +163,24 @@ impl Host {
 
     pub(crate) fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
         self.editing.cell_paragraph(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn cell_caret_rect(
+        &self,
+        version: DocumentVersion,
+        at: CellTextPosition,
+    ) -> Result<PageCaretRect, DocumentError> {
+        self.editing.cell_caret_rect(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn hit_test_cell(
+        &self,
+        version: DocumentVersion,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, DocumentError> {
+        self.editing.hit_test_cell(self.current_document(version)?, page_index, x, y)
     }
 
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {

@@ -3,8 +3,9 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph,
-    DocumentSourceLocation, DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
+    CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
+    FormatBodyText, PageCaretRect, PageLayout, Paragraph,
     ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -119,6 +120,24 @@ impl Jueony {
 
     pub fn cell_paragraph(&self, version: DocumentVersion, address: CellParagraph) -> Result<&str, DocumentError> {
         self.host.cell_paragraph(version, address)
+    }
+
+    pub fn cell_caret_rect(
+        &self,
+        version: DocumentVersion,
+        at: CellTextPosition,
+    ) -> Result<PageCaretRect, DocumentError> {
+        self.host.cell_caret_rect(version, at)
+    }
+
+    pub fn hit_test_cell(
+        &self,
+        version: DocumentVersion,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<CellTextPosition>, DocumentError> {
+        self.host.hit_test_cell(version, page_index, x, y)
     }
 
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {

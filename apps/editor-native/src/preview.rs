@@ -6,8 +6,10 @@ use jueony_editor_native::{
     Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
+use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
 use crate::file_dialog::document_format;
 use crate::page::Sheet;
+use crate::selection::{BodySelection, Direction};
 use crate::text_store::{ParagraphSnapshot, PendingEdit};
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
@@ -18,6 +20,7 @@ pub struct Preview {
     version: DocumentVersion,
     saved_version: DocumentVersion,
     caret: TextPosition,
+    selection: BodySelection,
     file: Option<PathBuf>,
     page: Option<DocumentPage>,
     notice: Option<&'static str>,
@@ -34,6 +37,7 @@ impl Preview {
             version,
             saved_version: version,
             caret: START,
+            selection: BodySelection::default(),
             file: None,
             page: Some(page),
             notice: None,
@@ -58,12 +62,71 @@ impl Preview {
 
     pub fn paragraph_snapshot(&self) -> Result<ParagraphSnapshot<'_>, DocumentError> {
         let paragraph = self.caret.paragraph;
+        let text = self.editor.paragraph(self.version, paragraph)?;
+        self.selection.range(self.caret, text).map_err(|_| DocumentError::InvalidRange)?;
         Ok(ParagraphSnapshot {
             version: self.version,
             paragraph,
-            text: self.editor.paragraph(self.version, paragraph)?,
+            text,
             caret: self.caret.byte,
+            anchor: self.selection.anchor().map(|anchor| anchor.byte),
         })
+    }
+
+    pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.cancel_pending_input();
+        let moved = self.editor.paragraph(self.version, self.caret.paragraph)
+            .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
+                .map_err(|_| DocumentError::InvalidRange));
+        match moved {
+            Ok(position) => {
+                self.caret = position;
+                self.notice = None;
+            }
+            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+        }
+    }
+
+    fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {
+        let text = self.editor.paragraph(self.version, self.caret.paragraph)?;
+        self.selection.range(self.caret, text).map(|range| range.map(|range| range.bytes))
+            .map_err(|_| DocumentError::InvalidRange)
+    }
+
+    pub fn clipboard(&mut self, command: ClipboardCommand, clipboard: &mut impl TextClipboard) {
+        let result = match command {
+            ClipboardCommand::Copy | ClipboardCommand::Cut => self.copy_or_cut(clipboard, command == ClipboardCommand::Cut),
+            ClipboardCommand::Paste => self.paste(clipboard),
+        };
+        if let Err(error) = result {
+            self.notice = Some(match error {
+                ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
+                ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
+                ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
+                ClipboardError::UnsupportedMultiline => "한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
+            });
+        }
+    }
+
+    fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+        let Some(range) = self.selected_bytes().map_err(|_| ClipboardError::InvalidText)? else { return Ok(()) };
+        let text = self.editor.paragraph(self.version, self.caret.paragraph).map_err(|_| ClipboardError::InvalidText)?;
+        let selected = text.get(range.clone()).ok_or(ClipboardError::InvalidText)?;
+        if copy_selection(clipboard, selected)? && cut {
+            self.cancel_pending_input();
+            self.replace(range, "");
+        }
+        Ok(())
+    }
+
+    fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        if let Some(text) = read_paragraph(clipboard)? {
+            let range = self.selected_bytes().map_err(|_| ClipboardError::InvalidText)?
+                .unwrap_or(self.caret.byte..self.caret.byte);
+            self.cancel_pending_input();
+            self.replace(range, &text);
+        }
+        Ok(())
     }
 
     pub fn body_caret_at(&self, byte: usize) -> Result<BodyCaretRect, DocumentError> {
@@ -119,6 +182,7 @@ impl Preview {
         self.version = version;
         self.saved_version = version;
         self.caret = START;
+        self.selection.clear();
         self.file = Some(path);
         self.page = Some(page);
         self.notice = Some("문서를 열었습니다.");
@@ -171,8 +235,10 @@ impl Preview {
         let Some(character) = self.decode_unit(unit).filter(|character| !character.is_control()) else {
             return false;
         };
-        let at = self.caret.byte;
-        self.replace(at..at, character.encode_utf8(&mut [0; 4]));
+        match self.selected_bytes() {
+            Ok(range) => self.replace(range.unwrap_or(self.caret.byte..self.caret.byte), character.encode_utf8(&mut [0; 4])),
+            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+        }
         true
     }
 
@@ -191,6 +257,11 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
+        match self.selected_bytes() {
+            Ok(Some(range)) => { self.replace(range, ""); return true; }
+            Err(_) => { self.notice = Some("선택 위치를 확인할 수 없습니다."); return true; }
+            Ok(None) => {}
+        }
         let TextPosition { paragraph, byte } = self.caret;
         if byte == 0 {
             let Some(index) = paragraph.index.checked_sub(1) else { return false };
@@ -205,6 +276,23 @@ impl Preview {
             self.notice = Some("입력 위치를 읽을 수 없습니다.");
         }
         true
+    }
+
+    pub fn delete(&mut self) {
+        self.cancel_pending_input();
+        let range = self.selected_bytes().and_then(|selected| {
+            if selected.is_some() {
+                return Ok(selected);
+            }
+            let text = self.editor.paragraph(self.version, self.caret.paragraph)?;
+            let tail = text.get(self.caret.byte..).ok_or(DocumentError::InvalidRange)?;
+            Ok(tail.chars().next().map(|next| self.caret.byte..self.caret.byte + next.len_utf8()))
+        });
+        match range {
+            Ok(Some(range)) => self.replace(range, ""),
+            Ok(None) => {}
+            Err(_) => self.notice = Some("선택 위치를 확인할 수 없습니다."),
+        }
     }
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
@@ -246,6 +334,7 @@ impl Preview {
             Ok(EditReceipt { version, caret }) => {
                 self.version = version;
                 self.caret = caret;
+                self.selection.clear();
                 self.page = first_page(&self.editor, version).ok();
                 self.notice = self.page.is_none().then_some("쪽 표시를 갱신하지 못했습니다.");
             }
@@ -269,6 +358,79 @@ fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct TestClipboard {
+        text: Option<String>,
+        reject_writes: bool,
+    }
+
+    impl TextClipboard for TestClipboard {
+        fn read(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(self.text.clone())
+        }
+
+        fn write(&mut self, text: &str) -> Result<(), ClipboardError> {
+            if self.reject_writes {
+                return Err(ClipboardError::Busy);
+            }
+            self.text = Some(text.to_owned());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn clipboard_commands_keep_the_selection_on_failure_and_edit_once_on_success() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한📝글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        assert_eq!(preview.selected_bytes().unwrap(), Some(3..7));
+        let before = preview.version;
+
+        let mut clipboard = TestClipboard { text: Some("이전".into()), reject_writes: true };
+        preview.clipboard(ClipboardCommand::Cut, &mut clipboard);
+        assert_eq!(preview.version, before);
+        assert_eq!(preview.selected_bytes().unwrap(), Some(3..7));
+        assert_eq!(clipboard.text.as_deref(), Some("이전"));
+
+        clipboard.reject_writes = false;
+        preview.clipboard(ClipboardCommand::Copy, &mut clipboard);
+        assert_eq!(preview.version, before);
+        assert_eq!(preview.selected_bytes().unwrap(), Some(3..7));
+        assert_eq!(clipboard.text.as_deref(), Some("📝"));
+
+        preview.clipboard(ClipboardCommand::Cut, &mut clipboard);
+        assert_eq!(preview.version.revision, before.revision + 1);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한글");
+        assert!(preview.selected_bytes().unwrap().is_none());
+        preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
+        assert_eq!(preview.version.revision, before.revision + 2);
+
+        clipboard.text = Some("한글\r\n둘째".into());
+        let preserved = preview.version;
+        preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
+        assert_eq!(preview.version, preserved);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한📝글");
+    }
+
+    #[test]
+    fn typing_and_delete_replace_the_current_unicode_selection() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한📝글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        preview.committed_unit('새' as u16);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한새글");
+        preview.move_horizontal(Direction::Left, true);
+        preview.delete();
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한글");
+        assert!(preview.selected_bytes().unwrap().is_none());
+    }
 
     #[test]
     fn commits_hangul_and_a_surrogate_pair_and_erases_a_complete_scalar() {

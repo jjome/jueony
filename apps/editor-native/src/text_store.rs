@@ -61,12 +61,24 @@ pub struct ParagraphSnapshot<'a> {
     pub paragraph: Paragraph,
     pub text: &'a str,
     pub caret: usize,
+    pub anchor: Option<usize>,
 }
 
 impl ParagraphSnapshot<'_> {
-    fn caret_acp(self) -> Result<i32, StoreError> {
-        let prefix = self.text.get(..self.caret).ok_or(StoreError::InvalidPosition)?;
-        i32::try_from(prefix.encode_utf16().count()).map_err(|_| StoreError::InvalidPosition)
+    fn selection_acp(self) -> Result<Selection, StoreError> {
+        let map = |byte| {
+            let prefix = self.text.get(..byte).ok_or(StoreError::InvalidPosition)?;
+            i32::try_from(prefix.encode_utf16().count()).map_err(|_| StoreError::InvalidPosition)
+        };
+        let caret = map(self.caret)?;
+        let Some(anchor) = self.anchor else { return Ok(Selection::caret(caret)) };
+        let anchor = map(anchor)?;
+        Ok(Selection {
+            start: anchor.min(caret),
+            end: anchor.max(caret),
+            active: if caret < anchor { ActiveEnd::Start } else { ActiveEnd::End },
+            interim: false,
+        })
     }
 }
 
@@ -82,13 +94,13 @@ pub struct TextStore {
 impl TextStore {
     pub fn new(snapshot: ParagraphSnapshot<'_>) -> Result<Self, StoreError> {
         let units = project(snapshot.text)?;
-        let caret = snapshot.caret_acp()?;
+        let selection = snapshot.selection_acp()?;
         Ok(Self {
             version: snapshot.version,
             paragraph: snapshot.paragraph,
             committed: snapshot.text.to_owned(),
             units,
-            selection: Selection::caret(caret),
+            selection,
             composing: false,
         })
     }
@@ -195,20 +207,23 @@ impl TextStore {
     }
 
     pub fn synchronize(&mut self, snapshot: ParagraphSnapshot<'_>) -> Result<Option<TextChange>, StoreError> {
-        let units = project(snapshot.text)?;
-        let caret = snapshot.caret_acp()?;
-        let change = (self.units != units).then_some(TextChange {
-            start: 0,
-            old_end: self.end(),
-            new_end: units.len() as i32,
-        });
-        self.units = units;
-        self.committed.clear();
-        self.committed.push_str(snapshot.text);
+        let selection = snapshot.selection_acp()?;
+        let change = if self.units.iter().copied().eq(snapshot.text.encode_utf16()) {
+            None
+        } else {
+            let units = project(snapshot.text)?;
+            let change = TextChange { start: 0, old_end: self.end(), new_end: units.len() as i32 };
+            self.units = units;
+            Some(change)
+        };
+        if self.committed != snapshot.text {
+            self.committed.clear();
+            self.committed.push_str(snapshot.text);
+        }
         self.version = snapshot.version;
         self.paragraph = snapshot.paragraph;
         self.end_composition();
-        self.selection = Selection::caret(caret);
+        self.selection = selection;
         Ok(change)
     }
 
@@ -320,7 +335,15 @@ mod tests {
     const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
 
     fn snapshot(version: DocumentVersion, text: &str) -> ParagraphSnapshot<'_> {
-        ParagraphSnapshot { version, paragraph: FIRST, text, caret: text.len() }
+        ParagraphSnapshot { version, paragraph: FIRST, text, caret: text.len(), anchor: None }
+    }
+
+    #[test]
+    fn reverse_unicode_selection_is_projected_in_acp_order() {
+        let version = open().create_document().unwrap();
+        let snapshot = ParagraphSnapshot { caret: 3, anchor: Some(7), ..snapshot(version, "한📝글") };
+        let selected = TextStore::new(snapshot).unwrap().selection();
+        assert_eq!(selected, Selection { start: 1, end: 3, active: ActiveEnd::Start, interim: false });
     }
 
     #[test]

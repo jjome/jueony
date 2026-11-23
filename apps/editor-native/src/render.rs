@@ -39,6 +39,7 @@ pub struct Frame<'a> {
     pub notice: Option<&'static str>,
     pub focused: bool,
     pub caret: Option<TextCaret>,
+    pub anchor: Option<TextCaret>,
     pub preedit: Option<&'a Preedit>,
 }
 
@@ -97,6 +98,7 @@ impl Renderer {
 struct Surface {
     paper: ID2D1SolidColorBrush,
     outline: ID2D1SolidColorBrush,
+    selection: ID2D1SolidColorBrush,
     focus: ID2D1SolidColorBrush,
     shadow: ID2D1SolidColorBrush,
     status: ID2D1SolidColorBrush,
@@ -123,6 +125,7 @@ impl Surface {
             Ok(Self {
                 paper: target.CreateSolidColorBrush(&rgb(255, 255, 255), None)?,
                 outline: target.CreateSolidColorBrush(&rgb(159, 171, 185), None)?,
+                selection: target.CreateSolidColorBrush(&rgb(201, 222, 248), None)?,
                 focus: target.CreateSolidColorBrush(&rgb(70, 109, 157), None)?,
                 shadow: target.CreateSolidColorBrush(&rgb(196, 205, 215), None)?,
                 status: target.CreateSolidColorBrush(&rgb(247, 249, 251), None)?,
@@ -162,13 +165,22 @@ impl Surface {
                 let shown_page = frame.document_page?.index;
                 page_body_caret(&page, shown_page, caret)
             });
+            let selected = if let (Some(active), Some(anchor), Some(document)) =
+                (body_caret, frame.anchor.as_ref(), frame.document_page)
+            {
+                page_body_caret(&page, document.index, anchor).and_then(|anchor| {
+                    selected_line(anchor.bounds, active.bounds).map(|rect| (rect, anchor))
+                })
+            } else {
+                None
+            };
             let composition = if let (Some(preedit), Some(anchor)) = (frame.preedit, body_caret) {
                 CompositionLayout::new(write, &paper, preedit, anchor.bounds)?
             } else {
                 None
             };
             let carets = composition.as_ref().map_or_else(
-                || body_caret.into_iter().collect::<Vec<_>>(),
+                || body_caret.into_iter().chain(selected.map(|(_, anchor)| anchor)).collect::<Vec<_>>(),
                 |overlay| overlay.carets.clone(),
             );
             let spans = frame.document_page.map_or_else(
@@ -204,6 +216,9 @@ impl Surface {
                 None::<&ID2D1StrokeStyle>,
             );
             self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if let Some((selected, _)) = selected {
+                self.target.FillRectangle(&selected, &self.selection);
+            }
             for span in spans {
                 self.target.DrawTextLayout(
                     span.origin,
@@ -271,6 +286,18 @@ fn caret_bounds(paper: &D2D_RECT_F, x: f32, y: f32, height: f32) -> Option<D2D_R
         return None;
     }
     Some(D2D_RECT_F { left: x, top: y, right: (x + 1.0).min(paper.right), bottom })
+}
+
+fn selected_line(anchor: D2D_RECT_F, active: D2D_RECT_F) -> Option<D2D_RECT_F> {
+    if (active.top - anchor.top).abs() > 0.1 || active.left == anchor.left {
+        return None;
+    }
+    Some(D2D_RECT_F {
+        left: active.left.min(anchor.left),
+        top: active.top.min(anchor.top),
+        right: active.left.max(anchor.left),
+        bottom: active.bottom.max(anchor.bottom),
+    })
 }
 
 struct CompositionLayout {
@@ -412,5 +439,15 @@ mod tests {
             position: 0,
             source: BodyCaretRect { y: -2.0, ..source },
         }).is_none());
+    }
+
+    #[test]
+    fn paints_a_reverse_selection_between_its_measured_line_endpoints() {
+        let anchor = D2D_RECT_F { left: 70.0, right: 71.0, top: 12.0, bottom: 26.0 };
+        let active = D2D_RECT_F { left: 42.0, right: 43.0, ..anchor };
+        assert_eq!(selected_line(anchor, active), Some(D2D_RECT_F {
+            left: 42.0, right: 70.0, top: 12.0, bottom: 26.0,
+        }));
+        assert!(selected_line(anchor, D2D_RECT_F { top: 28.0, bottom: 42.0, ..active }).is_none());
     }
 }

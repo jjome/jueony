@@ -2,7 +2,7 @@
 
 ## 자기 계약과 사용 계약
 
-독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대, 휠과 화살표 이동을 사용한다. `Ctrl+Z`는 문서 이력을 실행 취소하고 `Ctrl+Y`와 `Ctrl+Shift+Z`는 다시 실행한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md)
+독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대와 휠 이동을 사용한다. 좌우 화살표는 현재 문단의 캐럿을 옮기고 Shift와 함께 범위를 선택한다. `Ctrl+C`·`Ctrl+X`·`Ctrl+V`는 일반 텍스트에 쓰며, `Ctrl+Z`는 실행 취소하고 `Ctrl+Y`와 `Ctrl+Shift+Z`는 다시 실행한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md) · [Unicode 클립보드](clipboard.md)
 
 `Ctrl+Shift+E`는 진행 중인 조합을 반영한 뒤 새 PDF 경로를 선택하고 현재 문서의 전 쪽을 내보낸다. 파일 명령은 TSF 키 처리 전에 식별하며 모달 중에는 문서 변경을 받지 않는다. [파일 대화상자](file_dialog.md)
 

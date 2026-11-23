@@ -1,0 +1,233 @@
+use std::ptr::NonNull;
+
+use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    SetClipboardData,
+};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+
+const UNICODE_TEXT: u32 = CF_UNICODETEXT.0 as u32;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipboardError {
+    Busy,
+    TransferFailed,
+    InvalidText,
+    UnsupportedMultiline,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClipboardCommand {
+    Copy,
+    Cut,
+    Paste,
+}
+
+pub trait TextClipboard {
+    fn read(&mut self) -> Result<Option<String>, ClipboardError>;
+    fn write(&mut self, text: &str) -> Result<(), ClipboardError>;
+}
+
+pub struct WindowsClipboard(pub HWND);
+
+impl TextClipboard for WindowsClipboard {
+    fn read(&mut self) -> Result<Option<String>, ClipboardError> {
+        let _access = ClipboardAccess::open(self.0)?;
+        unsafe {
+            if IsClipboardFormatAvailable(UNICODE_TEXT).is_err() {
+                return Ok(None);
+            }
+            let handle = GetClipboardData(UNICODE_TEXT).map_err(|_| ClipboardError::TransferFailed)?;
+            read_memory(HGLOBAL(handle.0)).map(Some)
+        }
+    }
+
+    fn write(&mut self, text: &str) -> Result<(), ClipboardError> {
+        // Stage and unlock the replacement before taking ownership of the clipboard.
+        let memory = OwnedMemory::from_text(text)?;
+        let _access = ClipboardAccess::open(self.0)?;
+        unsafe {
+            EmptyClipboard().map_err(|_| ClipboardError::TransferFailed)?;
+            SetClipboardData(UNICODE_TEXT, Some(HANDLE(memory.0.0))).map_err(|_| ClipboardError::TransferFailed)?;
+        }
+        // Windows takes ownership only on successful SetClipboardData.
+        std::mem::forget(memory);
+        Ok(())
+    }
+}
+
+pub fn copy_selection(clipboard: &mut impl TextClipboard, selected: &str) -> Result<bool, ClipboardError> {
+    if selected.is_empty() {
+        return Ok(false);
+    }
+    clipboard.write(selected)?;
+    Ok(true)
+}
+
+pub fn read_paragraph(clipboard: &mut impl TextClipboard) -> Result<Option<String>, ClipboardError> {
+    let Some(text) = clipboard.read()? else { return Ok(None) };
+    if text.contains('\0') {
+        return Err(ClipboardError::InvalidText);
+    }
+    if text.contains(['\r', '\n']) {
+        return Err(ClipboardError::UnsupportedMultiline);
+    }
+    Ok((!text.is_empty()).then_some(text))
+}
+
+struct ClipboardAccess;
+
+impl ClipboardAccess {
+    fn open(owner: HWND) -> Result<Self, ClipboardError> {
+        unsafe { OpenClipboard(Some(owner)) }.map_err(|_| ClipboardError::Busy)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for ClipboardAccess {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseClipboard() };
+    }
+}
+
+struct OwnedMemory(HGLOBAL);
+
+impl OwnedMemory {
+    fn from_text(text: &str) -> Result<Self, ClipboardError> {
+        let units = encode(text)?;
+        let size = units.len().checked_mul(size_of::<u16>()).ok_or(ClipboardError::InvalidText)?;
+        let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, size) }.map_err(|_| ClipboardError::TransferFailed)?);
+        {
+            let locked = LockedMemory::new(memory.0)?;
+            unsafe { std::ptr::copy_nonoverlapping(units.as_ptr(), locked.address.as_ptr(), units.len()) };
+        }
+        Ok(memory)
+    }
+}
+
+impl Drop for OwnedMemory {
+    fn drop(&mut self) {
+        let _ = unsafe { GlobalFree(Some(self.0)) };
+    }
+}
+
+struct LockedMemory {
+    handle: HGLOBAL,
+    address: NonNull<u16>,
+}
+
+impl LockedMemory {
+    fn new(handle: HGLOBAL) -> Result<Self, ClipboardError> {
+        let address = NonNull::new(unsafe { GlobalLock(handle) }.cast()).ok_or(ClipboardError::TransferFailed)?;
+        let result = Self { handle, address };
+        if !result.address.as_ptr().is_aligned() {
+            return Err(ClipboardError::InvalidText);
+        }
+        Ok(result)
+    }
+}
+
+impl Drop for LockedMemory {
+    fn drop(&mut self) {
+        let _ = unsafe { GlobalUnlock(self.handle) };
+    }
+}
+
+fn read_memory(memory: HGLOBAL) -> Result<String, ClipboardError> {
+    let size = unsafe { GlobalSize(memory) };
+    if size < size_of::<u16>() || size > isize::MAX as usize {
+        return Err(ClipboardError::InvalidText);
+    }
+    let locked = LockedMemory::new(memory)?;
+    let units = unsafe { std::slice::from_raw_parts(locked.address.as_ptr(), size / size_of::<u16>()) };
+    decode(units)
+}
+
+fn encode(text: &str) -> Result<Vec<u16>, ClipboardError> {
+    if text.contains('\0') {
+        return Err(ClipboardError::InvalidText);
+    }
+    let mut units = Vec::new();
+    let mut rest = text.chars().peekable();
+    while let Some(character) = rest.next() {
+        match character {
+            '\r' | '\n' => {
+                if character == '\r' && rest.peek() == Some(&'\n') {
+                    rest.next();
+                }
+                units.extend([13, 10]);
+            }
+            character => units.extend_from_slice(character.encode_utf16(&mut [0; 2])),
+        }
+    }
+    units.push(0);
+    Ok(units)
+}
+
+fn decode(units: &[u16]) -> Result<String, ClipboardError> {
+    let end = units.iter().position(|unit| *unit == 0).ok_or(ClipboardError::InvalidText)?;
+    String::from_utf16(&units[..end]).map_err(|_| ClipboardError::InvalidText)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TestClipboard {
+        input: Option<String>,
+        output: Vec<String>,
+        busy: bool,
+    }
+
+    impl TextClipboard for TestClipboard {
+        fn read(&mut self) -> Result<Option<String>, ClipboardError> {
+            Ok(self.input.clone())
+        }
+        fn write(&mut self, text: &str) -> Result<(), ClipboardError> {
+            if self.busy {
+                return Err(ClipboardError::Busy);
+            }
+            self.output.push(text.to_owned());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_text_encoding_has_a_terminator_and_preserves_unicode() {
+        let data = encode("한📝글\n다음\r\n끝").unwrap();
+        assert_eq!(data.last(), Some(&0));
+        assert_eq!(decode(&data).unwrap(), "한📝글\r\n다음\r\n끝");
+        assert_eq!(decode(&[0xd83d, 0]), Err(ClipboardError::InvalidText));
+        assert_eq!(decode(&[0xd55c]), Err(ClipboardError::InvalidText));
+        assert_eq!(encode("한\0글"), Err(ClipboardError::InvalidText));
+    }
+
+    #[test]
+    fn movable_windows_memory_round_trips_without_opening_the_clipboard() {
+        let memory = OwnedMemory::from_text("한📝글").unwrap();
+        assert_eq!(read_memory(memory.0).unwrap(), "한📝글");
+    }
+
+    #[test]
+    fn only_a_successful_nonempty_transfer_approves_a_cut() {
+        let mut clipboard = TestClipboard { input: None, output: Vec::new(), busy: true };
+        assert_eq!(copy_selection(&mut clipboard, ""), Ok(false));
+        assert_eq!(copy_selection(&mut clipboard, "한📝"), Err(ClipboardError::Busy));
+        assert!(clipboard.output.is_empty());
+        clipboard.busy = false;
+        assert_eq!(copy_selection(&mut clipboard, "한📝"), Ok(true));
+        assert_eq!(clipboard.output, ["한📝"]);
+    }
+
+    #[test]
+    fn pasting_a_paragraph_does_not_flatten_multiline_content() {
+        let mut clipboard = TestClipboard { input: Some("한글\r\n다음".into()), output: Vec::new(), busy: false };
+        assert_eq!(read_paragraph(&mut clipboard), Err(ClipboardError::UnsupportedMultiline));
+        clipboard.input = Some("한📝글".into());
+        assert_eq!(read_paragraph(&mut clipboard), Ok(Some("한📝글".into())));
+        clipboard.input = Some(String::new());
+        assert_eq!(read_paragraph(&mut clipboard), Ok(None));
+    }
+}

@@ -144,7 +144,7 @@ impl TsfSession {
             (change, projection.selection() != old_selection, paragraph_changed)
         };
         self.state.await_commit.set(false);
-        if change.is_some() || paragraph_changed {
+        if change.is_some() || paragraph_changed || selection_changed {
             self.state.geometry.borrow_mut().carets.clear();
             self.state.geometry_changed.set(true);
         }
@@ -714,7 +714,7 @@ mod tests {
     const FIRST: Paragraph = Paragraph { section: 0, index: 0 };
 
     fn korean_snapshot(version: DocumentVersion) -> ParagraphSnapshot<'static> {
-        ParagraphSnapshot { version, paragraph: FIRST, text: "한", caret: 3 }
+        ParagraphSnapshot { version, paragraph: FIRST, text: "한", caret: 3, anchor: None }
     }
 
     struct TestWindow(HWND);

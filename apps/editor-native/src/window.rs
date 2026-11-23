@@ -15,8 +15,9 @@ use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN, VK_LEFT, VK_NEXT, VK_OEM_MINUS,
-    VK_E, VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP, VK_Y, VK_Z,
+    GetFocus, GetKeyState, SetFocus, VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT,
+    VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
+    VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -32,10 +33,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
+    clipboard::{ClipboardCommand, WindowsClipboard},
     file_dialog,
     page::{STATUS_HEIGHT, Sheet, View},
     preview::Preview,
     render::{DrawnCaret, Frame, Renderer, TextCaret},
+    selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
 };
 
@@ -390,6 +393,18 @@ impl WindowState {
                         source: preview.body_caret_at(byte).ok()?,
                     })
                 });
+                let anchor = if composing {
+                    None
+                } else {
+                    snapshot.and_then(|snapshot| {
+                        let byte = snapshot.anchor?;
+                        let position = snapshot.text.get(..byte)?.encode_utf16().count();
+                        Some(TextCaret {
+                            position: i32::try_from(position).ok()?,
+                            source: preview.body_caret_at(byte).ok()?,
+                        })
+                    })
+                };
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -397,6 +412,7 @@ impl WindowState {
                     notice: preview.notice(),
                     focused,
                     caret,
+                    anchor,
                     preedit: preedit.as_ref(),
                 };
                 match renderer.draw(hwnd, size, dpi, &frame) {
@@ -470,6 +486,27 @@ impl WindowState {
             }
             return true;
         }
+        if control {
+            let clipboard = match key {
+                key if key == VK_C.0 => Some(ClipboardCommand::Copy),
+                key if key == VK_X.0 => Some(ClipboardCommand::Cut),
+                key if key == VK_V.0 => Some(ClipboardCommand::Paste),
+                _ => None,
+            };
+            if let Some(command) = clipboard {
+                if state.0 & PREVIOUS_KEY_STATE == 0 {
+                    self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
+                }
+                return true;
+            }
+        } else if key == VK_LEFT.0 || key == VK_RIGHT.0 {
+            let direction = if key == VK_LEFT.0 { Direction::Left } else { Direction::Right };
+            self.run_edit_key(hwnd, |preview| preview.move_horizontal(direction, shift));
+            return true;
+        } else if key == VK_DELETE.0 {
+            self.run_edit_key(hwnd, Preview::delete);
+            return true;
+        }
         let change: fn(&mut View, f32, f32, Sheet) = match key {
             0x30 if control => |view, _, _, _| *view = View::fit(),
             0x31 if control => |view, _, _, _| view.actual_size(),
@@ -489,6 +526,16 @@ impl WindowState {
         };
         self.change_view(hwnd, change);
         true
+    }
+
+    fn run_edit_key(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
+        if !self.file_prompt.get() && self.drain_tsf(hwnd, true) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                edit(&mut preview);
+                self.sync_active_tsf(&mut preview);
+                invalidate(hwnd);
+            }
+        }
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
@@ -707,6 +754,7 @@ mod tests {
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
     use windows::Win32::UI::WindowsAndMessaging::{PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, SendMessageW};
 
@@ -736,6 +784,37 @@ mod tests {
         let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
             .map(|run| run.text.as_str()).collect();
         assert_eq!(visible, "한📝글");
+
+        // Set thread-local modifier state and send key messages to this test window only.
+        // Clipboard behavior is tested with a fake provider in preview tests.
+        let mut saved = [0; 256];
+        unsafe { GetKeyboardState(&mut saved).unwrap() };
+        let mut plain = saved;
+        plain[VK_SHIFT.0 as usize] = 0;
+        plain[VK_CONTROL.0 as usize] = 0;
+        let mut shifted = plain;
+        shifted[VK_SHIFT.0 as usize] = 0x80;
+        unsafe {
+            SetKeyboardState(&plain).unwrap();
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&shifted).unwrap();
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&saved).unwrap();
+        }
+        let selection = window.state.tsf.borrow().as_ref().unwrap().staging_view().1;
+        assert_eq!(selection, crate::text_store::Selection {
+            start: 1, end: 3, active: crate::text_store::ActiveEnd::Start, interim: false,
+        });
+        window.draw_initial_frame().unwrap();
+        let (_, selection_endpoints) = window.state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+        assert_eq!(selection_endpoints.len(), 2);
+        assert!(selection_endpoints.iter().all(|point| !point.clipped));
+        unsafe {
+            SetKeyboardState(&plain).unwrap();
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_RIGHT.0.into())), Some(LPARAM(1)));
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_RIGHT.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&saved).unwrap();
+        }
 
         for unit in [13u16, '둘' as u16] {
             unsafe {

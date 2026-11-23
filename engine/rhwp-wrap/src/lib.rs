@@ -430,13 +430,14 @@ pub struct Page {
     pub table_cells: Vec<TableCellRegion>,
     /// Visible direct merged cells for structure commands only.
     pub merged_cells: Vec<TableCellRegion>,
-    /// Bounded embedded inline PNGs with directly representable page geometry.
+    /// Bounded embedded PNGs with directly representable page geometry.
     pub pictures: Vec<PagePicture>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PagePicture {
     pub address: PictureAddress,
+    pub inline: bool,
     pub bounds: Rect,
     pub png: Vec<u8>,
 }
@@ -1173,6 +1174,11 @@ impl Document {
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
+    }
+
+    /// Return the UTF-8 body byte position of a direct picture's text anchor.
+    pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
+        self.inner.body_picture_anchor(address)
     }
 
     /// Make a direct floating PNG inline at its existing text anchor.

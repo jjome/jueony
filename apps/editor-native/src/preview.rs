@@ -82,6 +82,12 @@ pub(crate) struct PictureResize {
     pub(crate) size: (PageLength, PageLength),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PicturePlacement {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CharacterCommand {
     Bold,
@@ -366,6 +372,31 @@ impl Preview {
         Ok(PictureResize { version: self.version, owner, size })
     }
 
+    pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {
+        let (_, _, owner, _) = self.object_focus?;
+        if self.selected_story_owner(BodyObjectStory::Caption) != Some(owner)
+            || !self.page()?.pictures.iter().any(|picture| picture.owner == Some(owner) && !picture.inline)
+        {
+            return None;
+        }
+        Some(PicturePlacement { version: self.version, owner })
+    }
+
+    pub(crate) fn apply_inline_placement(&mut self, capture: PicturePlacement) -> Result<bool, DocumentError> {
+        if self.picture_placement_for_edit() != Some(capture) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.make_body_png_inline(capture.version, capture.owner)?;
+        if version == capture.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(version);
+        self.object_focus = self.page().filter(|page| page.pictures.iter().any(|picture| {
+            picture.owner == Some(capture.owner) && picture.inline
+        })).map(|page| (version, page.index, capture.owner, BodyObjectStory::Caption));
+        Ok(true)
+    }
+
     pub(crate) fn apply_picture_resize(
         &mut self, capture: PictureResize, size: (PageLength, PageLength),
     ) -> Result<bool, DocumentError> {
@@ -583,11 +614,19 @@ impl Preview {
         let version = self.version;
         self.picture_focus = None;
         let picture = self.page().and_then(|page| {
-            page.pictures.iter().rev().find_map(|picture| {
-                let bounds = picture.bounds;
-                (x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height)
-                    .then_some(picture.owner).flatten().map(|owner| (page.index, owner))
-            })
+            let contains = |bounds: jueony_editor_native::PageRect| {
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            };
+            page.pictures.iter().rev()
+                .find_map(|picture| {
+                    if !contains(picture.bounds)
+                        || (!picture.inline && page.text.iter().any(|run| contains(run.bounds)))
+                    {
+                        return None;
+                    }
+                    picture.owner
+                })
+                .map(|owner| (page.index, owner))
         });
         let anchor = if let Some((page, owner)) = picture {
             let caret = TextPosition { paragraph: owner.anchor, byte: 0 };

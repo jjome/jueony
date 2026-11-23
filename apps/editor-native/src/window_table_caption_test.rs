@@ -20,7 +20,7 @@ enum Action {
 struct Driver {
     state: *const WindowState,
     action: Action,
-    text: &'static str,
+    text: Option<&'static str>,
     attempts: u32,
 }
 
@@ -71,6 +71,87 @@ fn native_selected_png_resize_modal_recovers_both_formats() {
             clear_quit();
         }
     });
+}
+
+#[test]
+fn native_selected_png_placement_modal_recovers_both_formats() {
+    on_caption_desktop("native_selected_png_placement_modal_recovers_both_formats", || {
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            exercise_png_placement(format, ext);
+            println!("{format:?}: floating PNG cancel, inline approval, emoji anchor, layout and Undo passed");
+            clear_quit();
+        }
+    });
+}
+
+fn exercise_png_placement(format: DocumentFormat, ext: &str) {
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/floating-behind-text-png.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let baseline = editor.open_document(&source).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("floating.{ext}"));
+    std::fs::write(&input, &source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let (version, picture) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        (version, page.pictures[0].clone())
+    };
+    assert!(!picture.inline);
+    let owner = picture.owner.unwrap();
+    let address = rhwp_wrap::PictureAddress {
+        anchor: rhwp_wrap::BodyParagraph { section: owner.anchor.section, paragraph: owner.anchor.index },
+        control: owner.control,
+    };
+    let source_engine = rhwp_wrap::open_document(&source).unwrap();
+    let anchor = source_engine.body_picture_anchor(address).unwrap();
+    assert_eq!(anchor.byte, "앞🙂".len());
+    let point = point_for_bounds(&window, picture.bounds).0;
+    click(hwnd, point);
+    assert!(state.preview.borrow().picture_placement_for_edit().is_some());
+
+    modal_input(&window, MenuCommand::ResizePicture, Action::Cancel, None);
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    assert!(state.preview.borrow().picture_placement_for_edit().is_some());
+    modal_input(&window, MenuCommand::ResizePicture, Action::Apply, None);
+    let projected = {
+        let preview = state.preview.borrow();
+        let (updated, page) = preview.page_with_version().unwrap();
+        assert_eq!(updated.revision, version.revision + 1);
+        assert_eq!(preview.text_snapshot().unwrap().text, "앞🙂뒤");
+        page.pictures[0].clone()
+    };
+    assert_eq!(projected.owner, Some(owner));
+    assert!(projected.inline);
+    assert_eq!(projected.png, picture.png);
+    assert_eq!((projected.bounds.width, projected.bounds.height), (40.0, 20.0));
+    assert_ne!((projected.bounds.x, projected.bounds.y), (picture.bounds.x, picture.bounds.y));
+    click(hwnd, point_for_bounds(&window, projected.bounds).0);
+    assert_eq!(state.preview.borrow().picture_resize_for_edit().unwrap().size,
+        (PageLength(3_000), PageLength(1_500)));
+
+    let output = scratch.path().join(format!("inline.{ext}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let bytes = std::fs::read(output).unwrap();
+    let reopened = editor.open_document(&bytes).unwrap();
+    let reopened_engine = rhwp_wrap::open_document(&bytes).unwrap();
+    assert_eq!(reopened_engine.body_picture_anchor(address), Ok(anchor));
+    assert_eq!(editor.paragraph(reopened, owner.anchor), Ok("앞🙂뒤"));
+    assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures, [projected]);
+
+    command(hwnd, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().page().unwrap().pictures, [picture]);
+    let undone = scratch.path().join(format!("undone.{ext}"));
+    state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+    assert_eq!(std::fs::read(undone).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
@@ -391,6 +472,10 @@ fn modal_command(window: &Window, menu: MenuCommand, action: Action) {
 }
 
 fn modal_text(window: &Window, menu: MenuCommand, action: Action, text: &'static str) {
+    modal_input(window, menu, action, Some(text));
+}
+
+fn modal_input(window: &Window, menu: MenuCommand, action: Action, text: Option<&'static str>) {
     DRIVER.set(Some(Driver { state: &*window.state, action, text, attempts: 0 }));
     DELIVERED.set(false);
     let timer = unsafe { SetTimer(Some(window.hwnd), TIMER, 25, Some(drive)) };
@@ -404,7 +489,8 @@ fn modal_text(window: &Window, menu: MenuCommand, action: Action, text: &'static
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
-    let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), CAPTION_EDIT) }.is_ok()) else {
+    let control = if driver.text.is_some() { CAPTION_EDIT } else { IDOK.0 };
+    let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), control) }.is_ok()) else {
         driver.attempts += 1;
         if driver.attempts < 120 {
             DRIVER.set(Some(driver));
@@ -420,8 +506,10 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(!unsafe { IsWindowEnabled(owner) }.as_bool());
         let state = unsafe { &*driver.state };
-        let value: Vec<_> = driver.text.encode_utf16().chain([0]).collect();
-        unsafe { SetDlgItemTextW(dialog, CAPTION_EDIT, PCWSTR(value.as_ptr())).unwrap() };
+        if let Some(text) = driver.text {
+            let value: Vec<_> = text.encode_utf16().chain([0]).collect();
+            unsafe { SetDlgItemTextW(dialog, CAPTION_EDIT, PCWSTR(value.as_ptr())).unwrap() };
+        }
         match driver.action {
             Action::Cancel => return IDCANCEL,
             Action::Apply => {}

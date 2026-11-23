@@ -27,6 +27,15 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 mod placement;
 
 impl EngineDocument {
+    pub(crate) fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
+        body_picture(&self.core, address)?;
+        let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;
+        let scalar = *parent.control_text_positions().get(address.control).ok_or(PictureError::InvalidPosition)?;
+        let byte = parent.text.char_indices().map(|(byte, _)| byte)
+            .chain(std::iter::once(parent.text.len())).nth(scalar).ok_or(PictureError::InvalidPosition)?;
+        Ok(TextPosition { paragraph: address.anchor, byte })
+    }
+
     pub(crate) fn pictures_in_paragraph(&self, paragraph: BodyParagraph) -> Result<Vec<PictureAddress>, PictureError> {
         let parent = body_paragraph(&self.core, paragraph).ok_or(PictureError::ParagraphNotFound)?;
         Ok(parent.controls.iter().enumerate().filter_map(|(control, node)| {
@@ -268,7 +277,11 @@ pub(super) fn preview_picture(
         control: image.control_index?,
     };
     let picture = body_picture(core, address).ok()?;
-    if !picture.common.treat_as_char || picture.image_attr.external_path.is_some() {
+    let inline = picture.common.treat_as_char;
+    // The native preview paints PNGs before text and can faithfully show this floating layer.
+    if (!inline && !matches!(picture.common.text_wrap, ::rhwp::model::shape::TextWrap::BehindText))
+        || picture.image_attr.external_path.is_some()
+    {
         return None;
     }
     let bounds = page_rect(image.paint_bbox(&node.bbox));
@@ -282,7 +295,7 @@ pub(super) fn preview_picture(
         return None;
     }
     *budget = budget.checked_sub(data.len())?;
-    Some(PagePicture { address, bounds, png: data.as_ref().to_vec() })
+    Some(PagePicture { address, inline, bounds, png: data.as_ref().to_vec() })
 }
 
 fn picture_asset(core: &DocumentCore, position: u16) -> Option<&::rhwp::model::bin_data::BinDataContent> {

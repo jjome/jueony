@@ -388,7 +388,7 @@ mod tests {
         TableCellRegion { table, row: 0, column, bounds }
     }
 
-    fn picture(bounds: PageRect) -> PagePicture { PagePicture { owner: None, bounds, png: PNG.into() } }
+    fn picture(bounds: PageRect) -> PagePicture { PagePicture { owner: None, inline: true, bounds, png: PNG.into() } }
 
     fn inspect(page: &DocumentPage) -> LayoutAuditReport {
         let mut editor = open();

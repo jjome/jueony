@@ -11,3 +11,5 @@
 | `character-format-regression.log` | `586caaa2fa3c1e6ee5003feffda7c807d24d0ec06ca37e322f3b19b5ad13b0c0` |
 
 로그 위치는 `build/rhwp-wrap/underline-qa`다.
+
+앱 현재 버전에서 이모지의 정확한 바이트 범위에만 단일 밑줄을 적용했다. HWP·HWPX 재열기, 스타일 조회, 해제·Undo, 같은 요청과 이전 버전 처리를 포함한 통합 검사 2개가 통과했다. Windows DirectWrite 검사 3개에서는 단일 밑줄 플래그를 실제 TextLayout이 사용하는 것을 확인했다. `test-editor-underline-app.log` SHA-256은 `bfe212f58b1e5c61d48119326185f9ebcdf7b297ec478b6578e1a8d004506e45`이고 `test-editor-underline-render.log` SHA-256은 `b17e6d28143818d60583a15d834353fc5b37e7bbda34fb8fa97a094658a7f066`다. [앱 글자 서식 검증](../../../apps/editor-native/tests/native_character_format.rs)

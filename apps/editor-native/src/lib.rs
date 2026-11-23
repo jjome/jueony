@@ -28,7 +28,7 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 pub use model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentId, DocumentPage,
     DocumentVersion, EditReceipt, FontSlant, FontWeight, FormatBodyText, PageLayout, PageLength,
     PageMargins, PageOrientation, PageRect, PageTextRun, Paragraph, ReplaceCellText, ReplaceText,

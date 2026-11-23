@@ -3,9 +3,9 @@ use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph,
     DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
-    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition,
+    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -113,6 +113,20 @@ impl Jueony {
         at: TextPosition,
     ) -> Result<BodyCharacterFormat, DocumentError> {
         self.host.body_character_format_at(version, at)
+    }
+
+    pub fn body_underline_at(&self, version: DocumentVersion, at: TextPosition) -> Result<BodyUnderline, DocumentError> {
+        self.host.body_underline_at(version, at)
+    }
+
+    /// Sets or clears a single underline on a supported body range.
+    pub fn set_body_underline(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_body_underline(version, range, enabled)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

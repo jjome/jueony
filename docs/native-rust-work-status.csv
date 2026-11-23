@@ -9,7 +9,7 @@ NR-07,PDF·미리보기·인쇄,PARTIAL,PARTIAL,NA,[Windows PDF 출력·저장 �
 NR-08,새 문서 한글 2024 비교,PARTIAL,PARTIAL,NA,[두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md),Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기.
 NR-09,네이티브 성능 실측,PARTIAL,PARTIAL,NA,[Windows 릴리스 첫 성능 기준](evidence/native-rust/nr-09-release-baseline.md),같은 A4 2쪽 HWP/HWPX에서 릴리스 라이브러리 경로 30회 측정. 창·입력 지연·대형 문서·한글 및 레거시 비교 진행 중.
 NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md),"Ctrl+F/H 일반 본문 이전·다음 및 한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo 확인. 표·중첩 영역과 여러 줄 시각 선택 진행 중."
-NR-11,글자·문단 서식과 스타일,PARTIAL,PARTIAL,NA,[Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 본문 단일 밑줄](evidence/native-rust/nr-11-underline.md),"앱 굵게·기울임과 현재 위치 조회·표시, 래퍼 단일 밑줄과 기존 고급 서식 보존 검증. 밑줄 창과 다른 서식 진행 중."
+NR-11,글자·문단 서식과 스타일,PARTIAL,PARTIAL,NA,[Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 단일 밑줄 표시](evidence/native-rust/nr-11-underline.md),굵게·기울임·단일 밑줄의 앱 조회·설정·실제 DirectWrite와 두 형식 재열기 확인. 단축키·서식 도구와 다른 서식 진행 중.
 NR-12,표 병합·분할·계산·쪽 나눔,PARTIAL,PARTIAL,NA,[Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md),"앱 버전형 행 삽입과 실주소 이동, 셀 보존 및 Undo/Redo·두 형식 재열기 확인. 창 셀·행 도구와 열·병합 진행 중."
 NR-13,구역·다단·용지·바탕쪽,PARTIAL,PARTIAL,NA,[Windows 구역 용지·방향·여백](evidence/native-rust/nr-13-page-setup.md),용지·방향·여백을 앱 버전 명령에 연결해 Undo/Redo와 두 형식 재열기 확인. 설정 창·다단·바탕쪽 진행 중.
 NR-14,머리말·각주·책갈피·필드·메모,PARTIAL,PARTIAL,NA,[Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md),구역 직속 머리말·꼬리말의 적용 쪽·일반 문단 조회·편집을 두 형식에서 검증. 상속 범위·앱 영역·다른 이야기 진행 중.

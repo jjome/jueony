@@ -6,9 +6,9 @@ use crate::file_storage::pdf_file::write_new_pdf;
 use crate::file_storage::{FileBinding, FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph,
     DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition,
+    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -165,6 +165,20 @@ impl Host {
         at: TextPosition,
     ) -> Result<BodyCharacterFormat, DocumentError> {
         self.editing.body_character_format_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn body_underline_at(&self, version: DocumentVersion, at: TextPosition) -> Result<BodyUnderline, DocumentError> {
+        self.editing.body_underline_at(self.current_document(version)?, at)
+    }
+
+    pub(crate) fn set_body_underline(
+        &mut self,
+        version: DocumentVersion,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_body_underline(doc, version, range, enabled)
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

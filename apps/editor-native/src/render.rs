@@ -1,4 +1,4 @@
-use jueony_editor_native::{BodyCaretRect, DocumentPage, FontSlant, FontWeight, PageRect, PageTextRun};
+use jueony_editor_native::{BodyCaretRect, BodyUnderline, DocumentPage, FontSlant, FontWeight, PageRect, PageTextRun};
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HWND};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_SIZE_U, D2D1_COLOR_F};
@@ -12,7 +12,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE,
     DWRITE_FONT_STYLE_ITALIC, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_HIT_TEST_METRICS, DWRITE_LINE_METRICS,
-    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS,
+    DWRITE_MEASURING_MODE_NATURAL, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
     DWRITE_WORD_WRAPPING_NO_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteFontCollection,
     IDWriteTextFormat, IDWriteTextLayout,
 };
@@ -390,6 +390,9 @@ impl TextSpan {
                     (page.bottom - page.top).max(1.0),
                 ),
             )?;
+            if run.underline == BodyUnderline::Single && !text.is_empty() {
+                layout.SetUnderline(true, DWRITE_TEXT_RANGE { startPosition: 0, length: text.len() as u32 })?;
+            }
             let mut line = [DWRITE_LINE_METRICS::default()];
             let mut line_count = 0;
             layout.GetLineMetrics(Some(&mut line), &mut line_count)?;
@@ -465,6 +468,7 @@ mod tests {
             font_size: 14.0,
             font_weight: FontWeight::Regular,
             font_slant: FontSlant::Upright,
+            underline: BodyUnderline::Off,
         };
         for (font_weight, expected_weight) in [
             (FontWeight::Regular, DWRITE_FONT_WEIGHT_NORMAL),
@@ -491,6 +495,17 @@ mod tests {
                 let expected_baseline = page.top + run.baseline_y as f32 * page.zoom;
                 assert!((span.origin.Y + line[0].baseline - expected_baseline).abs() < 0.001);
             }
+        }
+        for (underline, expected) in [
+            (BodyUnderline::Off, false),
+            (BodyUnderline::Single, true),
+            (BodyUnderline::Other, false),
+        ] {
+            let run = PageTextRun { underline, ..run.clone() };
+            let span = TextSpan::new(&write, &run, &page)?;
+            let mut actual = windows::core::BOOL::default();
+            unsafe { span.layout.GetUnderline(0, &mut actual, None)? };
+            assert_eq!(actual.as_bool(), expected);
         }
         Ok(())
     }

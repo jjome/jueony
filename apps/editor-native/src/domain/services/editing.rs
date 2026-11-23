@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
+    BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
     EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
@@ -349,6 +349,33 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_character_format_at(&document.document, at)
     }
 
+    pub(crate) fn body_underline_at(
+        &self,
+        document: &EngineDocument<E>,
+        at: TextPosition,
+    ) -> Result<BodyUnderline, DocumentError> {
+        self.engine.body_underline_at(&document.document, at)
+    }
+
+    pub(crate) fn set_body_underline(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_body_underline(document, range, enabled)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn hit_test_body(
         &self,
         document: &EngineDocument<E>,
@@ -463,6 +490,14 @@ mod tests {
         }
 
         fn body_character_format_at(&self, _: &String, _: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn body_underline_at(&self, _: &String, _: TextPosition) -> Result<BodyUnderline, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_body_underline(&self, _: &mut String, _: TextRange, _: bool) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

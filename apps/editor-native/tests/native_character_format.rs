@@ -1,5 +1,5 @@
 use jueony_editor_native::{
-    BodyCharacterFormat, CharacterFormat, DocumentError, DocumentFormat, FontSlant, FontWeight,
+    BodyCharacterFormat, BodyUnderline, CharacterFormat, DocumentError, DocumentFormat, FontSlant, FontWeight,
     FormatBodyText, Paragraph, ReplaceText, TextPosition, TextRange, open,
 };
 
@@ -56,4 +56,36 @@ fn body_weight_and_slant_survive_both_formats_and_undo() {
         run.font_weight == FontWeight::Regular && run.font_slant == FontSlant::Upright));
     let redone = editor.redo(undone).unwrap();
     assert_eq!(editor.body_character_format_at(redone, end).unwrap(), applied_format);
+}
+
+#[test]
+fn body_underline_marks_only_the_selected_unicode_range_and_round_trips() {
+    let mut editor = open();
+    let blank = editor.create_document().unwrap();
+    let source = editor.replace_text(ReplaceText {
+        version: blank,
+        range: TextRange { paragraph: BODY, bytes: 0..0 },
+        replacement: "한😀글",
+    }).unwrap();
+    let emoji = TextPosition { paragraph: BODY, byte: 3 };
+    let range = TextRange { paragraph: BODY, bytes: 3..7 };
+    assert_eq!(editor.body_underline_at(source, emoji).unwrap(), BodyUnderline::Off);
+    assert_eq!(editor.set_body_underline(blank, range.clone(), true), Err(DocumentError::StaleVersion));
+    let styled = editor.set_body_underline(source, range.clone(), true).unwrap();
+    assert_eq!(editor.set_body_underline(styled, range.clone(), true).unwrap(), styled);
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(styled, format).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        assert_eq!(editor.body_underline_at(reopened, emoji).unwrap(), BodyUnderline::Single);
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        let marked = layout.pages[0].text.iter().filter(|run| run.underline == BodyUnderline::Single)
+            .map(|run| run.text.as_str()).collect::<String>();
+        assert_eq!(marked, "😀");
+    }
+
+    let cleared = editor.set_body_underline(styled, range, false).unwrap();
+    assert_eq!(editor.body_underline_at(cleared, emoji).unwrap(), BodyUnderline::Off);
+    let undone = editor.undo(cleared).unwrap();
+    assert_eq!(editor.body_underline_at(undone, emoji).unwrap(), BodyUnderline::Single);
 }

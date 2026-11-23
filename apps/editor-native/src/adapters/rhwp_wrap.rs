@@ -1,6 +1,6 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
+    BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
     FontSlant, FontWeight, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
     PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
@@ -70,6 +70,10 @@ fn app_position(position: rhwp_wrap::TextPosition) -> TextPosition {
     TextPosition { paragraph: app_paragraph(position.paragraph), byte: position.byte }
 }
 
+fn engine_position(position: TextPosition) -> rhwp_wrap::TextPosition {
+    rhwp_wrap::TextPosition { paragraph: body_paragraph(position.paragraph), byte: position.byte }
+}
+
 fn app_weight(value: rhwp_wrap::FontWeight) -> FontWeight {
     match value {
         rhwp_wrap::FontWeight::Regular => FontWeight::Regular,
@@ -81,6 +85,22 @@ fn app_slant(value: rhwp_wrap::FontSlant) -> FontSlant {
     match value {
         rhwp_wrap::FontSlant::Upright => FontSlant::Upright,
         rhwp_wrap::FontSlant::Italic => FontSlant::Italic,
+    }
+}
+
+fn app_underline(value: rhwp_wrap::BodyUnderline) -> BodyUnderline {
+    match value {
+        rhwp_wrap::BodyUnderline::Off => BodyUnderline::Off,
+        rhwp_wrap::BodyUnderline::Single => BodyUnderline::Single,
+        rhwp_wrap::BodyUnderline::Other => BodyUnderline::Other,
+    }
+}
+
+fn character_query_error(error: rhwp_wrap::CharacterFormatQueryError) -> DocumentError {
+    use rhwp_wrap::CharacterFormatQueryError::*;
+    match error {
+        ParagraphNotFound | InvalidPosition => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
     }
 }
 
@@ -290,6 +310,7 @@ impl DocumentEngine for RhwpWrap {
                 font_size: run.font_size,
                 font_weight: app_weight(run.font_weight),
                 font_slant: app_slant(run.font_slant),
+                underline: app_underline(run.underline),
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(|cell| TableCellRegion {
@@ -358,13 +379,17 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn body_character_format_at(&self, document: &Document, at: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
-        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
-        let format = document.body_character_format_at(at).map_err(|error| match error {
-            rhwp_wrap::CharacterFormatQueryError::ParagraphNotFound
-            | rhwp_wrap::CharacterFormatQueryError::InvalidPosition => DocumentError::InvalidRange,
-            rhwp_wrap::CharacterFormatQueryError::UnsupportedContent => DocumentError::Unsupported,
-        })?;
+        let format = document.body_character_format_at(engine_position(at)).map_err(character_query_error)?;
         Ok(BodyCharacterFormat { weight: app_weight(format.weight), slant: app_slant(format.slant) })
+    }
+
+    fn body_underline_at(&self, document: &Document, at: TextPosition) -> Result<BodyUnderline, DocumentError> {
+        document.body_underline_at(engine_position(at)).map(app_underline).map_err(character_query_error)
+    }
+
+    fn set_body_underline(&self, document: &mut Document, range: TextRange, enabled: bool) -> Result<bool, DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        document.set_body_underline(range, enabled).map(|result| result.changed).map_err(edit_error)
     }
 
     fn editable_body_paragraphs<'a>(&self, document: &'a Document) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a {

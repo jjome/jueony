@@ -1,5 +1,6 @@
 use crate::model::{
-    BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, PageLayout, Paragraph,
+    BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
+    CharacterFormat, PageLayout, Paragraph,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -162,4 +163,13 @@ pub(crate) trait DocumentEngine {
         document: &Self::Document,
         at: TextPosition,
     ) -> Result<BodyCharacterFormat, DocumentError>;
+
+    fn body_underline_at(&self, document: &Self::Document, at: TextPosition) -> Result<BodyUnderline, DocumentError>;
+
+    fn set_body_underline(
+        &self,
+        document: &mut Self::Document,
+        range: TextRange,
+        enabled: bool,
+    ) -> Result<bool, DocumentError>;
 }

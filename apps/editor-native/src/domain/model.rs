@@ -151,6 +151,13 @@ pub enum FontSlant {
     Italic,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyUnderline {
+    Off,
+    Single,
+    Other,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CharacterFormat {
     pub weight: Option<FontWeight>,
@@ -216,6 +223,7 @@ pub struct PageTextRun {
     pub font_size: f64,
     pub font_weight: FontWeight,
     pub font_slant: FontSlant,
+    pub underline: BodyUnderline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

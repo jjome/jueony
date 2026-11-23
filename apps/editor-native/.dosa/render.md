@@ -19,3 +19,5 @@
 | 대상 손실에서 회복한다 | `D2DERR_RECREATE_TARGET`을 받으면 대상과 브러시를 새로 만들고 한 번 다시 그린다. 재시도 실패는 창 소유자에게 전달한다. | `Renderer::draw` |
 
 [보기 모델](page.md) · [Direct2D 시작하기](https://learn.microsoft.com/en-us/windows/win32/direct2d/getting-started-with-direct2d)
+
+일반 단일 밑줄은 UTF-16 길이를 가진 런 전체의 DirectWrite 장식으로 전달한다. 다른 밑줄 유형도 문서 속성으로 반환하며, 화면의 일반 단일 밑줄로 그리지는 않는다.

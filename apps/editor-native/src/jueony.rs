@@ -176,6 +176,12 @@ impl Jueony {
         self.host.header_footers(version, section)
     }
 
+    pub fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.page_header_footer(version, page, kind)
+    }
+
     /// Creates one empty header or footer directly declared by the selected section.
     pub fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,

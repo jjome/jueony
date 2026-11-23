@@ -484,6 +484,7 @@ impl std::error::Error for TableCreationError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterError {
+    PageNotFound,
     SectionNotFound,
     StoryNotFound,
     AlreadyDeclared,
@@ -626,10 +627,11 @@ document_error!(TableColumnInsertionError,
     TableColumnInsertionError::RecoveryFailed => "Could not restore the table after a failed column insertion",
 );
 document_error!(HeaderFooterError,
+    HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
     HeaderFooterError::StoryNotFound => "Header or footer not found at this address",
     HeaderFooterError::AmbiguousDeclaration => "The section declares the same header or footer more than once",
-    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer",
+    HeaderFooterError::AlreadyDeclared => "The section already declares this kind of header or footer for overlapping pages",
     HeaderFooterError::UnsupportedContent => "This header or footer requires a different edit",
     HeaderFooterError::InvalidRange => "Invalid header or footer UTF-8 range",
     HeaderFooterError::UpdateFailed => "Could not apply and verify the header or footer edit",
@@ -735,6 +737,13 @@ impl Document {
     /// This discovery also includes declarations whose content cannot be edited.
     pub fn section_header_footers(&self, section: usize) -> Result<Vec<HeaderFooterAddress>, HeaderFooterError> {
         self.inner.section_header_footers(section)
+    }
+
+    /// The direct declaration rendered on this page, which may belong to an earlier section.
+    pub fn page_header_footer(
+        &self, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, HeaderFooterError> {
+        self.inner.page_header_footer(page, kind)
     }
 
     /// Creates one plain, empty declaration when the section has no existing declaration of this kind.

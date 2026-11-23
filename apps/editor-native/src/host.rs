@@ -219,6 +219,12 @@ impl Host {
         self.editing.header_footers(self.current_document(version)?, section)
     }
 
+    pub(crate) fn page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.editing.page_header_footer(self.current_document(version)?, page, kind)
+    }
+
     pub(crate) fn create_header_footer(
         &mut self, version: DocumentVersion, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterReceipt, DocumentError> {

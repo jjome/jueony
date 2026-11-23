@@ -326,6 +326,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.header_footers(&document.document, section)
     }
 
+    pub(crate) fn page_header_footer(
+        &self, document: &EngineDocument<E>, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.engine.page_header_footer(&document.document, page, kind)
+    }
+
     pub(crate) fn create_header_footer(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize,
         kind: HeaderFooterKind, pages: HeaderFooterPages,

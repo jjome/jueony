@@ -65,6 +65,8 @@ pub(crate) enum MenuCommand {
     SaveStartupView,
     InsertColumnLeft,
     InsertColumnRight,
+    PrintTwoUp,
+    PrintFourUp,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -90,6 +92,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
+        (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),
         (MenuCommand::Close, w!("창 닫기")),

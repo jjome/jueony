@@ -9,7 +9,7 @@ use std::{
 use windows::{
     Win32::{
         Foundation::{GlobalFree, HGLOBAL, HWND},
-        Graphics::Gdi::{CreateDCW, DEVMODEW, DeleteDC, HDC},
+        Graphics::Gdi::{CreateDCW, DEVMODEW, DM_NUP, DMNUP_ONEUP, DeleteDC, HDC},
         System::{
             Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
             Memory::{GlobalLock, GlobalSize, GlobalUnlock},
@@ -59,17 +59,45 @@ impl PrintSettings {
 
     /// Call on the worker that will use and drop the printer DC.
     pub(crate) fn open_dc(&self) -> Result<PrinterDc, PrintDialogError> {
+        self.open_dc_with(&self.device_mode)
+    }
+
+    /// The application has already grouped the logical pages into sheets.
+    pub(crate) fn open_dc_for_composed_sheets(&self) -> Result<PrinterDc, PrintDialogError> {
+        let mode = composed_sheet_mode(&self.device_mode)?;
+        self.open_dc_with(&mode)
+    }
+
+    fn open_dc_with(&self, mode: &[MaybeUninit<u32>]) -> Result<PrinterDc, PrintDialogError> {
         // Both buffers remain alive for the call. The driver buffer includes its private tail.
         let handle = unsafe {
             CreateDCW(
                 PCWSTR::null(),
                 PCWSTR(self.device_name.as_ptr()),
                 PCWSTR::null(),
-                Some(self.device_mode.as_ptr().cast()),
+                Some(mode.as_ptr().cast()),
             )
         };
         PrinterDc::take(handle).ok_or(PrintDialogError::OpenDevice)
     }
+}
+
+fn composed_sheet_mode(mode: &[MaybeUninit<u32>]) -> Result<Vec<MaybeUninit<u32>>, PrintDialogError> {
+    const FIELDS_OFFSET: usize = offset_of!(DEVMODEW, dmFields);
+    const NUP_OFFSET: usize = offset_of!(DEVMODEW, Anonymous2);
+    const WORD: usize = size_of::<u32>();
+    const _: () = assert!(FIELDS_OFFSET % WORD == 0 && NUP_OFFSET % WORD == 0);
+    // The DEVMODE is the owned copy from copy_device_mode. Windows initializes its public header.
+    let bytes = unsafe { slice::from_raw_parts(mode.as_ptr().cast(), size_of_val(mode)) };
+    let size = usize::from(unsafe { read_u16(bytes, offset_of!(DEVMODEW, dmSize))? });
+    if size < NUP_OFFSET + WORD || size > bytes.len() {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    let mut request = mode.to_vec();
+    let fields = unsafe { request[FIELDS_OFFSET / WORD].assume_init() };
+    request[FIELDS_OFFSET / WORD].write(fields | DM_NUP.0);
+    request[NUP_OFFSET / WORD].write(DMNUP_ONEUP);
+    Ok(request)
 }
 
 pub(crate) struct PrinterDc(HDC);
@@ -470,6 +498,30 @@ mod tests {
         let header = [0, device_offset, 0, 0];
         let names = header.into_iter().chain(name.iter().copied()).flat_map(u16::to_le_bytes);
         (names.collect(), name)
+    }
+
+    #[test]
+    fn app_composed_sheets_set_one_up_on_a_copy_of_the_driver_mode() {
+        const FIELDS: usize = offset_of!(DEVMODEW, dmFields);
+        const NUP: usize = offset_of!(DEVMODEW, Anonymous2);
+        let mut input = mode_fixture();
+        input[FIELDS..FIELDS + 4].copy_from_slice(&1u32.to_le_bytes());
+        let original = unsafe { copy_device_mode(opaque_bytes(&input)) }.unwrap();
+        let request = composed_sheet_mode(&original).unwrap();
+        let bytes = |words: &[MaybeUninit<u32>]| -> Vec<u8> {
+            words.iter().flat_map(|word| unsafe { word.assume_init() }.to_le_bytes()).collect()
+        };
+        let mut expected = input.clone();
+        expected[FIELDS..FIELDS + 4].copy_from_slice(&(1 | DM_NUP.0).to_le_bytes());
+        expected[NUP..NUP + 4].copy_from_slice(&DMNUP_ONEUP.to_le_bytes());
+        assert_eq!(&bytes(&request)[..expected.len()], expected);
+        assert_eq!(&bytes(&original)[..input.len()], input);
+
+        let old_header = FIELDS + size_of::<u32>();
+        let size = offset_of!(DEVMODEW, dmSize);
+        input[size..size + 2].copy_from_slice(&(old_header as u16).to_le_bytes());
+        let short = unsafe { copy_device_mode(opaque_bytes(&input)) }.unwrap();
+        assert!(matches!(composed_sheet_mode(&short), Err(PrintDialogError::InvalidSettings)));
     }
 
     fn mode_fixture() -> Vec<u8> {

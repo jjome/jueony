@@ -1,5 +1,6 @@
 use std::{mem::size_of, ops::Range};
 
+use jueony_editor_native::{PageOrientation, PageRect};
 use windows::{
     Win32::{
         Graphics::Gdi::{
@@ -14,9 +15,10 @@ use windows::{
     core::{Error, PCWSTR},
 };
 
-use crate::print_raster::PrintRasterPage;
+use crate::{n_up::{NUpLayout, NUpMode, NUpPage, NUpSize}, print_raster::PrintRasterPage};
 
 const DIPS_PER_INCH: f64 = 96.0;
+const N_UP_GUTTER_DIPS: f64 = 6.0 * DIPS_PER_INCH / 25.4;
 
 #[derive(Clone, Copy)]
 pub(crate) enum PrintScale {
@@ -47,15 +49,16 @@ impl PrintSinkError {
 pub(crate) struct QueuedPrintJob {
     pub(crate) id: u32,
     pub(crate) pages: u32,
+    /// Imposed sides in the spool job before driver copies or duplexing.
+    pub(crate) sheets: u32,
     pub(crate) clipped_pages: u32,
 }
 
 pub(crate) struct GdiPrintJob {
     dc: HDC,
     caps: PrinterCaps,
-    scale: PrintScale,
-    end_page: u32,
-    next_page: u32,
+    layout: SheetLayout,
+    sequence: PageSequence,
     queued: QueuedPrintJob,
     active: bool,
 }
@@ -72,10 +75,27 @@ impl GdiPrintJob {
         scale: PrintScale,
         requested: Range<u32>,
     ) -> Result<Self, PrintSinkError> {
+        unsafe { Self::begin_with_layout(dc, name, scale, requested, NUpMode::One) }
+    }
+
+    /// Begins a job with application-side imposition on an exclusive printer DC.
+    ///
+    /// # Safety
+    /// The worker retains, owns, and exclusively uses the printer DC until the
+    /// job has finished or been dropped. Driver imposition is disabled for Two/Four.
+    pub(crate) unsafe fn begin_with_layout(
+        dc: HDC,
+        name: &str,
+        scale: PrintScale,
+        requested: Range<u32>,
+        mode: NUpMode,
+    ) -> Result<Self, PrintSinkError> {
         if name.trim().is_empty() || name.contains('\0') || requested.is_empty() {
             return Err(PrintSinkError::InvalidRequest);
         }
         let caps = PrinterCaps::inspect(dc)?;
+        let layout = SheetLayout::new(caps, scale, mode)?;
+        let sequence = PageSequence::new(requested, mode);
         let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
         let info = DOCINFOW {
             cbSize: size_of::<DOCINFOW>() as i32,
@@ -89,10 +109,9 @@ impl GdiPrintJob {
         Ok(Self {
             dc,
             caps,
-            scale,
-            next_page: requested.start,
-            end_page: requested.end,
-            queued: QueuedPrintJob { id: id as u32, pages: 0, clipped_pages: 0 },
+            layout,
+            sequence,
+            queued: QueuedPrintJob { id: id as u32, pages: 0, sheets: 0, clipped_pages: 0 },
             active: true,
         })
     }
@@ -108,20 +127,19 @@ impl GdiPrintJob {
     }
 
     fn write_page(&mut self, page: &PrintRasterPage) -> Result<(), PrintSinkError> {
-        if self.next_page != page.index || page.index >= self.end_page {
-            return Err(PrintSinkError::WrongPage { expected: self.next_page, actual: page.index });
-        }
+        let step = self.sequence.position(page.index)?;
         let bitmap = RasterView::new(page)?;
-        let placement = place_page(self.caps, page.source_width_dips, page.source_height_dips, self.scale)?;
-        if unsafe { StartPage(self.dc) } <= 0 {
+        let placement = self.layout.placement(self.caps, page, step.slot)?;
+        if step.slot == 0 && unsafe { StartPage(self.dc) } <= 0 {
             return Err(PrintSinkError::driver("StartPage"));
         }
         draw_raster(self.dc, &bitmap, placement, self.caps)?;
-        if unsafe { EndPage(self.dc) } <= 0 {
+        if step.ends_sheet && unsafe { EndPage(self.dc) } <= 0 {
             return Err(PrintSinkError::driver("EndPage"));
         }
-        self.next_page += 1;
+        self.sequence.advance();
         self.queued.pages += 1;
+        self.queued.sheets += u32::from(step.ends_sheet);
         self.queued.clipped_pages += u32::from(placement.clipped);
         Ok(())
     }
@@ -130,7 +148,7 @@ impl GdiPrintJob {
         if !self.active {
             return Err(PrintSinkError::InactiveJob);
         }
-        if self.next_page != self.end_page {
+        if !self.sequence.is_complete() {
             return Err(self.abort_after(PrintSinkError::IncompleteJob));
         }
         if unsafe { EndDoc(self.dc) } <= 0 {
@@ -159,6 +177,41 @@ impl GdiPrintJob {
             return Err(Error::from_thread());
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SheetStep {
+    slot: usize,
+    ends_sheet: bool,
+}
+
+struct PageSequence {
+    requested: Range<u32>,
+    next: u32,
+    per_sheet: u32,
+}
+
+impl PageSequence {
+    fn new(requested: Range<u32>, mode: NUpMode) -> Self {
+        Self { next: requested.start, requested, per_sheet: mode.pages_per_sheet() }
+    }
+
+    fn position(&self, index: u32) -> Result<SheetStep, PrintSinkError> {
+        if index != self.next || self.is_complete() {
+            return Err(PrintSinkError::WrongPage { expected: self.next, actual: index });
+        }
+        let slot = (index - self.requested.start) % self.per_sheet;
+        let ends_sheet = slot + 1 == self.per_sheet || index + 1 == self.requested.end;
+        Ok(SheetStep { slot: slot as usize, ends_sheet })
+    }
+
+    fn advance(&mut self) {
+        self.next += 1;
+    }
+
+    fn is_complete(&self) -> bool {
+        self.next == self.requested.end
     }
 }
 
@@ -216,6 +269,66 @@ impl PrinterCaps {
 fn valid_axis(paper: i32, offset: i32, printable: i32) -> bool {
     paper > 0 && offset >= 0 && printable > 0
         && offset.checked_add(printable).is_some_and(|end| end <= paper)
+}
+
+enum SheetLayout {
+    Single(PrintScale),
+    Multiple(NUpLayout),
+}
+
+impl SheetLayout {
+    fn new(caps: PrinterCaps, scale: PrintScale, mode: NUpMode) -> Result<Self, PrintSinkError> {
+        caps.validate()?;
+        if mode == NUpMode::One {
+            return Ok(Self::Single(scale));
+        }
+        // The selected DEVMODE is already applied to the DC. Compare physical
+        // dimensions when horizontal and vertical device pixels have different sizes.
+        let orientation = if i64::from(caps.paper_width) * i64::from(caps.dpi_y)
+            > i64::from(caps.paper_height) * i64::from(caps.dpi_x)
+        {
+            PageOrientation::Landscape
+        } else {
+            PageOrientation::Portrait
+        };
+        let dips = |pixels: i32, dpi: i32| f64::from(pixels) * DIPS_PER_INCH / f64::from(dpi);
+        let printable = PageRect {
+            x: dips(caps.offset_x, caps.dpi_x),
+            y: dips(caps.offset_y, caps.dpi_y),
+            width: dips(caps.printable_width, caps.dpi_x),
+            height: dips(caps.printable_height, caps.dpi_y),
+        };
+        NUpLayout::for_printable_area(printable, orientation, mode, N_UP_GUTTER_DIPS)
+            .map(Self::Multiple).map_err(|_| PrintSinkError::InvalidGeometry)
+    }
+
+    fn placement(&self, caps: PrinterCaps, page: &PrintRasterPage, slot: usize) -> Result<Placement, PrintSinkError> {
+        let layout = match self {
+            Self::Single(scale) => return place_page(caps, page.source_width_dips, page.source_height_dips, *scale),
+            Self::Multiple(layout) => layout,
+        };
+        let fitted = layout.place_page(slot, NUpPage {
+            page_index: page.index,
+            size: NUpSize { width: f64::from(page.source_width_dips), height: f64::from(page.source_height_dips) },
+        }).map_err(|_| PrintSinkError::InvalidGeometry)?;
+        let rect = fitted.target;
+        let (x, width) = printable_axis(rect.x, rect.width, caps.dpi_x, caps.offset_x, caps.printable_width)?;
+        let (y, height) = printable_axis(rect.y, rect.height, caps.dpi_y, caps.offset_y, caps.printable_height)?;
+        Ok(Placement { x, y, width, height, clipped: false })
+    }
+}
+
+fn printable_axis(
+    origin: f64, extent: f64, dpi: i32, physical_offset: i32, printable: i32,
+) -> Result<(i32, i32), PrintSinkError> {
+    let device = |dips| dips * f64::from(dpi) / DIPS_PER_INCH - f64::from(physical_offset);
+    // Round inward so even adjacent slots cannot write into the physical gutter.
+    let start = device(origin).ceil().clamp(0.0, f64::from(printable)) as i32;
+    let end = device(origin + extent).floor().clamp(0.0, f64::from(printable)) as i32;
+    if end <= start {
+        return Err(PrintSinkError::InvalidGeometry);
+    }
+    Ok((start, end - start))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -344,7 +457,8 @@ fn draw_raster(dc: HDC, bitmap: &RasterView<'_>, placement: Placement, caps: Pri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::c_void, ptr};
+    use crate::print_raster::render_pages;
+    use std::{ffi::c_void, ops::ControlFlow, ptr};
     use windows::Win32::Graphics::Gdi::{
         CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GdiFlush, HBITMAP,
         HGDIOBJ, SelectObject,
@@ -359,6 +473,17 @@ mod tests {
         offset_y: 200,
         printable_width: 2300,
         printable_height: 6200,
+    };
+
+    // The pixel dimensions look portrait, while the physical stock is landscape.
+    // The printable dimensions intentionally have a different aspect from the stock.
+    const LANDSCAPE: PrinterCaps = PrinterCaps {
+        dpi_x: 96, dpi_y: 192, paper_width: 150, paper_height: 240,
+        offset_x: 11, offset_y: 13, printable_width: 100, printable_height: 216,
+    };
+    const PORTRAIT: PrinterCaps = PrinterCaps {
+        dpi_x: 192, dpi_y: 96, paper_width: 240, paper_height: 150,
+        offset_x: 13, offset_y: 11, printable_width: 216, printable_height: 100,
     };
 
     #[test]
@@ -402,6 +527,135 @@ mod tests {
             Err(PrintSinkError::UnsupportedDevice)));
     }
 
+    #[test]
+    fn two_up_selects_the_physical_stock_axis_without_losing_printable_area() {
+        let square = PrintRasterPage {
+            source_width_dips: 96.0, source_height_dips: 96.0, ..sample_page()
+        };
+        for (caps, landscape) in [(LANDSCAPE, true), (PORTRAIT, false)] {
+            let layout = SheetLayout::new(caps, PrintScale::ActualSize, NUpMode::Two).unwrap();
+            let first = layout.placement(caps, &square, 0).unwrap();
+            let second = layout.placement(caps, &square, 1).unwrap();
+            let (gap, dpi) = if landscape {
+                assert_eq!(first.y, second.y);
+                assert!(first.x <= 1 && second.x + second.width >= caps.printable_width - 1);
+                (second.x - first.x - first.width, caps.dpi_x)
+            } else {
+                assert_eq!(first.x, second.x);
+                assert!(first.y <= 1 && second.y + second.height >= caps.printable_height - 1);
+                (second.y - first.y - first.height, caps.dpi_y)
+            };
+            let required_gap = N_UP_GUTTER_DIPS * f64::from(dpi) / DIPS_PER_INCH;
+            assert!((required_gap..required_gap + 2.0).contains(&f64::from(gap)));
+            let square_error = (f64::from(first.width) / f64::from(caps.dpi_x)
+                - f64::from(first.height) / f64::from(caps.dpi_y)).abs();
+            assert!(square_error <= 2.0 / f64::from(caps.dpi_x.min(caps.dpi_y)));
+            assert!(!first.clipped && !second.clipped);
+            assert!(matches!(layout.placement(caps, &square, 2), Err(PrintSinkError::InvalidGeometry)));
+        }
+    }
+
+    #[test]
+    fn sheet_sequence_rejects_wrong_indices_and_flushes_only_complete_or_final_sides() {
+        for (mode, expected) in [
+            (NUpMode::One, &[(0, true), (0, true), (0, true), (0, true), (0, true)][..]),
+            (NUpMode::Two, &[(0, false), (1, true), (0, false), (1, true), (0, true)][..]),
+            (NUpMode::Four, &[(0, false), (1, false), (2, false), (3, true), (0, true)][..]),
+        ] {
+            let mut sequence = PageSequence::new(9..14, mode);
+            assert!(matches!(sequence.position(8), Err(PrintSinkError::WrongPage { expected: 9, actual: 8 })));
+            for (index, &(slot, ends_sheet)) in (9..14).zip(expected) {
+                assert!(!sequence.is_complete());
+                assert_eq!(sequence.position(index).unwrap(), SheetStep { slot, ends_sheet });
+                sequence.advance();
+            }
+            assert!(sequence.is_complete());
+            assert!(matches!(sequence.position(14), Err(PrintSinkError::WrongPage { expected: 14, actual: 14 })));
+        }
+    }
+
+    #[test]
+    fn winrt_color_pages_stream_through_two_and_four_up_memory_dc_without_spooling() {
+        let pdf = imposition_fixture();
+        let caps = LANDSCAPE;
+        let colors = [[0, 0, 255], [0, 255, 0], [255, 0, 0], [0, 255, 255], [255, 0, 255]];
+        for (mode, count) in [(NUpMode::Two, 3), (NUpMode::Four, 2)] {
+            let layout = SheetLayout::new(caps, PrintScale::ActualSize, mode).unwrap();
+            let mut sequence = PageSequence::new(1..6, mode);
+            let mut side = None;
+            let mut drawn = Vec::new();
+            let mut sheets = 0;
+            render_pages(&pdf, 1..6, 96, |page| {
+                let step = sequence.position(page.index).unwrap();
+                if step.slot == 0 {
+                    assert!(side.is_none());
+                    side = Some(MemoryDc::with_dimensions(104, 220));
+                }
+                let memory = side.as_ref().unwrap();
+                let placement = layout.placement(caps, &page, step.slot).unwrap();
+                draw_raster(memory.dc, &RasterView::new(&page).unwrap(), placement, caps).unwrap();
+                drawn.push((placement, colors[page.index as usize - 1]));
+                if step.ends_sheet {
+                    assert!(unsafe { GdiFlush() }.as_bool());
+                    for &(rect, color) in &drawn {
+                        assert_eq!(at_center(memory, rect), color);
+                    }
+                    for unused in drawn.len()..mode.pages_per_sheet() as usize {
+                        let rect = layout.placement(caps, &page, unused).unwrap();
+                        assert_eq!(at_center(memory, rect), [255; 3]);
+                    }
+                    assert_eq!(memory.color(50, 108), [255; 3]); // The vertical gutter.
+                    assert_eq!(memory.color(100, 50), [255; 3]); // Beyond the printable edge.
+                    assert_eq!(memory.color(50, 216), [255; 3]);
+                    sheets += 1;
+                    drawn.clear();
+                    drop(side.take());
+                }
+                sequence.advance();
+                ControlFlow::Continue(())
+            }).unwrap();
+            assert!(sequence.is_complete() && side.is_none());
+            assert_eq!(sheets, count);
+        }
+    }
+
+    fn at_center(memory: &MemoryDc, rect: Placement) -> [u8; 3] {
+        memory.color((rect.x + rect.width / 2) as usize, (rect.y + rect.height / 2) as usize)
+    }
+
+    fn imposition_fixture() -> Vec<u8> {
+        let pages = [
+            (88, 110, "0 1 1"), // The excluded cyan page.
+            (72, 144, "1 0 0"), (144, 72, "0 1 0"), (90, 100, "0 0 1"),
+            (190, 54, "1 1 0"), (60, 60, "1 0 1"),
+        ];
+        let kids: Vec<String> = (3..3 + pages.len()).map(|index| format!("{index} 0 R")).collect();
+        let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R >>".to_owned(), format!(
+            "<< /Type /Pages /Count {} /Kids [{}] >>", pages.len(), kids.join(" "),
+        )];
+        for (index, &(width, height, _)) in pages.iter().enumerate() {
+            let stream = index + 3 + pages.len();
+            objects.push(format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Resources << >> /Contents {stream} 0 R >>"));
+        }
+        for (width, height, color) in pages {
+            let stream = format!("{color} rg 0 0 {width} {height} re f\n");
+            objects.push(format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()));
+        }
+        let mut bytes = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(bytes.len());
+            bytes.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        }
+        let start = bytes.len();
+        bytes.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+        for offset in offsets {
+            bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n", objects.len() + 1).as_bytes());
+        bytes
+    }
+
     fn sample_page() -> PrintRasterPage {
         let mut bgrx = Vec::new();
         for y in 0..6 {
@@ -420,23 +674,32 @@ mod tests {
         bitmap: HBITMAP,
         previous: HGDIOBJ,
         pixels: *mut u8,
+        width: usize,
+        height: usize,
     }
 
     impl MemoryDc {
         fn new() -> Self {
+            Self::with_dimensions(6, 6)
+        }
+
+        fn with_dimensions(width: i32, height: i32) -> Self {
             let dc = unsafe { CreateCompatibleDC(None) };
             assert!(!dc.is_invalid());
             let mut pixels = ptr::null_mut::<c_void>();
-            let bitmap = unsafe { CreateDIBSection(Some(dc), &bitmap_info(6, 6), DIB_RGB_COLORS, &mut pixels, None, 0) }.unwrap();
-            let memory = Self { dc, bitmap, previous: unsafe { SelectObject(dc, HGDIOBJ(bitmap.0)) }, pixels: pixels.cast() };
+            let bitmap = unsafe { CreateDIBSection(Some(dc), &bitmap_info(width, height), DIB_RGB_COLORS, &mut pixels, None, 0) }.unwrap();
+            let memory = Self {
+                dc, bitmap, previous: unsafe { SelectObject(dc, HGDIOBJ(bitmap.0)) },
+                pixels: pixels.cast(), width: width as usize, height: height as usize,
+            };
             assert!(!memory.previous.is_invalid() && !memory.pixels.is_null());
-            unsafe { memory.pixels.write_bytes(255, 6 * 6 * 4) };
+            unsafe { memory.pixels.write_bytes(255, memory.width * memory.height * 4) };
             memory
         }
 
         fn color(&self, x: usize, y: usize) -> [u8; 3] {
-            assert!(x < 6 && y < 6);
-            let pixel = unsafe { self.pixels.add((y * 6 + x) * 4) };
+            assert!(x < self.width && y < self.height);
+            let pixel = unsafe { self.pixels.add((y * self.width + x) * 4) };
             unsafe { [*pixel, *pixel.add(1), *pixel.add(2)] }
         }
     }

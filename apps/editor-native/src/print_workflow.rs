@@ -1,9 +1,10 @@
+use crate::n_up::NUpMode;
 use crate::print_dialog::{PrintDialogError, PrintSettings};
 use crate::print_raster::{PrintRasterError, render_pages};
 use crate::print_sink::{GdiPrintJob, PrintScale, PrintSinkError, QueuedPrintJob};
 use std::fmt;
 use std::io;
-use std::ops::ControlFlow;
+use std::ops::{ControlFlow, Range};
 use std::thread::{self, JoinHandle};
 
 const RASTER_DPI: u32 = 300;
@@ -37,28 +38,46 @@ pub(crate) fn start_print(
     settings: PrintSettings,
     name: String,
 ) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
+    start_print_with_layout(pdf, settings, name, NUpMode::One)
+}
+
+/// Sends the approved source subset using the selected application-side placement.
+pub(crate) fn start_print_with_layout(
+    pdf: Vec<u8>,
+    settings: PrintSettings,
+    name: String,
+    mode: NUpMode,
+) -> io::Result<JoinHandle<Result<QueuedPrintJob, PrintWorkflowError>>> {
     thread::Builder::new().name("jueony-print".into())
-        .spawn(move || submit_pdf(&pdf, settings, &name))
+        .spawn(move || submit_pdf(&pdf, settings, &name, mode))
 }
 
 fn submit_pdf(
     pdf: &[u8],
     settings: PrintSettings,
     name: &str,
+    mode: NUpMode,
 ) -> Result<QueuedPrintJob, PrintWorkflowError> {
-    let requested = settings.pages();
-    let pages = 0..requested.end.saturating_sub(requested.start);
-    if pages.is_empty() {
-        return Err(PrintWorkflowError::NoPages);
-    }
+    let pages = subset_pages(settings.pages())?;
     // The settings cross the boundary as owned values. Only this worker opens and uses the HDC.
-    let device = settings.open_dc().map_err(PrintWorkflowError::Device)?;
+    let device = match mode {
+        NUpMode::One => settings.open_dc(),
+        NUpMode::Two | NUpMode::Four => settings.open_dc_for_composed_sheets(),
+    }.map_err(PrintWorkflowError::Device)?;
     let mut job = None;
     let mut queue_error = None;
     let rendered = render_pages(pdf, pages.clone(), RASTER_DPI, |page| {
         if job.is_none() {
             // `device` outlives the job and is used exclusively on this worker thread.
-            match unsafe { GdiPrintJob::begin(device.handle(), name, PrintScale::ActualSize, pages.clone()) } {
+            let started = unsafe {
+                match mode {
+                    NUpMode::One => GdiPrintJob::begin(device.handle(), name, PrintScale::ActualSize, pages.clone()),
+                    NUpMode::Two | NUpMode::Four => GdiPrintJob::begin_with_layout(
+                        device.handle(), name, PrintScale::ActualSize, pages.clone(), mode,
+                    ),
+                }
+            };
+            match started {
                 Ok(started) => job = Some(started),
                 Err(error) => {
                     queue_error = Some(error);
@@ -86,4 +105,24 @@ fn submit_pdf(
         return Err(PrintWorkflowError::Render(render));
     }
     job.ok_or(PrintWorkflowError::NoPages)?.finish().map_err(PrintWorkflowError::Queue)
+}
+
+fn subset_pages(approved: Range<u32>) -> Result<Range<u32>, PrintWorkflowError> {
+    if approved.is_empty() {
+        return Err(PrintWorkflowError::NoPages);
+    }
+    Ok(0..approved.end - approved.start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_worker_renders_only_relative_offsets_of_the_approved_contiguous_source() {
+        assert_eq!(subset_pages(0..1).unwrap(), 0..1);
+        assert_eq!(subset_pages(151..156).unwrap(), 0..5);
+        assert_eq!(subset_pages(u32::MAX - 1..u32::MAX).unwrap(), 0..1);
+        assert!(matches!(subset_pages(6..6), Err(PrintWorkflowError::NoPages)));
+    }
 }

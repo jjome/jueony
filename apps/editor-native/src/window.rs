@@ -65,6 +65,7 @@ use crate::{
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, load_saved_key, provider_label, remember_key},
+    n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
     picture_input::{inline_dimensions, read_png},
@@ -73,7 +74,7 @@ use crate::{
     print_dialog::select_printer,
     print_preview::show_print_preview,
     print_sink::QueuedPrintJob,
-    print_workflow::{PrintWorkflowError, start_print},
+    print_workflow::{PrintWorkflowError, start_print, start_print_with_layout},
     profile_directory::{ProfileArea, ProfileDirectory},
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
@@ -112,7 +113,7 @@ enum FileCommand {
     InsertSymbol,
     InsertTable,
     ExportPdf,
-    Print,
+    Print(NUpMode),
     PrintPreview,
     Recover,
     ChatHistory,
@@ -134,7 +135,7 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
         key if key == VK_E.0 && shift => Some(FileCommand::ExportPdf),
-        key if key == VK_P.0 && !shift => Some(FileCommand::Print),
+        key if key == VK_P.0 && !shift => Some(FileCommand::Print(NUpMode::One)),
         _ => None,
     }
 }
@@ -504,7 +505,9 @@ impl WindowState {
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
-            MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print),
+            MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
+            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Two)),
+            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
@@ -1435,7 +1438,7 @@ impl WindowState {
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
-            FileCommand::Print => self.print_document(hwnd),
+            FileCommand::Print(mode) => self.print_document(hwnd, mode),
             FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::CompareBody => self.compare_document(hwnd),
@@ -1892,7 +1895,7 @@ impl WindowState {
         }
     }
 
-    fn print_document(&self, hwnd: HWND) {
+    fn print_document(&self, hwnd: HWND, mode: NUpMode) {
         if self.print_job.borrow().is_some() {
             return;
         }
@@ -1914,7 +1917,13 @@ impl WindowState {
         if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
             return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
         }
-        match start_print(pdf, settings, "Jueony 문서".into()) {
+        let job = match mode {
+            NUpMode::One => start_print(pdf, settings, "Jueony 문서".into()),
+            NUpMode::Two | NUpMode::Four => start_print_with_layout(
+                pdf, settings, format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()), mode,
+            ),
+        };
+        match job {
             Ok(job) => {
                 self.print_job.replace(Some(job));
                 self.preview.borrow_mut().show_notice("인쇄 큐로 문서를 전송 중입니다.");
@@ -1956,10 +1965,12 @@ impl WindowState {
         match job.join() {
             Ok(Ok(result)) => {
                 debug_assert_ne!(result.id, 0);
-                let message = if result.clipped_pages == 0 {
-                    "문서를 인쇄 큐에 전송했습니다."
+                let message = if result.pages > result.sheets {
+                    format!("인쇄 큐에 전송했습니다. 문서 {}쪽을 {}면에 배치했습니다.", result.pages, result.sheets)
+                } else if result.clipped_pages == 0 {
+                    "문서를 인쇄 큐에 전송했습니다.".to_owned()
                 } else {
-                    "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다."
+                    "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다.".to_owned()
                 };
                 self.preview.borrow_mut().show_notice(message);
             }
@@ -2227,7 +2238,7 @@ mod tests {
         assert_eq!(file_shortcut(VK_E.0, true, false), None);
         assert_eq!(file_shortcut(VK_E.0, false, true), None);
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
-        assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print));
+        assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print(NUpMode::One)));
         assert_eq!(file_shortcut(VK_P.0, false, false), None);
         assert_eq!(file_shortcut(VK_N.0, true, false), Some(FileCommand::New));
         assert_eq!(file_shortcut(VK_N.0, true, true), None);

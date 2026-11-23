@@ -57,6 +57,7 @@ pub enum NUpError {
     InvalidStock,
     InvalidGutter,
     SheetOutOfRange,
+    SlotOutOfRange,
     InvalidPage { page_index: u32 },
     UnrepresentableGeometry,
 }
@@ -68,6 +69,7 @@ impl fmt::Display for NUpError {
             Self::InvalidStock => "The portrait paper stock must have finite, positive dimensions",
             Self::InvalidGutter => "The gutter must leave room for each page slot",
             Self::SheetOutOfRange => "The requested sheet is outside the selected pages",
+            Self::SlotOutOfRange => "The requested slot is outside the print sheet",
             Self::InvalidPage { page_index } => {
                 return write!(output, "Source page {page_index} has invalid dimensions");
             }
@@ -111,12 +113,7 @@ impl NUpLayout {
                 height: portrait_stock.width,
             },
         };
-        let (columns, rows) = match (mode, orientation) {
-            (NUpMode::One, _) => (1, 1),
-            (NUpMode::Two, PageOrientation::Portrait) => (1, 2),
-            (NUpMode::Two, PageOrientation::Landscape) => (2, 1),
-            (NUpMode::Four, _) => (2, 2),
-        };
+        let (columns, rows) = grid(mode, orientation);
         if (columns == 2 && gutter >= paper.width) || (rows == 2 && gutter >= paper.height) {
             return Err(NUpError::InvalidGutter);
         }
@@ -125,6 +122,30 @@ impl NUpLayout {
         if mode != NUpMode::One && gutter > 0.0 && gap == 0.0 {
             return Err(NUpError::UnrepresentableGeometry);
         }
+        Self::divide(bounds, columns, rows, gap)
+    }
+
+    /// Divides the device's printable area directly. All coordinates, page sizes,
+    /// and the gutter share one physical unit on both axes.
+    pub fn for_printable_area(
+        bounds: PageRect,
+        orientation: PageOrientation,
+        mode: NUpMode,
+        gutter: f64,
+    ) -> Result<Self, NUpError> {
+        if !valid_rect(bounds) {
+            return Err(NUpError::InvalidViewport);
+        }
+        let (columns, rows) = grid(mode, orientation);
+        if !gutter.is_finite() || gutter < 0.0
+            || (columns == 2 && gutter >= bounds.width) || (rows == 2 && gutter >= bounds.height)
+        {
+            return Err(NUpError::InvalidGutter);
+        }
+        Self::divide(bounds, columns, rows, if mode == NUpMode::One { 0.0 } else { gutter })
+    }
+
+    fn divide(bounds: PageRect, columns: usize, rows: usize, gap: f64) -> Result<Self, NUpError> {
         let x_slots = split_axis(bounds.x, bounds.width, columns, gap)?;
         let y_slots = split_axis(bounds.y, bounds.height, rows, gap)?;
         let mut slots = Vec::with_capacity(columns * rows);
@@ -148,6 +169,16 @@ impl NUpLayout {
         page_count.div_ceil(self.pages_per_sheet())
     }
 
+    /// Fits one streamed source page into the requested zero-based sheet slot.
+    pub fn place_page(&self, slot_index: usize, page: NUpPage) -> Result<NUpPlacement, NUpError> {
+        let slot = *self.slots.get(slot_index).ok_or(NUpError::SlotOutOfRange)?;
+        if !valid_size(page.size) {
+            return Err(NUpError::InvalidPage { page_index: page.page_index });
+        }
+        let (target, scale) = fit(slot, page.size)?;
+        Ok(NUpPlacement { page_index: page.page_index, slot, target, clip: target, scale })
+    }
+
     /// Computes one zero-based sheet from the caller's ordered page list.
     /// Only this sheet's source dimensions are read.
     pub fn layout_sheet(
@@ -161,16 +192,20 @@ impl NUpLayout {
         let start = sheet_index * self.pages_per_sheet();
         let placements = pages[start..]
             .iter()
-            .zip(&self.slots)
-            .map(|(&page, &slot)| {
-                if !valid_size(page.size) {
-                    return Err(NUpError::InvalidPage { page_index: page.page_index });
-                }
-                let (target, scale) = fit(slot, page.size)?;
-                Ok(NUpPlacement { page_index: page.page_index, slot, target, clip: target, scale })
-            })
+            .take(self.pages_per_sheet())
+            .enumerate()
+            .map(|(slot, &page)| self.place_page(slot, page))
             .collect::<Result<_, _>>()?;
         Ok(NUpSheet { bounds: self.bounds, placements })
+    }
+}
+
+fn grid(mode: NUpMode, orientation: PageOrientation) -> (usize, usize) {
+    match (mode, orientation) {
+        (NUpMode::One, _) => (1, 1),
+        (NUpMode::Two, PageOrientation::Portrait) => (1, 2),
+        (NUpMode::Two, PageOrientation::Landscape) => (2, 1),
+        (NUpMode::Four, _) => (2, 2),
     }
 }
 
@@ -272,6 +307,21 @@ mod tests {
                 check_fitted(source, placement);
             }
         }
+    }
+
+    #[test]
+    fn printable_area_keeps_exact_bounds_and_streams_into_a_selected_slot() {
+        let viewport = rect(11.0, 6.5, 100.0, 108.0);
+        let layout = NUpLayout::for_printable_area(viewport, PageOrientation::Landscape, NUpMode::Two, 6.0).unwrap();
+        let sources = [page(7, 10.0, 10.0), page(8, 10.0, 14.0)];
+        let sheet = layout.layout_sheet(0, &sources).unwrap();
+        assert_eq!(sheet.bounds, viewport);
+        assert_eq!(sheet.placements[0].slot, rect(11.0, 6.5, 47.0, 108.0));
+        assert_eq!(sheet.placements[1].slot, rect(64.0, 6.5, 47.0, 108.0));
+        assert_eq!(layout.place_page(1, sources[1]).unwrap(), sheet.placements[1]);
+        assert_eq!(layout.place_page(2, sources[0]), Err(NUpError::SlotOutOfRange));
+        assert!(matches!(NUpLayout::for_printable_area(viewport, PageOrientation::Landscape, NUpMode::Two, 100.0),
+            Err(NUpError::InvalidGutter)));
     }
 
     #[test]

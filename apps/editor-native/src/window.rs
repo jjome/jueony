@@ -26,7 +26,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -54,15 +54,20 @@ use window_document_view::DocumentViewBinding;
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_model_agent_test.rs"]
+mod window_model_agent_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use window_tabs_test::on_test_desktop;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
     agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
-    chat_record::ChatRecording,
+    chat_record::{ChatModelContext, ChatRecording},
     clipboard::{ClipboardCommand, WindowsClipboard},
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
@@ -84,10 +89,10 @@ use crate::{
     picture_input::{inline_dimensions, read_png},
     pointer::ClientPoint,
     preview::{TextDrag, CharacterCommand, Preview},
-    print_dialog::select_printer,
+    print_dialog::{select_printer, select_printer_with_order},
     print_preview::show_print_preview,
     print_sink::QueuedPrintJob,
-    print_workflow::{PrintWorkflowError, start_print, start_print_with_layout},
+    print_workflow::{PageOrder, PrintWorkflowError, start_print_with_options},
     profile_directory::{ProfileArea, ProfileDirectory},
     recent_documents::RecentDocuments,
     recovery_manager::show_recovery_manager,
@@ -130,6 +135,7 @@ enum FileCommand {
     InsertTable,
     ExportPdf,
     Print(NUpMode),
+    PrintOrdered(NUpMode),
     PrintPreview,
     Recover,
     ChatHistory,
@@ -550,8 +556,9 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
-            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Two)),
-            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::Print(NUpMode::Four)),
+            MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
+            MenuCommand::PrintTwoUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Two)),
+            MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
@@ -581,13 +588,13 @@ impl WindowState {
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
-            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, self.last_provider.get()),
-            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::OpenAiResponses),
-            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::AnthropicMessages),
-            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::GeminiGenerateContent),
-            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, ProviderId::HyperClovaChatCompletions),
-            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, self.last_provider.get()),
-            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, self.last_provider.get()),
+            MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
+            MenuCommand::ModelOpenAi => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::OpenAiResponses)),
+            MenuCommand::ModelClaude => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::AnthropicMessages)),
+            MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
+            MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
+            MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
     }
@@ -599,7 +606,7 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
-                let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?;
+                let directory = workspace_menu_directory()?;
                 let mut store = WorkspaceStore::open(&directory)?;
                 show_workspace_dialog(hwnd, &mut store)?;
                 let state = store.state();
@@ -621,7 +628,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn run_model_command(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         if self.file_prompt.replace(true) {
             return;
         }
@@ -650,7 +657,7 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
-    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: ProviderId) {
+    fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
@@ -670,13 +677,27 @@ impl WindowState {
         } else {
             None
         };
-        let (preferred, key) = {
+        let mut chat = match open_chat_model_context() {
+            Ok(chat) => chat,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let fallback = self.last_provider.get();
+        let (provider, chat_model) = chat.as_ref().map_or_else(
+            || (provider.unwrap_or(fallback), None),
+            |chat| chat.preferred_model(provider, fallback),
+        );
+        let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
                 (None, None), |saved| (Some(saved.model.clone()), Some(Arc::clone(&saved.key))),
             )
         };
-        let key = key.or_else(|| match load_saved_key(provider) {
+        let preferred = if chat.is_some() {
+            chat_model
+        } else {
+            session_model.as_deref()
+        };
+        let key = key.or_else(|| match load_window_model_key(provider) {
             Ok(key) => key.map(Arc::new),
             Err(error) => {
                 self.set_notice(hwnd, error.to_string());
@@ -689,9 +710,9 @@ impl WindowState {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요.\n\n{}",
                     edit.selected_text(),
                 );
-                confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), Some(&prompt))
+                confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
-            None => confirm_model_request(hwnd, provider, preferred.as_deref(), key.is_some(), None),
+            None => confirm_model_request(hwnd, provider, preferred, key.is_some(), None),
         };
         let approved = match request {
             Ok(Some(request)) => request,
@@ -720,7 +741,6 @@ impl WindowState {
                 None => return self.set_notice(hwnd, format!("{label} API 키를 입력하세요.")),
             },
         };
-        let recording = if edit.is_none() { capture_chat_recording(&prompt) } else { None };
         let references = if let Some((mut store, source)) = source {
             match approve_reference_request(hwnd, &mut store, &source, &selection) {
                 Ok(Some(data)) => Some(data),
@@ -730,14 +750,19 @@ impl WindowState {
         } else {
             None
         };
+        let (selection, consent) = match chat.as_mut() {
+            Some(chat) => match chat.confirm(selection) {
+                Ok(verified) => verified,
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            },
+            None => (selection, consent),
+        };
+        let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
         if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
             return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
         }
         let preferred = selection.name().to_owned();
-        let worker = match references {
-            Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, Arc::clone(&key), data),
-            None => ModelJob::spawn(selection, prompt, consent, Arc::clone(&key)),
-        };
+        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references);
         match worker {
             Ok(worker) => {
                 self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
@@ -889,6 +914,8 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (key == VK_F5.0 && !control && !shift)
+                || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
                 return false;
@@ -901,6 +928,10 @@ impl WindowState {
 
     fn cell_has_focus(&self) -> bool {
         self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus())
+    }
+
+    fn cell_view_active(&self) -> bool {
+        self.preview.try_borrow().is_ok_and(|preview| preview.cell_view_active())
     }
 
     fn route_find_dialog(&self, message: &MSG) -> bool {
@@ -1113,7 +1144,9 @@ impl WindowState {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
-                let snapshot = preview.text_snapshot().ok();
+                let cell_view = preview.cell_view_active();
+                let (cell_caret, cell_block) = preview.cell_view_overlay();
+                let snapshot = (!cell_view).then(|| preview.text_snapshot().ok()).flatten();
                 let composing = self.tsf_is_composing();
                 let preedit = snapshot.and_then(|snapshot| {
                     self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
@@ -1128,7 +1161,7 @@ impl WindowState {
                         position: i32::try_from(position).ok()?,
                         source: preview.active_caret_at(byte).ok()?,
                     })
-                });
+                }).or_else(|| cell_caret.map(|source| TextCaret { position: 0, source }));
                 let anchor = if composing {
                     None
                 } else {
@@ -1150,12 +1183,17 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
+                    cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
-                        self.publish_tsf_viewport(hwnd, size, dpi, carets);
+                        if cell_view {
+                            self.clear_tsf_viewport();
+                        } else {
+                            self.publish_tsf_viewport(hwnd, size, dpi, carets);
+                        }
                         self.publish_accessible_page(preview.page_with_version());
                     }
                     Err(error) => {
@@ -1257,6 +1295,9 @@ impl WindowState {
     }
 
     fn character(&self, hwnd: HWND, input: WPARAM) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
@@ -1272,6 +1313,18 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_F5.0 && !control && !shift {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
+            }
+            return true;
+        }
+        if !control && self.cell_view_active() {
+            if let Some((dx, dy)) = cell_view_arrow(key) {
+                self.run_edit_key(hwnd, |preview| preview.move_cell_view(dx, dy));
+                return true;
+            }
+        }
         if key == VK_TAB.0 && control {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.cycle_document_tab(hwnd, shift);
@@ -1299,7 +1352,7 @@ impl WindowState {
         }
         if let Some(command) = model_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
-                self.run_model_command(hwnd, command, self.last_provider.get());
+                self.run_model_command(hwnd, command, None);
             }
             return true;
         }
@@ -1382,6 +1435,9 @@ impl WindowState {
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
+        if self.cell_view_active() {
+            return;
+        }
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
     }
 
@@ -1424,6 +1480,9 @@ impl WindowState {
     }
 
     fn run_character_format(&self, hwnd: HWND, command: CharacterCommand) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.tsf_is_composing() {
             self.set_notice(hwnd, "한글 입력 조합을 마친 뒤 글자 서식을 바꾸세요.");
             return;
@@ -1448,6 +1507,9 @@ impl WindowState {
     }
 
     fn align_body_paragraph(&self, hwnd: HWND, alignment: ParagraphAlignment) {
+        if self.cell_view_active() {
+            return;
+        }
         if self.tsf_is_composing() {
             return self.set_notice(hwnd, "한글 조합을 마친 뒤 문단을 정렬하세요.");
         }
@@ -1513,7 +1575,8 @@ impl WindowState {
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
             FileCommand::ExportPdf => self.export_pdf(hwnd),
-            FileCommand::Print(mode) => self.print_document(hwnd, mode),
+            FileCommand::Print(mode) => self.print_document(hwnd, mode, false),
+            FileCommand::PrintOrdered(mode) => self.print_document(hwnd, mode, true),
             FileCommand::PrintPreview => self.preview_print(hwnd),
             FileCommand::Recover => self.manage_recovery(hwnd),
             FileCommand::CompareBody => self.compare_document(hwnd),
@@ -1984,7 +2047,7 @@ impl WindowState {
         }
     }
 
-    fn print_document(&self, hwnd: HWND, mode: NUpMode) {
+    fn print_document(&self, hwnd: HWND, mode: NUpMode, choose_order: bool) {
         if self.print_job.borrow().is_some() {
             return;
         }
@@ -1993,8 +2056,13 @@ impl WindowState {
             Ok(count) => count,
             Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
         };
-        let settings = match select_printer(hwnd, page_count) {
-            Ok(Some(settings)) => settings,
+        let settings = if choose_order {
+            select_printer_with_order(hwnd, page_count)
+        } else {
+            select_printer(hwnd, page_count).map(|settings| settings.map(|settings| (settings, PageOrder::default())))
+        };
+        let (settings, order) = match settings {
+            Ok(Some(approved)) => approved,
             Ok(None) => return,
             Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
         };
@@ -2006,12 +2074,11 @@ impl WindowState {
         if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
             return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
         }
-        let job = match mode {
-            NUpMode::One => start_print(pdf, settings, "Jueony 문서".into()),
-            NUpMode::Two | NUpMode::Four => start_print_with_layout(
-                pdf, settings, format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()), mode,
-            ),
+        let title = match mode {
+            NUpMode::One => "Jueony 문서".into(),
+            NUpMode::Two | NUpMode::Four => format!("Jueony 문서 ({}쪽씩)", mode.pages_per_sheet()),
         };
+        let job = start_print_with_options(pdf, settings, title, mode, order);
         match job {
             Ok(job) => {
                 self.print_job.replace(Some(job));
@@ -2152,9 +2219,44 @@ fn open_reference_source(hwnd: HWND) -> std::result::Result<
     Ok(selected.map(|source| (store, source)))
 }
 
-fn capture_chat_recording(prompt: &str) -> Option<ChatRecording> {
-    let path = ProfileDirectory::for_current_user(ProfileArea::Workspaces).ok()?.existing().ok()??;
-    ChatRecording::capture(&path, prompt).ok().flatten()
+fn workspace_menu_directory() -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(directory);
+    }
+    Ok(ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?)
+}
+fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if window_model_agent_test::fixture_active() {
+        return Ok(None);
+    }
+    load_saved_key(provider)
+}
+
+fn spawn_window_model(
+    selection: ModelSelection, prompt: String,
+    consent: jueony_editor_native::model_runtime::NetworkConsent,
+    key: Arc<ApiKey>, references: Option<ModelReferenceData>,
+) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(port) = window_model_agent_test::fixture_port() {
+        return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
+    }
+    match references {
+        Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
+        None => ModelJob::spawn(selection, prompt, consent, key),
+    }
+}
+
+fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some(directory) = window_model_agent_test::fixture_directory() {
+        return Ok(ChatModelContext::open(&directory)?);
+    }
+    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+    let Some(path) = profile.existing()? else { return Ok(None) };
+    Ok(ChatModelContext::open(&path)?)
 }
 
 fn current_macro_workspace(
@@ -2245,6 +2347,16 @@ fn dpi(hwnd: HWND) -> u32 {
 
 fn pressed(key: u16) -> bool {
     (unsafe { GetKeyState(i32::from(key)) }) < 0
+}
+
+fn cell_view_arrow(key: u16) -> Option<(i32, i32)> {
+    match key {
+        key if key == VK_LEFT.0 => Some((-1, 0)),
+        key if key == VK_RIGHT.0 => Some((1, 0)),
+        key if key == VK_UP.0 => Some((0, -1)),
+        key if key == VK_DOWN.0 => Some((0, 1)),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

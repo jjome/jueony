@@ -273,6 +273,15 @@ impl Host {
         self.editing.cell_paragraph(self.current_document(version)?, address)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn cell_view_resolver(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+        Ok(crate::view_preferences::EngineCellViewResolver {
+            document: self.current_document(version)?.engine_document(),
+        })
+    }
+
     pub(crate) fn cell_caret_rect(
         &self,
         version: DocumentVersion,

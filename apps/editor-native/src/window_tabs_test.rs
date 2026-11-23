@@ -23,6 +23,76 @@ fn native_document_tabs_isolate_document_state() {
 }
 
 #[test]
+fn native_nested_caret_and_f5_block_restore_in_both_formats() {
+    on_test_desktop("NestedCell", |_| {
+        use jueony_editor_native::view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        use jueony_editor_native::{DocumentFormat, Paragraph};
+
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "중첩 셀" }).unwrap();
+        state.load_view_profile(profile);
+
+        let mut editor = jueony_editor_native::open();
+        let input = include_bytes!("../tests/fixtures/nested-cell-state.hwpx");
+        let source = editor.open_document(input).unwrap();
+        let hwp = editor.encode_document(source, DocumentFormat::Hwp).unwrap();
+        for (ext, bytes) in [("hwp", hwp.as_slice()), ("hwpx", input.as_slice())] {
+            let path = scratch.path().join(format!("nested.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let version = editor.open_document(bytes).unwrap();
+            let root = (0..8).find_map(|index| editor.tables(version, Paragraph { section: 0, index }).ok()?.into_iter().next()).unwrap();
+            let table = CellTablePath::new(root, &[
+                NestedTableOwner { cell: CellCoordinate { row: 0, column: 1 }, paragraph: 0, control: 0 },
+                NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 },
+            ]).unwrap();
+            let resolver = editor.cell_view_resolver(version).unwrap();
+            let anchor = CellCoordinate { row: 0, column: 0 };
+            let (page, bounds) = resolver.block(&table, anchor, anchor).expect("nested layout");
+            assert_eq!(page, state.preview.borrow().page().unwrap().index);
+            let caret = resolver.caret(&table, CellViewLocation::Caret {
+                cell: anchor, paragraph: 0, byte: "중".len() as u32,
+            }).expect("nested UTF-8 boundary");
+            assert!(caret.x >= bounds[0].x);
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+            let scale = f64::from(dpi(hwnd)) / 96.0;
+            let click_x = (caret.x - 2.0).min(bounds[0].x + bounds[0].width - 2.0);
+            let x = ((f64::from(view.left) + click_x * f64::from(view.zoom)) * scale).round() as u16;
+            let y = ((f64::from(view.top) + (caret.y + caret.height / 2.0) * f64::from(view.zoom)) * scale).round() as u16
+                + state.tab_height.get() as u16;
+            let point = LPARAM(((y as isize) << 16) | x as isize);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+            let selected = state.preview.borrow().cell_view_overlay().0.expect("Win32 nested caret");
+            command(hwnd, MenuCommand::New);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(selected));
+            shortcut(state, hwnd, VK_F5.0, false, false);
+            assert_eq!(state.preview.borrow().cell_view_overlay().1, bounds);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            let block = state.preview.borrow().cell_view_overlay().1.to_vec();
+            assert_eq!(block.len(), 2);
+            window.draw_initial_frame().unwrap();
+            command(hwnd, MenuCommand::New);
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(state.preview.borrow().cell_view_overlay().1, block);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
 fn native_document_view_restores_only_for_the_bound_file_and_workspace() {
     on_test_desktop("DocumentView", exercise_document_view);
 }
@@ -185,7 +255,7 @@ fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {
     state & MF_GRAYED.0 == 0
 }
 
-fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
+pub(crate) fn on_test_desktop(label: &'static str, exercise: fn(usize)) {
     let _window_class = TEST_WINDOWS.lock().unwrap_or_else(|error| error.into_inner());
     windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
         mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
@@ -467,7 +537,7 @@ fn command(hwnd: HWND, command: MenuCommand) {
     unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
 }
 
-fn shortcut(state: &WindowState, hwnd: HWND, key: u16, control: bool, shift: bool) {
+pub(super) fn shortcut(state: &WindowState, hwnd: HWND, key: u16, control: bool, shift: bool) {
     let mut saved = [0; 256];
     unsafe { GetKeyboardState(&mut saved).unwrap() };
     let mut keys = saved;

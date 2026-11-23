@@ -360,6 +360,60 @@ pub(super) fn active_test_requests() -> usize {
 #[cfg(test)]
 mod destination_tests {
     use super::*;
+    use crate::model_runtime::{Cancellation, GenerationRequest, NetworkConsent};
+
+    #[test]
+    fn model_fields_cannot_supply_a_server_or_escape_a_route() {
+        for invalid in [
+            "https://example.invalid/model", "//example.invalid", "api.openai.com@other.invalid",
+            "model/../other", "model\\other", "model%2fother", "model?key=x", "model#fragment",
+            "model\r\nHost: other.invalid",
+        ] {
+            for select in [ModelSelection::openai, ModelSelection::anthropic,
+                ModelSelection::gemini, ModelSelection::hyperclova] {
+                assert_eq!(select(invalid.to_owned()), Err(ModelFailure::InvalidModel));
+            }
+        }
+    }
+
+    #[test]
+    fn consent_cannot_be_reused_after_switching_provider_or_model() {
+        let approved = ModelSelection::openai("synthetic-model".to_owned()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&approved);
+        for selection in [
+            ModelSelection::openai("other-model".to_owned()).unwrap(),
+            ModelSelection::anthropic(approved.name().to_owned()).unwrap(),
+        ] {
+            let request = GenerationRequest { selection: &selection, prompt: "test", consent: Some(&consent) };
+            assert_eq!(request.validate(selection.provider()), Err(ModelFailure::ConsentRequired));
+        }
+    }
+
+    #[test]
+    fn mismatched_transport_provider_stops_before_opening_winhttp() {
+        let selection = ModelSelection::gemini("gemini-synthetic".to_owned()).unwrap();
+        let key = ApiKey::new("synthetic-key".to_owned()).unwrap();
+        let cancellation = Cancellation::default();
+        let budget = RequestBudget::new(&cancellation, Duration::from_secs(30)).unwrap();
+        assert_eq!(
+            post_json(Endpoint::Official(ProviderId::OpenAiResponses), &selection, &key, vec![], &budget),
+            Err(ModelFailure::InvalidModel),
+        );
+    }
+
+    #[test]
+    fn winhttp_environment_errors_keep_typed_codes_without_os_messages() {
+        use windows::Win32::Networking::WinHttp::{
+            ERROR_WINHTTP_CANNOT_CONNECT, ERROR_WINHTTP_NAME_NOT_RESOLVED, ERROR_WINHTTP_SECURE_FAILURE,
+        };
+        assert_eq!(from_code(ERROR_WINHTTP_TIMEOUT), ModelFailure::TimedOut);
+        for code in [ERROR_WINHTTP_CANNOT_CONNECT, ERROR_WINHTTP_NAME_NOT_RESOLVED, ERROR_WINHTTP_SECURE_FAILURE] {
+            let error = Error::new(windows::core::HRESULT((0x8007_0000 | code) as i32), "synthetic environment detail");
+            let failure = window_failure(error);
+            assert_eq!(failure, ModelFailure::Transport(code));
+            assert!(!format!("{failure} {failure:?}").contains("synthetic environment detail"));
+        }
+    }
 
     #[test]
     fn official_consent_urls_share_the_four_transport_routes() {

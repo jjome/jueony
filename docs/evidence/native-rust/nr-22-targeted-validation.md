@@ -101,3 +101,15 @@ cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path app
 ```
 
 오프라인 잠금 메타데이터 검사가 통과했다. Windows GNU Rust 1.93.1에서 현재 라이브러리를 캐시된 의존성과 연결해 `nr22-word-tests.exe reference --include-ignored --test-threads=1`을 실행했고 26개가 통과했다. 신규 Word 2개는 표 안 3번째 문단의 한글·이모지 발췌, XML 엔티티, 탭·줄바꿈, 미선택 문단 제외, 타 업무·채팅·첨부 세션, 원문 교체·종료와 비 Word XML·DTD 거절을 확인했다. 기존 PDF·HWP·HWPX 참고 자료 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-word/reference-regression.log`에 있다.
+
+## G126 Excel 저장 값과 셀 인용 포트
+
+`temporary_references::ExcelReference`는 사용자가 고른 XLSX 하나를 현재 프로필·업무·채팅에 등록한다. Word에서 사용한 로컬 `zip 8.6.0`과 `roxmltree 0.21.1`로 패키지 선언, 워크북, 내부 시트 관계 및 공유 문자열을 읽는다. 각 시트의 정확한 이름과 명시된 A1 주소를 사용한다. 인용 바이트 범위는 추출한 저장 값의 UTF-8을 기준으로 한다. 표시 서식과 수식 계산은 적용하지 않으며, 수식의 캐시와 오류·빈 셀에서는 인용을 만들지 않는다. 기존 XLS 형식과 Win32 UI 연결은 별도 범위다.
+
+조회, 원본 열기, 승인 소비 전에 현재 채팅과 파일 SHA-256을 확인한다. 승인한 한 셀만 `excel_cell` 위치, 시트 이름, 셀 주소, 바이트 범위와 값으로 직렬화한다. 링크가 외부 대상이거나 시트가 누락·중복된 경우와 잘못된 ZIP을 거절한다.
+
+```powershell
+cargo test --locked --offline --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --lib excel_reference
+```
+
+새 의존성 설치 없이 `cargo metadata --locked --offline`이 통과했다. Windows GNU Rust 1.93.1에서 최종 라이브러리를 기존 캐시와 연결해 `nr22-excel-final-tests.exe reference --include-ignored --test-threads=1`을 실행했다. 28개 통과, 0개 실패. 신규 Excel 테스트 2개는 합성 시트 두 곳의 동일 B1 주소, 숫자와 공유 문자열, 정확한 단일 셀 승인 JSON, 잘못된 ZIP과 시트 관계, 빈 셀과 수식 캐시 무응답, 타 채팅·업무와 원본 교체 및 SHA-256 보존을 확인했다. PDF·Word·HWP·HWPX 회귀도 통과했다. 로그는 `build/rhwp-wrap/nr22-excel/reference-final.log`에 있다.

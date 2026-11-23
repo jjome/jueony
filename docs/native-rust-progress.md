@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 15 · 검증 1/246 · 부분 15 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 18 · 검증 1/246 · 부분 18 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -25,7 +25,7 @@
 | [AI 연결·Agent 실행](#native-feature-agent) | 0 | 0/21 | 0/21 | 0/20 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 | 0/11 | 0/7 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
-| [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 2 | 0/26 · 부분 2 | 0/6 | [NR-06](#nr-06) |
+| [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 4 | 0/26 · 부분 4 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 4 | 0/15 · 부분 4 | 0/4 | [NR-03](#nr-03) |
 | [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 | 0/25 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 1 | 0/43 · 부분 1 | 0/35 | [NR-05](#nr-05) |
@@ -36,7 +36,7 @@
 | [상태 저장·환경·선택 복원](#native-feature-session) | 33 | 0/21 | 0/21 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#native-feature-security) | 11 | 0/1 | 0/1 | — | [NR-14](#nr-14) |
 | [출력·변환·교정·외부 도구](#native-feature-tools) | 23 | 0/3 | 0/3 | — | [NR-19](#nr-19) |
-| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 7 | 1/25 · 부분 7 | — | [NR-01](#nr-01) |
+| [모듈·실행 기반·배포·최종 검수](#native-feature-architecture) | 0 | 1/25 · 부분 8 | 1/25 · 부분 8 | — | [NR-01](#nr-01) |
 
 상위 범위 221개는 기능 범위의 크기를 보여준다. 구현·검증·Agent 분모에는 실행 작업만 포함한다.
 
@@ -52,7 +52,7 @@
 | <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ◐ 진행 | ◐ 부분 | — | 엔진 주입·버전 검사·두 형식 공개 왕복·실행 취소와 다시 실행 검증. 윈도우 단축키·선택 복원 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) |
 | <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 첫 문단의 확정 문자와 UTF-16 입력·Backspace 연결. TSF 조합·범위 선택·클립보드 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 엔진 A4·텍스트·표 위치를 실제 첫 쪽에 표시. 다중 쪽·글꼴·셀 편집 검증 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ◐ 진행 | ◐ 부분 | — | 실제 HWP/HWPX 생성·재열기와 변경 충돌 확인. Windows 파일 선택과 UI 연결 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
+| <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ◐ 진행 | ◐ 부분 | — | 열기·현재 파일 저장·새 이름 저장 및 미저장 지원 연결. 실제 파일 선택·취소의 모달 입력 검증 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택 연결](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-08"></a>NR-08 | 새 문서 한글 2024 비교 | [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-07](#nr-07) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-09"></a>NR-09 | 네이티브 성능 실측 | [NR-02](#nr-02) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -187,11 +187,11 @@
 | [G096](<features/05-files-storage-recovery.md#g096>) HWP 겹침 표 뒤 단일 본문 글줄의 저장 원점 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G097](<features/05-files-storage-recovery.md#g097>) 알려진 HWP 겹침 배치 손상의 원본 쓰기 차단 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G101](<features/05-files-storage-recovery.md#g101>) 복구본 내용·업무 지문 검증과 강제 종료 복원 | [NR-17](#nr-17) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G103](<features/05-files-storage-recovery.md#g103>) 다운로드 최종 승인·출력 형식·원본 연결 수명 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G103](<features/05-files-storage-recovery.md#g103>) 다운로드 최종 승인·출력 형식·원본 연결 수명 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택 연결](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | [G104](<features/05-files-storage-recovery.md#g104>) 복구본 폐기 실패 시 열린 문서 상태 보존 | [NR-17](#nr-17) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G105](<features/05-files-storage-recovery.md#g105>) 겹침 표 후속 여러 줄 본문·캡션 원점 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G106](<features/05-files-storage-recovery.md#g106>) 후속 통째 표의 의미 흐름과 실제 양수 offset 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
-| [G107](<features/05-files-storage-recovery.md#g107>) 네이티브 파일 선택·저장·복구 후 실제 창 종료 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-16](#nr-16) · [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G107](<features/05-files-storage-recovery.md#g107>) 네이티브 파일 선택·저장·복구 후 실제 창 종료 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-16](#nr-16) · [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택 연결](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | [N001](<features/05-files-storage-recovery.md#n001>) HWP 겹침 표의 복잡 배치·불명확 원점 저장 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N002](<features/05-files-storage-recovery.md#n002>) 공개 형식 변환의 필드 보존 차이 4건 | [NR-17](#nr-17) | ☐ 계획 | ☐ 미검증 | — | — |
 | [N046](<features/05-files-storage-recovery.md#n046>) HWPX 문단 textDir의 HWP5 형식 보존 | [NR-17](#nr-17) · [NR-01](#nr-01) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -447,7 +447,7 @@
 | [R04](<features/16-architecture-and-validation.md#r04>) Document facade와 rhwp adapter 분리 | [NR-03](#nr-03) · [NR-01](#nr-01) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [N042](<features/16-architecture-and-validation.md#n042>) 한글·Jueony 인쇄/PDF 조판 비교 | [NR-07](#nr-07) · [NR-08](#nr-08) · [NR-19](#nr-19) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R12](<features/16-architecture-and-validation.md#r12>) Session과 UI controller로 shell 해체 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
-| [N043](<features/16-architecture-and-validation.md#n043>) 실제 Windows 파일 picker·권한·외부 수정 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
+| [N043](<features/16-architecture-and-validation.md#n043>) 실제 Windows 파일 picker·권한·외부 수정 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ◐ 진행 | ◐ 부분 | — | [Windows 파일 선택 연결](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | [N044](<features/16-architecture-and-validation.md#n044>) 비정상 종료·저장 실패·복구 통합 | [NR-17](#nr-17) · [NR-06](#nr-06) · [NR-26](#nr-26) | ☐ 계획 | ☐ 미검증 | — | — |
 | [R05](<features/16-architecture-and-validation.md#r05>) 파일 저장과 복구 유스케이스 분리 | [NR-17](#nr-17) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | [R06](<features/16-architecture-and-validation.md#r06>) 업무와 채팅 모델 및 저장 Port 분리 | [NR-18](#nr-18) | ☐ 계획 | ☐ 미검증 | — | — |

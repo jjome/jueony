@@ -1,6 +1,8 @@
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod file_dialog;
+#[cfg(windows)]
 mod page;
 #[cfg(windows)]
 mod preview;

@@ -1,0 +1,186 @@
+use std::{
+    ffi::OsString,
+    fmt, fs, io,
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+};
+
+use jueony_editor_native::DocumentFormat;
+use windows::{
+    Win32::{
+        Foundation::{ERROR_CANCELLED, HWND},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+            CoInitializeEx, CoTaskMemFree, CoUninitialize,
+        },
+        UI::Shell::{
+            Common::COMDLG_FILTERSPEC, FOS_ALLNONSTORAGEITEMS, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM,
+            FOS_NOCHANGEDIR, FOS_NOTESTFILECREATE, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST,
+            FOS_STRICTFILETYPES, FileOpenDialog, FileSaveDialog, IFileDialog, IFileOpenDialog,
+            IFileSaveDialog, SIGDN_FILESYSPATH,
+        },
+    },
+    core::{Error, HRESULT, w},
+};
+
+#[derive(Debug)]
+pub(crate) enum FileDialogError {
+    Windows(Error),
+    InvalidPath,
+    UnsupportedFormat,
+    AlreadyExists,
+    InspectDestination(io::Error),
+}
+
+impl fmt::Display for FileDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Windows(error) => write!(output, "파일 대화상자를 사용할 수 없습니다. {error}"),
+            Self::InvalidPath => output.write_str("파일 시스템의 절대 경로를 선택하세요."),
+            Self::UnsupportedFormat => output.write_str("확장자가 .hwp 또는 .hwpx인 파일을 선택하세요."),
+            Self::AlreadyExists => output.write_str("같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요."),
+            Self::InspectDestination(error) => write!(output, "저장 위치를 확인할 수 없습니다. {error}"),
+        }
+    }
+}
+
+impl From<Error> for FileDialogError {
+    fn from(error: Error) -> Self {
+        Self::Windows(error)
+    }
+}
+
+pub(crate) fn open_document(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    // The COM apartment stays alive until the dialog and returned Shell item are released.
+    let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)? };
+    let filters = [COMDLG_FILTERSPEC {
+        pszName: w!("한글 문서 (*.hwp; *.hwpx)"),
+        pszSpec: w!("*.hwp;*.hwpx"),
+    }];
+    // These filters and names refer to static UTF-16 strings.
+    unsafe {
+        let options = dialog.GetOptions()? & !FOS_ALLNONSTORAGEITEMS;
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST)?;
+        dialog.SetFileTypes(&filters)?;
+        dialog.SetTitle(w!("문서 열기"))?;
+    }
+    selected_path(&dialog, owner)
+}
+
+pub(crate) fn save_new_document(
+    owner: HWND,
+    format: DocumentFormat,
+) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    // The COM apartment stays alive until the dialog and returned Shell item are released.
+    let dialog: IFileSaveDialog = unsafe { CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)? };
+    let filters = [
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwp)"), pszSpec: w!("*.hwp") },
+        COMDLG_FILTERSPEC { pszName: w!("한글 문서 (*.hwpx)"), pszSpec: w!("*.hwpx") },
+    ];
+    let (index, extension) = match format {
+        DocumentFormat::Hwp => (1, w!("hwp")),
+        DocumentFormat::Hwpx => (2, w!("hwpx")),
+    };
+    // The picker supplies a name. The storage port checks rights and creates the file.
+    unsafe {
+        let options = dialog.GetOptions()? & !(FOS_ALLNONSTORAGEITEMS | FOS_OVERWRITEPROMPT);
+        dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST
+            | FOS_STRICTFILETYPES | FOS_NOTESTFILECREATE)?;
+        dialog.SetFileTypes(&filters)?;
+        dialog.SetFileTypeIndex(index)?;
+        dialog.SetDefaultExtension(extension)?;
+        dialog.SetTitle(w!("새 파일로 저장"))?;
+    }
+    selected_path(&dialog, owner)?.map(new_destination).transpose()
+}
+
+fn selected_path(dialog: &IFileDialog, owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    // The caller supplies its live top-level HWND on the UI thread that opened the dialog.
+    match unsafe { dialog.Show(Some(owner)) } {
+        Ok(()) => {}
+        Err(error) if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+
+    // Successfully shown dialogs return an item and a task-allocated UTF-16 path.
+    let item = unsafe { dialog.GetResult()? };
+    let wide = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH)? };
+    if wide.is_null() {
+        return Err(FileDialogError::InvalidPath);
+    }
+    let path = PathBuf::from(OsString::from_wide(unsafe { wide.as_wide() }));
+    unsafe { CoTaskMemFree(Some(wide.0.cast())) };
+    validate_document_path(&path)?;
+    Ok(Some(path))
+}
+
+fn validate_document_path(path: &Path) -> Result<(), FileDialogError> {
+    if !path.is_absolute() {
+        return Err(FileDialogError::InvalidPath);
+    }
+    document_format(path).map(|_| ()).ok_or(FileDialogError::UnsupportedFormat)
+}
+
+pub(crate) fn document_format(path: &Path) -> Option<DocumentFormat> {
+    let extension = path.extension()?;
+    if extension.eq_ignore_ascii_case("hwp") {
+        Some(DocumentFormat::Hwp)
+    } else if extension.eq_ignore_ascii_case("hwpx") {
+        Some(DocumentFormat::Hwpx)
+    } else {
+        None
+    }
+}
+
+fn new_destination(path: PathBuf) -> Result<PathBuf, FileDialogError> {
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path),
+        Ok(_) => Err(FileDialogError::AlreadyExists),
+        Err(error) => Err(FileDialogError::InspectDestination(error)),
+    }
+}
+
+struct DialogApartment;
+
+impl DialogApartment {
+    fn enter() -> Result<Self, FileDialogError> {
+        // Both successful initialization and an existing STA require a matching CoUninitialize.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()? };
+        Ok(Self)
+    }
+}
+
+impl Drop for DialogApartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selected_path_requires_an_absolute_supported_document() {
+        for path in [r"C:\업무\계획.HWPX", r"\\server\shared\결과.hwp"] {
+            assert!(validate_document_path(Path::new(path)).is_ok());
+        }
+        for path in [r"상대\계획.hwp", r"C:계획.hwp", r"\계획.hwp"] {
+            assert!(matches!(validate_document_path(Path::new(path)), Err(FileDialogError::InvalidPath)));
+        }
+        assert!(matches!(validate_document_path(Path::new(r"C:\업무\계획.pdf")), Err(FileDialogError::UnsupportedFormat)));
+    }
+
+    #[test]
+    fn new_save_selection_checks_existence_without_creating_or_replacing_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("계획.hwpx");
+        assert_eq!(new_destination(path.clone()).unwrap(), path);
+        assert!(!path.exists());
+        fs::write(&path, b"prior content").unwrap();
+        assert!(matches!(new_destination(path.clone()), Err(FileDialogError::AlreadyExists)));
+        assert_eq!(fs::read(&path).unwrap(), b"prior content");
+    }
+}

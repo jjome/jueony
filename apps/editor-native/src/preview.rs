@@ -1,9 +1,12 @@
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    DocumentError, DocumentPage, DocumentVersion, Jueony, Paragraph, ReplaceText, TextRange, open,
+    DocumentError, DocumentFormat, DocumentPage, DocumentVersion, FileError, Jueony, Paragraph,
+    ReplaceText, SaveReceipt, TextRange, open,
 };
 
+use crate::file_dialog::document_format;
 use crate::page::Sheet;
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
@@ -11,6 +14,8 @@ const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
+    saved_version: DocumentVersion,
+    file: Option<PathBuf>,
     page: Option<DocumentPage>,
     notice: Option<&'static str>,
     pending_high_surrogate: Option<u16>,
@@ -24,6 +29,8 @@ impl Preview {
         Ok(Self {
             editor,
             version,
+            saved_version: version,
+            file: None,
             page: Some(page),
             notice: None,
             pending_high_surrogate: None,
@@ -43,6 +50,58 @@ impl Preview {
 
     pub fn notice(&self) -> Option<&'static str> {
         self.notice
+    }
+
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.version != self.saved_version
+    }
+
+    pub fn file_path(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    pub fn preferred_format(&self) -> DocumentFormat {
+        self.file_path().and_then(document_format).unwrap_or(DocumentFormat::Hwpx)
+    }
+
+    /// The UI asks about unsaved changes before attempting to replace the current view.
+    pub fn open_file(&mut self, path: PathBuf) -> Result<(), FileError> {
+        let version = self.editor.open_file(path.clone())?;
+        let next_page = first_page(&self.editor, version);
+        let replace = next_page.and_then(|page| self.editor.close_document(self.version).map(|()| page));
+        let page = match replace {
+            Ok(page) => page,
+            Err(error) => {
+                // A candidate that cannot replace the view must not keep an open binding.
+                let _ = self.editor.close_document(version);
+                return Err(FileError::Document(error));
+            }
+        };
+        self.version = version;
+        self.saved_version = version;
+        self.file = Some(path);
+        self.page = Some(page);
+        self.notice = Some("문서를 열었습니다.");
+        self.cancel_pending_input();
+        Ok(())
+    }
+
+    pub fn save_file(&mut self) -> Result<(), FileError> {
+        let receipt = self.editor.save_document(self.version)?;
+        self.mark_saved(receipt);
+        Ok(())
+    }
+
+    pub fn save_new_file(&mut self, path: PathBuf) -> Result<(), FileError> {
+        let receipt = self.editor.save_new_file(self.version, path)?;
+        self.mark_saved(receipt);
+        Ok(())
+    }
+
+    fn mark_saved(&mut self, receipt: SaveReceipt) {
+        self.saved_version = receipt.version;
+        self.file = Some(receipt.path);
+        self.notice = Some("문서를 저장했습니다.");
     }
 
     pub fn cancel_pending_input(&mut self) {
@@ -147,5 +206,42 @@ mod tests {
         preview.cancel_pending_input();
         assert!(!preview.committed_unit(0xdc00));
         assert_eq!(preview.editor.paragraph(preview.version, FIRST_PARAGRAPH).unwrap(), "한");
+    }
+
+    #[test]
+    fn a_failed_open_leaves_the_active_edit_and_binding() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("현재.hwp");
+        let broken = directory.path().join("손상.hwpx");
+        std::fs::write(&broken, b"invalid file").unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.save_new_file(original.clone()).unwrap();
+        preview.committed_unit('한' as u16);
+        let version = preview.version;
+        assert!(preview.open_file(broken).is_err());
+        assert_eq!(preview.version, version);
+        assert_eq!(preview.file_path(), Some(original.as_path()));
+        assert_eq!(preview.editor.paragraph(version, FIRST_PARAGRAPH).unwrap(), "한");
+        assert!(preview.has_unsaved_changes());
+    }
+
+    #[test]
+    fn failed_save_as_preserves_the_dirty_file_binding_and_existing_target() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = directory.path().join("현재.hwpx");
+        let occupied = directory.path().join("기존.hwp");
+        std::fs::write(&occupied, b"unexpected target").unwrap();
+        let mut preview = Preview::new().unwrap();
+        preview.save_new_file(original.clone()).unwrap();
+        preview.committed_unit('한' as u16);
+        assert_eq!(preview.save_new_file(occupied.clone()), Err(FileError::TargetExists));
+        assert_eq!(preview.file_path(), Some(original.as_path()));
+        assert!(preview.has_unsaved_changes());
+        assert_eq!(std::fs::read(occupied).unwrap(), b"unexpected target");
+        preview.save_file().unwrap();
+        assert!(!preview.has_unsaved_changes());
+        let mut reopened = Preview::new().unwrap();
+        reopened.open_file(original).unwrap();
+        assert_eq!(reopened.editor.paragraph(reopened.version, FIRST_PARAGRAPH).unwrap(), "한");
     }
 }

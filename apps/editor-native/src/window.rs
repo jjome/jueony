@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::os::windows::ffi::OsStrExt;
 
+use jueony_editor_native::FileError;
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
@@ -12,20 +14,23 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN, VK_LEFT, VK_NEXT, VK_OEM_MINUS,
-    VK_OEM_PLUS, VK_PRIOR, VK_RIGHT, VK_SUBTRACT, VK_UP,
+    VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-    IDC_ARROW, IsWindow, LoadCursorW, MSG, PostQuitMessage, RegisterClassW, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
-    UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
+    IDC_ARROW, IDNO, IDYES, IsWindow, LoadCursorW, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
+    MB_OK, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
+    file_dialog,
     page::{Sheet, View},
     preview::Preview,
     render::{Frame, Renderer},
@@ -35,6 +40,14 @@ const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Modifier flags in the low word of WM_MOUSEWHEEL.
 const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
+const PREVIOUS_KEY_STATE: isize = 1 << 30;
+
+enum FileCommand {
+    Open,
+    Save,
+    SaveNew,
+    Close,
+}
 
 struct WindowState {
     renderer: RefCell<Renderer>,
@@ -42,6 +55,7 @@ struct WindowState {
     view: Cell<View>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
+    file_prompt: Cell<bool>,
 }
 
 struct Window {
@@ -88,6 +102,7 @@ impl Window {
             view: Cell::new(View::fit()),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
+            file_prompt: Cell::new(false),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -196,8 +211,9 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
-        WM_KEYDOWN if state.key(hwnd, wparam) => (),
+        WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
+        WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
@@ -249,6 +265,9 @@ impl WindowState {
     }
 
     fn character(&self, hwnd: HWND, input: WPARAM) {
+        if self.file_prompt.get() {
+            return;
+        }
         if let Ok(mut preview) = self.preview.try_borrow_mut() {
             if preview.committed_unit(input.0 as u16) {
                 invalidate(hwnd);
@@ -256,9 +275,22 @@ impl WindowState {
         }
     }
 
-    fn key(&self, hwnd: HWND, input: WPARAM) -> bool {
+    fn key(&self, hwnd: HWND, input: WPARAM, state: LPARAM) -> bool {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
+        if control && (key == VK_O.0 || key == VK_S.0) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                let command = if key == VK_O.0 {
+                    FileCommand::Open
+                } else if pressed(VK_SHIFT.0) {
+                    FileCommand::SaveNew
+                } else {
+                    FileCommand::Save
+                };
+                self.run_file_command(hwnd, command);
+            }
+            return true;
+        }
         let change: fn(&mut View, f32, f32, Sheet) = match key {
             0x30 if control => |view, _, _, _| *view = View::fit(),
             0x31 if control => |view, _, _, _| view.actual_size(),
@@ -280,6 +312,103 @@ impl WindowState {
         true
     }
 
+    fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        match command {
+            FileCommand::Open => self.open_file(hwnd),
+            FileCommand::Save => { self.save_file(hwnd, false); }
+            FileCommand::SaveNew => { self.save_file(hwnd, true); }
+            FileCommand::Close if self.confirm_document_change(hwnd) => {
+                let _ = unsafe { DestroyWindow(hwnd) };
+            }
+            FileCommand::Close => {}
+        }
+        self.file_prompt.set(false);
+    }
+
+    fn open_file(&self, hwnd: HWND) {
+        let path = match file_dialog::open_document(hwnd) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &error.to_string()),
+        };
+        if !self.confirm_document_change(hwnd) {
+            return;
+        }
+        let result = self.preview.borrow_mut().open_file(path);
+        match result {
+            Ok(()) => {
+                self.view.set(View::fit());
+                self.refresh_file_view(hwnd);
+            }
+            Err(error) => show_file_error(hwnd, file_error_message(error)),
+        }
+    }
+
+    fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
+        let (has_path, modified, format) = {
+            let preview = self.preview.borrow();
+            (preview.file_path().is_some(), preview.has_unsaved_changes(), preview.preferred_format())
+        };
+        let result = if new_path || !has_path {
+            let path = match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) => path,
+                Ok(None) => return false,
+                Err(error) => {
+                    show_file_error(hwnd, &error.to_string());
+                    return false;
+                }
+            };
+            self.preview.borrow_mut().save_new_file(path)
+        } else if modified {
+            self.preview.borrow_mut().save_file()
+        } else {
+            return true;
+        };
+        match result {
+            Ok(()) => {
+                self.refresh_file_view(hwnd);
+                true
+            }
+            Err(error) => {
+                show_file_error(hwnd, file_error_message(error));
+                false
+            }
+        }
+    }
+
+    fn confirm_document_change(&self, hwnd: HWND) -> bool {
+        if !self.preview.borrow().has_unsaved_changes() {
+            return true;
+        }
+        let choice = unsafe {
+            MessageBoxW(
+                Some(hwnd),
+                w!("저장하지 않은 변경 사항이 있습니다. 현재 문서를 저장하시겠습니까?"),
+                w!("Jueony"),
+                MB_YESNOCANCEL | MB_ICONWARNING | MB_DEFBUTTON3,
+            )
+        };
+        match choice {
+            IDYES => self.save_file(hwnd, false),
+            IDNO => true,
+            _ => false,
+        }
+    }
+
+    fn refresh_file_view(&self, hwnd: HWND) {
+        let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
+            name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
+        });
+        if let Some(title) = title {
+            let _ = unsafe { SetWindowTextW(hwnd, PCWSTR(title.as_ptr())) };
+        }
+        invalidate(hwnd);
+    }
+
     fn change_view(&self, hwnd: HWND, change: impl FnOnce(&mut View, f32, f32, Sheet)) {
         if let (Some(size), Ok(preview)) = (client_size(hwnd), self.preview.try_borrow()) {
             let scale = 96.0 / dpi(hwnd) as f32;
@@ -293,6 +422,26 @@ impl WindowState {
             self.view.set(view);
             invalidate(hwnd);
         }
+    }
+}
+
+fn show_file_error(hwnd: HWND, message: &str) {
+    let wide: Vec<_> = message.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { MessageBoxW(Some(hwnd), PCWSTR(wide.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR) };
+}
+
+fn file_error_message(error: FileError) -> &'static str {
+    match error {
+        FileError::ExternalChange => "다른 프로그램에서 파일을 변경했습니다. 새 이름으로 저장하세요.",
+        FileError::NotFound => "파일을 찾을 수 없습니다.",
+        FileError::TargetExists => "같은 이름의 파일이 있습니다. 새 파일 이름을 선택하세요.",
+        FileError::InvalidTarget | FileError::FormatMismatch => "선택한 파일의 경로와 형식을 확인하세요.",
+        FileError::PermissionDenied => "파일에 접근할 수 있는 권한이 없습니다.",
+        FileError::OutcomeUnknown => "저장 결과를 확인할 수 없습니다. 파일을 다시 확인하세요.",
+        FileError::ReadFailed => "파일을 읽지 못했습니다.",
+        FileError::WriteFailed => "파일을 쓰지 못했습니다.",
+        FileError::NoFileBinding => "새 파일 이름을 선택하세요.",
+        FileError::Document(_) => "선택한 문서를 처리하지 못했습니다.",
     }
 }
 

@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][string]$CargoTargetDirectory,
     [Parameter(Mandatory)][string]$RustToolchainDirectory,
     [Parameter(Mandatory)][string]$MingwBinDirectory,
-    [Parameter(Mandatory)][string]$OutputDirectory
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    [switch]$IsolatedDesktopTests,
+    [string]$ExistingCheckpointBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,6 +17,9 @@ $cache = (Resolve-Path -LiteralPath $CargoTargetDirectory).ProviderPath
 $toolchain = (Resolve-Path -LiteralPath $RustToolchainDirectory).ProviderPath
 $mingw = (Resolve-Path -LiteralPath $MingwBinDirectory).ProviderPath
 $out = (New-Item -Type Directory -Path $OutputDirectory).FullName
+$libraryDirectory = if ($ExistingCheckpointBuild) {
+    (Resolve-Path -LiteralPath $ExistingCheckpointBuild).ProviderPath
+} else { $out }
 $deps = Join-Path $cache "$target/debug/deps"
 $compiler = Join-Path $toolchain 'bin/rustc.exe'
 $linker = Join-Path $mingw 'x86_64-w64-mingw32-gcc.exe'
@@ -23,7 +28,7 @@ $blake = @(Get-ChildItem "$cache/$target/debug/build/blake3*/out" -Directory)
 if ($blake.Count -ne 1) { throw 'Expected one cached blake3 native output directory.' }
 $common = @('--target', $target, '-Cstrip=debuginfo', '-Ccodegen-units=4',
     "-Clinker=$linker", '-L', "dependency=$deps", '-L', "dependency=$cache/debug/deps",
-    '-L', "dependency=$out", '-L', "native=$($blake[0].FullName)")
+    '-L', "dependency=$libraryDirectory", '-L', "native=$($blake[0].FullName)")
 
 function Resolve-Crate([string]$name, [string]$version = '') {
     $matches = @(Get-ChildItem -LiteralPath $deps -Filter "lib$name-*.rlib")
@@ -60,7 +65,7 @@ foreach ($name in 'tempfile', 'serde', 'serde_json', 'windows_core', 'windows_nu
 $externs = foreach ($name in ($artifacts.Keys | Where-Object { $_ -ne 'rhwp' } | Sort-Object)) {
     '--extern'; "$name=$($artifacts[$name])"
 }
-$externs += @('--extern', "rhwp_wrap=$out/librhwp_wrap.rlib")
+$externs += @('--extern', "rhwp_wrap=$libraryDirectory/librhwp_wrap.rlib")
 $toolHashes = [ordered]@{}
 foreach ($name in ($artifacts.Keys | Sort-Object)) {
     $toolHashes[$name] = (Get-FileHash -LiteralPath $artifacts[$name]).Hash
@@ -76,19 +81,22 @@ try {
     $env:LIBRARY_PATH = $runtime
     $env:TMP = $scratch
     $env:TEMP = $scratch
-    Build wrapper (@('--edition=2021', '--crate-name=rhwp_wrap', '--crate-type=rlib',
-        '-o', "$out/librhwp_wrap.rlib", $wrapper) + $linkWrapper)
-    Build editor-lib (@('--edition=2024', '--crate-name=jueony_editor_native', '--crate-type=rlib',
-        '-o', "$out/libjueony_editor_native.rlib", "$editor/lib.rs") + $externs)
-    $appExterns = $externs + @('--extern', "jueony_editor_native=$out/libjueony_editor_native.rlib")
-    Build cli (@('--edition=2024', '--crate-name=jueony_doc', '-o', "$out/jueony-doc.exe",
-        "$editor/bin/jueony-doc.rs") + $appExterns)
-    Build wrapper-tests (@('--edition=2021', '--test', '--crate-name=rhwp_wrap',
-        '-o', "$out/wrapper-tests.exe", $wrapper) + $linkWrapper)
-    Build editor-lib-tests (@('--edition=2024', '--test', '--crate-name=jueony_editor_native',
-        '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $externs)
+    $appExterns = $externs + @('--extern', "jueony_editor_native=$libraryDirectory/libjueony_editor_native.rlib")
+    if (!$ExistingCheckpointBuild) {
+        Build wrapper (@('--edition=2021', '--crate-name=rhwp_wrap', '--crate-type=rlib',
+            '-o', "$out/librhwp_wrap.rlib", $wrapper) + $linkWrapper)
+        Build editor-lib (@('--edition=2024', '--crate-name=jueony_editor_native', '--crate-type=rlib',
+            '-o', "$out/libjueony_editor_native.rlib", "$editor/lib.rs") + $externs)
+        Build cli (@('--edition=2024', '--crate-name=jueony_doc', '-o', "$out/jueony-doc.exe",
+            "$editor/bin/jueony-doc.rs") + $appExterns)
+        Build wrapper-tests (@('--edition=2021', '--test', '--crate-name=rhwp_wrap',
+            '-o', "$out/wrapper-tests.exe", $wrapper) + $linkWrapper)
+        Build editor-lib-tests (@('--edition=2024', '--test', '--crate-name=jueony_editor_native',
+            '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $externs)
+    }
+    $features = if ($IsolatedDesktopTests) { @('--cfg', 'feature="native-isolated-desktop-tests"') }
     Build editor-app-tests (@('--edition=2024', '--test', '-o', "$out/editor-app-tests.exe",
-        "$editor/main.rs") + $appExterns)
+        "$editor/main.rs") + @($features | Where-Object { $_ }) + $appExterns)
 } finally {
     foreach ($name in $previous.Keys) {
         [Environment]::SetEnvironmentVariable($name, $previous[$name], 'Process')

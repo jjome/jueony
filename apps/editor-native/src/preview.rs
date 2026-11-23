@@ -2,7 +2,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    BodyCaretRect, DocumentError, DocumentFormat, DocumentPage, DocumentVersion, DraftSnapshot, EditReceipt, FileError, Jueony,
+    BodyCaretRect, BodyUnderline, CharacterFormat, DocumentError, DocumentFormat, DocumentPage,
+    DocumentVersion, DraftSnapshot, EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony,
     Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
@@ -28,6 +29,13 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum CharacterCommand {
+    Bold,
+    Italic,
+    Underline,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +141,48 @@ impl Preview {
         let text = self.editor.paragraph(self.version, self.caret.paragraph)?;
         self.selection.range(self.caret, text).map(|range| range.map(|range| range.bytes))
             .map_err(|_| DocumentError::InvalidRange)
+    }
+
+    pub(crate) fn toggle_character_format(&mut self, command: CharacterCommand) {
+        let bytes = match self.selected_bytes() {
+            Ok(Some(bytes)) => bytes,
+            _ => return self.show_notice("서식을 바꿀 한 문단의 본문을 선택하세요."),
+        };
+        let range = TextRange { paragraph: self.caret.paragraph, bytes };
+        let start = TextPosition { paragraph: range.paragraph, byte: range.bytes.start };
+        let result = match command {
+            CharacterCommand::Underline => self.editor.body_underline_at(self.version, start).and_then(|style| match style {
+                BodyUnderline::Off => self.editor.set_body_underline(self.version, range, true),
+                BodyUnderline::Single => self.editor.set_body_underline(self.version, range, false),
+                BodyUnderline::Other => Err(DocumentError::Unsupported),
+            }),
+            CharacterCommand::Bold => self.editor.body_character_format_at(self.version, start).and_then(|style| {
+                let weight = match style.weight {
+                    FontWeight::Bold => FontWeight::Regular,
+                    FontWeight::Regular => FontWeight::Bold,
+                };
+                let format = CharacterFormat { weight: Some(weight), ..CharacterFormat::default() };
+                self.editor.set_body_character_format(FormatBodyText { version: self.version, range, format })
+            }),
+            CharacterCommand::Italic => self.editor.body_character_format_at(self.version, start).and_then(|style| {
+                let slant = match style.slant {
+                    FontSlant::Italic => FontSlant::Upright,
+                    FontSlant::Upright => FontSlant::Italic,
+                };
+                let format = CharacterFormat { slant: Some(slant), ..CharacterFormat::default() };
+                self.editor.set_body_character_format(FormatBodyText { version: self.version, range, format })
+            }),
+        };
+        match result {
+            Ok(version) => {
+                self.version = version;
+                let current = self.page().map_or(0, |page| page.index);
+                let index = self.editor.caret_rect(version, self.caret).map_or(current, |rect| rect.page_index);
+                self.page = document_page(&self.editor, version, index).ok();
+                self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+            }
+            Err(_) => self.show_notice("선택 범위의 글자 서식을 바꿀 수 없습니다."),
+        }
     }
 
     pub fn find_body(&mut self, query: &str, direction: FindDirection) -> Option<[BodyCaretRect; 2]> {

@@ -21,9 +21,9 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
-    VK_SUBTRACT, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
+    VK_SUBTRACT, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -54,7 +54,7 @@ use crate::{
     model_job::{ModelJob, load_saved_key, remember_key},
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     pointer::ClientPoint,
-    preview::{BodyDrag, Preview},
+    preview::{BodyDrag, CharacterCommand, Preview},
     print_dialog::select_printer,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
@@ -133,6 +133,18 @@ fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> 
 
 fn workspace_shortcut(key: u16, control: bool, shift: bool) -> bool {
     key == VK_W.0 && control && shift
+}
+
+fn character_shortcut(key: u16, control: bool, shift: bool) -> Option<CharacterCommand> {
+    if !control || shift {
+        return None;
+    }
+    match key {
+        key if key == VK_B.0 => Some(CharacterCommand::Bold),
+        key if key == VK_I.0 => Some(CharacterCommand::Italic),
+        key if key == VK_U.0 => Some(CharacterCommand::Underline),
+        _ => None,
+    }
 }
 
 fn page_shortcut(key: u16, control: bool, shift: bool) -> Option<PageDirection> {
@@ -404,6 +416,9 @@ impl WindowState {
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
+            MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
+            MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
+            MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::Find => self.open_find_dialog(hwnd, FindDialogMode::Find),
             MenuCommand::Replace => self.open_find_dialog(hwnd, FindDialogMode::Replace),
             MenuCommand::PreviousPage => self.navigate_document_page(hwnd, PageDirection::Previous),
@@ -681,6 +696,7 @@ impl WindowState {
                 || find_shortcut(key, control, shift).is_some()
                 || model_shortcut(key, control, shift).is_some()
                 || workspace_shortcut(key, control, shift)
+                || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
             {
                 return false;
@@ -1062,6 +1078,12 @@ impl WindowState {
             }
             return true;
         }
+        if let Some(command) = character_shortcut(key, control, shift) {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_character_format(hwnd, command);
+            }
+            return true;
+        }
         if let Some(direction) = page_shortcut(key, control, shift) {
             self.navigate_document_page(hwnd, direction);
             return true;
@@ -1130,6 +1152,14 @@ impl WindowState {
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
+    }
+
+    fn run_character_format(&self, hwnd: HWND, command: CharacterCommand) {
+        if self.tsf_is_composing() {
+            self.set_notice(hwnd, "한글 입력 조합을 마친 뒤 글자 서식을 바꾸세요.");
+            return;
+        }
+        self.run_edit_key(hwnd, |preview| preview.toggle_character_format(command));
     }
 
     fn navigate_document_page(&self, hwnd: HWND, direction: PageDirection) {
@@ -1601,6 +1631,40 @@ mod tests {
         assert!(is_window);
         assert_eq!(native_handle, hwnd);
         verify_document_menu(&window);
+        verify_character_format_commands(&window);
+    }
+
+    fn verify_character_format_commands(window: &Window) {
+        use jueony_editor_native::{BodyUnderline, FontSlant, FontWeight};
+
+        let hwnd = window.hwnd;
+        for unit in "한글".encode_utf16() {
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1))) };
+        }
+        let mut saved = [0; 256];
+        unsafe { GetKeyboardState(&mut saved).unwrap() };
+        let mut keys = saved;
+        keys[VK_SHIFT.0 as usize] = 0x80;
+        keys[VK_CONTROL.0 as usize] = 0;
+        unsafe {
+            SetKeyboardState(&keys).unwrap();
+            for _ in 0..2 {
+                SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0.into())), Some(LPARAM(1)));
+            }
+            keys[VK_SHIFT.0 as usize] = 0;
+            keys[VK_CONTROL.0 as usize] = 0x80;
+            SetKeyboardState(&keys).unwrap();
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_B.0.into())), Some(LPARAM(1)));
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_B.0.into())), Some(LPARAM(1 | PREVIOUS_KEY_STATE)));
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_I.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&saved).unwrap();
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Underline as usize)), Some(LPARAM(0)));
+        }
+        let preview = window.state.preview.borrow();
+        let page = preview.page().unwrap();
+        assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), "한글");
+        assert!(page.text.iter().all(|run| run.font_weight == FontWeight::Bold
+            && run.font_slant == FontSlant::Italic && run.underline == BodyUnderline::Single));
     }
 
     fn verify_document_menu(window: &Window) {

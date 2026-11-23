@@ -177,16 +177,32 @@ mod tests {
                 let input = scratch.path().join(format!("source.{extension}"));
                 let output = scratch.path().join(format!("filled.{extension}"));
                 let original = {
-                    let mut fixture = Preview::new().unwrap();
-                    fixture.insert_table(fixture.body_insertion().unwrap(), TableDimensions { rows: 3, columns: 2 }, None).unwrap();
-                    assert!(fixture.committed_unit(u16::from(b'2')));
-                    fixture.move_table_cell(false);
-                    fixture.move_table_cell(false);
-                    assert!(fixture.committed_unit(u16::from(b'4')));
-                    fixture.save_new_file(input.clone()).unwrap();
-                    std::fs::read(&input).unwrap()
+                    use rhwp_wrap::{BodyParagraph, CellTextRange, DocumentEdit, NewDocument, TextPosition, TextRange};
+                    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+                    let body = BodyParagraph { section: 0, paragraph: 0 };
+                    fixture.apply(DocumentEdit::ReplaceText {
+                        range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "X",
+                    }).unwrap();
+                    fixture.apply(DocumentEdit::InsertTable {
+                        at: TextPosition { paragraph: body, byte: 1 }, rows: 3, columns: 2,
+                    }).unwrap();
+                    let table = fixture.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
+                    for (row, value) in [(0, "2"), (1, "4")] {
+                        let paragraph = rhwp_wrap::CellParagraph { table, row, column: 0, paragraph: 0 };
+                        fixture.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, value).unwrap();
+                    }
+                    let format = if extension == "hwp" { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+                    let bytes = fixture.encode(format).unwrap();
+                    std::fs::write(&input, &bytes).unwrap();
+                    bytes
                 };
                 state.open_document_path(owner, input.clone());
+                shortcut(state, owner, VK_RIGHT.0, false, true);
+                let mut review = state.preview.borrow().capture_agent_tool_review(None).unwrap();
+                review.receive(vec![AgentToolCall {
+                    id: "formula-stale".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "Y".into(),
+                }]).unwrap();
+                review.confirm().unwrap();
                 click_table_cell(&window, 0, 1, false);
                 shortcut(state, owner, VK_F5.0, false, false);
                 shortcut(state, owner, VK_DOWN.0, false, false);
@@ -207,6 +223,9 @@ mod tests {
                     assert_eq!(revision(), original_revision + u64::from(applied));
                     assert_eq!(has_result(), applied);
                 }
+                let filled_revision = revision();
+                assert!(state.preview.borrow_mut().apply_agent_tool_review(review).is_err());
+                assert_eq!(revision(), filled_revision);
                 command(MenuCommand::Undo);
                 assert!(!has_result());
                 command(MenuCommand::Redo);
@@ -220,7 +239,9 @@ mod tests {
                 }
                 let mut editor = jueony_editor_native::open();
                 let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
-                let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "X");
+                let table = (0..3).find_map(|index| editor.tables(reopened, Paragraph { section: 0, index })
+                    .ok()?.into_iter().next()).unwrap();
                 for (row, value) in [(0, "2"), (1, "4")] {
                     let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);

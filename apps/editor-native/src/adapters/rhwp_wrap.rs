@@ -495,6 +495,8 @@ impl DocumentEngine for RhwpWrap {
         Ok(objects.into_iter().filter_map(|object| {
             let matches = match story {
                 BodyObjectStory::TextBox => object.kind == rhwp_wrap::BodyObjectKind::TextBox,
+                BodyObjectStory::Caption => object.caption_paragraphs.is_some()
+                    && matches!(object.kind, rhwp_wrap::BodyObjectKind::Table | rhwp_wrap::BodyObjectKind::Picture),
             };
             matches.then_some(BodyObjectAddress { anchor, control: object.address.control })
         }).collect())
@@ -506,6 +508,7 @@ impl DocumentEngine for RhwpWrap {
         let owner = engine_body_object(owner);
         match story {
             BodyObjectStory::TextBox => document.body_text_box_text(owner, paragraph),
+            BodyObjectStory::Caption => document.body_caption_text(owner, paragraph),
         }.map_err(edit_error)
     }
 
@@ -515,6 +518,9 @@ impl DocumentEngine for RhwpWrap {
         let owner = engine_body_object(request.owner);
         match request.story {
             BodyObjectStory::TextBox => document.replace_body_text_box_text(
+                owner, request.paragraph, request.bytes, request.replacement,
+            ),
+            BodyObjectStory::Caption => document.replace_body_caption_text(
                 owner, request.paragraph, request.bytes, request.replacement,
             ),
         }.map_err(edit_error)

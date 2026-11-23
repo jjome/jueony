@@ -8,6 +8,11 @@ fn text_box_edit_is_versioned_and_has_one_history_entry() {
     exercise_story(BodyObjectStory::TextBox, 0);
 }
 
+#[test]
+fn caption_edit_is_versioned_and_has_one_history_entry() {
+    exercise_story(BodyObjectStory::Caption, 1);
+}
+
 fn exercise_story(story: BodyObjectStory, paragraph: usize) {
     for (format, fixture) in [
         (DocumentFormat::Hwp, include_bytes!("fixtures/object-stories.hwp").as_slice()),

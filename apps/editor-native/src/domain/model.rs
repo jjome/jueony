@@ -72,6 +72,7 @@ pub struct BodyObjectAddress {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BodyObjectStory {
     TextBox,
+    Caption,
 }
 
 pub struct ReplaceBodyObjectText<'a> {

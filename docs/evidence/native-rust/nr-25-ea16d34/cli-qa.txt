@@ -1,0 +1,7 @@
+{"format":"hwpx","source_format":"hwp"}
+{"format":"hwpx","page_count":2,"pages":[{"height_dip":1122.48,"page":1,"table_cell_count":0,"table_count":0,"width_dip":793.7066666666667},{"height_dip":1122.48,"page":2,"table_cell_count":4,"table_count":1,"width_dip":793.7066666666667}]}
+PASS hwp -> hwpx audit pages 1-2
+{"format":"hwp","source_format":"hwpx"}
+{"format":"hwp","page_count":2,"pages":[{"height_dip":1122.48,"page":1,"table_cell_count":0,"table_count":0,"width_dip":793.7066666666667},{"height_dip":1122.48,"page":2,"table_cell_count":4,"table_count":1,"width_dip":793.7066666666667}]}
+PASS hwpx -> hwp audit pages 1-2
+PASS nested audit and input hashes

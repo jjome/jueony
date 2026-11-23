@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$SourceDirectory,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$TableFill,
-    [switch]$OpenAiPdf
+    [switch]$OpenAiPdf,
+    [switch]$ClaudeWord
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,9 +36,11 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if ($TableFill -and $OpenAiPdf) { throw 'Choose one verification overlay.' }
+if ((@($TableFill, $OpenAiPdf, $ClaudeWord) | Where-Object { $_ }).Count -gt 1) {
+    throw 'Choose one verification overlay.'
+}
 
-if ($OpenAiPdf) {
+if ($OpenAiPdf -or $ClaudeWord) {
     Update-Source 'reference_pdf_win32_driver.rs' {
         param($text)
         $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
@@ -67,6 +70,24 @@ if ($OpenAiPdf) {
 '@
         $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
     }
+}
+
+if ($ClaudeWord) {
+    Update-Source 'workspace_dialog.rs' {
+        param($text)
+        $test = @'
+    fn legacy_import_native_preview_cancel_approve_and_conflict() {
+        crate::window::on_test_desktop("WorkspaceImport", |_| exercise_legacy_import());
+    }
+
+    fn exercise_legacy_import() {
+'@
+        $text.Replace('    fn legacy_import_native_preview_cancel_approve_and_conflict() {', $test)
+    }
+    return
+}
+
+if ($OpenAiPdf) {
     Update-Source 'window_model_agent_test.rs' {
         param($text)
         $text = $text.Replace("`r`n", "`n")

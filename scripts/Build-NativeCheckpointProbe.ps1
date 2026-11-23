@@ -63,6 +63,12 @@ $artifacts = @{
 foreach ($name in 'tempfile', 'serde', 'serde_json', 'windows_core', 'windows_numerics', 'windows', 'zeroize') {
     $artifacts[$name] = Resolve-Crate $name
 }
+$editorManifest = Join-Path $source 'apps/editor-native/Cargo.toml'
+foreach ($entry in @(@{ name = 'roxmltree'; version = '0.21.1' }, @{ name = 'zip'; version = '8.6.0' })) {
+    if (Select-String -LiteralPath $editorManifest -Pattern "^$($entry.name)\s*=") {
+        $artifacts[$entry.name] = Resolve-Crate $entry.name $entry.version
+    }
+}
 if (Select-String -LiteralPath "$source/engine/rhwp-wrap/Cargo.toml" -Pattern '^serde_json\s*=') {
     $linkWrapper += @('--extern', "serde_json=$($artifacts.serde_json)")
 }
@@ -79,7 +85,7 @@ $toolHashes.linker = (Get-FileHash -LiteralPath $linker).Hash
 $toolHashes | ConvertTo-Json | Set-Content -LiteralPath "$out/build-input-sha256.json"
 
 $previous = @{ PATH = $env:PATH; LIBRARY_PATH = $env:LIBRARY_PATH; TMP = $env:TMP; TEMP = $env:TEMP;
-    CARGO_MANIFEST_DIR = $env:CARGO_MANIFEST_DIR }
+    CARGO_MANIFEST_DIR = $env:CARGO_MANIFEST_DIR; CARGO_PKG_VERSION = $env:CARGO_PKG_VERSION }
 $scratch = (New-Item -Type Directory -Path "$out/tmp").FullName
 try {
     $env:PATH = "$mingw;$env:PATH"
@@ -87,10 +93,12 @@ try {
     $env:TMP = $scratch
     $env:TEMP = $scratch
     $env:CARGO_MANIFEST_DIR = Split-Path -Parent $editor
+    $version = Select-String -LiteralPath $editorManifest -Pattern '^version *= *"([^"]+)"' | Select-Object -First 1
+    if (!$version) { throw 'The editor Cargo package version was not found.' }
+    $env:CARGO_PKG_VERSION = $version.Matches[0].Groups[1].Value
     $features = @()
     if ($IsolatedDesktopTests) { $features += @('--cfg', 'feature="native-isolated-desktop-tests"') }
-    $libraryTestFeatures = $features
-    if ($ModelLoopbackTests) { $libraryTestFeatures += @('--cfg', 'feature="model-loopback-tests"') }
+    if ($ModelLoopbackTests) { $features += @('--cfg', 'feature="model-loopback-tests"') }
     $appExterns = $externs + @('--extern', "jueony_editor_native=$libraryDirectory/libjueony_editor_native.rlib")
     if (!$ExistingCheckpointBuild) {
         Build wrapper (@('--edition=2021', '--crate-name=rhwp_wrap', '--crate-type=rlib',
@@ -102,7 +110,7 @@ try {
         Build wrapper-tests (@('--edition=2021', '--test', '--crate-name=rhwp_wrap',
             '-o', "$out/wrapper-tests.exe", $wrapper) + $linkWrapper)
         Build editor-lib-tests (@('--edition=2024', '--test', '--crate-name=jueony_editor_native',
-            '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $libraryTestFeatures + $externs)
+            '-o', "$out/editor-lib-tests.exe", "$editor/lib.rs") + $features + $externs)
     }
     Build editor-app-tests (@('--edition=2024', '--test', '-o', "$out/editor-app-tests.exe",
         "$editor/main.rs") + $features + $appExterns)

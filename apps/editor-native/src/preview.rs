@@ -2006,12 +2006,36 @@ mod tests {
             assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
             assert_eq!(std::fs::read(original).unwrap(), bytes);
 
+            let mut untitled = Preview::new().unwrap();
+            untitled.version = untitled.editor.open_document(&bytes).unwrap();
+            untitled.page = Some(first_page(&untitled.editor, untitled.version).unwrap());
+            untitled.set_cell_selection(CellTextPosition { paragraph: target, byte: 0 }, 0).unwrap();
+            assert!(untitled.file_path().is_none());
+            let start = untitled.version;
+            let proposal = untitled.preview_cell_macro(&input.recipe, &input.variables).unwrap();
+            assert!(!modal(owner.0, "표 셀 반복 치환 확인", IDCANCEL.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            assert_eq!(untitled.version, start);
+            assert!(untitled.file_path().is_none());
+            assert!(modal(owner.0, "표 셀 반복 치환 확인", IDOK.0 as usize, ||
+                confirm_cell_macro_edit(owner.0, &proposal.review().before, &proposal.review().after)).unwrap());
+            untitled.apply_cell_macro(proposal.approve()).unwrap();
+            assert!(untitled.file_path().is_none());
+            let first_save = scratch.path().join(format!("first-save.{ext}"));
+            untitled.save_new_file(first_save.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(first_save).unwrap();
+            assert_eq!(reopened.editor.cell_paragraph(reopened.version, target).unwrap(), "승인");
+            untitled.restore_history(false);
+            assert_eq!(untitled.editor.cell_paragraph(untitled.version, target).unwrap(), "원본");
+            assert_eq!(untitled.editor.undo(untitled.version), Err(DocumentError::HistoryUnavailable));
+
             let blank = Preview::new().unwrap();
             let section_bytes = blank.editor.encode_document(blank.version, format).unwrap();
             let section_file = scratch.path().join(format!("section-source.{ext}"));
             std::fs::write(&section_file, &section_bytes).unwrap();
-            let mut author = Preview::new().unwrap();
-            author.open_file(section_file.clone()).unwrap();
+            let mut author = blank;
+            assert!(author.file_path().is_none());
             let (version, section, before) = author.current_page_setup().unwrap();
             let mut after = before;
             after.margins.left = PageLength(before.margins.left.0 + 700);

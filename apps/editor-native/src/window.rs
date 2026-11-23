@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -46,6 +46,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
+    accessibility::PageAccessibility,
     agent_review::AgentEditCapture,
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
@@ -215,6 +216,8 @@ struct FindInputs {
 struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
+    accessibility: RefCell<Option<PageAccessibility>>,
+    accessible_version: Cell<Option<(DocumentVersion, u32)>>,
     tsf: RefCell<Option<TsfSession>>,
     view: Cell<View>,
     startup_view: Cell<View>,
@@ -296,6 +299,8 @@ impl Window {
         let state = Box::new(WindowState {
             renderer: RefCell::new(Renderer::new()?),
             preview: RefCell::new(preview),
+            accessibility: RefCell::new(None),
+            accessible_version: Cell::new(None),
             tsf: RefCell::new(None),
             view: Cell::new(View::fit()),
             startup_view: Cell::new(View::fit()),
@@ -354,6 +359,7 @@ impl Window {
                     };
                     state.recent_menu.set(Some(recent));
                     state.attach_tsf(hwnd);
+                    state.accessibility.replace(PageAccessibility::attach(hwnd).ok());
                     Ok(Self { hwnd, instance, state })
                 }
                 Err(error) => {
@@ -458,6 +464,9 @@ unsafe extern "system" fn window_proc(
             }
             state.close_find_dialog();
             state.detach_tsf();
+            if let Ok(mut accessibility) = state.accessibility.try_borrow_mut() {
+                accessibility.take();
+            }
             unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
@@ -1117,17 +1126,33 @@ impl WindowState {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
                         self.publish_tsf_viewport(hwnd, size, dpi, carets);
+                        self.publish_accessible_page(preview.page_with_version());
                     }
                     Err(error) => {
                         self.paint_error.set(Some(error.code()));
                         self.clear_tsf_viewport();
+                        self.publish_accessible_page(None);
                     }
                 }
             }
         } else {
             self.clear_tsf_viewport();
+            self.publish_accessible_page(None);
         }
         let _ = unsafe { EndPaint(hwnd, &paint) };
+    }
+
+    fn publish_accessible_page(&self, page: Option<(DocumentVersion, &DocumentPage)>) {
+        let version = page.map(|(version, page)| (version, page.index));
+        if self.accessible_version.get() == version {
+            return;
+        }
+        let Ok(provider) = self.accessibility.try_borrow() else { return };
+        if let Some(provider) = provider.as_ref() {
+            if provider.publish(page.map(|(_, page)| page)).is_ok() {
+                self.accessible_version.set(version);
+            }
+        }
     }
 
     fn clear_tsf_viewport(&self) {
@@ -1960,6 +1985,9 @@ impl WindowState {
     }
 
     fn refresh_file_view(&self, hwnd: HWND) {
+        if self.accessible_version.get().is_some_and(|(version, _)| !self.preview.borrow().is_current_version(version)) {
+            self.publish_accessible_page(None);
+        }
         let title = self.preview.borrow().file_path().and_then(|path| path.file_name()).map(|name| {
             name.encode_wide().chain(" — Jueony\0".encode_utf16()).collect::<Vec<_>>()
         });
@@ -2126,7 +2154,9 @@ mod tests {
         CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
-    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, UIA_WindowControlTypeId};
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationValuePattern, UIA_ValuePatternId, UIA_WindowControlTypeId,
+    };
     use windows::Win32::UI::Controls::{edt1, edt2, psh1, psh2};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2291,7 +2321,8 @@ mod tests {
 
         // UI Automation queries are routed from an MTA thread while the window thread pumps RPC.
         let hwnd = window.hwnd.0.addr();
-        let automation = thread::spawn(move || query_automation(hwnd));
+        let page_hwnd = window.state.accessibility.borrow().as_ref().unwrap().hwnd().0.addr();
+        let automation = thread::spawn(move || query_automation(hwnd, page_hwnd));
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut message = MSG::default();
         while !automation.is_finished() {
@@ -2647,6 +2678,7 @@ mod tests {
         invoke(MenuCommand::New, LPARAM(1));
         assert!(window.state.preview.borrow().is_current_version(before));
         invoke(MenuCommand::New, LPARAM(0));
+        assert!(window.state.accessible_version.get().is_none());
         {
             let preview = window.state.preview.borrow();
             assert!(preview.file_path().is_none());
@@ -2800,12 +2832,17 @@ mod tests {
         assert!(screen_caret(with_scroll, viewport, 144).unwrap().clipped);
     }
 
-    fn query_automation(hwnd: usize) -> Result<(String, bool, usize)> {
+    fn query_automation(hwnd: usize, page_hwnd: usize) -> Result<(String, bool, usize)> {
         unsafe {
             CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
             let properties = (|| {
                 let client: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
                 let element = client.ElementFromHandle(HWND(std::ptr::without_provenance_mut(hwnd)))?;
+                let page = client.ElementFromHandle(HWND(std::ptr::without_provenance_mut(page_hwnd)))?;
+                let text: IUIAutomationValuePattern = page.GetCurrentPatternAs(UIA_ValuePatternId)?;
+                assert_eq!(page.CurrentName()?.to_string(), "현재 쪽 텍스트");
+                assert!(text.CurrentIsReadOnly()?.as_bool());
+                assert_eq!(text.CurrentValue()?.to_string(), "바꾼📝");
                 Ok((
                     element.CurrentName()?.to_string(),
                     element.CurrentControlType()? == UIA_WindowControlTypeId,

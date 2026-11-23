@@ -89,6 +89,10 @@ impl Preview {
         self.page.as_ref()
     }
 
+    pub(crate) fn page_with_version(&self) -> Option<(DocumentVersion, &DocumentPage)> {
+        self.page().map(|page| (self.version, page))
+    }
+
     pub fn sheet(&self) -> Sheet {
         self.page.as_ref().map_or(Sheet::A4, |page| Sheet {
             width: page.size.width as f32,

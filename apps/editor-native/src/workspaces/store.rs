@@ -95,6 +95,10 @@ impl WorkspaceStore {
         &self.state
     }
 
+    pub(crate) fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     pub fn refresh(&mut self) -> Result<(), WorkspaceStoreError> {
         let (state, snapshot_bytes) = load_snapshot(&self.directory.join(SNAPSHOT_FILE))?;
         self.state = state;

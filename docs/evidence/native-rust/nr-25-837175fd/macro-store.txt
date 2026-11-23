@@ -1,0 +1,21 @@
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+warning: function `ranked_fixture` is never used
+  --> src\model_runtime\..\..\tests\support\excel_fixture.rs:15:8
+   |
+15 | pub fn ranked_fixture() -> Vec<u8> {
+   |        ^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `jueony-editor-native` (lib test) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 32.29s
+     Running unittests src\lib.rs (build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\deps\jueony_editor_native-4721a06dbe78fa87.exe)
+
+running 5 tests
+test business_form::tests::nr23_form_replays_and_publishes_only_reviewed_copies ... ok
+test macro_replay::section_tests::nr23_section_setup_approval_and_form_replay_in_both_formats ... ok
+test macro_store::tests::nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas ... ok
+test macro_store::tests::nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_snapshots ... ok
+test macro_store::tests::nr23_section_recording_upgrades_only_the_recording_schema ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 125 filtered out; finished in 0.77s

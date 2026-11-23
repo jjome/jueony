@@ -4,6 +4,7 @@ use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
 use crate::model_runtime::{ChatModelApproval, ModelSelection, NetworkConsent};
@@ -25,6 +26,7 @@ pub enum WorkspaceStoreError {
     InvalidLegacyProfile,
     UnsupportedLegacyVersion(u32),
     ImportDestinationExists,
+    LegacySourceChanged,
     TooLarge,
     Busy,
     StaleState,
@@ -50,6 +52,7 @@ impl fmt::Display for WorkspaceStoreError {
             InvalidLegacyProfile => "이전 업무 내보내기 파일의 데이터나 업무 연결을 확인할 수 없습니다.",
             UnsupportedLegacyVersion(_) => "이 버전의 이전 업무 내보내기 파일을 가져올 수 없습니다.",
             ImportDestinationExists => "이미 업무 데이터가 있는 프로필에는 가져올 수 없습니다.",
+            LegacySourceChanged => "미리 보기 이후 이전 업무 파일이 변경되었습니다.",
             TooLarge => "업무 저장 데이터가 허용 크기를 초과했습니다.",
             Busy => "다른 창에서 업무를 저장하고 있습니다.",
             StaleState => "업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요.",
@@ -80,6 +83,21 @@ pub struct WorkspaceStore {
     directory: PathBuf,
     state: WorkspaceState,
     snapshot_bytes: Option<Vec<u8>>,
+}
+
+#[derive(Serialize)]
+pub struct LegacyProfilePreview {
+    pub sha256: String,
+    pub workspaces: Vec<ImportedWorkspaceSummary>,
+}
+
+#[derive(Serialize)]
+pub struct ImportedWorkspaceSummary {
+    pub name: String,
+    pub active: bool,
+    pub chats: usize,
+    pub messages: usize,
+    pub active_chat: String,
 }
 
 impl WorkspaceStore {
@@ -160,27 +178,36 @@ impl WorkspaceStore {
     /// Imports the workspace and chat fields of a v1 legacy IndexedDB JSON export.
     /// The source is read-only, and the destination must have no native snapshot.
     pub fn import_legacy_profile(&mut self, source: &Path) -> Result<(), WorkspaceStoreError> {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        self.import_legacy(source, None)
+    }
 
+    /// Verifies the exact source bytes reviewed in a previous preview before publishing.
+    pub fn import_previewed_legacy_profile(&mut self, source: &Path, sha256: &str) -> Result<(), WorkspaceStoreError> {
+        self.import_legacy(source, Some(sha256))
+    }
+
+    /// Validates an export and summarizes its supported fields without opening a destination.
+    pub fn preview_legacy_profile(source: &Path) -> Result<LegacyProfilePreview, WorkspaceStoreError> {
+        let (_source, bytes) = read_legacy_source(source)?;
+        let mut imported = super::legacy_import::convert(&bytes)?;
+        imported.advance_revision().map_err(WorkspaceStoreError::Command)?;
+        encode_snapshot(&imported)?;
+        Ok(LegacyProfilePreview { sha256: legacy_digest(&bytes), workspaces: summarize(&imported) })
+    }
+
+    /// Summarizes the already loaded snapshot without touching disk.
+    pub fn summary(&self) -> Vec<ImportedWorkspaceSummary> {
+        summarize(&self.state)
+    }
+
+    fn import_legacy(&mut self, source: &Path, expected_digest: Option<&str>) -> Result<(), WorkspaceStoreError> {
         if self.snapshot_bytes.is_some() {
             return Err(WorkspaceStoreError::ImportDestinationExists);
         }
-        if !source.is_absolute() {
-            return Err(WorkspaceStoreError::InvalidEntry);
+        let (_source, bytes) = read_legacy_source(source)?;
+        if expected_digest.is_some_and(|expected| expected != legacy_digest(&bytes)) {
+            return Err(WorkspaceStoreError::LegacySourceChanged);
         }
-        const SHARE_READ: u32 = 1;
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const REPARSE_POINT: u32 = 0x0400;
-        let source = OpenOptions::new().read(true).share_mode(SHARE_READ)
-            .custom_flags(OPEN_REPARSE_POINT).open(source)?;
-        let metadata = source.metadata()?;
-        if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 {
-            return Err(WorkspaceStoreError::InvalidEntry);
-        }
-        if metadata.len() > MAX_SNAPSHOT_BYTES as u64 {
-            return Err(WorkspaceStoreError::TooLarge);
-        }
-        let bytes = read_snapshot_bytes(&source)?;
         let imported = super::legacy_import::convert(&bytes)?;
         self.update(|next| {
             *next = imported;
@@ -271,14 +298,7 @@ impl WorkspaceStore {
     }
 
     fn publish(&self, path: &Path, state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreError> {
-        if !state.is_valid() {
-            return Err(WorkspaceStoreError::CorruptSnapshot);
-        }
-        let data = serde_json::to_vec(&Snapshot { schema: SCHEMA_VERSION, state })
-            .map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
-        if data.len() > MAX_SNAPSHOT_BYTES {
-            return Err(WorkspaceStoreError::TooLarge);
-        }
+        let data = encode_snapshot(state)?;
         let mut staged = NamedTempFile::new_in(&self.directory)?;
         let file = staged.as_file_mut();
         file.write_all(&data)?;
@@ -301,6 +321,56 @@ impl WorkspaceStore {
         }
         Ok(data)
     }
+}
+
+fn encode_snapshot(state: &WorkspaceState) -> Result<Vec<u8>, WorkspaceStoreError> {
+    if !state.is_valid() {
+        return Err(WorkspaceStoreError::CorruptSnapshot);
+    }
+    let data = serde_json::to_vec(&Snapshot { schema: SCHEMA_VERSION, state })
+        .map_err(|_| WorkspaceStoreError::CorruptSnapshot)?;
+    if data.len() > MAX_SNAPSHOT_BYTES {
+        return Err(WorkspaceStoreError::TooLarge);
+    }
+    Ok(data)
+}
+
+fn summarize(state: &WorkspaceState) -> Vec<ImportedWorkspaceSummary> {
+    state.workspaces().iter().map(|workspace| ImportedWorkspaceSummary {
+        name: workspace.name().to_owned(),
+        active: state.active_workspace() == Some(workspace.id()),
+        chats: workspace.threads().len(),
+        messages: workspace.threads().iter().map(|thread| thread.messages().len()).sum(),
+        active_chat: workspace.threads().iter()
+            .find(|thread| thread.id() == workspace.active_thread())
+            .map(|thread| thread.title().to_owned()).unwrap_or_default(),
+    }).collect()
+}
+
+fn legacy_digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_legacy_source(source: &Path) -> Result<(File, Vec<u8>), WorkspaceStoreError> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    if !source.is_absolute() {
+        return Err(WorkspaceStoreError::InvalidEntry);
+    }
+    const SHARE_READ: u32 = 1;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const REPARSE_POINT: u32 = 0x0400;
+    let file = OpenOptions::new().read(true).share_mode(SHARE_READ)
+        .custom_flags(OPEN_REPARSE_POINT).open(source)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & REPARSE_POINT != 0 {
+        return Err(WorkspaceStoreError::InvalidEntry);
+    }
+    if metadata.len() > MAX_SNAPSHOT_BYTES as u64 {
+        return Err(WorkspaceStoreError::TooLarge);
+    }
+    let bytes = read_snapshot_bytes(&file)?;
+    Ok((file, bytes))
 }
 
 fn regular_metadata(path: &Path) -> Result<Option<Metadata>, WorkspaceStoreError> {

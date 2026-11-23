@@ -66,6 +66,13 @@ pub struct CharacterFormat {
     pub slant: Option<FontSlant>,
 }
 
+/// The effective weight and slant at a body text position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyCharacterFormat {
+    pub weight: FontWeight,
+    pub slant: FontSlant,
+}
+
 /// A top-level table control in a body paragraph. Indices are zero-based.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableAddress {
@@ -216,6 +223,13 @@ pub enum EditDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharacterFormatQueryError {
+    ParagraphNotFound,
+    InvalidPosition,
+    UnsupportedContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutDocumentError {
     InvalidPageRange,
     LayoutFailed,
@@ -285,6 +299,11 @@ document_error!(EditDocumentError,
     EditDocumentError::InvalidTableSize => "Invalid table dimensions",
     EditDocumentError::EditFailed => "Could not apply the edit",
     EditDocumentError::RecoveryFailed => "Could not restore the document after a failed edit",
+);
+document_error!(CharacterFormatQueryError,
+    CharacterFormatQueryError::ParagraphNotFound => "Body paragraph not found",
+    CharacterFormatQueryError::InvalidPosition => "Position must be a UTF-8 boundary within the paragraph",
+    CharacterFormatQueryError::UnsupportedContent => "This body paragraph has unsupported character formatting",
 );
 document_error!(LayoutDocumentError,
     LayoutDocumentError::InvalidPageRange => "Invalid page range",
@@ -376,6 +395,16 @@ impl Document {
         format: CharacterFormat,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_character_format(range, format)
+    }
+
+    /// Read the effective format of the character at this UTF-8 boundary.
+    /// At paragraph end, use the preceding character. In an empty paragraph,
+    /// use the paragraph's inherited character format.
+    pub fn body_character_format_at(
+        &self,
+        position: TextPosition,
+    ) -> Result<BodyCharacterFormat, CharacterFormatQueryError> {
+        self.inner.body_character_format_at(position)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

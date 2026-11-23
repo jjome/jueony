@@ -11,8 +11,9 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use crate::{
-    AppliedCellEdit, AppliedEdit, BodyHitTestError, BodyParagraph, CaretRect, CaretRectError,
-    CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, CheckpointError,
+    AppliedCellEdit, AppliedEdit, BodyCharacterFormat, BodyHitTestError, BodyParagraph, CaretRect,
+    CaretRectError, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
+    CharacterFormatQueryError, CheckpointError,
     CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError, EncodeDocumentError,
     FontSlant, FontWeight, LayoutDocumentError, NewDocument,
     OpenDocumentError, Page, PageLayout,
@@ -190,6 +191,28 @@ impl EngineDocument {
         })?;
         result.changed = true;
         Ok(result)
+    }
+
+    pub(super) fn body_character_format_at(
+        &self,
+        position: TextPosition,
+    ) -> Result<BodyCharacterFormat, CharacterFormatQueryError> {
+        let unsupported = CharacterFormatQueryError::UnsupportedContent;
+        let paragraph = structurally_editable_paragraph(&self.core, position.paragraph)
+            .map_err(|error| match error {
+                EditDocumentError::ParagraphNotFound => CharacterFormatQueryError::ParagraphNotFound,
+                _ => unsupported,
+            })?;
+        let (before, after) = paragraph.text.split_at_checked(position.byte)
+            .ok_or(CharacterFormatQueryError::InvalidPosition)?;
+        let scalar = before.chars().count().saturating_sub(usize::from(after.is_empty()));
+        if (!paragraph.text.is_empty() && scalar >= paragraph.char_offsets.len())
+            || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos)
+        {
+            return Err(unsupported);
+        }
+        let shape_id = paragraph.char_shape_id_at(scalar).unwrap_or(0);
+        resolved_character_format(&self.core, shape_id).ok_or(unsupported)
     }
 
     fn replace_text(
@@ -791,11 +814,23 @@ fn character_format_matches(
         })
         .map(|(_, shape)| shape.char_shape_id);
     std::iter::once(initial).chain(transitions).try_fold(true, |matches, id| {
-        let shape = core.document().doc_info.char_shapes.get(id as usize).ok_or(unsupported)?;
+        let current = resolved_character_format(core, id).ok_or(unsupported)?;
         Ok(matches
-            && format.weight.is_none_or(|weight| shape.bold == (weight == FontWeight::Bold))
-            && format.slant.is_none_or(|slant| shape.italic == (slant == FontSlant::Italic)))
+            && format.weight.is_none_or(|weight| current.weight == weight)
+            && format.slant.is_none_or(|slant| current.slant == slant))
     })
+}
+
+fn resolved_character_format(core: &DocumentCore, shape_id: u32) -> Option<BodyCharacterFormat> {
+    let shape = core.document().doc_info.char_shapes.get(shape_id as usize)?;
+    Some(character_format_from_flags(shape.bold, shape.italic))
+}
+
+fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat {
+    BodyCharacterFormat {
+        weight: if bold { FontWeight::Bold } else { FontWeight::Regular },
+        slant: if italic { FontSlant::Italic } else { FontSlant::Upright },
+    }
 }
 
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
@@ -892,14 +927,15 @@ fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut 
         RenderNodeType::TextRun(run) if !run.is_vertical && run.rotation == 0.0 => {
             let text = run.display_or_text();
             if !text.is_empty() {
+                let format = character_format_from_flags(run.style.bold, run.style.italic);
                 page.text.push(PageTextRun {
                     text: text.to_owned(),
                     bounds: page_rect(node.bbox),
                     baseline_y: node.bbox.y + run.baseline,
                     font_family: run.style.font_family.clone(),
                     font_size: run.style.font_size,
-                    font_weight: if run.style.bold { FontWeight::Bold } else { FontWeight::Regular },
-                    font_slant: if run.style.italic { FontSlant::Italic } else { FontSlant::Upright },
+                    font_weight: format.weight,
+                    font_slant: format.slant,
                 });
             }
         }
@@ -941,6 +977,24 @@ mod tests {
 
     fn first_visible_font_size(document: &EngineDocument) -> f64 {
         document.layout(PageRange(0..1)).unwrap().pages[0].text[0].font_size
+    }
+
+    #[test]
+    fn format_query_reads_the_inherited_shape_of_an_empty_paragraph() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let position = TextPosition { paragraph: FIRST, byte: 0 };
+        assert_eq!(document.body_character_format_at(position), Ok(BodyCharacterFormat {
+            weight: FontWeight::Regular,
+            slant: FontSlant::Upright,
+        }));
+        document.core.apply_char_format_native(0, 0, 0, 0, r#"{"bold":true,"italic":true}"#).unwrap();
+        let expected = BodyCharacterFormat { weight: FontWeight::Bold, slant: FontSlant::Italic };
+        assert_eq!(document.body_character_format_at(position), Ok(expected));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert!(reopened.paragraph_text(FIRST).unwrap().is_empty());
+            assert_eq!(reopened.body_character_format_at(position), Ok(expected), "{format:?}");
+        }
     }
 
     #[test]

@@ -19,6 +19,7 @@
 | `Document::caret_rect(TextPosition) -> Result<CaretRect, CaretRectError>` | 확정된 본문 텍스트의 UTF-8 위치를 쪽 번호와 쪽 좌상단 기준 DIP 캐럿 위치·높이로 반환 | 없는 문단, 잘못된 바이트 경계, 개체가 포함된 문단과 좌표 계산 실패를 구별한다. |
 | `Document::hit_test_body(page_index, x, y) -> Result<Option<TextPosition>, BodyHitTestError>` | 쪽 좌상단 DIP 좌표에서 그 줄에 가장 가까운 일반 본문 UTF-8 위치를 반환 | 잘못된 쪽 번호, 비유한 좌표와 조판 실패를 구별한다. 쪽 밖, 표나 특별 영역의 위치는 반환하지 않는다. |
 | `Document::set_body_character_format(TextRange, CharacterFormat)` | 한 본문 문단의 UTF-8 범위에 굵기와 기울임 서식을 지정한다. 조판 텍스트 런은 두 속성을 반환한다. | 지정하지 않은 속성과 선택 범위 밖의 서식은 유지한다. 빈 범위와 이미 같은 서식은 변경으로 기록하지 않는다. |
+| `Document::body_character_format_at(TextPosition)` | UTF-8 경계에서 실제 굵기와 기울임을 조회한다. | 문단 끝은 앞 문자, 빈 문단은 문단의 상속 서식을 조회한다. 유효하지 않거나 지원하지 않는 위치는 오류로 반환한다. |
 | `Document::export_pdf(PageRange) -> Result<Vec<u8>, PdfExportError>` | 지정한 쪽을 순서대로 포함하는 인쇄용 PDF 바이트를 반환 | 빈 범위와 유효하지 않은 쪽을 거절한다. 변환 실패 또는 쪽 누락을 오류로 반환한다. 파일 출력은 호출자가 맡는다. |
 | `Document::encode(DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError>` | HWP 또는 HWPX 바이트를 완성해 반환 | 엔진이 감지한 내용 손실과 직렬화 실패를 구별한다. 파일 쓰기와 바인딩은 호출자가 맡는다. |
 

@@ -128,6 +128,14 @@ pub struct PageTextRun {
     pub font_size: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TableCellRegion {
+    pub table: TableAddress,
+    pub row: u16,
+    pub column: u16,
+    pub bounds: PageRect,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentPage {
     pub index: u32,
@@ -135,6 +143,18 @@ pub struct DocumentPage {
     pub size: PageRect,
     pub text: Vec<PageTextRun>,
     pub tables: Vec<PageRect>,
+    pub table_cells: Vec<TableCellRegion>,
+}
+
+impl DocumentPage {
+    /// Finds a visible direct cell by page-local DIPs, with half-open edges.
+    pub fn table_cell_at(&self, x: f64, y: f64) -> Option<&TableCellRegion> {
+        self.table_cells.iter().rev().find(|cell| {
+            let bounds = cell.bounds;
+            x >= bounds.x && x < bounds.x + bounds.width &&
+                y >= bounds.y && y < bounds.y + bounds.height
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

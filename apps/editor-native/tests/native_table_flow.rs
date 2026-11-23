@@ -33,7 +33,16 @@ fn table_commands_bind_the_cell_edit_to_a_version_and_round_trip_it() {
     }).unwrap();
     assert_eq!(matching.version, edited.version);
     assert_eq!(editor.cell_paragraph(edited.version, CellParagraph { column: 1, ..address }).unwrap(), "");
-    assert_eq!(editor.page_layout(edited.version, 0..1).unwrap().pages[0].tables.len(), 1);
+    let layout = editor.page_layout(edited.version, 0..1).unwrap();
+    let page = &layout.pages[0];
+    assert_eq!(page.tables.len(), 1);
+    assert_eq!(page.table_cells.len(), 4);
+    let bounds = page.table_cells.iter()
+        .find(|cell| cell.table == address.table && cell.row == 0 && cell.column == 0)
+        .unwrap().bounds;
+    let hit = page.table_cell_at(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).unwrap();
+    assert_eq!((hit.table, hit.row, hit.column), (address.table, 0, 0));
+    assert!(page.table_cell_at(f64::NAN, bounds.y).is_none());
 
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let bytes = editor.encode_document(edited.version, format).unwrap();

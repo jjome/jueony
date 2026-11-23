@@ -22,5 +22,5 @@ pub use jueony::{Jueony, open};
 pub use model::{
     BodyCaretRect, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, DocumentId, DocumentPage,
     DocumentVersion, EditReceipt, PageLayout, PageRect, PageTextRun, Paragraph, ReplaceCellText,
-    ReplaceText, TableAddress, TextPosition, TextRange,
+    ReplaceText, TableAddress, TableCellRegion, TextPosition, TextRange,
 };

@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, CellParagraph, CellTextPosition, CellTextRange, DocumentPage, PageLayout, PageRect,
-    PageTextRun, Paragraph, TableAddress, TextPosition, TextRange,
+    PageTextRun, Paragraph, TableAddress, TableCellRegion, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -32,6 +32,10 @@ fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
         column: address.column,
         paragraph: address.paragraph,
     }
+}
+
+fn app_table(table: rhwp_wrap::TableAddress) -> TableAddress {
+    TableAddress { anchor: app_paragraph(table.anchor), control: table.control }
 }
 
 fn read_error(_: ReadDocumentError) -> DocumentError {
@@ -152,10 +156,7 @@ impl DocumentEngine for RhwpWrap {
 
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {
         let addresses = document.tables_in_paragraph(body_paragraph(anchor)).map_err(read_error)?;
-        Ok(addresses.into_iter().map(|table| TableAddress {
-            anchor: app_paragraph(table.anchor),
-            control: table.control,
-        }).collect())
+        Ok(addresses.into_iter().map(app_table).collect())
     }
 
     fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {
@@ -198,6 +199,12 @@ impl DocumentEngine for RhwpWrap {
                 font_size: run.font_size,
             }).collect(),
             tables: page.tables.into_iter().map(page_rect).collect(),
+            table_cells: page.table_cells.into_iter().map(|cell| TableCellRegion {
+                table: app_table(cell.table),
+                row: cell.row,
+                column: cell.column,
+                bounds: page_rect(cell.bounds),
+            }).collect(),
         }).collect();
         Ok(PageLayout { total_pages: layout.total_pages, pages })
     }

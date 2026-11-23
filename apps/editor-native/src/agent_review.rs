@@ -401,6 +401,13 @@ impl WindowAgentReview {
         self.preview_text()
     }
 
+    pub(crate) fn receive_gemini_response(
+        &mut self, bytes: &[u8], cancellation: &Cancellation,
+    ) -> Result<(String, String), AgentToolPortError> {
+        self.port.receive_gemini_response(&self.round, bytes, cancellation)?;
+        self.preview_text()
+    }
+
     fn preview_text(&mut self) -> Result<(String, String), AgentToolPortError> {
         let mut before = Vec::new();
         let mut after = Vec::new();

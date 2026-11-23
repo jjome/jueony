@@ -136,3 +136,17 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 합성 후보의 권한은 한 응답의 `replace_body_text` 호출 하나와 사용자 선택 슬롯 `0`이다. 일반 텍스트와 서명 메타데이터는 편집 입력으로 쓰이지 않는다. 미완료·차단·중복 호출·잘못된 슬롯·다른 회차의 응답·취소는 승인이나 적용으로 이어지지 않는다. 실제 Gemini 서비스, 키, 도구 등록 요청, 메뉴 연결은 이 응답 포트 검증 범위에 포함되지 않는다.
 
 고정 Windows GNU 캐시에서 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-gemini-wire.ps1`을 실행해 19개 검사가 통과했다. 새 Gemini 검사 2개는 ID가 없는 연속 회차, 지연·중복·차단·미완료, 승인 전 무변경, 승인 후 취소 및 한 단계 Undo를 검증했다. 같은 폴더의 `gemini-wire-test.log` SHA-256은 `569aed498f7eec5c4ef045554899cc7950da239feba9da0a50badf5dda29c5f9`이다. Cargo 재현에는 `agent_review::tests::` 필터를 사용한다.
+
+## 06:29 Gemini 재작성 메뉴의 WinHTTP 연결
+
+Gemini 재작성은 `functionDeclarations`와 `parametersJsonSchema`에 `replace_body_text` 하나를 등록한다. 도구 모드는 `ANY`이며 허용 함수 목록도 같은 도구 하나다. 스키마는 정수 슬롯 0과 교체 문자열을 요구한다. 서버 응답의 도구와 슬롯은 적용 전에 로컬에서 다시 검증한다. 완료 응답은 기존 승인 포트를 거쳐 명시 확인 뒤 Win32 메시지 큐에 들어간다. 일반 Gemini 질문은 도구가 없는 기존 텍스트 요청을 사용한다. [Google 함수 선언 및 호출 설정](https://ai.google.dev/api/caching#FunctionDeclaration)
+
+작업 06의 증거 커밋 `d27f2e5cbffebf29d5dc2ef3fea093b99cb4050c`는 일반 AI 메뉴의 합성 Gemini 재작성에서 `prompt.ends_with("ABCD")`가 간헐적으로 실패했다고 기록한다. 중간 후보 `546f8bb2`는 19회 통과했고 글상자 통합 후보 `0c8ac4c5`는 2회 통과·2회 실패했다. 새 하니스는 전송 전 캐럿·선택과 실제 WinHTTP JSON의 선택 본문을 따로 단언해 두 지점을 구분한다. 작업 06 후보의 원인과 글상자 병합의 인과관계는 여전히 미확인이다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/gemini-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration --nocapture
+```
+
+실제 실행은 `build/rhwp-wrap/agent-review-batch-probe`의 `build-gemini-rewrite.ps1`과 `run-gemini-rewrite.ps1`을 사용했다. 비활성 Win32의 일반 프롬프트 대조와 재작성 6개 시나리오가 통과했다. 재작성은 확인 거절, 미완료, 범위 밖 슬롯, 확인 후 취소, 확인 뒤 수동 편집으로 오래된 승인, 정상 적용과 Undo를 검사했다. 원본 파일도 바뀌지 않았다. WinHTTP는 로컬 합성 서버만 사용했다. `gemini-test.log`의 SHA-256은 `41b6743e62e11a29e74ca503ae9b2d1cd9455b7d2f7e3eb8668ee4f4a3b70dc3`이다.
+
+동일 바이너리의 기존 `native_model_agent_menu_integration` 필터는 별도 비활성 창에서 4회 통과했다. 작업 06의 단언 실패는 이 후보의 재실행에서 나타나지 않았다. `gemini-existing-menu-1.log`부터 `gemini-existing-menu-4.log`가 실행 결과를 보관한다. `agent_review::tests:: model_job::tests::` 회귀 검사도 21개 통과했다. `gemini-rewrite-regression.log`의 SHA-256은 `fd653b548769a7b5828652ecae83edc8b6b2d24aa78f6100852bd4a8257e05a1`이다.

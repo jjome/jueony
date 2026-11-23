@@ -64,6 +64,32 @@ impl GeminiGenerateContent {
         Self { endpoint: Endpoint::Official(ProviderId::GeminiGenerateContent) }
     }
 
+    pub fn generate_body_tools(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<Vec<u8>, ModelFailure> {
+        let budget = RequestBudget::new(cancellation, timeout)?;
+        budget.remaining()?;
+        request.validate(ProviderId::GeminiGenerateContent)?;
+        let mut payload = request_payload(vec![json!({"text": request.prompt})]);
+        payload["tools"] = json!([{"functionDeclarations":[{
+            "name": REPLACE_BODY_TOOL,
+            "description": "Propose replacement text for the user-selected body range. Local approval is required.",
+            "parametersJsonSchema": {
+                "type":"object",
+                "properties":{"slot":{"type":"integer","minimum":0,"maximum":0},"replacement":{"type":"string"}},
+                "required":["slot","replacement"],
+                "additionalProperties":false
+            }
+        }]}]);
+        payload["toolConfig"] = json!({"functionCallingConfig":{
+            "mode":"ANY","allowedFunctionNames":[REPLACE_BODY_TOOL],
+        }});
+        let body = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let response = post_json(self.endpoint, request.selection, key, body, &budget)?;
+        budget.remaining()?;
+        Ok(response)
+    }
+
     /// Decodes one finished GenerateContent function call without I/O.
     /// The caller supplies a local per-round ID for responses without a provider ID.
     pub fn decode_body_tool_response(
@@ -106,8 +132,8 @@ impl GeminiGenerateContent {
         })
     }
 
-    #[cfg(all(test, feature = "model-loopback-tests"))]
-    pub(super) fn loopback(port: u16) -> Self {
+    #[cfg(all(feature = "model-loopback-tests", any(test, feature = "native-isolated-desktop-tests")))]
+    pub fn loopback(port: u16) -> Self {
         Self { endpoint: Endpoint::Loopback(ProviderId::GeminiGenerateContent, port) }
     }
 }
@@ -157,15 +183,19 @@ impl GeminiGenerateContent {
         if let Some(data) = request.encode_references(references)? {
             parts.push(json!({ "text": data }));
         }
-        let payload = serde_json::to_vec(&json!({
-            "contents": [{ "role": "user", "parts": parts }],
-            "generationConfig": { "candidateCount": 1, "maxOutputTokens": MAX_OUTPUT_TOKENS },
-        })).map_err(|_| ModelFailure::InvalidPrompt)?;
+        let payload = serde_json::to_vec(&request_payload(parts)).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
         let text = decode_text(&response)?;
         budget.remaining()?;
         Ok(GenerationOutcome { selection: request.selection.clone(), text })
     }
+}
+
+fn request_payload(parts: Vec<Value>) -> Value {
+    json!({
+        "contents": [{ "role": "user", "parts": parts }],
+        "generationConfig": { "candidateCount": 1, "maxOutputTokens": MAX_OUTPUT_TOKENS },
+    })
 }
 
 fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {

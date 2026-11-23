@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
-use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, ModelReferenceData, ModelSelection, ProviderId};
+use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
@@ -706,7 +706,7 @@ impl WindowState {
         });
         let request = match edit.as_ref() {
             Some(edit) => {
-                let instruction = if matches!(provider, ProviderId::OpenAiResponses | ProviderId::AnthropicMessages) {
+                let instruction = if provider != ProviderId::HyperClovaChatCompletions {
                     "아래 본문을 자연스럽고 정확하게 다듬어 replace_body_text 도구의 슬롯 0에 교체 문단을 제안해 주세요."
                 } else {
                     "아래 본문을 자연스럽고 정확하게 다듬어 주세요. 설명 없이 바꿀 본문 한 문단만 답해 주세요."
@@ -805,6 +805,10 @@ impl WindowState {
             },
             Ok(Ok(ModelOutput::AnthropicRewrite(bytes))) => match edit {
                 Some(edit) => self.review_anthropic_tools(hwnd, edit, &bytes, &cancellation),
+                None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
+            },
+            Ok(Ok(ModelOutput::GeminiRewrite(bytes))) => match edit {
+                Some(edit) => self.review_gemini_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
             },
             Ok(Ok(ModelOutput::Text(result))) => match edit {
@@ -2255,6 +2259,24 @@ fn spawn_window_model(
     consent: jueony_editor_native::model_runtime::NetworkConsent,
     key: Arc<ApiKey>, references: Option<ModelReferenceData>, rewrite: bool,
 ) -> std::io::Result<ModelJob> {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    if selection.provider() == ProviderId::GeminiGenerateContent {
+        if let Some(port) = window_model_agent_test::take_gemini_loopback_port() {
+            let adapter = GeminiGenerateContent::loopback(port);
+            return if rewrite {
+                ModelJob::spawn_gemini_rewrite(adapter, selection, prompt, consent, key)
+            } else {
+                ModelJob::spawn_with(adapter, selection, prompt, consent, key, references)
+            };
+        }
+    }
+    if rewrite && selection.provider() == ProviderId::GeminiGenerateContent {
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if let Some(port) = window_model_agent_test::fixture_port() {
+            return window_model_agent_test::spawn_gemini_fixture(port, selection, prompt, consent);
+        }
+        return ModelJob::spawn_gemini_rewrite(GeminiGenerateContent::new(), selection, prompt, consent, key);
+    }
     if rewrite && selection.provider() == ProviderId::OpenAiResponses {
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         if window_model_agent_test::fixture_active() {

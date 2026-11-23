@@ -37,6 +37,12 @@ impl WindowState {
         self.review_agent_response(hwnd, review, |review| review.receive_anthropic_response(bytes, cancellation));
     }
 
+    pub(super) fn review_gemini_tools(
+        &self, hwnd: HWND, review: WindowAgentReview, bytes: &[u8], cancellation: &Cancellation,
+    ) {
+        self.review_agent_response(hwnd, review, |review| review.receive_gemini_response(bytes, cancellation));
+    }
+
     fn review_agent_response(
         &self, hwnd: HWND, mut review: WindowAgentReview,
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<(String, String), AgentToolPortError>,

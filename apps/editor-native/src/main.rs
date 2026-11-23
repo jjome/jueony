@@ -9,6 +9,14 @@ mod page;
 #[cfg(windows)]
 mod preview;
 #[cfg(windows)]
+mod print_dialog;
+#[cfg(windows)]
+mod print_raster;
+#[cfg(windows)]
+mod print_sink;
+#[cfg(windows)]
+mod print_workflow;
+#[cfg(windows)]
 mod render;
 #[cfg(windows)]
 mod selection;

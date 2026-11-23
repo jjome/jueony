@@ -203,10 +203,22 @@ impl Preview {
     }
 
     pub fn export_pdf(&mut self, path: PathBuf) -> Result<(), FileError> {
-        let layout = self.editor.page_layout(self.version, 0..0).map_err(FileError::Document)?;
-        self.editor.export_new_pdf(self.version, 0..layout.total_pages, path)?;
+        let pages = self.page_count().map_err(FileError::Document)?;
+        self.editor.export_new_pdf(self.version, 0..pages, path)?;
         self.notice = Some("PDF를 내보냈습니다.");
         Ok(())
+    }
+
+    pub fn page_count(&self) -> Result<u32, DocumentError> {
+        self.editor.page_layout(self.version, 0..0).map(|layout| layout.total_pages)
+    }
+
+    pub fn print_pdf(&self, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {
+        self.editor.pdf_bytes(self.version, pages)
+    }
+
+    pub fn show_print_status(&mut self, message: &'static str) {
+        self.notice = Some(message);
     }
 
     fn mark_saved(&mut self, receipt: SaveReceipt) {

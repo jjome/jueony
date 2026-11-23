@@ -1,0 +1,500 @@
+use std::{
+    fmt,
+    mem::{MaybeUninit, align_of, offset_of, size_of},
+    ops::Range,
+    ptr::NonNull,
+    slice,
+};
+
+use windows::{
+    Win32::{
+        Foundation::{GlobalFree, HGLOBAL, HWND},
+        Graphics::Gdi::{CreateDCW, DEVMODEW, DeleteDC, HDC},
+        System::{
+            Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
+            Memory::{GlobalLock, GlobalSize, GlobalUnlock},
+        },
+        UI::Controls::Dialogs::{
+            DEVNAMES, PD_COLLATE, PD_CURRENTPAGE, PD_DISABLEPRINTTOFILE, PD_HIDEPRINTTOFILE,
+            PD_NOCURRENTPAGE, PD_NOSELECTION, PD_PAGENUMS, PD_PRINTTOFILE, PD_RESULT_APPLY,
+            PD_RESULT_CANCEL, PD_RESULT_PRINT, PD_RETURNDC, PD_SELECTION, PD_USEDEVMODECOPIESANDCOLLATE,
+            PRINTDLGEXW, PRINTDLGEX_FLAGS, PRINTPAGERANGE, PrintDlgExW, START_PAGE_GENERAL,
+        },
+    },
+    core::{Error, PCWSTR},
+};
+
+#[derive(Debug)]
+pub(crate) enum PrintDialogError {
+    InvalidRequest,
+    InvalidRange,
+    InvalidSettings,
+    Dialog(Error),
+    OpenDevice,
+}
+
+impl fmt::Display for PrintDialogError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRequest => output.write_str("인쇄할 문서 쪽이나 소유 창이 없습니다."),
+            Self::InvalidRange => output.write_str("문서에 있는 연속된 인쇄 쪽 범위를 선택하세요."),
+            Self::InvalidSettings => output.write_str("선택한 프린터의 인쇄 설정을 읽을 수 없습니다."),
+            Self::Dialog(error) => write!(output, "인쇄 대화상자를 사용할 수 없습니다. {error}"),
+            Self::OpenDevice => output.write_str("선택한 프린터를 열 수 없습니다."),
+        }
+    }
+}
+
+/// Owns the transferred driver configuration and the zero-based, half-open page range.
+pub(crate) struct PrintSettings {
+    pages: Range<u32>,
+    device_name: Vec<u16>,
+    device_mode: Vec<MaybeUninit<u32>>,
+}
+
+impl PrintSettings {
+    pub(crate) fn pages(&self) -> Range<u32> {
+        self.pages.clone()
+    }
+
+    /// Call on the worker that will use and drop the printer DC.
+    pub(crate) fn open_dc(&self) -> Result<PrinterDc, PrintDialogError> {
+        // Both buffers remain alive for the call. The driver buffer includes its private tail.
+        let handle = unsafe {
+            CreateDCW(
+                PCWSTR::null(),
+                PCWSTR(self.device_name.as_ptr()),
+                PCWSTR::null(),
+                Some(self.device_mode.as_ptr().cast()),
+            )
+        };
+        PrinterDc::take(handle).ok_or(PrintDialogError::OpenDevice)
+    }
+}
+
+pub(crate) struct PrinterDc(HDC);
+
+impl PrinterDc {
+    fn take(handle: HDC) -> Option<Self> {
+        (!handle.is_invalid()).then(|| Self(handle))
+    }
+
+    pub(crate) fn handle(&self) -> HDC {
+        self.0
+    }
+}
+
+impl Drop for PrinterDc {
+    fn drop(&mut self) {
+        // This DC was obtained through PrintDlgExW or CreateDCW.
+        let _ = unsafe { DeleteDC(self.0) };
+    }
+}
+
+/// Shows the property sheet on the window's UI thread. Cancel and Apply return no settings.
+pub(crate) fn select_printer(
+    owner: HWND,
+    page_count: u32,
+) -> Result<Option<PrintSettings>, PrintDialogError> {
+    if owner.is_invalid() || page_count == 0 {
+        return Err(PrintDialogError::InvalidRequest);
+    }
+
+    let _apartment = DialogApartment::enter()?;
+    let mut range = PRINTPAGERANGE::default();
+    let mut dialog = PRINTDLGEXW {
+        lStructSize: size_of::<PRINTDLGEXW>() as u32,
+        hwndOwner: owner,
+        // RETURNDC also ensures that driver-managed copies and collation are set in DEVMODE.
+        Flags: PD_RETURNDC
+            | PD_USEDEVMODECOPIESANDCOLLATE
+            | PD_NOSELECTION
+            | PD_NOCURRENTPAGE
+            | PD_HIDEPRINTTOFILE
+            | PD_DISABLEPRINTTOFILE,
+        nMaxPageRanges: 1,
+        lpPageRanges: &mut range,
+        nMinPage: 1,
+        nMaxPage: page_count,
+        nCopies: 1,
+        nStartPage: START_PAGE_GENERAL,
+        ..Default::default()
+    };
+
+    // The property sheet uses our live range buffer for this synchronous call.
+    let result = unsafe { PrintDlgExW(&mut dialog) };
+    take_result(result, dialog, range, page_count)
+}
+
+fn take_result(
+    result: windows::core::Result<()>,
+    dialog: PRINTDLGEXW,
+    range: PRINTPAGERANGE,
+    page_count: u32,
+) -> Result<Option<PrintSettings>, PrintDialogError> {
+    drop(PrinterDc::take(dialog.hDC));
+    let mode_handle = dialog.hDevMode;
+    let names_handle = dialog.hDevNames;
+    let mode = GlobalMemory::take(mode_handle);
+    let names = if mode_handle == names_handle { None } else { GlobalMemory::take(names_handle) };
+    result.map_err(PrintDialogError::Dialog)?;
+
+    let flags = dialog.Flags;
+    let Some(pages) =
+        result_pages(dialog.dwResultAction, flags, dialog.nPageRanges, range, page_count)?
+    else {
+        return Ok(None);
+    };
+    if dialog.nCopies != 1 || flags.contains(PD_COLLATE) {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    let names = names.ok_or(PrintDialogError::InvalidSettings)?;
+    let mode = mode.ok_or(PrintDialogError::InvalidSettings)?;
+    // For the Print outcome, Windows initializes the name through its terminating zero and
+    // the size fields of the driver configuration. Allocation padding is not read.
+    let device_name = unsafe { copy_device_name(names.lock()?.bytes())? };
+    let device_mode = unsafe { copy_device_mode(mode.lock()?.bytes())? };
+    Ok(Some(PrintSettings { pages, device_name, device_mode }))
+}
+
+fn result_pages(
+    action: u32,
+    flags: PRINTDLGEX_FLAGS,
+    range_count: u32,
+    range: PRINTPAGERANGE,
+    page_count: u32,
+) -> Result<Option<Range<u32>>, PrintDialogError> {
+    match action {
+        PD_RESULT_CANCEL | PD_RESULT_APPLY => return Ok(None),
+        PD_RESULT_PRINT => {}
+        _ => return Err(PrintDialogError::InvalidSettings),
+    }
+    if flags.contains(PD_PRINTTOFILE) {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    if flags.contains(PD_SELECTION) || flags.contains(PD_CURRENTPAGE) {
+        return Err(PrintDialogError::InvalidRange);
+    }
+    if !flags.contains(PD_PAGENUMS) {
+        return Ok(Some(0..page_count));
+    }
+    let first = range.nFromPage;
+    let last = range.nToPage;
+    if range_count != 1 || first == 0 || first > last || last > page_count {
+        return Err(PrintDialogError::InvalidRange);
+    }
+    Ok(Some((first - 1)..last))
+}
+
+// The device offset field and the UTF-16 name through its terminator must be initialized.
+unsafe fn copy_device_name(bytes: &[MaybeUninit<u8>]) -> Result<Vec<u16>, PrintDialogError> {
+    let device_offset = unsafe { read_u16(bytes, offset_of!(DEVNAMES, wDeviceOffset))? };
+    let start = usize::from(device_offset) * 2;
+    if start < size_of::<DEVNAMES>() {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    let suffix = bytes.get(start..).ok_or(PrintDialogError::InvalidSettings)?;
+    let mut name = Vec::new();
+    for word in suffix.chunks_exact(2) {
+        let unit = unsafe { u16::from_le_bytes([word[0].assume_init(), word[1].assume_init()]) };
+        name.push(unit);
+        if unit == 0 {
+            return (name.len() > 1).then_some(name).ok_or(PrintDialogError::InvalidSettings);
+        }
+    }
+    Err(PrintDialogError::InvalidSettings)
+}
+
+// The dmSize and dmDriverExtra fields must be initialized, when present in the buffer.
+unsafe fn copy_device_mode(
+    bytes: &[MaybeUninit<u8>],
+) -> Result<Vec<MaybeUninit<u32>>, PrintDialogError> {
+    const HEADER_SIZE: usize = offset_of!(DEVMODEW, dmFields) + size_of::<u32>();
+    const _: () = assert!(align_of::<u32>() >= align_of::<DEVMODEW>());
+    let public = usize::from(unsafe { read_u16(bytes, offset_of!(DEVMODEW, dmSize))? });
+    let private = usize::from(unsafe { read_u16(bytes, offset_of!(DEVMODEW, dmDriverExtra))? });
+    if public < HEADER_SIZE {
+        return Err(PrintDialogError::InvalidSettings);
+    }
+    let source = bytes.get(..public + private).ok_or(PrintDialogError::InvalidSettings)?;
+    let buffer_size = source.len().max(size_of::<DEVMODEW>());
+    let mut words = vec![MaybeUninit::new(0); buffer_size.div_ceil(size_of::<u32>())];
+    // Copy the opaque driver data without interpreting its padding or private fields.
+    let destination = words.as_mut_ptr().cast::<MaybeUninit<u8>>();
+    unsafe { source.as_ptr().copy_to_nonoverlapping(destination, source.len()) };
+    Ok(words)
+}
+
+// Both bytes must be initialized when the field is present in the buffer.
+unsafe fn read_u16(bytes: &[MaybeUninit<u8>], offset: usize) -> Result<u16, PrintDialogError> {
+    let encoded = bytes.get(offset..offset + 2).ok_or(PrintDialogError::InvalidSettings)?;
+    Ok(unsafe { u16::from_le_bytes([encoded[0].assume_init(), encoded[1].assume_init()]) })
+}
+
+struct GlobalMemory(HGLOBAL);
+
+impl GlobalMemory {
+    fn take(handle: HGLOBAL) -> Option<Self> {
+        (!handle.is_invalid()).then(|| Self(handle))
+    }
+
+    fn lock(&self) -> Result<LockedGlobal<'_>, PrintDialogError> {
+        // The dialog provides a global memory allocation whose lifetime we own.
+        let length = unsafe { GlobalSize(self.0) };
+        if length == 0 || length > isize::MAX as usize {
+            return Err(PrintDialogError::InvalidSettings);
+        }
+        let pointer = unsafe { GlobalLock(self.0) };
+        let pointer = NonNull::new(pointer.cast()).ok_or(PrintDialogError::InvalidSettings)?;
+        Ok(LockedGlobal { memory: self, pointer, length })
+    }
+}
+
+impl Drop for GlobalMemory {
+    fn drop(&mut self) {
+        let _ = unsafe { GlobalFree(Some(self.0)) };
+    }
+}
+
+struct LockedGlobal<'a> {
+    memory: &'a GlobalMemory,
+    pointer: NonNull<MaybeUninit<u8>>,
+    length: usize,
+}
+
+impl LockedGlobal<'_> {
+    fn bytes(&self) -> &[MaybeUninit<u8>] {
+        // GlobalLock keeps the returned dialog bytes stationary for this borrow.
+        unsafe { slice::from_raw_parts(self.pointer.as_ptr(), self.length) }
+    }
+}
+
+impl Drop for LockedGlobal<'_> {
+    fn drop(&mut self) {
+        let _ = unsafe { GlobalUnlock(self.memory.0) };
+    }
+}
+
+struct DialogApartment;
+
+impl DialogApartment {
+    fn enter() -> Result<Self, PrintDialogError> {
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()
+        }.map_err(PrintDialogError::Dialog)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for DialogApartment {
+    fn drop(&mut self) {
+        // Each successful CoInitializeEx, including S_FALSE, requires CoUninitialize.
+        unsafe { CoUninitialize() };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::{
+        Foundation::E_FAIL,
+        Graphics::Gdi::{CreateCompatibleDC, GdiFlush, GetCurrentObject, OBJ_BITMAP},
+        System::Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalFlags},
+    };
+
+    const GMEM_INVALID_HANDLE: u32 = 0x8000;
+    const GMEM_LOCKCOUNT: u32 = 0x00ff;
+
+    #[test]
+    fn dialog_prints_all_or_an_exact_contiguous_range() {
+        let two_to_four = PRINTPAGERANGE { nFromPage: 2, nToPage: 4 };
+        let all = result_pages(PD_RESULT_PRINT, PRINTDLGEX_FLAGS(0), 0, two_to_four, 5);
+        assert_eq!(all.unwrap(), Some(0..5));
+        let selected = result_pages(PD_RESULT_PRINT, PD_PAGENUMS, 1, two_to_four, 5);
+        assert_eq!(selected.unwrap(), Some(1..4));
+        let first = PRINTPAGERANGE { nFromPage: 1, nToPage: 1 };
+        assert_eq!(result_pages(PD_RESULT_PRINT, PD_PAGENUMS, 1, first, 1).unwrap(), Some(0..1));
+    }
+
+    #[test]
+    fn unsupported_flags_and_out_of_bounds_ranges_do_not_broaden_printing() {
+        let one = PRINTPAGERANGE { nFromPage: 1, nToPage: 1 };
+        let invalid_ranges = [
+            (0, one),
+            (2, one),
+            (1, PRINTPAGERANGE { nFromPage: 0, nToPage: 1 }),
+            (1, PRINTPAGERANGE { nFromPage: 2, nToPage: 1 }),
+            (1, PRINTPAGERANGE { nFromPage: 1, nToPage: 6 }),
+        ];
+        for (count, range) in invalid_ranges {
+            assert!(matches!(
+                result_pages(PD_RESULT_PRINT, PD_PAGENUMS, count, range, 5),
+                Err(PrintDialogError::InvalidRange)
+            ));
+        }
+        for flag in [PD_SELECTION, PD_CURRENTPAGE] {
+            assert!(matches!(
+                result_pages(PD_RESULT_PRINT, flag, 0, one, 5),
+                Err(PrintDialogError::InvalidRange)
+            ));
+        }
+        for (action, flags) in [(PD_RESULT_PRINT, PD_PRINTTOFILE), (9, PRINTDLGEX_FLAGS(0))] {
+            assert!(matches!(
+                result_pages(action, flags, 0, one, 5),
+                Err(PrintDialogError::InvalidSettings)
+            ));
+        }
+    }
+
+    #[test]
+    fn invalid_owner_and_empty_document_never_open_a_dialog() {
+        assert!(matches!(select_printer(HWND::default(), 3), Err(PrintDialogError::InvalidRequest)));
+        assert!(matches!(select_printer(HWND::default(), 0), Err(PrintDialogError::InvalidRequest)));
+    }
+
+    #[test]
+    fn invalid_device_buffers_are_rejected_and_unlocked() {
+        let (mut names, _) = names_fixture();
+        let offset = offset_of!(DEVNAMES, wDeviceOffset);
+        names[offset..offset + 2].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(matches!(
+            unsafe { copy_device_name(opaque_bytes(&names)) },
+            Err(PrintDialogError::InvalidSettings)
+        ));
+
+        let (mut names, _) = names_fixture();
+        names.truncate(names.len() - 2);
+        assert!(matches!(
+            unsafe { copy_device_name(opaque_bytes(&names)) },
+            Err(PrintDialogError::InvalidSettings)
+        ));
+
+        let mut mode = mode_fixture();
+        mode.truncate(mode.len() - 1);
+        assert!(matches!(
+            unsafe { copy_device_mode(opaque_bytes(&mode)) },
+            Err(PrintDialogError::InvalidSettings)
+        ));
+
+        let raw = memory_fixture(&[0; 8]);
+        let memory = GlobalMemory::take(raw).unwrap();
+        {
+            let locked = memory.lock().unwrap();
+            assert_eq!(unsafe { GlobalFlags(raw) } & GMEM_LOCKCOUNT, 1);
+            assert!(matches!(
+                unsafe { copy_device_name(locked.bytes()) },
+                Err(PrintDialogError::InvalidSettings)
+            ));
+        }
+        assert_eq!(unsafe { GlobalFlags(raw) } & GMEM_LOCKCOUNT, 0);
+    }
+
+    #[test]
+    fn cancel_apply_and_dialog_errors_release_native_resources() {
+        for (action, result) in [
+            (PD_RESULT_CANCEL, Ok(())),
+            (PD_RESULT_APPLY, Ok(())),
+            (PD_RESULT_PRINT, Err(Error::from_hresult(E_FAIL))),
+        ] {
+            // Leave the buffers invalid to ensure they are never parsed for these outcomes.
+            let mode = memory_fixture(&[0; 8]);
+            let names = memory_fixture(&[0; 8]);
+            let dc = unsafe { CreateCompatibleDC(None) };
+            assert!(!unsafe { GetCurrentObject(dc, OBJ_BITMAP) }.is_invalid());
+            let response = take_result(
+                result,
+                PRINTDLGEXW {
+                    dwResultAction: action,
+                    hDevMode: mode,
+                    hDevNames: names,
+                    hDC: dc,
+                    ..Default::default()
+                },
+                PRINTPAGERANGE::default(),
+                5,
+            );
+            match action {
+                PD_RESULT_PRINT => assert!(matches!(response, Err(PrintDialogError::Dialog(_)))),
+                _ => assert!(matches!(response, Ok(None))),
+            }
+            assert!(unsafe { GlobalFlags(mode) } == GMEM_INVALID_HANDLE);
+            assert!(unsafe { GlobalFlags(names) } == GMEM_INVALID_HANDLE);
+            let _ = unsafe { GdiFlush() };
+            assert!(unsafe { GetCurrentObject(dc, OBJ_BITMAP) }.is_invalid());
+        }
+    }
+
+    #[test]
+    fn selected_device_name_and_private_mode_survive_in_the_worker() {
+        let (fixture, name) = names_fixture();
+        let names = memory_fixture(&fixture);
+        let fixture = mode_fixture();
+        let mode = memory_fixture(&fixture);
+        let response = take_result(
+            Ok(()),
+            PRINTDLGEXW {
+                dwResultAction: PD_RESULT_PRINT,
+                Flags: PD_PAGENUMS,
+                nPageRanges: 1,
+                nCopies: 1,
+                hDevMode: mode,
+                hDevNames: names,
+                ..Default::default()
+            },
+            PRINTPAGERANGE { nFromPage: 2, nToPage: 3 },
+            3,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(unsafe { GlobalFlags(mode) } == GMEM_INVALID_HANDLE);
+        assert!(unsafe { GlobalFlags(names) } == GMEM_INVALID_HANDLE);
+        // Moving the settings verifies the worker needs no dialog-owned pointers.
+        std::thread::spawn(move || {
+            assert_eq!(response.pages(), 1..3);
+            assert_eq!(response.device_name, name);
+            let bytes: Vec<_> = response
+                .device_mode
+                .iter()
+                .flat_map(|word| unsafe { word.assume_init() }.to_ne_bytes())
+                .collect();
+            assert_eq!(&bytes[..fixture.len()], &fixture);
+            assert_eq!(bytes[fixture.len()..], [0]);
+        })
+        .join()
+        .unwrap();
+    }
+
+    fn names_fixture() -> (Vec<u8>, Vec<u16>) {
+        let name: Vec<_> = "한글 가상 프린터\0".encode_utf16().collect();
+        let device_offset = (size_of::<DEVNAMES>() / 2) as u16;
+        let header = [0, device_offset, 0, 0];
+        let names = header.into_iter().chain(name.iter().copied()).flat_map(u16::to_le_bytes);
+        (names.collect(), name)
+    }
+
+    fn mode_fixture() -> Vec<u8> {
+        let mut mode = vec![0; size_of::<DEVMODEW>()];
+        let public = offset_of!(DEVMODEW, dmSize);
+        let private = offset_of!(DEVMODEW, dmDriverExtra);
+        mode[public..public + 2].copy_from_slice(&(size_of::<DEVMODEW>() as u16).to_le_bytes());
+        mode[private..private + 2].copy_from_slice(&3_u16.to_le_bytes());
+        mode.extend_from_slice(&[0xf0, 0x17, 0x95]);
+        mode
+    }
+
+    fn memory_fixture(bytes: &[u8]) -> HGLOBAL {
+        let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len()).unwrap() };
+        unsafe {
+            let data = GlobalLock(handle).cast::<u8>();
+            assert!(!data.is_null());
+            data.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+            let _ = GlobalUnlock(handle);
+        }
+        handle
+    }
+
+    fn opaque_bytes(bytes: &[u8]) -> &[MaybeUninit<u8>] {
+        // These representations have the same size and alignment.
+        unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) }
+    }
+}

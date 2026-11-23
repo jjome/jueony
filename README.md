@@ -11,7 +11,7 @@ pwsh -NoProfile -File scripts/Build-RhwpWrap.ps1 -Component Editor -Offline
 & ./build/rhwp-wrap/target/x86_64-pc-windows-gnu/debug/jueony-editor-native.exe
 ```
 
-검수용 창에서 `Ctrl+O`로 열고, `Ctrl+S`로 저장하며, `Ctrl+Shift+S`로 새 이름을 선택한다. `Ctrl+Shift+E`는 현재 문서를 새 PDF로 내보낸다.
+검수용 창에서 `Ctrl+O`로 열고, `Ctrl+S`로 저장하며, `Ctrl+Shift+S`로 새 이름을 선택한다. `Ctrl+Shift+E`는 현재 문서를 새 PDF로 내보낸다. `Ctrl+P`는 Windows 인쇄 설정을 연다.
 
 ## 레거시 편집기
 

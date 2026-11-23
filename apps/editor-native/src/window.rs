@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
+use std::thread::JoinHandle;
 
 use jueony_editor_native::FileError;
 use windows::Win32::Foundation::{
@@ -16,19 +17,19 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, SetFocus, VK_ADD, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_LEFT,
-    VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
+    VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_UP, VK_V, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW,
-    IDC_ARROW, IDNO, IDYES, IsWindow, LoadCursorW, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
+    IDC_ARROW, IDNO, IDYES, IsWindow, KillTimer, LoadCursorW, MB_DEFBUTTON3, MB_ICONERROR, MB_ICONWARNING,
     MB_OK, MB_YESNOCANCEL, MSG, MessageBoxW, PostQuitMessage, RegisterClassW, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
     TranslateMessage, UnregisterClassW, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
     WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN,
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
-    WM_SIZE, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    WM_SIZE, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
@@ -37,6 +38,9 @@ use crate::{
     file_dialog,
     page::{STATUS_HEIGHT, Sheet, View},
     preview::Preview,
+    print_dialog::select_printer,
+    print_sink::QueuedPrintJob,
+    print_workflow::{PrintWorkflowError, start_print},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
@@ -47,6 +51,7 @@ const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 const MK_SHIFT: usize = 0x0004;
 const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
+const PRINT_POLL_TIMER: usize = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FileCommand {
@@ -54,6 +59,7 @@ enum FileCommand {
     Save,
     SaveNew,
     ExportPdf,
+    Print,
     Close,
 }
 
@@ -66,6 +72,7 @@ fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
         key if key == VK_S.0 && shift => Some(FileCommand::SaveNew),
         key if key == VK_S.0 => Some(FileCommand::Save),
         key if key == VK_E.0 && shift => Some(FileCommand::ExportPdf),
+        key if key == VK_P.0 && !shift => Some(FileCommand::Print),
         _ => None,
     }
 }
@@ -78,6 +85,7 @@ struct WindowState {
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
+    print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
 }
 
 struct Window {
@@ -129,6 +137,7 @@ impl Window {
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
+            print_job: RefCell::new(None),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -244,6 +253,7 @@ unsafe extern "system" fn window_proc(
         WM_CHAR => state.character(hwnd, wparam),
         TSF_UPDATE_MESSAGE => state.tsf_update(hwnd),
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
+        WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             state.detach_tsf();
@@ -539,6 +549,11 @@ impl WindowState {
     }
 
     fn run_file_command(&self, hwnd: HWND, command: FileCommand) {
+        if command == FileCommand::Close && self.print_job.borrow().is_some() {
+            self.preview.borrow_mut().show_print_status("인쇄 큐 전송이 끝날 때까지 창을 유지합니다.");
+            invalidate(hwnd);
+            return;
+        }
         // Shell and confirmation dialogs pump messages. Keep the preview borrow free while open.
         if self.file_prompt.replace(true) {
             return;
@@ -552,6 +567,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::ExportPdf => self.export_pdf(hwnd),
+            FileCommand::Print => self.print_document(hwnd),
             FileCommand::Close if self.confirm_document_change(hwnd) => {
                 let _ = unsafe { DestroyWindow(hwnd) };
             }
@@ -626,6 +642,72 @@ impl WindowState {
             Ok(()) => invalidate(hwnd),
             Err(error) => show_file_error(hwnd, file_error_message(error)),
         }
+    }
+
+    fn print_document(&self, hwnd: HWND) {
+        if self.print_job.borrow().is_some() {
+            return;
+        }
+        let pages = self.preview.borrow().page_count();
+        let page_count = match pages {
+            Ok(count) => count,
+            Err(error) => return show_file_error(hwnd, &format!("문서 쪽을 확인할 수 없습니다. {error:?}")),
+        };
+        let settings = match select_printer(hwnd, page_count) {
+            Ok(Some(settings)) => settings,
+            Ok(None) => return,
+            Err(error) => return show_file_error(hwnd, &format!("인쇄 설정을 열 수 없습니다. {error:?}")),
+        };
+        let pdf = self.preview.borrow().print_pdf(settings.pages());
+        let pdf = match pdf {
+            Ok(bytes) => bytes,
+            Err(error) => return show_file_error(hwnd, &format!("인쇄할 쪽을 만들 수 없습니다. {error:?}")),
+        };
+        if unsafe { SetTimer(Some(hwnd), PRINT_POLL_TIMER, 100, None) } == 0 {
+            return show_file_error(hwnd, "인쇄 작업 상태 확인을 시작할 수 없습니다.");
+        }
+        match start_print(pdf, settings, "Jueony 문서".into()) {
+            Ok(job) => {
+                self.print_job.replace(Some(job));
+                self.preview.borrow_mut().show_print_status("인쇄 큐로 문서를 전송 중입니다.");
+                invalidate(hwnd);
+            }
+            Err(error) => {
+                let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
+                show_file_error(hwnd, &format!("인쇄 작업을 시작할 수 없습니다. {error}"));
+            }
+        }
+    }
+
+    fn finish_print_if_ready(&self, hwnd: HWND) {
+        if self.file_prompt.get() {
+            return;
+        }
+        if !self.print_job.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
+            return;
+        }
+        let Some(job) = self.print_job.borrow_mut().take() else { return };
+        let _ = unsafe { KillTimer(Some(hwnd), PRINT_POLL_TIMER) };
+        match job.join() {
+            Ok(Ok(result)) => {
+                debug_assert_ne!(result.id, 0);
+                let message = if result.clipped_pages == 0 {
+                    "문서를 인쇄 큐에 전송했습니다."
+                } else {
+                    "문서를 인쇄 큐에 전송했습니다. 일부 쪽이 인쇄 가능 영역을 벗어납니다."
+                };
+                self.preview.borrow_mut().show_print_status(message);
+            }
+            Ok(Err(error)) => {
+                self.preview.borrow_mut().show_print_status("인쇄 큐 전송 중 오류가 발생했습니다.");
+                show_file_error(hwnd, &error.to_string());
+            }
+            Err(_) => {
+                self.preview.borrow_mut().show_print_status("인쇄 작업이 중단됐습니다.");
+                show_file_error(hwnd, "인쇄 작업에서 예상치 못한 오류가 발생했습니다.");
+            }
+        }
+        invalidate(hwnd);
     }
 
     fn confirm_document_change(&self, hwnd: HWND) -> bool {
@@ -764,6 +846,8 @@ mod tests {
         assert_eq!(file_shortcut(VK_E.0, true, false), None);
         assert_eq!(file_shortcut(VK_E.0, false, true), None);
         assert_eq!(file_shortcut(VK_S.0, true, true), Some(FileCommand::SaveNew));
+        assert_eq!(file_shortcut(VK_P.0, true, false), Some(FileCommand::Print));
+        assert_eq!(file_shortcut(VK_P.0, false, false), None);
     }
 
     #[test]

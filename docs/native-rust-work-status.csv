@@ -5,7 +5,7 @@ NR-03,문서 엔진 주입·편집·실행 취소,PARTIAL,PARTIAL,NA,[Windows �
 NR-04,한글 IME·선택·클립보드,PARTIAL,PARTIAL,NA,[화면 캐럿과 TSF 좌표](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 본문 위치 판정](evidence/native-rust/nr-04-body-hit-test.md) · [Windows 선택·클립보드·두벌식](evidence/native-rust/nr-04-selection-clipboard-windows.md),본문 키보드 선택·Unicode 클립보드·실제 두벌식 역선택 교체 검증. 마우스·여러 문단·셀 진행 중.
 NR-05,기본 표·셀·쪽 배치,PARTIAL,PARTIAL,NA,[Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 셀 위치 검사](evidence/native-rust/nr-05-table-cell-regions.md),두 형식에서 표 셀 영역과 앱의 2×2 중심 클릭 판정을 확인. 실제 창 셀 전환·다중 쪽 진행 중.
 NR-06,HWP·HWPX 저장·재열기,DONE,DONE,NA,[Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md),"첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17."
-NR-07,PDF·미리보기·인쇄,PARTIAL,PARTIAL,NA,[Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md),PDF 앱 경로와 Ctrl+Shift+E 전체 쪽 새 출력 검증. 인쇄·미리보기 비교 진행 중.
+NR-07,PDF·미리보기·인쇄,PARTIAL,PARTIAL,NA,[Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) · [Windows 선택 쪽 인쇄](evidence/native-rust/nr-07-print-windows.md),전체 쪽 PDF 내보내기와 Windows 인쇄 명령을 연결하고 설정 해석·래스터·GDI 좌표를 검증. 실제 프린터 큐 및 미리보기 비교 대기.
 NR-08,새 문서 한글 2024 비교,PARTIAL,PARTIAL,NA,[두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md),Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기.
 NR-09,네이티브 성능 실측,PLANNED,NOT_RUN,NA,,
 NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기 입력](evidence/native-rust/nr-10-editable-body.md),"본문 문단 편집의 Win32 경로와 두 형식의 일반 본문 검색 순회를 확인. 찾기·바꾸기 창, 표 검색과 서식 클립보드 진행 중."

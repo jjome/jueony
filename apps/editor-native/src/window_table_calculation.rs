@@ -98,6 +98,7 @@ mod tests {
     struct Driver {
         preview: *const RefCell<Preview>,
         mode: Mode,
+        cancel: bool,
         attempts: u16,
         observed: bool,
     }
@@ -234,7 +235,7 @@ mod tests {
                 let original_revision = revision();
                 for mode in [Mode::FormulaCancel, Mode::FormulaApply] {
                     DRIVER.with(|driver| driver.replace(Some(Driver {
-                        preview: &state.preview, mode, attempts: 0, observed: false,
+                        preview: &state.preview, mode, cancel: false, attempts: 0, observed: false,
                     })));
                     assert_ne!(unsafe { SetTimer(Some(owner), 222, 25, Some(drive)) }, 0);
                     command(MenuCommand::FillTableFormulas);
@@ -295,17 +296,31 @@ mod tests {
         };
         let original_bytes = std::fs::read(&path).unwrap();
 
-        DRIVER.with(|driver| driver.replace(Some(Driver { preview: &preview, mode, attempts: 0, observed: false })));
-        assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
-        let approval = dialog::approve_calculation(owner, &|formula, format| {
-            preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
-        }).unwrap();
-        let _ = unsafe { KillTimer(Some(owner), 221) };
-        if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
-            unsafe { DestroyWindow(owner) }.unwrap();
-            panic!("calculation modal did not complete its expected checks");
+        let open_modal = |cancel| {
+            DRIVER.with(|driver| driver.replace(Some(Driver {
+                preview: &preview, mode, cancel, attempts: 0, observed: false,
+            })));
+            assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
+            let approval = dialog::approve_calculation(owner, &|formula, format| {
+                preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
+            }).unwrap();
+            let _ = unsafe { KillTimer(Some(owner), 221) };
+            if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
+                unsafe { DestroyWindow(owner) }.unwrap();
+                panic!("calculation modal did not complete its expected checks");
+            }
+            approval
+        };
+        if matches!(mode, Mode::Format { .. }) {
+            assert!(open_modal(true).is_none());
+            let mut preview = preview.borrow_mut();
+            preview.restore_history(false);
+            preview.restore_history(true);
+            assert_eq!(preview.page_with_version().unwrap().0, original);
+            assert_eq!(preview.text_snapshot().unwrap().text, "old");
+            assert!(std::fs::read(&path).unwrap() == original_bytes);
         }
-        let approval = approval.unwrap();
+        let approval = open_modal(false).unwrap();
 
         let mut preview = preview.borrow_mut();
         let apply = preview.apply_calculation(target, &approval.formula, approval.format, &approval.value);
@@ -380,7 +395,9 @@ mod tests {
             String::from_utf16(&text[..count]).ok()
         };
         let owner_disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
-        let mode = DRIVER.with(|driver| driver.borrow().as_ref().map(|driver| driver.mode));
+        let (mode, cancel) = DRIVER.with(|driver| {
+            driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
+        });
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
             Some(Mode::Format { expected, .. }) => (w!("=1234.46"), expected),
@@ -402,6 +419,10 @@ mod tests {
                 if !selected || grouped && !click(dialog::GROUP_THOUSANDS) { return false; }
             }
             if !set(expression) { return false; }
+            if !formula {
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            }
             press(dialog::PREVIEW.into());
             if !label().is_some_and(|text| {
                 if formula { text.contains(expected) } else { text == format!("결과  {expected}") }
@@ -421,7 +442,15 @@ mod tests {
             if !set(w!("=A1+2")) { return false; }
             press(IDOK.0 as usize);
             if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            if !formula {
+                press(dialog::PREVIEW.into());
+                if !label().is_some_and(|text| text.starts_with("결과  4")) { return false; }
+            }
             if !set(expression) { return false; }
+            if !formula {
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            }
             press(dialog::PREVIEW.into());
             owner_disabled
         })();
@@ -435,6 +464,10 @@ mod tests {
                 }
             }
         });
-        press(if observed && !matches!(mode, Some(Mode::FormulaCancel)) { IDOK.0 as usize } else { IDCANCEL.0 as usize });
+        press(if observed && !cancel && !matches!(mode, Some(Mode::FormulaCancel)) {
+            IDOK.0 as usize
+        } else {
+            IDCANCEL.0 as usize
+        });
     }
 }

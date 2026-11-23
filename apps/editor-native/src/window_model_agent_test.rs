@@ -36,6 +36,8 @@ mod pdf_driver;
 mod excel_reference_test;
 #[path = "window_office_reference_test.rs"]
 mod office_reference_test;
+#[path = "window_reference_evidence_test.rs"]
+mod reference_evidence_test;
 #[path = "../tests/support/word_fixture.rs"]
 mod word_fixture;
 
@@ -171,6 +173,18 @@ fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, J
         }
     });
     (port, observed, server)
+}
+
+fn queue_openai_reference_response() -> (Receiver<Vec<u8>>, JoinHandle<()>) {
+    let response = serde_json::to_vec(&serde_json::json!({
+        "status": "completed", "output": [{
+            "type": "message", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": "합성 참고 응답"}]
+        }]
+    })).expect("fixed synthetic response");
+    let (port, request, server) = openai_server(response, false);
+    OPENAI_WIRE.set(Some(port));
+    (request, server)
 }
 
 pub(super) fn fixture_active() -> bool {
@@ -379,7 +393,7 @@ fn exercise_word_dispatch() {
     else { panic!("thread") };
     store.attach_folder(workspace, &linked).unwrap();
     let scenario = pdf_driver::Scenario {
-        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false,
+        files: 1, hits: 2, selection: 1, expected_rows: &[], verify_stale_query: false, insufficient_status: None,
         needle: "예산 & 😀", label: "sample.docx",
         location: "3번째 문단", excluded: &["미선택", "다음 줄", "삭제됨"],
     };

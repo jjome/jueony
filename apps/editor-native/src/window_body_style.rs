@@ -61,20 +61,26 @@ impl WindowState {
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, ParagraphAlignment, ReplaceText, TextPosition, TextRange};
-    use windows::Win32::UI::{
-        Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
-        WindowsAndMessaging::{GetWindowLongPtrW, GWLP_USERDATA, SW_SHOWNOACTIVATE, ShowWindow},
+    use windows::Win32::{
+        Foundation::{LPARAM, WPARAM},
+        UI::{
+            Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT},
+            WindowsAndMessaging::{
+                GetWindowLongPtrW, GWLP_USERDATA, SW_SHOWNOACTIVATE, SendMessageW, ShowWindow,
+                WM_LBUTTONDOWN, WM_LBUTTONUP,
+            },
+        },
     };
 
     use crate::window::{
-        HWND, MenuCommand, Window, WindowState, on_test_desktop,
-        window_body_font::tests::{operate_popup, operate_popup_with, send_command},
+        HWND, MenuCommand, Window, WindowState, dpi, on_test_desktop,
+        window_body_font::tests::{choose_last_popup_entry, operate_popup, operate_popup_with, send_command},
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
 
     #[test]
-    fn body_style_creation_dialog_preserves_formatting_and_history() {
+    fn body_style_creation_and_popup_application_have_separate_history() {
         on_test_desktop("BodyStyleCreate", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -94,11 +100,15 @@ mod tests {
             let version = editor.replace_text(ReplaceText {
                 version, range: TextRange { paragraph: second, bytes: 0..0 }, replacement: "다른 문단",
             }).unwrap();
-            let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
-            let version = editor.set_body_underline(version, TextRange { paragraph: first, bytes: 6..10 }, true).unwrap();
             let catalog = editor.paragraph_style_declarations(version).unwrap();
             let source = editor.paragraph_style(version, first).unwrap();
-            let neighbor = editor.paragraph_style(version, second).unwrap();
+            let neighbor = catalog.iter().find(|(id, name)| *id != source && name == "본문").unwrap().0;
+            let version = editor.set_paragraph_style(version, second, neighbor).unwrap();
+            let version = editor.set_paragraph_alignment(version, second, ParagraphAlignment::Right).unwrap();
+            let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
+            let version = editor.set_body_underline(version, TextRange { paragraph: first, bytes: 6..10 }, true).unwrap();
+            let second_start = TextPosition { paragraph: second, byte: 0 };
+            let second_fonts = editor.body_font_ids_at(version, second_start).unwrap();
             let input = scratch.path().join("source.hwp");
             std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
             state.open_document_path(hwnd, input);
@@ -134,42 +144,74 @@ mod tests {
             assert_eq!(revision(), after);
             assert_eq!(selection(), selected);
 
-            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-                let output = scratch.path().join(format!("created.{extension}"));
-                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let reopened = editor.open_file(output).unwrap();
-                let mut expected = catalog.clone();
-                expected.push((created, NAME.into()));
-                assert_eq!(editor.paragraph_style_declarations(reopened).unwrap(), expected);
-                assert_eq!(editor.paragraph_style(reopened, first), Ok(source));
-                assert_eq!(editor.paragraph_style(reopened, second), Ok(neighbor));
-                let linked = editor.set_paragraph_style(reopened, second, created).unwrap();
-                let output = scratch.path().join(format!("linked.{extension}"));
-                std::fs::write(&output, editor.encode_document(linked, format).unwrap()).unwrap();
-                let linked = editor.open_file(output).unwrap();
-                assert_eq!(editor.paragraph_style(linked, first), Ok(source));
-                assert_eq!(editor.paragraph_style(linked, second), Ok(created));
-                assert_eq!(editor.paragraph(linked, first), Ok("앞한📝끝"));
-                assert_eq!(editor.paragraph(linked, second), Ok("다른 문단"));
-                assert_eq!(editor.paragraph_alignment(linked, first), Ok(ParagraphAlignment::Center));
-                assert_eq!(editor.body_underline_at(linked, at(3)), Ok(BodyUnderline::Off));
-                assert_eq!(editor.body_underline_at(linked, at(6)), Ok(BodyUnderline::Single));
-                assert_eq!(editor.body_underline_at(linked, at(10)), Ok(BodyUnderline::Off));
-            }
+            let expected = capture.declarations;
+            assert_eq!(expected.last(), Some(&(created, NAME.into())));
+            assert_eq!(&expected[..expected.len() - 1], catalog.as_slice());
+            let verify_files = |editor: &mut jueony_editor_native::Jueony, label: &str, styles: &[_], second_style| {
+                for extension in ["hwp", "hwpx"] {
+                    let output = scratch.path().join(format!("{label}.{extension}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let reopened = editor.open_file(output).unwrap();
+                    assert_eq!(editor.paragraph_style_declarations(reopened).unwrap(), styles);
+                    assert_eq!(editor.paragraph_style(reopened, first), Ok(source));
+                    assert_eq!(editor.paragraph_style(reopened, second), Ok(second_style));
+                    assert_eq!(editor.paragraph(reopened, first), Ok("앞한📝끝"));
+                    assert_eq!(editor.paragraph(reopened, second), Ok("다른 문단"));
+                    assert_eq!(editor.paragraph_alignment(reopened, first), Ok(ParagraphAlignment::Center));
+                    assert_eq!(editor.paragraph_alignment(reopened, second), Ok(ParagraphAlignment::Right));
+                    assert_eq!(editor.body_font_ids_at(reopened, second_start), Ok(second_fonts));
+                    assert_eq!(editor.body_underline_at(reopened, at(3)), Ok(BodyUnderline::Off));
+                    assert_eq!(editor.body_underline_at(reopened, at(6)), Ok(BodyUnderline::Single));
+                    assert_eq!(editor.body_underline_at(reopened, at(10)), Ok(BodyUnderline::Off));
+                }
+            };
+            verify_files(&mut editor, "created", &expected, neighbor);
+
+            let saved = editor.open_file(scratch.path().join("created.hwp")).unwrap();
+            let rect = editor.caret_rect(saved, second_start).unwrap();
+            let select_second = || {
+                let (width, height) = state.document_viewport(hwnd).unwrap();
+                let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+                let scale = f64::from(dpi(hwnd)) / 96.0;
+                let x = ((f64::from(view.left) + rect.x * f64::from(view.zoom)) * scale).round() as u16;
+                let y = ((f64::from(view.top) + (rect.y + rect.height / 2.0) * f64::from(view.zoom)) * scale)
+                    .round() as u16 + state.tab_height.get() as u16;
+                let point = LPARAM(((y as isize) << 16) | x as isize);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                let preview = state.preview.borrow();
+                let snapshot = preview.paragraph_snapshot().unwrap();
+                assert_eq!((snapshot.paragraph, snapshot.caret), (second, "다".len()));
+            };
+            select_second();
+            let target_selection = selection();
+            assert_eq!(state.preview.borrow().capture_body_style_selection().unwrap().current, neighbor);
+            operate_popup(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(selection(), target_selection);
+            assert_eq!(revision(), after);
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, Some(move_selection));
+            assert_eq!(revision(), after);
+            assert_ne!(selection(), target_selection);
+            assert!(state.preview.borrow().notice().unwrap().contains("스타일을 적용할 수 없습니다"));
+            select_second();
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(revision().revision, after.revision + 1);
+            assert_eq!(selection(), target_selection);
+            verify_files(&mut editor, "applied", &expected, created);
+            choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
+            assert_eq!(revision().revision, after.revision + 1);
+
             send_command(hwnd, MenuCommand::Undo);
-            let undone = scratch.path().join("undone.hwp");
-            state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
-            let undone = editor.open_file(undone).unwrap();
-            assert_eq!(editor.paragraph_style_declarations(undone).unwrap(), catalog);
-            assert_eq!(editor.paragraph_style(undone, first), Ok(source));
-            assert_eq!(editor.paragraph_style(undone, second), Ok(neighbor));
-            assert_eq!(editor.body_underline_at(undone, at(6)), Ok(BodyUnderline::Single));
+            verify_files(&mut editor, "undid-application", &expected, neighbor);
+            send_command(hwnd, MenuCommand::Undo);
+            verify_files(&mut editor, "undid-creation", &catalog, neighbor);
             send_command(hwnd, MenuCommand::Redo);
-            let redone = scratch.path().join("redone.hwpx");
-            state.preview.borrow_mut().save_new_file(redone.clone()).unwrap();
-            let redone = editor.open_file(redone).unwrap();
-            assert!(editor.paragraph_style_declarations(redone).unwrap().iter()
-                .any(|(id, name)| *id == created && name == NAME));
+            verify_files(&mut editor, "redid-creation", &expected, neighbor);
+            send_command(hwnd, MenuCommand::Redo);
+            verify_files(&mut editor, "redid-application", &expected, created);
         });
     }
 

@@ -391,6 +391,20 @@ pub enum EditDocumentError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDateStep {
+    Days(i32),
+    Months(i32),
+    Years(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDateFillError {
+    InvalidRange,
+    InvalidDate,
+    Edit(EditDocumentError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TablePrecision {
     Integer,
     OneDecimal,
@@ -776,6 +790,14 @@ impl Document {
         anchor: BodyParagraph,
     ) -> Result<Vec<TableAddress>, ReadDocumentError> {
         self.inner.tables_in_paragraph(anchor)
+    }
+
+    /// Fill consecutive cells on one axis, starting after a YYYY-MM-DD seed.
+    /// Month and year steps clamp to the last day of each destination month.
+    pub fn fill_table_dates(
+        &mut self, seed: CellParagraph, through: (u16, u16), step: TableDateStep,
+    ) -> Result<usize, TableDateFillError> {
+        self.inner.fill_table_dates(seed, through, step)
     }
 
     /// Evaluate a formula at the cell's logical location and write the formatted result as text.

@@ -6,6 +6,7 @@ mod pictures;
 mod preservation;
 mod sources;
 mod table_calculation;
+mod table_dates;
 mod table_pagination;
 mod table_rows;
 mod table_spans;

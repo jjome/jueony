@@ -89,6 +89,7 @@ pub(crate) enum MenuCommand {
     FontSymbol,
     FontUser,
     ParagraphStyle = 1508,
+    ParagraphFirstLineIndent = 1510,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -145,6 +146,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),

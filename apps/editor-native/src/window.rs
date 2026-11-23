@@ -57,6 +57,9 @@ mod window_paragraph_tabs;
 mod window_body_font;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_indent_test.rs"]
+mod window_body_indent_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -592,6 +595,11 @@ impl WindowState {
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphFirstLineIndent => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::indent_body_first_line);
+                }
+            }
             MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
             | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
             | MenuCommand::FontUser => self.choose_body_font(hwnd, command),

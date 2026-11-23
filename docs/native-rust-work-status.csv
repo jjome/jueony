@@ -18,7 +18,7 @@ NR-16,메뉴·문서 탭·단축키·접근성,PLANNED,NOT_RUN,NA,,
 NR-17,파일 권한·원본 보호·복구,PARTIAL,PARTIAL,NA,[Windows 복구 저장소·새 초안 검사](evidence/native-rust/nr-17-recovery-store.md),복구 시작 안내와 조용한 편집 뒤 파일 게시 연결. 복구본 관리와 실제 창 강제 종료·재시작 검증 진행 중.
 NR-18,업무·채팅·폴더와 설정 복원,PLANNED,NOT_RUN,NA,,
 NR-19,모아찍기·문서 검사·CLI·MCP,PLANNED,NOT_RUN,NA,,
-NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows OpenAI 제공자·합성 연결 검사](evidence/native-rust/nr-20-openai-runtime.md),OpenAI Responses의 승인·모델 선택·WinHTTP와 합성 연결 확인. 인증 저장·설정 UI·실계정 및 다른 제공자 진행 중.
+NR-20,모델 제공자·인증·실계정 연결,PARTIAL,PARTIAL,PARTIAL,[Windows OpenAI 제공자·DPAPI 검사](evidence/native-rust/nr-20-openai-runtime.md),OpenAI WinHTTP 합성 연결과 Windows 사용자 DPAPI 키 저장·교체·복원 확인. 앱 설정 UI·실계정 및 다른 제공자 진행 중.
 NR-21,Agent 도구 실행·승인·되돌리기,PLANNED,NOT_RUN,PLANNED,,
 NR-22,자료 첨부·검색·인용·RAG,PLANNED,NOT_RUN,PLANNED,,
 NR-23,반복 작업·매크로·기관 양식,PLANNED,NOT_RUN,PLANNED,,

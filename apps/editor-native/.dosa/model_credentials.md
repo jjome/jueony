@@ -1,0 +1,17 @@
+# Windows 모델 API 키 보관
+
+이 문서는 [DPAPI 키 저장 코드](../src/model_credentials.rs)에 대응한다. 설정 서비스가 지정한 전용 절대 경로에서 공급자별 키를 현재 Windows 사용자 계정으로 보호한다. 첫 공급자 슬롯은 OpenAI Responses다.
+
+## 자기 계약과 사용 계약
+
+- `CredentialStore::open`은 호출자가 준비한 전용 폴더를 열고, `set`, `get`, `delete`는 선택한 공급자의 고정 파일에 적용한다. 파일 이름과 DPAPI 추가 엔트로피는 공급자 슬롯에서 결정한다.
+- Windows DPAPI를 현재 사용자 범위로 호출한다. 디스크에는 버전 표시와 DPAPI로 보호된 바이트만 쓴다. 내부 체크섬으로 앱용 데이터와 공급자 범위를 검증하고 복원 결과를 `ApiKey`로 전달한다. [Windows DPAPI 보호](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) · [Windows DPAPI 복원](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata)
+- 파일 오류와 손상은 오류 분류로 반환한다. 오류에는 운영 파일 경로, 주소 또는 키 문자열을 담지 않는다. 복원 버퍼는 사용 후 지운 다음 Windows API로 해제한다. [모델 실행 계약](model_runtime/mod.md)
+
+## 로컬 IPR
+
+1. 보호된 데이터를 같은 폴더의 새 임시 파일에 쓰고 동기화한다.
+2. 임시 파일을 다시 읽고 DPAPI 복원 결과를 검증한 뒤 이름을 바꿔 게시한다. 실패하면 이전 파일을 보존한다.
+3. 삭제는 설정 서비스가 명시적으로 선택한 공급자 슬롯에만 적용한다. 디렉터리나 재분석 지점이 키 파일 자리를 차지하면 설정 서비스에 오류를 반환한다.
+
+테스트는 전용 임시 경로에서 합성 키 저장·복원·교체·삭제, 다른 프로세스 재시작, 손상과 공급자 범위 불일치, Windows 공유 잠금에 의한 실제 교체 실패를 다룬다.

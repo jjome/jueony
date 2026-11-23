@@ -12,3 +12,5 @@
 | `test-editor-model-loopback.log` | `5ad995de50d2d5eeaf054e192fabce55f4fb9049c047d2207798a5a21f6c1d34` |
 
 로그 위치는 `build/rhwp-wrap`다.
+
+앱 라이브러리 DPAPI 검사 5개에서 합성 OpenAI 키를 현재 Windows 사용자로 보호하고, 별도 프로세스에서 복원했다. 저장 파일은 평문 없이 읽기 검증을 거친다. 손상·다른 범위의 데이터 거절, Windows 잠금 중 이전 키 보존과 재시도, 지정한 키만 삭제하고 다른 파일은 유지하는 동작을 확인했다. 실제 키와 사용자 설정 폴더는 사용하지 않았다. `build/rhwp-wrap/test-editor-model-credentials.log` SHA-256은 `069d447ef8fb4428381cdc26decdff983f31bdd236a7f166c6b07105f83b702e`다. [DPAPI 저장 계약](../../../apps/editor-native/.dosa/model_credentials.md)

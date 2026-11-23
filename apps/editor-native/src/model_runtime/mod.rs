@@ -9,6 +9,9 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 mod openai;
 #[cfg(windows)]
+#[path = "../model_credentials.rs"]
+pub mod model_credentials;
+#[cfg(windows)]
 mod winhttp;
 #[cfg(windows)]
 pub use openai::OpenAiResponses;

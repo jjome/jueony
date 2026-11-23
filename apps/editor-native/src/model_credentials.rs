@@ -1,0 +1,407 @@
+use std::{
+    fmt, fs,
+    fs::{File, Metadata, OpenOptions},
+    io::{self, Read, Seek, Write},
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    slice, str,
+};
+
+use sha2::{Digest, Sha256};
+use tempfile::Builder;
+use windows::{
+    Win32::{
+        Foundation::{HLOCAL, LocalFree},
+        Security::Cryptography::{
+            CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
+        },
+    },
+    core::PCWSTR,
+};
+use zeroize::{Zeroize, Zeroizing};
+
+use super::{ApiKey, ProviderId};
+
+const FILE_HEADER: &[u8] = b"JUEONY-DPAPI\x01";
+const ENVELOPE_HEADER: &[u8] = b"Jueony.ModelCredential\x01";
+const DIGEST_SIZE: usize = 32;
+const MAX_KEY_BYTES: usize = 4096;
+const MAX_FILE_BYTES: usize = 64 * 1024;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CredentialError {
+    InvalidDirectory,
+    InvalidEntry,
+    Damaged,
+    ProtectFailed(i32),
+    DecryptFailed(i32),
+    VerifyFailed,
+    File(io::ErrorKind, Option<i32>),
+}
+
+impl fmt::Display for CredentialError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use CredentialError::*;
+        output.write_str(match self {
+            InvalidDirectory => "모델 키 저장 폴더를 사용할 수 없습니다.",
+            InvalidEntry => "모델 키 저장 위치를 확인하세요.",
+            Damaged | DecryptFailed(_) => "이 Windows 계정에서 저장된 모델 키를 열 수 없습니다.",
+            ProtectFailed(_) => "Windows에서 모델 키를 보호할 수 없습니다.",
+            VerifyFailed => "모델 키 저장 결과를 확인할 수 없습니다.",
+            File(_, _) => "모델 키 파일에 접근할 수 없습니다.",
+        })
+    }
+}
+
+impl std::error::Error for CredentialError {}
+
+pub struct CredentialStore {
+    directory: PathBuf,
+}
+
+impl CredentialStore {
+    /// Opens an existing app-owned directory supplied by the settings service.
+    pub fn open(directory: &Path) -> Result<Self, CredentialError> {
+        if !directory.is_absolute() {
+            return Err(CredentialError::InvalidDirectory);
+        }
+        let directory = directory.canonicalize().map_err(file_error)?;
+        if !directory.is_dir() {
+            return Err(CredentialError::InvalidDirectory);
+        }
+        Ok(Self { directory })
+    }
+
+    /// Publishes ciphertext only, after testing decryption from the staged file.
+    pub fn set(&self, provider: ProviderId, key: &ApiKey) -> Result<(), CredentialError> {
+        let slot = Slot::for_provider(provider);
+        let destination = self.directory.join(slot.filename);
+        existing_regular_file(&destination)?;
+
+        let protected = protect_key(slot, key)?;
+        let data = protected.bytes(MAX_FILE_BYTES - FILE_HEADER.len())?;
+        let mut staged = Builder::new().prefix(".credential-").tempfile_in(&self.directory)
+            .map_err(file_error)?;
+        let file = staged.as_file_mut();
+        file.write_all(FILE_HEADER).and_then(|()| file.write_all(data))
+            .and_then(|()| file.sync_all()).and_then(|()| file.rewind()).map_err(file_error)?;
+        drop(protected);
+
+        let restored = read_key(file, slot).map_err(|_| CredentialError::VerifyFailed)?;
+        if restored.expose() != key.expose() {
+            return Err(CredentialError::VerifyFailed);
+        }
+        drop(restored);
+        existing_regular_file(&destination)?;
+        staged.persist(&destination).map_err(|error| file_error(error.error))?;
+        Ok(())
+    }
+
+    pub fn get(&self, provider: ProviderId) -> Result<Option<ApiKey>, CredentialError> {
+        let slot = Slot::for_provider(provider);
+        let path = self.directory.join(slot.filename);
+        if !existing_regular_file(&path)? {
+            return Ok(None);
+        }
+        let mut file = match OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(file_error(error)),
+        };
+        if !is_regular(&file.metadata().map_err(file_error)?) {
+            return Err(CredentialError::InvalidEntry);
+        }
+        read_key(&mut file, slot).map(Some)
+    }
+
+    /// Removes only the chosen provider's app-owned key file.
+    pub fn delete(&self, provider: ProviderId) -> Result<bool, CredentialError> {
+        let slot = Slot::for_provider(provider);
+        let path = self.directory.join(slot.filename);
+        if !existing_regular_file(&path)? {
+            return Ok(false);
+        }
+        match fs::remove_file(path) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(file_error(error)),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    filename: &'static str,
+    entropy: &'static [u8],
+}
+
+impl Slot {
+    fn for_provider(provider: ProviderId) -> Self {
+        match provider {
+            ProviderId::OpenAiResponses => Self {
+                filename: "openai-responses.dpapi",
+                entropy: b"Jueony.Native.ModelCredential.OpenAiResponses.v1",
+            },
+        }
+    }
+}
+
+fn is_regular(metadata: &Metadata) -> bool {
+    metadata.is_file() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+
+fn existing_regular_file(path: &Path) -> Result<bool, CredentialError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if is_regular(&metadata) => Ok(true),
+        Ok(_) => Err(CredentialError::InvalidEntry),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(file_error(error)),
+    }
+}
+
+fn protect_key(slot: Slot, key: &ApiKey) -> Result<DpapiOutput, CredentialError> {
+    let raw = key.expose().as_bytes();
+    let mut envelope = Zeroizing::new(Vec::with_capacity(ENVELOPE_HEADER.len() + DIGEST_SIZE + raw.len()));
+    envelope.extend_from_slice(ENVELOPE_HEADER);
+    let digest = Zeroizing::new(key_digest(slot, raw));
+    envelope.extend_from_slice(digest.as_slice());
+    envelope.extend_from_slice(raw);
+
+    let mut extra = slot.entropy.to_vec();
+    let entropy = input_blob(&mut extra);
+    let input = input_blob(&mut envelope);
+    let mut output = DpapiOutput::default();
+    // All pointers refer to this call's buffers. Current-user protection is the default.
+    unsafe {
+        CryptProtectData(&input, PCWSTR::null(), Some(&entropy), None, None,
+            CRYPTPROTECT_UI_FORBIDDEN, &mut output.blob)
+    }.map_err(|error| CredentialError::ProtectFailed(error.code().0))?;
+    output.initialized = true;
+    Ok(output)
+}
+
+fn read_key(file: &mut File, slot: Slot) -> Result<ApiKey, CredentialError> {
+    let mut bytes = Vec::new();
+    file.take((MAX_FILE_BYTES + 1) as u64).read_to_end(&mut bytes).map_err(file_error)?;
+    if bytes.len() > MAX_FILE_BYTES || !bytes.starts_with(FILE_HEADER)
+        || bytes.len() == FILE_HEADER.len()
+    {
+        return Err(CredentialError::Damaged);
+    }
+    let mut extra = slot.entropy.to_vec();
+    let entropy = input_blob(&mut extra);
+    let encrypted = input_blob(&mut bytes[FILE_HEADER.len()..]);
+    let mut output = DpapiOutput::default();
+    // The output remains inside its zeroizing LocalFree guard throughout decoding.
+    unsafe {
+        CryptUnprotectData(&encrypted, None, Some(&entropy), None, None,
+            CRYPTPROTECT_UI_FORBIDDEN, &mut output.blob)
+    }.map_err(|error| CredentialError::DecryptFailed(error.code().0))?;
+    output.initialized = true;
+    let contents = output.bytes(ENVELOPE_HEADER.len() + DIGEST_SIZE + MAX_KEY_BYTES)?;
+    let (digest, raw) = contents.strip_prefix(ENVELOPE_HEADER)
+        .and_then(|rest| rest.split_at_checked(DIGEST_SIZE)).ok_or(CredentialError::Damaged)?;
+    let calculated = Zeroizing::new(key_digest(slot, raw));
+    if digest != calculated.as_slice() {
+        return Err(CredentialError::Damaged);
+    }
+    let raw = str::from_utf8(raw).map_err(|_| CredentialError::Damaged)?;
+    ApiKey::new(raw.to_owned()).map_err(|_| CredentialError::Damaged)
+}
+
+fn key_digest(slot: Slot, key: &[u8]) -> [u8; DIGEST_SIZE] {
+    let mut hash = Sha256::new();
+    hash.update(slot.entropy);
+    hash.update(key);
+    hash.finalize().into()
+}
+
+fn input_blob(bytes: &mut [u8]) -> CRYPT_INTEGER_BLOB {
+    CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_mut_ptr() }
+}
+
+#[derive(Default)]
+struct DpapiOutput {
+    blob: CRYPT_INTEGER_BLOB,
+    initialized: bool,
+}
+
+impl DpapiOutput {
+    fn bytes(&self, max: usize) -> Result<&[u8], CredentialError> {
+        let length = self.blob.cbData as usize;
+        if !self.initialized || self.blob.pbData.is_null() || length == 0 || length > max {
+            return Err(CredentialError::Damaged);
+        }
+        // DPAPI owns a live allocation and initializes exactly these bytes on success.
+        Ok(unsafe { slice::from_raw_parts(self.blob.pbData, length) })
+    }
+
+}
+
+impl Drop for DpapiOutput {
+    fn drop(&mut self) {
+        if self.blob.pbData.is_null() {
+            return;
+        }
+        let length = self.blob.cbData as usize;
+        if self.initialized && length <= isize::MAX as usize {
+            // The successful DPAPI call initialized this uniquely owned allocation.
+            unsafe { slice::from_raw_parts_mut(self.blob.pbData, length) }.zeroize();
+        }
+        let _ = unsafe { LocalFree(Some(HLOCAL(self.blob.pbData.cast()))) };
+    }
+}
+
+fn file_error(error: io::Error) -> CredentialError {
+    CredentialError::File(error.kind(), error.raw_os_error())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, process::{self, Command}, thread, time::{Duration, Instant}};
+
+    const PROVIDER: ProviderId = ProviderId::OpenAiResponses;
+    const ORIGINAL: &str = "synthetic-original-key-for-dpapi-test";
+    const UPDATED: &str = "synthetic-updated-key-for-dpapi-test";
+    const PROCESS_TEST: &str = "current_user_key_restores_in_a_new_process";
+    const PHASE: &str = "JUEONY_DPAPI_TEST_PHASE";
+    const DIRECTORY: &str = "JUEONY_DPAPI_TEST_DIRECTORY";
+    const DIR_PREFIX: &str = "jueony-dpapi-test-";
+
+    #[test]
+    fn credential_replacement_and_exact_delete_preserve_other_files() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let key_path = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        let unrelated = scratch.path().join("another-entry.dpapi");
+        fs::write(&unrelated, b"synthetic other entry").unwrap();
+        assert!(store.get(PROVIDER).unwrap().is_none());
+        assert!(!store.delete(PROVIDER).unwrap());
+
+        store.set(PROVIDER, &key(ORIGINAL)).unwrap();
+        let encrypted = fs::read(&key_path).unwrap();
+        assert!(encrypted.starts_with(FILE_HEADER));
+        assert!(!encrypted.windows(ORIGINAL.len()).any(|bytes| bytes == ORIGINAL.as_bytes()));
+        let loaded = store.get(PROVIDER).unwrap().unwrap();
+        assert_eq!(loaded.expose(), ORIGINAL);
+        assert!(!format!("{loaded:?}").contains(ORIGINAL));
+
+        store.set(PROVIDER, &key(UPDATED)).unwrap();
+        let updated = fs::read(&key_path).unwrap();
+        assert_ne!(encrypted, updated);
+        assert_eq!(store.get(PROVIDER).unwrap().unwrap().expose(), UPDATED);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2);
+
+        assert!(store.delete(PROVIDER).unwrap());
+        assert!(store.get(PROVIDER).unwrap().is_none());
+        assert!(!store.delete(PROVIDER).unwrap());
+        assert_eq!(fs::read(unrelated).unwrap(), b"synthetic other entry");
+    }
+
+    #[test]
+    fn tampered_and_mis_scoped_dpapi_files_are_rejected_and_preserved() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let slot = Slot::for_provider(PROVIDER);
+        let path = scratch.path().join(slot.filename);
+        store.set(PROVIDER, &key(ORIGINAL)).unwrap();
+        let wrong = Slot { entropy: b"synthetic wrong provider scope", ..slot };
+        let mut entry = File::open(&path).unwrap();
+        assert!(matches!(read_key(&mut entry, wrong), Err(CredentialError::DecryptFailed(_))));
+        drop(entry);
+
+        let mut bytes = fs::read(&path).unwrap();
+        let offset = (bytes.len() + FILE_HEADER.len()) / 2;
+        bytes[offset] ^= 0x40;
+        fs::write(&path, &bytes).unwrap();
+        let failure = store.get(PROVIDER).unwrap_err();
+        assert!(matches!(failure, CredentialError::DecryptFailed(_) | CredentialError::Damaged));
+        assert!(!format!("{failure:?} {failure}").contains(ORIGINAL));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        fs::write(&path, vec![0; MAX_FILE_BYTES + 1]).unwrap();
+        assert_eq!(store.get(PROVIDER).unwrap_err(), CredentialError::Damaged);
+    }
+
+    #[test]
+    fn blocked_atomic_replace_leaves_existing_key_until_retry() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let path = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        store.set(PROVIDER, &key(ORIGINAL)).unwrap();
+        let encrypted = fs::read(&path).unwrap();
+        let no_delete_sharing = OpenOptions::new().read(true).share_mode(1 | 2).open(&path).unwrap();
+        assert!(matches!(store.set(PROVIDER, &key(UPDATED)), Err(CredentialError::File(_, _))));
+        assert_eq!(store.get(PROVIDER).unwrap().unwrap().expose(), ORIGINAL);
+        assert_eq!(fs::read(&path).unwrap(), encrypted);
+        assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 1);
+        drop(no_delete_sharing);
+        store.set(PROVIDER, &key(UPDATED)).unwrap();
+        assert_eq!(store.get(PROVIDER).unwrap().unwrap().expose(), UPDATED);
+    }
+
+    #[test]
+    fn invalid_directories_and_occupied_slots_are_non_destructive() {
+        assert!(matches!(CredentialStore::open(Path::new("relative")), Err(CredentialError::InvalidDirectory)));
+        let scratch = tempfile::tempdir().unwrap();
+        let store = CredentialStore::open(scratch.path()).unwrap();
+        let occupied = scratch.path().join(Slot::for_provider(PROVIDER).filename);
+        fs::create_dir(&occupied).unwrap();
+        let child = occupied.join("untouched");
+        fs::write(&child, b"synthetic collision").unwrap();
+        assert_eq!(store.set(PROVIDER, &key(ORIGINAL)), Err(CredentialError::InvalidEntry));
+        assert_eq!(store.get(PROVIDER).unwrap_err(), CredentialError::InvalidEntry);
+        assert_eq!(store.delete(PROVIDER), Err(CredentialError::InvalidEntry));
+        assert_eq!(fs::read(child).unwrap(), b"synthetic collision");
+    }
+
+    #[test]
+    fn current_user_key_restores_in_a_new_process() {
+        if let Ok(phase) = env::var(PHASE) {
+            let directory = env::var_os(DIRECTORY).unwrap();
+            let directory = Path::new(&directory);
+            assert!(directory.is_absolute());
+            assert!(directory.file_name().unwrap().to_string_lossy().starts_with(DIR_PREFIX));
+            let store = CredentialStore::open(directory).unwrap();
+            match phase.as_str() {
+                "write" => store.set(PROVIDER, &key(ORIGINAL)).unwrap(),
+                "read" => assert_eq!(store.get(PROVIDER).unwrap().unwrap().expose(), ORIGINAL),
+                _ => panic!("unexpected DPAPI test phase"),
+            }
+            fs::write(directory.join(format!("{phase}.ok")), process::id().to_le_bytes()).unwrap();
+            return;
+        }
+
+        let scratch = Builder::new().prefix(DIR_PREFIX).tempdir().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(25);
+        for phase in ["write", "read"] {
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let test = format!("{module}::{PROCESS_TEST}");
+            let mut child = Command::new(env::current_exe().unwrap()).args(["--exact", &test])
+                .env(PHASE, phase).env(DIRECTORY, scratch.path()).spawn().unwrap();
+            let pid = child.id();
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "DPAPI {phase} child failed {status}");
+                    assert_eq!(fs::read(scratch.path().join(format!("{phase}.ok"))).unwrap(), pid.to_le_bytes());
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    child.kill().expect("terminate only the owned DPAPI test process");
+                    child.wait().expect("reap the owned DPAPI test process");
+                    panic!("DPAPI {phase} child timed out");
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    fn key(value: &str) -> ApiKey {
+        ApiKey::new(value.to_owned()).unwrap()
+    }
+}

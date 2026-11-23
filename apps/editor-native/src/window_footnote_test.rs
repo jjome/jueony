@@ -39,6 +39,72 @@ fn native_body_endnote_modal_restores_owner_and_caret_in_both_formats() {
     });
 }
 
+#[test]
+fn native_endnote_navigation_moves_body_caret_across_pages_in_both_formats() {
+    on_test_desktop("EndnoteNavigation", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let hwp = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp");
+        let hwpx = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwpx");
+        let command = |command: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
+        };
+        for (extension, bytes) in [("hwp", hwp.as_slice()), ("hwpx", hwpx.as_slice())] {
+            let path = scratch.path().join(format!("navigation.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let mut editor = jueony_editor_native::open();
+            let source = editor.open_document(bytes).unwrap();
+            let target = |section| {
+                let anchor = Paragraph { section, index: 0 };
+                let owners = editor.body_notes(source, anchor).unwrap();
+                assert!(owners.iter().any(|owner| owner.kind == BodyNoteKind::Footnote));
+                let owner = owners.into_iter().find(|owner| owner.kind == BodyNoteKind::Endnote).unwrap();
+                let position = editor.body_note_return_position(source, owner).unwrap();
+                let page = editor.caret_rect(source, position).unwrap().page_index;
+                (owner, position, page)
+            };
+            let first = target(0);
+            let second = target(1);
+            assert!(first.2 < second.2);
+            let version = state.preview.borrow().text_snapshot().unwrap().version;
+            command(MenuCommand::NextEndnote);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().caret, 0);
+            let initial_text = editor.paragraph(source, first.1.paragraph).unwrap();
+            for _ in initial_text[..first.1.byte].chars() {
+                window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            for (menu, (owner, position, page)) in [
+                (MenuCommand::PreviousEndnote, first),
+                (MenuCommand::NextEndnote, second),
+                (MenuCommand::NextEndnote, second),
+                (MenuCommand::PreviousEndnote, first),
+                (MenuCommand::Undo, first),
+            ] {
+                command(menu);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
+                assert_eq!((snapshot.caret, snapshot.anchor, snapshot.version), (position.byte, None, version));
+                assert_eq!(preview.page().unwrap().index, page);
+                assert_eq!(preview.body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap().1, owner);
+                assert!(!preview.has_unsaved_changes());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+    });
+}
+
 fn verify_note(window: &Window, extension: &str, bytes: &[u8], kind: BodyNoteKind) {
     let (edit, marker_prefix, expected_text, wrong_kind) = match kind {
         BodyNoteKind::Footnote => (MenuCommand::EditFootnote, "가😀", "각주😀끝", BodyNoteKind::Endnote),

@@ -100,6 +100,8 @@ pub(crate) enum MenuCommand {
     ResizePicture = 1514,
     EditFootnote = 1550,
     EditEndnote = 1551,
+    PreviousEndnote = 1552,
+    NextEndnote = 1553,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -185,6 +187,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
+        (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
+        (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),

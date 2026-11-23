@@ -174,6 +174,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditBodyNote(BodyNoteKind),
+    MoveEndnote { forward: bool },
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     ResizePicture,
@@ -598,6 +599,8 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
+            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
+            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -1774,6 +1777,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
+            FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
@@ -1926,6 +1930,22 @@ impl WindowState {
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
+        }
+    }
+
+    fn move_endnote(&self, hwnd: HWND, forward: bool) {
+        let result = self.preview.borrow_mut().move_between_endnotes(forward);
+        match result {
+            Ok(true) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, if forward { "마지막 미주입니다." } else { "첫 미주입니다." }),
+            Err(_) => self.set_notice(hwnd, "본문 미주 표시 위치에 캐럿을 놓고 이동하세요."),
         }
     }
 

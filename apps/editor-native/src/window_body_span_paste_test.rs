@@ -153,6 +153,32 @@ fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
             assert_saved(&window, &mut editor, &path, &["앞뒤"]);
             key(VK_Z.0, true);
             assert_saved(&window, &mut editor, &path, &original_text);
+
+            // Click within the final paragraph and extend the selection using only Shift+Left.
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point(rects[1])));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point(rects[1])));
+            }
+            assert_caret(end);
+            let before_keyboard = version();
+            let select_left = || window_tabs_test::shortcut(state, hwnd, VK_LEFT.0, false, true);
+            for _ in 0..("🙂중간 한글끝".chars().count() + 2) {
+                select_left();
+            }
+            assert_caret(start);
+            assert_eq!(fragments(), selected, "{name}");
+            select_left();
+            select_left(); // At the document start, a further key must preserve the anchor.
+            assert_caret(at(0, 0));
+            window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, true);
+            assert_caret(start);
+            assert_eq!(fragments(), selected, "{name}");
+            assert_eq!(version(), before_keyboard, "{name}");
+            key(VK_DELETE.0, false);
+            assert_saved(&window, &mut editor, &path, &["앞뒤"]);
+            key(VK_Z.0, true);
+            assert_saved(&window, &mut editor, &path, &original_text);
+            println!("{name}: Shift+arrow selection spans paragraphs, clamps at document start, and deletes with one Undo");
             println!("{name}: lost capture, retained reverse UTF-16 selection, invalid paste rejected, direct paste and Delete→paste undo separately");
         }
     });

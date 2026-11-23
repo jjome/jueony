@@ -1,12 +1,13 @@
 use std::{
     env, fs,
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus},
     thread,
     time::{Duration, Instant},
 };
 
-use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, Paragraph, ReplaceText, TextRange, open};
+use jueony_editor_native::{DocumentFormat, DraftId, DraftRecovery, FileError, Paragraph, ReplaceText, TextRange, open};
 use windows::{
     Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetDlgItem, GetWindow, GetWindowTextW,
@@ -28,8 +29,11 @@ const FORMAT_ENV: &str = "JUEONY_RECOVERY_PROCESS_TEST_FORMAT";
 const SCRATCH_PREFIX: &str = "jueony-recovery-process-";
 const FIXTURE_MARKER: &str = "synthetic-recovery-profile";
 const PUBLISHED_MARKER: &str = "verified-publication";
+const SOURCE_CHANGED_MARKER: &str = "external-source-committed";
+const CONFLICT_MARKER: &str = "verified-save-conflict";
 const OWNER_MARKER: &str = "recovery-window-owner";
 const ORIGINAL: &str = "기존 원문";
+const EXTERNAL: &str = "외부에서 저장한 원문";
 const INSERTED: &str = "자동 복구 한글🙂 ";
 const RECOVERED: &str = "자동 복구 한글🙂 기존 원문";
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
@@ -70,13 +74,33 @@ fn forced_editor_exit_restores_both_native_formats() {
             }
             root.join(PUBLISHED_MARKER).is_file().then_some(())
         }).expect("editor did not publish the draft using the real Windows timer");
+        let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
+        let draft = verify_published_snapshot(&store, format);
+        assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
+
+        let mut external = open();
+        let opened = external.open_file(source.clone()).unwrap();
+        let changed = external.replace_text(ReplaceText {
+            version: opened,
+            range: TextRange { paragraph: BODY, bytes: 0..ORIGINAL.len() },
+            replacement: EXTERNAL,
+        }).unwrap();
+        external.save_document(changed).unwrap();
+        let external_bytes = fs::read(&source).unwrap();
+        assert_ne!(external_bytes, original);
+        write_signal(&root, SOURCE_CHANGED_MARKER, b"external save verified");
+        wait_until(WAIT_LIMIT, || {
+            if let Some(status) = writer.0.try_wait().unwrap() {
+                panic!("{format:?} editor exited before rejecting the external change: {status}");
+            }
+            root.join(CONFLICT_MARKER).is_file().then_some(())
+        }).expect("editor did not reject saving over the external change");
         writer.0.kill().expect("force exit of the exact editor child");
         let killed = writer.wait_for_exit(Duration::from_secs(5)).expect("terminated editor did not exit");
         assert!(!killed.success(), "writing editor exited normally instead of being terminated");
 
-        let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
-        let draft = verify_published_snapshot(&store, format);
-        assert_eq!(fs::read(&source).unwrap(), original, "the interrupted editor changed its source");
+        assert_eq!(verify_published_snapshot(&store, format), draft);
+        assert_eq!(fs::read(&source).unwrap(), external_bytes, "the interrupted editor changed its source");
 
         let mut reopened = TestChild::start(&root, format, "restore");
         wait_until(WAIT_LIMIT, || {
@@ -91,8 +115,8 @@ fn forced_editor_exit_restores_both_native_formats() {
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
-        assert_eq!(fs::read(&source).unwrap(), original, "startup recovery changed the original file");
-        eprintln!("{format:?}: verified timer publication, forced exit, startup dialog restore and preserved source");
+        assert_eq!(fs::read(&source).unwrap(), external_bytes, "startup recovery changed the original file");
+        eprintln!("{format:?}: verified timer publication, locked save, external conflict, forced exit and startup restore");
     }
 }
 
@@ -151,6 +175,7 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     }
     let mut recovery_ticks = 0;
     let mut published = false;
+    let mut checked_conflict = false;
     let mut message = MSG::default();
     loop {
         let received = unsafe { GetMessageW(&mut message, None, 0, 0) }.0;
@@ -170,10 +195,27 @@ fn run_writer(root: &Path, format: DocumentFormat) {
                 if !store.drafts().unwrap().is_empty() {
                     verify_published_snapshot(&store, format);
                     assert!(recovery_ticks >= 4, "recovery did not wait through the quiet period");
+                    let source = source_path(root, format);
+                    // Allow reads and writes while denying replacement of the bound file.
+                    let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+                    let mut preview = window.state.preview.borrow_mut();
+                    assert!(matches!(preview.save_file(), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+                    assert_eq!(preview.file_path(), Some(source.as_path()));
+                    assert!(preview.has_unsaved_changes());
+                    drop(lock);
                     write_signal(root, PUBLISHED_MARKER, b"validated WM_TIMER draft");
                     published = true;
                 }
             }
+        }
+        if recovery_tick && published && !checked_conflict && root.join(SOURCE_CHANGED_MARKER).is_file() {
+            let mut preview = window.state.preview.borrow_mut();
+            assert_eq!(preview.save_file(), Err(FileError::ExternalChange));
+            assert_eq!(preview.file_path(), Some(source_path(root, format).as_path()));
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+            assert!(preview.has_unsaved_changes());
+            write_signal(root, CONFLICT_MARKER, b"stale binding rejected");
+            checked_conflict = true;
         }
     }
 }

@@ -1,0 +1,9 @@
+    Blocking waiting for file lock on artifact directory
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+    Finished `release` profile [optimized] target(s) in 1m 48s
+     Running unittests src\lib.rs (build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\deps\jueony_editor_native-2186f6b276fcae04.exe)
+
+running 1 test
+test model_runtime::reference_data::pdf_tests::pdf_only_explicitly_approved_text_crosses_the_sender_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 118 filtered out; finished in 1.59s

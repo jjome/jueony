@@ -135,6 +135,17 @@ Assert-Failure { & $kitBuilder @optional -OutputDirectory $rejectedOptional } 'P
 Assert-Condition (!(Test-Path -LiteralPath $rejectedOptional)) 'A tampered Poppler dependency published a kit.'
 $installRoot = (New-Item -Path (Join-Path $scratch 'kit install') -ItemType Directory).FullName
 $installed = & $kit.Installer -PackageDirectory $kit.PackageDirectory -ExpectedManifestSha256 $one.ManifestSha256 -InstallRoot $installRoot
+Assert-Condition (!$installed.WorkspaceCommandLineExecutable) 'Default installation unexpectedly included the workspace CLI.'
+$workspaceInput = Join-Path $release 'jueony-workspace.exe'
+Write-TestPe $workspaceInput 3
+$workspacePackage = & $packager @options -IncludeWorkspaceCommandLine -OutputDirectory (Join-Path $scratch 'workspace package')
+$workspaceKit = & $kitBuilder -PackageDirectory $workspacePackage.Directory -ExpectedManifestSha256 $workspacePackage.ManifestSha256 -OutputDirectory (Join-Path $scratch 'workspace kit')
+$workspaceRoot = (New-Item -Path (Join-Path $scratch 'workspace install') -ItemType Directory).FullName
+$workspaceInstall = & $workspaceKit.Installer -PackageDirectory $workspaceKit.PackageDirectory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 -InstallRoot $workspaceRoot
+Assert-Condition ($workspaceInstall.CommandLineExecutable -and $workspaceInstall.WorkspaceCommandLineExecutable) 'The requested CLI paths were not both returned.'
+Assert-Condition ((File-Hash $workspaceInstall.WorkspaceCommandLineExecutable) -ceq (File-Hash $workspaceInput)) 'Workspace CLI bytes changed during packaging or installation.'
+'tampered' | Add-Content -LiteralPath $workspaceInstall.WorkspaceCommandLineExecutable
+Assert-Failure { & $packager -VerifyDirectory $workspaceInstall.Directory -ExpectedManifestSha256 $workspaceKit.ManifestSha256 } 'jueony-workspace.exe'
 Assert-Condition ($installed.ManifestSha256 -ceq $one.ManifestSha256) 'Kit installation changed the package digest.'
 Assert-Failure { & $kitBuilder -PackageDirectory $first -ExpectedManifestSha256 $one.ManifestSha256 -OutputDirectory $kitPath } 'destination already exists'
 Assert-Condition ((File-Hash (Join-Path $first 'rhwp-LICENSE.txt')) -ceq (File-Hash (Join-Path $engine 'LICENSE'))) 'License was not copied verbatim.'

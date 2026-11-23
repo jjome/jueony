@@ -97,4 +97,5 @@ try {
     ManifestSha256 = $installed.ManifestSha256
     EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
     CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
+    WorkspaceCommandLineExecutable = if ($names -ccontains 'jueony-workspace.exe') { Join-Path $destination 'jueony-workspace.exe' } else { $null }
 }

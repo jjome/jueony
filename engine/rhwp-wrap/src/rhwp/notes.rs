@@ -185,6 +185,35 @@ mod tests {
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
 
     #[test]
+    fn inserted_footnote_uses_the_named_style_after_the_index_moves() {
+        let mut document = new_document(NewDocument::default()).unwrap();
+        let core = &mut document.inner.core;
+        core.insert_text_native(0, 0, 0, "본문").unwrap();
+        let info = &mut core.document_mut().doc_info;
+        let previous_index = info.styles.iter().position(|style| {
+            style.style_type == 0 && (style.local_name == "각주" || style.english_name.eq_ignore_ascii_case("Footnote"))
+        }).unwrap();
+        let named = info.styles[previous_index].clone();
+        info.styles[previous_index].local_name = "다른 문단 스타일".into();
+        info.styles[previous_index].english_name = "Relocated note placeholder".into();
+        let new_index = u8::try_from(info.styles.len()).unwrap();
+        assert_ne!(new_index, 11);
+        info.styles.push(named);
+        info.raw_stream_dirty = true;
+
+        core.insert_footnote_native(0, 0, 1).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            let address = reopened.body_notes(anchor).unwrap()[0];
+            let paragraph = note_paragraph(&reopened.inner.core, address).unwrap();
+            assert_eq!(paragraph.style_id, new_index);
+            let stored = &reopened.inner.core.document().doc_info.styles[new_index as usize];
+            assert!(stored.local_name == "각주" || stored.english_name.eq_ignore_ascii_case("Footnote"));
+        }
+    }
+
+    #[test]
     fn body_note_edit_preserves_owner_sibling_text_style_and_checkpoint() {
         let mut fixture = new_document(NewDocument::default()).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };

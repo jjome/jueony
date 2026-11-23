@@ -95,6 +95,9 @@ pub struct RestoredHeaderFooterSelection {
 }
 
 impl StoredHeaderFooterSelection {
+    pub(super) fn scope(&self) -> [u8; 32] {
+        self.fingerprint.scope
+    }
     pub fn capture(
         fingerprint: CellDocumentFingerprint, editor: &Jueony, version: DocumentVersion,
         selection: RestoredHeaderFooterSelection,

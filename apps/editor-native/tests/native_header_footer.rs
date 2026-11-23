@@ -80,6 +80,8 @@ fn story_selection_rechecks_the_active_owner_and_restores_original_body_caret() 
     let mut workspaces = WorkspaceStore::open(trial.path()).unwrap();
     workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 서식" }).unwrap();
     let workspace = workspaces.state().active_workspace().unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+    let other_workspace = workspaces.state().active_workspace().unwrap();
     for (ext, fixture) in [
         ("hwp", include_bytes!("fixtures/story.hwp").as_slice()),
         ("hwpx", include_bytes!("fixtures/story.hwpx").as_slice()),
@@ -104,12 +106,22 @@ fn story_selection_rechecks_the_active_owner_and_restores_original_body_caret() 
             }, ..expected };
             assert!(matches!(StoredHeaderFooterSelection::capture(fingerprint, &editor, version, altered),
                 Err(ViewPreferencesError::InvalidEntry)));
-            let encoded = serde_json::to_vec(&saved).unwrap();
-            let saved: StoredHeaderFooterSelection = serde_json::from_slice(&encoded).unwrap();
+            assert!(matches!(StoredHeaderFooterSelection::capture(fingerprint, &editor, version,
+                RestoredHeaderFooterSelection { page: 999, ..expected }), Err(ViewPreferencesError::InvalidEntry)));
+            use jueony_editor_native::view_preferences::{DocumentViewState, ViewPreferences};
+            store.save_document_story_selection(&store.load().unwrap(), DocumentViewState {
+                view: ViewPreferences::ActualSize, scroll: None, selection: None,
+            }, saved).unwrap();
+            let saved = ViewPreferencesStore::open_document(trial.path(), workspace, &path).unwrap()
+                .load().unwrap().story_selection().unwrap();
             let reopened = editor.open_file(path.clone()).unwrap();
             assert_eq!(saved.restore(fingerprint, &editor, reopened).unwrap(), expected);
             let changed = store.cell_document_fingerprint(b"changed document").unwrap();
             assert!(matches!(saved.restore(changed, &editor, reopened), Err(ViewPreferencesError::DocumentChanged)));
+            let foreign = ViewPreferencesStore::open_document(trial.path(), other_workspace, &path).unwrap();
+            assert!(foreign.load().unwrap().story_selection().is_none());
+            assert!(matches!(saved.restore(foreign.cell_document_fingerprint(fixture).unwrap(), &editor, reopened),
+                Err(ViewPreferencesError::DocumentChanged)));
         }
         assert_eq!(fs::read(path).unwrap(), fixture);
     }

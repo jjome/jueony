@@ -401,6 +401,17 @@ impl Document {
         self.inner.apply(edit)
     }
 
+    /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
+    /// paragraphs. Every range refers to the document before the first edit.
+    /// The return value counts ranges whose text changed.
+    pub fn replace_body_text_ranges(
+        &mut self,
+        ranges: &[TextRange],
+        replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        self.inner.replace_body_text_ranges(ranges, replacement)
+    }
+
     /// Set weight or slant in a plain body paragraph's UTF-8 range.
     /// Empty and already-matching selections preserve the document.
     pub fn set_body_character_format(

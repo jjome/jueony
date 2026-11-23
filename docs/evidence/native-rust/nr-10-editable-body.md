@@ -5,3 +5,5 @@
 검색에 사용할 일반 본문을 구역 순서와 원래 문단 번호로 순회한다. 빈 일반 본문을 포함하고 표 컨트롤 문단과 셀을 건너뛴다. HWP·HWPX 재열기, 두 구역, 한글·이모지와 검색 결과 바이트 범위의 본문 대응을 확인했다. 래퍼 단위 7개와 통합 1개가 통과했다. 창의 찾기·바꾸기, 표 검색은 후속 작업이다. [본문 순회 통합 검사](../../../engine/rhwp-wrap/tests/editable_body.rs)
 
 `build/rhwp-wrap/editable-body-qa`의 `integration.log` SHA-256은 `0b03925030fb69cf45aec9ead9690c04788f25a7f0a07f2d585d884b0614bb43`이고 `unit.log` SHA-256은 `7c404963a2cf31b5bd1e11d421ef8bd7d37e12ba509a733730a24106e3368c17`다.
+
+본문 여러 범위의 일괄 교체는 원래 바이트 위치를 기준으로 처리하고 실제 변경 건수를 반환한다. 겹치는 범위나 표 문단 범위를 사전에 거절한다. 이후 범위의 편집을 강제로 실패시켜 앞 변경을 되돌리고 HWP·HWPX 원래 바이트가 유지됨을 확인했다. 실제 두 형식 재열기를 포함한 단위 검사 8개와 통합 검사 2개가 통과했다. `build/rhwp-wrap/body-replacements-qa`의 `unit.log` SHA-256은 `64485ff79212f9fba02534005c73232b92045c38d0c062e3f2e1dccaeff93ac4`이고 `integration.log` SHA-256은 `dfa34baf95e7c2a38b39340360a9e51961009dadd618d534e0d14eb3d4cce098`다. [본문 일괄 교체 통합 검사](../../../engine/rhwp-wrap/tests/body_replacements.rs)

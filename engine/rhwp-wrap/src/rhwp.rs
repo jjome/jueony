@@ -7,6 +7,7 @@ use ::rhwp::paint::layer_tree::{GroupKind, LayerNode, LayerNodeKind};
 use ::rhwp::parser::{detect_format, parse_document_with_metadata, FileFormat, ParseError};
 use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType, TableNode};
 use ::rhwp::DocumentCore;
+use std::cmp::Reverse;
 use std::ops::Range;
 use std::sync::{Arc, Weak};
 
@@ -248,20 +249,8 @@ impl EngineDocument {
             expected.replace_range(range.bytes, replacement);
 
             self.atomic_edit(|core| {
-                if count != 0 {
-                    core.delete_text_native(target.section, target.paragraph, start, count)
-                        .map_err(|_| EditDocumentError::EditFailed)?;
-                }
-                if !replacement.is_empty() {
-                    core.insert_text_native(target.section, target.paragraph, start, replacement)
-                        .map_err(|_| EditDocumentError::EditFailed)?;
-                }
-                if body_paragraph(core, target).map(|paragraph| paragraph.text.as_str())
-                    != Some(expected.as_str())
-                {
-                    return Err(EditDocumentError::EditFailed);
-                }
-                Ok(())
+                replace_body_scalars(core, target, start..start + count, replacement)?;
+                require_body_text(core, target, &expected)
             })?;
         }
 
@@ -270,6 +259,40 @@ impl EngineDocument {
             affected_from: target,
             insertion_end,
         })
+    }
+
+    pub(super) fn replace_body_text_ranges(
+        &mut self,
+        ranges: &[TextRange],
+        replacement: &str,
+    ) -> Result<usize, EditDocumentError> {
+        if ranges.is_empty() {
+            return Ok(0);
+        }
+        if replacement.chars().any(char::is_control) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+
+        let mut ordered: Vec<_> = ranges.iter().collect();
+        ordered.sort_unstable_by_key(|range| {
+            (range.paragraph.section, range.paragraph.paragraph, Reverse(range.bytes.start))
+        });
+        let mut plans = Vec::new();
+        for group in ordered.chunk_by(|left, right| left.paragraph == right.paragraph) {
+            let target = group[0].paragraph;
+            let original = &structurally_editable_paragraph(&self.core, target)?.text;
+            if let Some(plan) = BodyReplacementPlan::prepare(target, original, group, replacement)? {
+                plans.push(plan);
+            }
+        }
+        let count = plans.iter().map(|plan| plan.scalar_ranges.len()).sum();
+        if count == 0 {
+            return Ok(0);
+        }
+        self.atomic_edit(|core| {
+            plans.into_iter().try_for_each(|plan| plan.apply(core, replacement))
+        })?;
+        Ok(count)
     }
 
     fn split_paragraph(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
@@ -773,6 +796,89 @@ fn replacement_source<'a>(
     Ok((before, selected))
 }
 
+fn replace_body_scalars(
+    core: &mut DocumentCore,
+    target: BodyParagraph,
+    scalars: Range<usize>,
+    replacement: &str,
+) -> Result<(), EditDocumentError> {
+    if !scalars.is_empty() {
+        core.delete_text_native(target.section, target.paragraph, scalars.start, scalars.len())
+            .map_err(|_| EditDocumentError::EditFailed)?;
+    }
+    if !replacement.is_empty() {
+        core.insert_text_native(target.section, target.paragraph, scalars.start, replacement)
+            .map_err(|_| EditDocumentError::EditFailed)?;
+    }
+    Ok(())
+}
+
+fn require_body_text(core: &DocumentCore, target: BodyParagraph, expected: &str) -> Result<(), EditDocumentError> {
+    if body_paragraph(core, target).is_some_and(|paragraph| paragraph.text == expected) {
+        Ok(())
+    } else {
+        Err(EditDocumentError::EditFailed)
+    }
+}
+
+struct BodyReplacementPlan {
+    target: BodyParagraph,
+    scalar_ranges: Vec<Range<usize>>,
+    expected: String,
+}
+
+impl BodyReplacementPlan {
+    fn prepare(
+        target: BodyParagraph,
+        original: &str,
+        ordered: &[&TextRange],
+        replacement: &str,
+    ) -> Result<Option<Self>, EditDocumentError> {
+        let invalid = EditDocumentError::InvalidRange;
+        let mut previous_byte = original.len();
+        let mut previous_scalar = original.chars().count();
+        let mut edits = Vec::new();
+        for range in ordered {
+            let bytes = &range.bytes;
+            if bytes.is_empty() {
+                return Err(invalid);
+            }
+            let selected = original.get(bytes.clone()).ok_or(invalid)?;
+            // Descending ranges leave a gap to the previous original range.
+            // Slicing the gap rejects overlaps and visits each scalar only once.
+            let gap = original.get(bytes.end..previous_byte).ok_or(invalid)?;
+            let end = previous_scalar - gap.chars().count();
+            let start = end - selected.chars().count();
+            previous_byte = bytes.start;
+            previous_scalar = start;
+            if selected != replacement {
+                edits.push((bytes, start..end));
+            }
+        }
+        if edits.is_empty() {
+            return Ok(None);
+        }
+
+        let mut expected = String::with_capacity(original.len());
+        let mut cursor = 0;
+        for (bytes, _) in edits.iter().rev() {
+            expected.push_str(&original[cursor..bytes.start]);
+            expected.push_str(replacement);
+            cursor = bytes.end;
+        }
+        expected.push_str(&original[cursor..]);
+        let scalar_ranges = edits.into_iter().map(|(_, range)| range).collect();
+        Ok(Some(Self { target, scalar_ranges, expected }))
+    }
+
+    fn apply(self, core: &mut DocumentCore, replacement: &str) -> Result<(), EditDocumentError> {
+        for scalars in self.scalar_ranges {
+            replace_body_scalars(core, self.target, scalars, replacement)?;
+        }
+        require_body_text(core, self.target, &self.expected)
+    }
+}
+
 fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
     supports_body_text_edit(paragraph).then_some(paragraph).ok_or(EditDocumentError::UnsupportedContent)
@@ -992,6 +1098,29 @@ mod tests {
 
     fn first_visible_font_size(document: &EngineDocument) -> f64 {
         document.layout(PageRange(0..1)).unwrap().pages[0].text[0].font_size
+    }
+
+    #[test]
+    fn body_replacements_restore_prior_changes_after_a_later_native_failure() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.apply(insert("앞🙂뒤")).unwrap();
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let original = formats.map(|format| document.encode(format).unwrap());
+        let range = TextRange { paragraph: FIRST, bytes: "앞".len().."앞🙂".len() };
+        let first = BodyReplacementPlan::prepare(FIRST, "앞🙂뒤", &[&range], "한글").unwrap().unwrap();
+        let missing = BodyParagraph { paragraph: 100, ..FIRST };
+        let range = TextRange { paragraph: missing, bytes: "앞".len().."앞🙂".len() };
+        // Bypass preflight only for the test, then let native mutation fail on
+        // a deliberately missing target inside the transaction.
+        let later = BodyReplacementPlan::prepare(missing, "앞🙂뒤", &[&range], "한글").unwrap().unwrap();
+        let result = document.atomic_edit(|core| {
+            first.apply(core, "한글")?;
+            assert_eq!(body_paragraph(core, FIRST).unwrap().text, "앞한글뒤");
+            later.apply(core, "한글")
+        });
+        assert_eq!(result, Err(EditDocumentError::EditFailed));
+        assert_eq!(document.paragraph_text(FIRST).unwrap(), "앞🙂뒤");
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), original);
     }
 
     #[test]

@@ -49,8 +49,8 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | 고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. · [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ◐ 진행 | ◐ 부분 | — | 실제 Win32·Direct2D 첫 화면·창 크기 변경·UI Automation 창 확인. 다중 DPI 및 장치 복구 실측 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ◐ 진행 | ◐ 부분 | — | 엔진 주입·버전 검사·두 형식 공개 왕복·실행 취소와 다시 실행 검증. 윈도우 단축키·선택 복원 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) |
-| <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 첫 문단의 확정 문자와 UTF-16 입력·Backspace 연결. TSF 조합·범위 선택·클립보드 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
+| <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ◐ 진행 | ◐ 부분 | — | 공개 편집·저장 바이트 왕복과 이력 단축키 연결. 선택 복원과 특수 영역 적용 진행 중. · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
+| <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 본문 확정 문자·문단 나누기·합치기와 이력 키 연결 검증. TSF 조합·선택·클립보드 진행 중. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 엔진 A4·텍스트·표 위치를 실제 첫 쪽에 표시. 다중 쪽·글꼴·셀 편집 검증 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ◐ 진행 | ◐ 부분 | — | 열기·현재 파일 저장·새 이름 저장 및 미저장 지원 연결. 실제 파일 선택·취소의 모달 입력 검증 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택 연결](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -62,7 +62,7 @@
 
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
-| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 래퍼와 앱의 문단 나누기·합치기 및 HWP/HWPX 왕복 검증. Windows 키 연결과 찾기·클립보드 확장 진행 중. · [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) |
+| <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 문단 편집을 실제 Win32 문자 입력과 연결. 찾기·바꾸기·서식 클립보드 대기. · [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 직속 표 셀 주소·읽기·한글 편집과 두 형식 왕복 확인. 앱 명령·셀 선택·복합 표 기능 대기. · [Windows 기본 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -205,7 +205,7 @@
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
 | [A001](<features/06-editing-and-selection.md#a001>) 새 본문 문서 작성 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) |
+| [A002](<features/06-editing-and-selection.md#a002>) 여러 본문 문단 삽입 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | [A003](<features/06-editing-and-selection.md#a003>) 본문 범위 교체 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) |
 | [A004](<features/06-editing-and-selection.md#a004>) 본문 범위 삭제 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) · [NR-21](#nr-21) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G019](<features/06-editing-and-selection.md#g019>) 본문과 표의 한글 IME 조합 보호 | [NR-04](#nr-04) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |

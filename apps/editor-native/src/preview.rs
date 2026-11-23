@@ -2,19 +2,21 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentPage, DocumentVersion, FileError, Jueony, Paragraph,
-    ReplaceText, SaveReceipt, TextRange, open,
+    DocumentError, DocumentFormat, DocumentPage, DocumentVersion, EditReceipt, FileError, Jueony,
+    Paragraph, ReplaceText, SaveReceipt, TextPosition, TextRange, open,
 };
 
 use crate::file_dialog::document_format;
 use crate::page::Sheet;
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
+const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
 pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
     saved_version: DocumentVersion,
+    caret: TextPosition,
     file: Option<PathBuf>,
     page: Option<DocumentPage>,
     notice: Option<&'static str>,
@@ -30,6 +32,7 @@ impl Preview {
             editor,
             version,
             saved_version: version,
+            caret: START,
             file: None,
             page: Some(page),
             notice: None,
@@ -79,6 +82,7 @@ impl Preview {
         };
         self.version = version;
         self.saved_version = version;
+        self.caret = START;
         self.file = Some(path);
         self.page = Some(page);
         self.notice = Some("문서를 열었습니다.");
@@ -115,16 +119,17 @@ impl Preview {
             }
             return self.backspace();
         }
+        if unit == 13 {
+            self.cancel_pending_input();
+            let result = self.editor.split_paragraph(self.version, self.caret);
+            self.apply_edit(result);
+            return true;
+        }
         let Some(character) = self.decode_unit(unit).filter(|character| !character.is_control()) else {
             return false;
         };
-        match self.editor.paragraph(self.version, FIRST_PARAGRAPH) {
-            Ok(text) => {
-                let end = text.len();
-                self.replace(end..end, character.encode_utf8(&mut [0; 4]));
-            }
-            Err(_) => self.notice = Some("입력 위치를 읽을 수 없습니다."),
-        }
+        let at = self.caret.byte;
+        self.replace(at..at, character.encode_utf8(&mut [0; 4]));
         true
     }
 
@@ -143,28 +148,61 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
-        match self.editor.paragraph(self.version, FIRST_PARAGRAPH) {
-            Ok(text) => {
-                let Some((last, _)) = text.char_indices().next_back() else {
-                    return false;
-                };
-                let end = text.len();
-                self.replace(last..end, "");
-            }
-            Err(_) => self.notice = Some("입력 위치를 읽을 수 없습니다."),
+        let TextPosition { paragraph, byte } = self.caret;
+        if byte == 0 {
+            let Some(index) = paragraph.index.checked_sub(1) else { return false };
+            let first = Paragraph { index, ..paragraph };
+            let result = self.editor.join_paragraphs(self.version, first);
+            self.apply_edit(result);
+        } else if let Some((last, _)) = self.editor.paragraph(self.version, paragraph)
+            .ok().and_then(|text| text.get(..byte)).and_then(|text| text.char_indices().next_back())
+        {
+            self.replace(last..byte, "");
+        } else {
+            self.notice = Some("입력 위치를 읽을 수 없습니다.");
         }
         true
     }
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
+        let paragraph = self.caret.paragraph;
+        let next_byte = bytes.start + replacement.len();
         let request = ReplaceText {
             version: self.version,
-            range: TextRange { paragraph: FIRST_PARAGRAPH, bytes },
+            range: TextRange { paragraph, bytes },
             replacement,
         };
-        match self.editor.replace_text(request) {
+        let result = self.editor.replace_text(request).map(|version| EditReceipt {
+            version,
+            caret: TextPosition { paragraph, byte: next_byte },
+        });
+        self.apply_edit(result);
+    }
+
+    pub fn restore_history(&mut self, redo: bool) {
+        self.cancel_pending_input();
+        let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
+        match result {
             Ok(version) => {
+                let caret = self.editor.paragraph(version, self.caret.paragraph)
+                    .ok()
+                    .map_or(START, |text| TextPosition {
+                        byte: (0..=self.caret.byte.min(text.len())).rev()
+                            .find(|&position| text.is_char_boundary(position)).unwrap_or(0),
+                        ..self.caret
+                    });
+                self.apply_edit(Ok(EditReceipt { version, caret }));
+            }
+            Err(DocumentError::HistoryUnavailable) => self.notice = Some("이동할 편집 이력이 없습니다."),
+            Err(_) => self.notice = Some("편집 이력을 적용할 수 없습니다."),
+        }
+    }
+
+    fn apply_edit(&mut self, result: Result<EditReceipt, DocumentError>) {
+        match result {
+            Ok(EditReceipt { version, caret }) => {
                 self.version = version;
+                self.caret = caret;
                 self.page = first_page(&self.editor, version).ok();
                 self.notice = self.page.is_none().then_some("쪽 표시를 갱신하지 못했습니다.");
             }
@@ -206,6 +244,26 @@ mod tests {
         preview.cancel_pending_input();
         assert!(!preview.committed_unit(0xdc00));
         assert_eq!(preview.editor.paragraph(preview.version, FIRST_PARAGRAPH).unwrap(), "한");
+    }
+
+    #[test]
+    fn enter_and_backspace_edit_the_active_paragraph_with_undo_and_redo() {
+        let mut preview = Preview::new().unwrap();
+        preview.committed_unit('앞' as u16);
+        assert!(preview.committed_unit(13));
+        let second = Paragraph { section: 0, index: 1 };
+        assert_eq!(preview.caret, TextPosition { paragraph: second, byte: 0 });
+        preview.committed_unit('뒤' as u16);
+        assert_eq!(preview.editor.paragraph(preview.version, second).unwrap(), "뒤");
+
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, second).unwrap(), "");
+        assert!(preview.committed_unit(8));
+        assert_eq!(preview.caret, TextPosition { paragraph: FIRST_PARAGRAPH, byte: "앞".len() });
+        preview.restore_history(false);
+        assert_eq!(preview.editor.paragraph(preview.version, second).unwrap(), "");
+        preview.restore_history(true);
+        assert_eq!(preview.editor.paragraph(preview.version, second), Err(DocumentError::InvalidRange));
     }
 
     #[test]

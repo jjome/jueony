@@ -14,7 +14,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, SetFocus, VK_ADD, VK_CONTROL, VK_DOWN, VK_LEFT, VK_NEXT, VK_OEM_MINUS,
-    VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP,
+    VK_OEM_PLUS, VK_O, VK_PRIOR, VK_RIGHT, VK_S, VK_SHIFT, VK_SUBTRACT, VK_UP, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -291,6 +291,15 @@ impl WindowState {
             }
             return true;
         }
+        if control && (key == VK_Z.0 || key == VK_Y.0) {
+            if !self.file_prompt.get() {
+                if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                    preview.restore_history(key == VK_Y.0 || pressed(VK_SHIFT.0));
+                    invalidate(hwnd);
+                }
+            }
+            return true;
+        }
         let change: fn(&mut View, f32, f32, Sheet) = match key {
             0x30 if control => |view, _, _, _| *view = View::fit(),
             0x31 if control => |view, _, _, _| view.actual_size(),
@@ -494,6 +503,15 @@ mod tests {
         let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
             .map(|run| run.text.as_str()).collect();
         assert_eq!(visible, "한📝글");
+
+        for unit in [13u16, '둘' as u16] {
+            unsafe {
+                SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(unit.into())), Some(LPARAM(1)))
+            };
+        }
+        let visible: String = window.state.preview.borrow().page().unwrap().text.iter()
+            .map(|run| run.text.as_str()).collect();
+        assert_eq!(visible, "한📝글둘");
 
         let before = client_size(window.hwnd).unwrap();
         unsafe {

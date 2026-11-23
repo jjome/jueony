@@ -2,7 +2,7 @@
 
 ## 자기 계약과 사용 계약
 
-독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대, 휠과 화살표 이동을 사용한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md)
+독립 Win32 창은 Direct2D·DirectWrite 렌더러와 보기·문서 미리보기 상태를 UI 스레드에서 소유한다. 쪽 맞춤(`Ctrl+0`), 실제 배율(`Ctrl+1`), `Ctrl+휠` 확대, 휠과 화살표 이동을 사용한다. `Ctrl+Z`는 문서 이력을 실행 취소하고 `Ctrl+Y`와 `Ctrl+Shift+Z`는 다시 실행한다. [창 코드](../src/window.rs) · [문서 미리보기](preview.md)
 
 `Ctrl+O`는 파일 열기, `Ctrl+S`는 현재 파일 저장, `Ctrl+Shift+S`는 새 파일 이름으로 저장한다. 파일 바인딩이 없는 문서는 `Ctrl+S`로 새 이름을 고른다. 미저장 변경이 있는 문서를 열거나 창을 닫을 때 저장·폐기·취소를 확인한다. 취소와 실패는 현재 문서와 파일 바인딩에 영향을 주지 않는다. [파일 경로 선택](file_dialog.md)
 

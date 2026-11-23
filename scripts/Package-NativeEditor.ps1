@@ -9,6 +9,7 @@ param(
     [ValidatePattern('\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?\z')][string]$Version,
     [Parameter(Mandatory, ParameterSetName = 'Package')][string]$OutputDirectory,
     [Parameter(ParameterSetName = 'Package')][switch]$IncludeCommandLine,
+    [Parameter(ParameterSetName = 'Package')][switch]$IncludeWorkspaceCommandLine,
     [Parameter(Mandatory, ParameterSetName = 'Verify')][string]$VerifyDirectory,
     [Parameter(ParameterSetName = 'Verify')]
     [ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256
@@ -22,6 +23,7 @@ $packageTarget = 'x86_64-pc-windows-gnu'
 $manifestName = 'package.json'
 $editorName = 'jueony-editor-native.exe'
 $cliName = 'jueony-doc.exe'
+$workspaceCliName = 'jueony-workspace.exe'
 $licenseNames = @(
     'LICENSE.txt',
     'THIRD_PARTY_NOTICES.md',
@@ -148,9 +150,10 @@ function Assert-X64Executable([string]$Path, [int]$Subsystem) {
     }
 }
 
-function Get-PayloadNames([bool]$HasCli) {
+function Get-PayloadNames([bool]$HasCli, [bool]$HasWorkspaceCli) {
     $names = @('Cargo.lock', 'engine-source.json', 'native-build.json', $editorName) + $licenseNames
     if ($HasCli) { $names += $cliName }
+    if ($HasWorkspaceCli) { $names += $workspaceCliName }
     [Array]::Sort($names, [StringComparer]::Ordinal)
     return $names
 }
@@ -168,10 +171,11 @@ function Assert-Package([string]$Path, [string]$TrustedDigest) {
         $manifest['target'] -isnot [string] -or $manifest['target'] -cne $packageTarget -or
         $manifest['appVersion'] -isnot [string] -or
         $manifest['appVersion'] -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?\z' -or
-        $manifest['includesCommandLine'] -isnot [bool] -or $manifest['files'] -isnot [Collections.IList]) {
+        $manifest['includesCommandLine'] -isnot [bool] -or $manifest['files'] -isnot [Collections.IList] -or
+        ($manifest.Contains('includesWorkspaceCommandLine') -and $manifest['includesWorkspaceCommandLine'] -isnot [bool])) {
         throw 'Invalid native package schema or target.'
     }
-    $names = @(Get-PayloadNames $manifest['includesCommandLine'])
+    $names = @(Get-PayloadNames $manifest['includesCommandLine'] ([bool]$manifest['includesWorkspaceCommandLine']))
     $members = @(Get-ChildItem -LiteralPath $root -Force)
     if ($members.Count -ne ($names.Count + 1) -or $manifest['files'].Count -ne $names.Count) {
         throw 'Package file inventory differs from the declared payload.'
@@ -198,6 +202,7 @@ function Assert-Package([string]$Path, [string]$TrustedDigest) {
     }
     Assert-X64Executable (Join-Path $root $editorName) 2
     if ($manifest['includesCommandLine']) { Assert-X64Executable (Join-Path $root $cliName) 3 }
+    if ($manifest['includesWorkspaceCommandLine']) { Assert-X64Executable (Join-Path $root $workspaceCliName) 3 }
     return [pscustomobject]@{
         Directory = $root
         Version = $manifest['appVersion']
@@ -235,7 +240,8 @@ $inputs = @{
     'svg2pdf-NOTICE.txt' = Join-Path $engine 'vendor/svg2pdf/NOTICE'
 }
 if ($IncludeCommandLine) { $inputs[$cliName] = Join-Path $release $cliName }
-$names = @(Get-PayloadNames $IncludeCommandLine.IsPresent)
+if ($IncludeWorkspaceCommandLine) { $inputs[$workspaceCliName] = Join-Path $release $workspaceCliName }
+$names = @(Get-PayloadNames $IncludeCommandLine.IsPresent $IncludeWorkspaceCommandLine.IsPresent)
 $records = @(
     foreach ($name in $names) {
         $sourceFile = Get-RegularItem $inputs[$name]
@@ -251,14 +257,16 @@ $stageDirectory = New-Item -ItemType Directory -Path $stage
 try {
     $stage = (Get-RegularItem $stageDirectory.FullName -Directory).FullName
     foreach ($name in $names) { [IO.File]::Copy($inputs[$name], (Join-Path $stage $name)) }
-    [ordered]@{
+    $packageManifest = [ordered]@{
         schemaVersion = 1
         appVersion = $Version
         target = $packageTarget
         includesCommandLine = $IncludeCommandLine.IsPresent
         engine = $enginePin
         files = $records
-    } | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage $manifestName) -Encoding utf8NoBOM
+    }
+    if ($IncludeWorkspaceCommandLine) { $packageManifest['includesWorkspaceCommandLine'] = $true }
+    $packageManifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $stage $manifestName) -Encoding utf8NoBOM
     $verified = Assert-Package $stage
     [IO.Directory]::Move($stage, $output)
     $verified.Directory = $output

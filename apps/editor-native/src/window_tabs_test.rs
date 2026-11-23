@@ -1,4 +1,6 @@
 use super::*;
+#[path = "window_agent_review_test.rs"]
+mod window_agent_review_test;
 use std::ffi::c_void;
 use std::ptr::null;
 use std::time::Duration;
@@ -535,7 +537,7 @@ fn command(hwnd: HWND, command: MenuCommand) {
     unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
 }
 
-fn shortcut(state: &WindowState, hwnd: HWND, key: u16, control: bool, shift: bool) {
+pub(super) fn shortcut(state: &WindowState, hwnd: HWND, key: u16, control: bool, shift: bool) {
     let mut saved = [0; 256];
     unsafe { GetKeyboardState(&mut saved).unwrap() };
     let mut keys = saved;

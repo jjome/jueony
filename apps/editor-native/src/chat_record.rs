@@ -1,6 +1,61 @@
 use std::path::{Path, PathBuf};
 
+use jueony_editor_native::model_runtime::{ChatModelApproval, ChatModelSettings, ModelSelection, NetworkConsent, ProviderId};
 use jueony_editor_native::workspaces::{ThreadId, WorkspaceId, WorkspaceStore, WorkspaceStoreError};
+
+pub(crate) struct ChatModelContext {
+    directory: PathBuf,
+    store: WorkspaceStore,
+    workspace: WorkspaceId,
+    thread: ThreadId,
+    destination: String,
+}
+
+impl ChatModelContext {
+    pub(crate) fn open(directory: &Path) -> Result<Option<Self>, WorkspaceStoreError> {
+        let store = WorkspaceStore::open(directory)?;
+        let state = store.state();
+        let Some(workspace) = state.active_workspace().and_then(|id| state.workspace(id)) else { return Ok(None) };
+        let thread = workspace.active_thread();
+        let chat = state.thread(workspace.id(), thread)
+            .ok_or(WorkspaceStoreError::CorruptSnapshot)?;
+        Ok(Some(Self {
+            directory: directory.to_owned(), workspace: workspace.id(), thread,
+            destination: format!("{} / {}", workspace.name(), chat.title()), store,
+        }))
+    }
+
+    fn selection(&self) -> Option<&ModelSelection> {
+        self.store.state().thread(self.workspace, self.thread)?.model_settings().map(ChatModelSettings::selection)
+    }
+
+    pub(crate) fn preferred_model(
+        &self, requested: Option<ProviderId>, fallback: ProviderId,
+    ) -> (ProviderId, Option<&str>) {
+        let selection = self.selection();
+        let provider = requested.or_else(|| selection.map(ModelSelection::provider)).unwrap_or(fallback);
+        let model = selection.filter(|model| model.provider() == provider).map(ModelSelection::name);
+        (provider, model)
+    }
+
+    /// Commits the reviewed choice against the snapshot from before the modal dialogs.
+    pub(crate) fn confirm(
+        &mut self, selection: ModelSelection,
+    ) -> Result<(ModelSelection, NetworkConsent), WorkspaceStoreError> {
+        let revision = self.store.state().revision();
+        let settings = ChatModelSettings::new(self.workspace, self.thread, selection.clone());
+        let approval = ChatModelApproval::from_user_approval(&settings);
+        self.store.set_chat_model(self.workspace, self.thread, revision, Some(selection))?;
+        self.store.confirm_chat_model(self.store.state().revision(), approval)
+    }
+
+    pub(crate) fn recording(self, prompt: &str) -> ChatRecording {
+        ChatRecording {
+            directory: self.directory, workspace: self.workspace, thread: self.thread,
+            revision: self.store.state().revision(), destination: self.destination, prompt: prompt.to_owned(),
+        }
+    }
+}
 
 pub(crate) struct ChatRecording {
     directory: PathBuf,
@@ -12,19 +67,6 @@ pub(crate) struct ChatRecording {
 }
 
 impl ChatRecording {
-    pub(crate) fn capture(directory: &Path, prompt: &str) -> Result<Option<Self>, WorkspaceStoreError> {
-        let store = WorkspaceStore::open(directory)?;
-        let state = store.state();
-        let Some(workspace) = state.active_workspace().and_then(|id| state.workspace(id)) else { return Ok(None) };
-        let thread = workspace.active_thread();
-        let Some(chat) = workspace.threads().iter().find(|chat| chat.id() == thread) else { return Ok(None) };
-        Ok(Some(Self {
-            directory: directory.to_path_buf(), workspace: workspace.id(), thread, revision: state.revision(),
-            destination: format!("{} / {}", workspace.name(), chat.title()),
-            prompt: prompt.to_owned(),
-        }))
-    }
-
     pub(crate) fn destination(&self) -> &str {
         &self.destination
     }
@@ -46,15 +88,15 @@ mod tests {
     fn same_approved_chat_receives_both_strings_and_stale_capture_cannot_write() {
         let scratch = tempfile::tempdir().unwrap();
         let mut store = WorkspaceStore::open(scratch.path()).unwrap();
-        assert!(ChatRecording::capture(scratch.path(), "기록하지 않을 문장").unwrap().is_none());
+        assert!(ChatModelContext::open(scratch.path()).unwrap().is_none());
         let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "문서 검토" }).unwrap() else {
             panic!("workspace was not created");
         };
         let active = store.state().workspace(workspace).unwrap().active_thread();
         let prompt = "질문 한글 📝\n둘째 줄";
         let reply = "답변 가나다";
-        let first = ChatRecording::capture(scratch.path(), prompt).unwrap().unwrap();
-        let stale = ChatRecording::capture(scratch.path(), "중복 금지").unwrap().unwrap();
+        let first = ChatModelContext::open(scratch.path()).unwrap().unwrap().recording(prompt);
+        let stale = ChatModelContext::open(scratch.path()).unwrap().unwrap().recording("중복 금지");
         assert!(first.destination().starts_with("문서 검토 / "));
         first.save(reply).unwrap();
         assert!(matches!(stale.save("중복"), Err(WorkspaceStoreError::StaleState)));

@@ -1,0 +1,100 @@
+#requires -Version 7.0
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$PackageDirectory,
+    [Parameter(Mandatory)][ValidatePattern('\A[0-9a-fA-F]{64}\z')][string]$ExpectedManifestSha256,
+    [Parameter(Mandatory)][string]$InstallRoot
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (!$IsWindows) { throw 'Native portable installation requires Windows and PowerShell 7.' }
+
+function Get-LocalDirectory([string]$Path) {
+    $location = Get-Location
+    if ($location.Provider.Name -ne 'FileSystem') { throw 'Use a Windows filesystem location.' }
+    $full = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath($Path, $location.ProviderPath))
+    if ($full -notmatch '\A[A-Z]:\\' -or $full.Substring(2).Contains(':') -or
+        [IO.DriveInfo]::new($full.Substring(0, 3)).DriveType -eq [IO.DriveType]::Network) {
+        throw 'Choose an existing directory on a local Windows drive.'
+    }
+    $current = [IO.Path]::GetPathRoot($full)
+    $entry = Get-Item -LiteralPath $current -Force
+    foreach ($part in $full.Substring($current.Length).Split('\', [StringSplitOptions]::RemoveEmptyEntries)) {
+        $current = Join-Path $current $part
+        $entry = Get-Item -LiteralPath $current -Force
+        if (!$entry.PSIsContainer -or $entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw 'Input and installation directories must have no reparse points.'
+        }
+    }
+    return $entry
+}
+
+function Get-VerifiedPayload([string]$Directory, [string]$TrustedDigest) {
+    $item = Get-Item -LiteralPath (Join-Path $Directory 'package.json') -Force
+    if ($item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 1MB) {
+        throw 'The verified source manifest is no longer a bounded regular file.'
+    }
+    $bytes = [IO.File]::ReadAllBytes($item.FullName)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { $digest = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-', '').ToLowerInvariant() }
+    finally { $algorithm.Dispose() }
+    if ($digest -cne $TrustedDigest.ToLowerInvariant()) { throw 'The verified source manifest changed before copying.' }
+    $manifest = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xfeff) |
+        ConvertFrom-Json -AsHashtable -Depth 12
+    return @('package.json') + @($manifest['files'] | ForEach-Object { $_['path'] })
+}
+
+$verify = Join-Path $PSScriptRoot 'Package-NativeEditor.ps1'
+$package = & $verify -VerifyDirectory $PackageDirectory -ExpectedManifestSha256 $ExpectedManifestSha256
+$root = Get-LocalDirectory $InstallRoot
+if ($root.FullName.Equals($package.Directory, [StringComparison]::OrdinalIgnoreCase) -or
+    $root.FullName.StartsWith($package.Directory + '\', [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'Choose an installation root outside the input package.'
+}
+$destination = Join-Path $root.FullName ('Jueony-{0}-win-x64' -f $package.Version)
+if (Test-Path -LiteralPath $destination) { throw "Installation destination already exists: $destination" }
+$null = Get-LocalDirectory $package.Directory
+$names = @(Get-VerifiedPayload $package.Directory $package.ManifestSha256)
+
+$stage = Join-Path $root.FullName ('.jueony-install-' + [guid]::NewGuid().ToString('N'))
+$stageEntry = New-Item -Path $stage -ItemType Directory
+try {
+    foreach ($name in $names) {
+        $member = Get-Item -LiteralPath (Join-Path $package.Directory $name) -Force
+        if ($member.PSIsContainer -or $member.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+            throw "The verified input is no longer a regular file: $name"
+        }
+        [IO.File]::Copy($member.FullName, (Join-Path $stageEntry.FullName $name))
+    }
+    $installed = & $verify -VerifyDirectory $stageEntry.FullName -ExpectedManifestSha256 $package.ManifestSha256
+    [IO.Directory]::Move($stageEntry.FullName, $destination)
+} finally {
+    if (Test-Path -LiteralPath $stage) {
+        $remaining = Get-Item -LiteralPath $stage -Force
+        if ($remaining.PSIsContainer -and !$remaining.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -and
+            $remaining.FullName.Equals($stage, [StringComparison]::OrdinalIgnoreCase) -and
+            $remaining.Parent.FullName.Equals($root.FullName, [StringComparison]::OrdinalIgnoreCase)) {
+            foreach ($name in $names) {
+                $path = Join-Path $remaining.FullName $name
+                if (Test-Path -LiteralPath $path) {
+                    $entry = Get-Item -LiteralPath $path -Force
+                    if (!$entry.PSIsContainer -and !$entry.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+                        if ($entry.IsReadOnly) { $entry.IsReadOnly = $false }
+                        [IO.File]::Delete($entry.FullName)
+                    }
+                }
+            }
+            [IO.Directory]::Delete($remaining.FullName)
+        }
+    }
+}
+
+[pscustomobject]@{
+    Directory = $destination
+    Version = $installed.Version
+    Target = $installed.Target
+    ManifestSha256 = $installed.ManifestSha256
+    EditorExecutable = Join-Path $destination 'jueony-editor-native.exe'
+    CommandLineExecutable = if ($names -ccontains 'jueony-doc.exe') { Join-Path $destination 'jueony-doc.exe' } else { $null }
+}

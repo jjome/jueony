@@ -1,0 +1,48 @@
+# Windows 오프라인 휴대 설치와 업데이트
+
+[NR-25 작업 계획](149-native-rust-work-plan.md) · [휴대 설치 스크립트](../scripts/Install-NativeEditorPortable.ps1) · [패키지 생성 및 검증](native-editor-portable-package.md)
+
+별도로 확보한 매니페스트 SHA-256으로 로컬 휴대 패키지를 확인한다. Windows x64와 PowerShell 7에서 선택한 기존 로컬 폴더 아래에 `Jueony-<버전>-win-x64`를 만든다. 같은 설치 폴더에 여러 버전을 둘 수 있다. 새 버전을 열기 전까지 기존 실행 경로와 파일 연결은 그대로 사용된다. [Windows 사용자용 연결 파일](native-editor-file-association.md)
+
+## 설치
+
+`$packageDirectory`는 검증할 릴리스 폴더다. `$trustedManifestSha256`은 따로 보관한 지문이며 `$installRoot`는 설치할 기존 로컬 폴더다. 부모 경로나 패키지 파일에 재분석 지점이 있으면 설치할 수 없다. 새 버전 폴더가 이미 있으면 기존 데이터를 보존하고 실패한다.
+
+```powershell
+$installed = & ./scripts/Install-NativeEditorPortable.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -InstallRoot $installRoot
+
+& ./scripts/Package-NativeEditor.ps1 `
+  -VerifyDirectory $installed.Directory `
+  -ExpectedManifestSha256 $trustedManifestSha256
+```
+
+성공하면 설치 폴더, 버전, 확인 지문 및 편집기 경로를 반환한다. 패키지에 CLI가 있으면 그 경로도 반환한다. 설치 스크립트의 쓰기 범위는 지정한 설치 폴더의 새 버전과 해당 설치의 스테이징 폴더다. 실제 편집기 실행은 기존 Windows 사용자 프로필 규칙을 따른다. [프로필 위치](../apps/editor-native/.dosa/profile_directory.md)
+
+## 사용 계약과 로컬 IPR
+
+1. 기존 패키지 검증기로 입력 매니페스트의 신뢰 지문, 파일 목록, 각 파일의 바이트와 GUI 실행 파일을 검증한다.
+2. 설치 루트에 새 `.jueony-install-*` 폴더를 만들고 검증된 매니페스트의 파일만 복사한다. 복사된 폴더를 같은 신뢰 지문으로 다시 검증한다.
+3. 같은 설치 루트에서 새 버전 이름으로 폴더를 이동한다. 새 이름이 점유되면 이동에 실패하며 기존 폴더는 보존된다.
+
+새 버전은 폴더 이동이 완료된 뒤에 실행 경로로 사용할 수 있다. 게시 전에 설치가 중단되면 기존 버전에서 계속 작업할 수 있다. 강제로 프로세스를 종료하면 해당 실행의 스테이징 폴더가 남을 수 있다. 새로 설치를 시도하면 별도 스테이징 폴더를 사용한다. 이전 버전으로 돌아갈 때는 기존 실행 파일 경로를 사용한다.
+
+## 격리 검수
+
+아래 테스트에는 실제 휴대 릴리스 패키지와 검수용으로 작성한 HWP·HWPX가 필요하다. 기존 패키지와 입력은 읽기만 하며 실행에는 새 검수 폴더의 사본을 사용한다. 두 버전 레이블의 검증은 같은 릴리스 실행 파일을 사용한다.
+
+```powershell
+& ./scripts/test-native-editor-portable-install.ps1 `
+  -PackageDirectory $packageDirectory `
+  -ExpectedManifestSha256 $trustedManifestSha256 `
+  -HwpFixture $hwpFixture -HwpxFixture $hwpxFixture `
+  -ScratchDirectory build/rhwp-wrap/jueony-portable-install-qa
+```
+
+테스트는 잘못된 지문, 변조된 입력 파일과 기존 버전의 중복 설치를 거절하는지 확인한다. 새 버전의 사본 검증을 마치고 게시하기 직전에 테스트 자식 프로세스만 강제 종료한다. 이전 복사본의 지문과 두 형식의 실제 CLI 열기를 다시 확인하고, 새 설치를 재시도해 양쪽 버전을 검증한다. Windows가 검수 폴더 내부 정션 생성을 허용하면 입력·설치 루트의 링크 거절도 확인한다.
+
+`-GuiSmoke -DisposableProfileRoot $profileRoot`는 대화형이고 폐기 가능한 Windows 검수 프로필에서 사용한다. 실제 Windows `LocalApplicationData` Known Folder와 새 검수 폴더가 모두 지정한 프로필 루트 아래에 있을 때 합성 문서 경로로 각 설치판 창을 열고 문서 제목을 확인한다. GUI 스모크에는 명시한 문서 시작 인수를 지원하는 릴리스가 필요하다. 해당 Windows 격리 환경과 재분석 지점 생성 권한을 사용할 수 없는 검수에서는 각각 `NOT_RUN`으로 남긴다. [명시적 문서 시작 계약](../apps/editor-native/.dosa/launch_arguments.md)
+
+실제 Windows 릴리스 바이트의 두 시험 버전에서 검증한 설치를 게시 직전에 중단했다. 이전 버전으로 HWP·HWPX를 다시 열고, 재시도해 새 버전을 설치했다. `build/rhwp-wrap/test-native-editor-portable-install.log` SHA-256은 `88a1a217289ef41f15c634eb5a7d19cad6a39fc75a9e1313ccce5a42807b92b3`다. 실제 GUI와 정션 검사는 보고서에 미실행으로 표시했다.

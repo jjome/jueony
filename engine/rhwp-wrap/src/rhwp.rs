@@ -12,8 +12,9 @@ use std::sync::{Arc, Weak};
 
 use crate::{
     AppliedCellEdit, AppliedEdit, BodyHitTestError, BodyParagraph, CaretRect, CaretRectError,
-    CellParagraph, CellTextPosition, CellTextRange, CheckpointError, CreateDocumentError, DocumentEdit,
-    DocumentFormat, EditDocumentError, EncodeDocumentError, LayoutDocumentError, NewDocument,
+    CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, CheckpointError,
+    CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError, EncodeDocumentError,
+    FontSlant, FontWeight, LayoutDocumentError, NewDocument,
     OpenDocumentError, Page, PageLayout,
     PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress,
     TableCellRegion, TextPosition, TextRange,
@@ -145,6 +146,50 @@ impl EngineDocument {
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
         }
+    }
+
+    pub(super) fn set_body_character_format(
+        &mut self,
+        range: TextRange,
+        format: CharacterFormat,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let target = range.paragraph;
+        let paragraph = structurally_editable_paragraph(&self.core, target)?;
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
+        let mut result = AppliedEdit { changed: false, affected_from: target, insertion_end: None };
+        if selected.is_empty() || format == CharacterFormat::default() {
+            return Ok(result);
+        }
+
+        let start = before.chars().count();
+        let end = start + selected.chars().count();
+        if character_format_matches(&self.core, paragraph, start..end, format)? {
+            return Ok(result);
+        }
+
+        let expected_text = paragraph.text.clone();
+        let mut properties = Vec::new();
+        if let Some(weight) = format.weight {
+            properties.push(format!("\"bold\":{}", weight == FontWeight::Bold));
+        }
+        if let Some(slant) = format.slant {
+            properties.push(format!("\"italic\":{}", slant == FontSlant::Italic));
+        }
+        let properties = format!("{{{}}}", properties.join(","));
+        self.atomic_edit(|core| {
+            core.apply_char_format_native(target.section, target.paragraph, start, end, &properties)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::EditFailed)?;
+            if paragraph.text != expected_text
+                || !character_format_matches(core, paragraph, start..end, format)
+                    .map_err(|_| EditDocumentError::EditFailed)?
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        })?;
+        result.changed = true;
+        Ok(result)
     }
 
     fn replace_text(
@@ -716,6 +761,43 @@ fn structurally_editable_paragraph(
     Ok(paragraph)
 }
 
+fn character_format_matches(
+    core: &DocumentCore,
+    paragraph: &Paragraph,
+    range: Range<usize>,
+    format: CharacterFormat,
+) -> Result<bool, EditDocumentError> {
+    let unsupported = EditDocumentError::UnsupportedContent;
+    let offsets = &paragraph.char_offsets;
+    let start = *offsets.get(range.start).ok_or(unsupported)?;
+    let end = if range.end == offsets.len() {
+        let last = paragraph.text.chars().last().ok_or(unsupported)?;
+        offsets[range.end - 1].checked_add(last.len_utf16() as u32).ok_or(unsupported)?
+    } else {
+        *offsets.get(range.end).ok_or(unsupported)?
+    };
+    if start >= end || !paragraph.char_shapes.is_sorted_by_key(|shape| shape.start_pos) {
+        return Err(unsupported);
+    }
+
+    // The first shape applies before its recorded position as well. Read the
+    // shape at the selection start, then check only transitions within it.
+    let initial = paragraph.char_shape_id_at(range.start).unwrap_or(0);
+    let shapes = &paragraph.char_shapes;
+    let transitions = shapes.iter().enumerate()
+        .filter(|(index, shape)| {
+            shape.start_pos > start && shape.start_pos < end
+                && shapes.get(index + 1).is_none_or(|next| next.start_pos > shape.start_pos)
+        })
+        .map(|(_, shape)| shape.char_shape_id);
+    std::iter::once(initial).chain(transitions).try_fold(true, |matches, id| {
+        let shape = core.document().doc_info.char_shapes.get(id as usize).ok_or(unsupported)?;
+        Ok(matches
+            && format.weight.is_none_or(|weight| shape.bold == (weight == FontWeight::Bold))
+            && format.slant.is_none_or(|slant| shape.italic == (slant == FontSlant::Italic)))
+    })
+}
+
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
     // The ten standard header bytes contain counters and the paragraph instance ID.
     // Nonzero trailing bytes can describe revision metadata that a join would discard.
@@ -816,6 +898,8 @@ fn collect_preview(node: &RenderNode, core: &DocumentCore, page: &mut Page, mut 
                     baseline_y: node.bbox.y + run.baseline,
                     font_family: run.style.font_family.clone(),
                     font_size: run.style.font_size,
+                    font_weight: if run.style.bold { FontWeight::Bold } else { FontWeight::Regular },
+                    font_slant: if run.style.italic { FontSlant::Italic } else { FontSlant::Upright },
                 });
             }
         }

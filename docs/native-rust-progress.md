@@ -4,7 +4,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 24 · 검증 1/246 · 부분 23 · Agent 0/121
+**기능별 실행 작업 246개** · 구현 1/246 · 부분 25 · 검증 1/246 · 부분 24 · Agent 0/121
 
 **다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
 
@@ -13,9 +13,9 @@
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
 | [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 6 | 2/9 · 부분 6 | — |
-| [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 2 | 0/10 · 부분 2 | — |
+| [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 3 | 0/10 · 부분 3 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 | 0/7 | 0/6 |
-| **전체 작업** | 26 | 2/26 · 부분 8 | 2/26 · 부분 8 | 0/6 |
+| **전체 작업** | 26 | 2/26 · 부분 9 | 2/26 · 부분 9 | 0/6 |
 
 ## 기능별 요약
 
@@ -27,7 +27,7 @@
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 | 0/7 | 0/6 | [NR-23](#nr-23) |
 | [파일·저장·복구·형식 보존](#native-feature-files) | 10 | 0/26 · 부분 4 | 0/26 · 부분 4 | 0/6 | [NR-06](#nr-06) |
 | [본문 편집·입력·선택·찾기](#native-feature-editing) | 20 | 0/15 · 부분 5 | 0/15 · 부분 5 | 0/4 | [NR-03](#nr-03) |
-| [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 | 0/25 | 0/16 | [NR-11](#nr-11) |
+| [글자·문단·스타일·번호](#native-feature-formatting) | 18 | 0/25 · 부분 1 | 0/25 · 부분 1 | 0/16 | [NR-11](#nr-11) |
 | [표·셀·크기·계산](#native-feature-tables) | 24 | 0/43 · 부분 3 | 0/43 · 부분 3 | 0/35 | [NR-05](#nr-05) |
 | [쪽·구역·용지·배경](#native-feature-pages) | 18 | 0/23 · 부분 1 | 0/23 · 부분 1 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#native-feature-stories) | 11 | 0/9 | 0/9 | 0/8 | [NR-14](#nr-14) |
@@ -63,7 +63,7 @@
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 본문 문단 편집을 실제 Win32 문자 입력과 연결. 찾기·바꾸기·서식 클립보드 대기. · [Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
-| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
+| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 래퍼에서 본문 굵게·기울임 설정/해제, 두 형식과 조판 런 보존 검증. 앱 명령·화면·다른 서식 대기. · [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 직속 표 삽입·셀 주소·텍스트·이력의 공개 앱 경로 검증. 화면 셀 선택·복합 표 기능 대기. · [Windows 표 명령·셀 검사](evidence/native-rust/nr-12-cell-wrapper.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ☐ 계획 | ☐ 미검증 | — | — |
@@ -237,7 +237,7 @@
 | [A015](<features/07-formatting-and-styles.md#a015>) 저장된 번호·글머리표 적용·해제 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A016](<features/07-formatting-and-styles.md#a016>) 문단 기본 테두리·배경 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A017](<features/07-formatting-and-styles.md#a017>) 문단 사용자·자동 탭 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
-| [A029](<features/07-formatting-and-styles.md#a029>) 본문 글꼴·글자 서식 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
+| [A029](<features/07-formatting-and-styles.md#a029>) 본문 글꼴·글자 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 본문 굵게·기울임](evidence/native-rust/nr-11-character-format-wrapper.md) |
 | [A030](<features/07-formatting-and-styles.md#a030>) 본문 문단 서식 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A039](<features/07-formatting-and-styles.md#a039>) 기존 문단 스타일 적용 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G020](<features/07-formatting-and-styles.md#g020>) Ctrl+1~0 기본 스타일과 입력 문맥 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | — | — |

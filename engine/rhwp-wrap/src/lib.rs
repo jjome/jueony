@@ -47,6 +47,25 @@ pub struct TextRange {
     pub bytes: Range<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontWeight {
+    Regular,
+    Bold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FontSlant {
+    Upright,
+    Italic,
+}
+
+/// Direct body formatting. Each `None` preserves the existing property.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CharacterFormat {
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+}
+
 /// A top-level table control in a body paragraph. Indices are zero-based.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TableAddress {
@@ -165,6 +184,8 @@ pub struct PageTextRun {
     pub baseline_y: f64,
     pub font_family: String,
     pub font_size: f64,
+    pub font_weight: FontWeight,
+    pub font_slant: FontSlant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,6 +366,16 @@ impl Document {
 
     pub fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.apply(edit)
+    }
+
+    /// Set weight or slant in a plain body paragraph's UTF-8 range.
+    /// Empty and already-matching selections preserve the document.
+    pub fn set_body_character_format(
+        &mut self,
+        range: TextRange,
+        format: CharacterFormat,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_character_format(range, format)
     }
 
     /// Save document content and formatting. Dropped checkpoints are reclaimed

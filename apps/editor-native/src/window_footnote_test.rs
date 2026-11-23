@@ -6,9 +6,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SendMessageW, SetDlgItemTextW,
 };
 
-const ORIGINAL: &str = " 각주😀끝";
-const REPLACEMENT: &str = " 각주한🙂끝";
-
 thread_local! {
     static DECISION: Cell<Option<bool>> = const { Cell::new(None) };
     static OBSERVED: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -23,12 +20,30 @@ fn native_body_footnote_modal_restores_owner_and_caret_in_both_formats() {
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
         let hwp = include_bytes!("../tests/fixtures/win32-body-footnote.hwp");
         let hwpx = include_bytes!("../tests/fixtures/win32-body-footnote.hwpx");
-        verify_footnote(&window, "hwp", hwp);
-        verify_footnote(&window, "hwpx", hwpx);
+        verify_note(&window, "hwp", hwp, BodyNoteKind::Footnote);
+        verify_note(&window, "hwpx", hwpx, BodyNoteKind::Footnote);
     });
 }
 
-fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
+#[test]
+fn native_body_endnote_modal_restores_owner_and_caret_in_both_formats() {
+    on_test_desktop("BodyEndnote", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let hwp = include_bytes!("../tests/fixtures/win32-body-endnote.hwp");
+        let hwpx = include_bytes!("../tests/fixtures/win32-body-endnote.hwpx");
+        verify_note(&window, "hwp", hwp, BodyNoteKind::Endnote);
+        verify_note(&window, "hwpx", hwpx, BodyNoteKind::Endnote);
+    });
+}
+
+fn verify_note(window: &Window, extension: &str, bytes: &[u8], kind: BodyNoteKind) {
+    let (edit, marker_prefix, expected_text, wrong_kind) = match kind {
+        BodyNoteKind::Footnote => (MenuCommand::EditFootnote, "가😀", "각주😀끝", BodyNoteKind::Endnote),
+        BodyNoteKind::Endnote => (MenuCommand::EditEndnote, "가😀나", "미주😀끝", BodyNoteKind::Footnote),
+    };
     let hwnd = window.hwnd;
     let state = &window.state;
     let scratch = tempfile::tempdir().unwrap();
@@ -42,21 +57,22 @@ fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
     let command = |command: MenuCommand| unsafe {
         SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
     };
-    assert!(state.preview.borrow().footnote_for_edit().unwrap().is_none());
-    for _ in 0..2 {
+    assert!(state.preview.borrow().body_note_for_edit(kind).unwrap().is_none());
+    for _ in marker_prefix.chars() {
         window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
     }
-    let (version, owner, original) = state.preview.borrow().footnote_for_edit().unwrap().unwrap();
-    let position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "가😀".len() };
+    let (version, owner, original) = state.preview.borrow().body_note_for_edit(kind).unwrap().unwrap();
+    assert!(state.preview.borrow().body_note_for_edit(wrong_kind).unwrap().is_none());
+    let position = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: marker_prefix.len() };
     assert_eq!(owner.anchor, position.paragraph);
-    assert_eq!(original.trim_start(), ORIGINAL.trim_start());
+    assert_eq!(owner.kind, kind);
+    assert_eq!(original.trim_start(), expected_text);
     let replaced = original.replace('😀', "한🙂");
-    assert_eq!(replaced.trim_start(), REPLACEMENT.trim_start());
 
     for apply in [false, true] {
         DECISION.set(Some(apply));
         assert_ne!(unsafe { SetTimer(Some(hwnd), 0x351, 25, Some(drive_modal)) }, 0);
-        command(MenuCommand::EditFootnote);
+        command(edit);
         unsafe { let _ = KillTimer(Some(hwnd), 0x351); }
         assert_eq!(DECISION.take(), None);
         assert_eq!(OBSERVED.take().as_deref(), Some(original.as_str()));
@@ -66,7 +82,7 @@ fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
         assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(position.paragraph));
         assert_eq!((snapshot.caret, snapshot.anchor), (position.byte, None));
         assert_eq!(snapshot.version.revision, version.revision + u64::from(apply));
-        let (_, current_owner, text) = preview.footnote_for_edit().unwrap().unwrap();
+        let (_, current_owner, text) = preview.body_note_for_edit(kind).unwrap().unwrap();
         assert_eq!(current_owner, owner);
         assert_eq!(text, if apply { &replaced } else { &original }.as_str());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -77,12 +93,13 @@ fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
     let source = editor.open_document(bytes).unwrap();
     let owners = editor.body_notes(source, owner.anchor).unwrap();
     assert_eq!(owners.len(), 2);
-    assert_eq!(owners[0], owner);
-    let sibling = editor.body_note_text(source, owners[1]).unwrap().to_owned();
+    assert!(owners.contains(&owner));
+    let sibling_owner = owners.iter().copied().find(|&address| address != owner).unwrap();
+    let sibling = editor.body_note_text(source, sibling_owner).unwrap().to_owned();
     let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(editor.body_notes(saved, owner.anchor).unwrap(), owners);
     assert_eq!(editor.body_note_text(saved, owner).unwrap(), replaced);
-    assert_eq!(editor.body_note_text(saved, owners[1]).unwrap(), sibling);
+    assert_eq!(editor.body_note_text(saved, sibling_owner).unwrap(), sibling);
     assert_eq!(editor.body_note_return_position(saved, owner).unwrap(), position);
     assert_eq!(editor.paragraph(saved, owner.anchor).unwrap(), "가😀나다");
 
@@ -91,7 +108,7 @@ fn verify_footnote(window: &Window, extension: &str, bytes: &[u8]) {
     state.preview.borrow_mut().save_file().unwrap();
     let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(editor.body_note_text(restored, owner).unwrap(), original);
-    assert_eq!(editor.body_note_text(restored, owners[1]).unwrap(), sibling);
+    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);
 }
 
 unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {

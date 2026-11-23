@@ -270,17 +270,15 @@ impl Preview {
         Ok(updated != version)
     }
 
-    pub(crate) fn footnote_for_edit(
-        &self,
+    pub(crate) fn body_note_for_edit(
+        &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {
-        use jueony_editor_native::note_editing::BodyNoteKind;
-
         if self.cell_focus.is_some() || self.selection.anchor().is_some() {
             return Ok(None);
         }
         let mut target = None;
         for address in self.editor.body_notes(self.version, self.caret.paragraph)? {
-            if address.kind == BodyNoteKind::Footnote && address.paragraph == 0
+            if address.kind == kind && address.paragraph == 0
                 && self.editor.body_note_return_position(self.version, address)? == self.caret
             {
                 if target.replace(address).is_some() {
@@ -294,11 +292,11 @@ impl Preview {
         }).transpose()
     }
 
-    pub(crate) fn apply_footnote_text(
+    pub(crate) fn apply_body_note_text(
         &mut self, version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
         original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {
-        let target = self.footnote_for_edit()?;
+        let target = self.body_note_for_edit(address.kind)?;
         if !target.is_some_and(|(current, owner, text)| current == version && owner == address && text == original) {
             return Err(DocumentError::InvalidRange);
         }

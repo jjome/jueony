@@ -10,6 +10,7 @@ use std::time::Instant;
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
+use jueony_editor_native::note_editing::BodyNoteKind;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
 use jueony_editor_native::workspaces::{WorkspaceId, WorkspaceStore};
@@ -164,7 +165,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
-    EditFootnote,
+    EditBodyNote(BodyNoteKind),
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -584,7 +585,8 @@ impl WindowState {
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
-            MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditFootnote),
+            MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
+            MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
@@ -1736,7 +1738,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
-            FileCommand::EditFootnote => self.edit_body_footnote(hwnd),
+            FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1800,28 +1802,31 @@ impl WindowState {
         }
     }
 
-    fn edit_body_footnote(&self, hwnd: HWND) {
-        let captured = self.preview.borrow().footnote_for_edit();
+    fn edit_body_note(&self, hwnd: HWND, kind: BodyNoteKind) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let captured = self.preview.borrow().body_note_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, "편집할 본문 각주 표시 위치에 캐럿을 놓으세요."),
-            Err(_) => return self.set_notice(hwnd, "현재 위치의 각주를 하나로 확인할 수 없습니다."),
+            Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
+            Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        let edited = crate::story_dialog::edit_single_line(hwnd, "각주 첫 문단 편집", "선택한 본문 각주에 적용", &original);
+        let edited = crate::story_dialog::edit_single_line(
+            hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+        );
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let edited = match edited {
             Ok(Some(edited)) => edited,
             Ok(None) => return,
-            Err(_) => return self.set_notice(hwnd, "한 줄의 각주 편집 창을 열 수 없습니다."),
+            Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
-        let result = self.preview.borrow_mut().apply_footnote_text(version, address, &original, &edited);
+        let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
             Ok(false) => {}
-            Err(_) => self.set_notice(hwnd, "현재 각주에 변경을 적용할 수 없습니다."),
+            Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
         }
     }
 

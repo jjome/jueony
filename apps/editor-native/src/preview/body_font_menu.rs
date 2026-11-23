@@ -46,12 +46,12 @@ impl Preview {
             }
         }
         Ok(BodyFontMenu {
-            owner: self.font_menu_owner.clone(), version: self.version, range, language, source_ids, current, declarations,
+            owner: self.formatting_owner.clone(), version: self.version, range, language, source_ids, current, declarations,
         })
     }
 
     pub(crate) fn apply_body_font_menu(&mut self, captured: BodyFontMenu, declaration: u16) -> Result<(), DocumentError> {
-        if !Arc::ptr_eq(&self.font_menu_owner, &captured.owner) || self.version != captured.version {
+        if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
         }
         if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph

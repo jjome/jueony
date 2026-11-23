@@ -4,24 +4,24 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 1/246 · 부분 40 · 검증 1/246 · 부분 39 · Agent 0/121 · 부분 2
+**기능별 실행 작업 246개** · 구현 2/246 · 부분 39 · 검증 2/246 · 부분 38 · Agent 0/121 · 부분 2
 
-**다음 착수 가능** [NR-02](#nr-02) · [NR-03](#nr-03)
+**다음 착수 가능** [NR-02](#nr-02)
 
 ## 단계별 요약
 
 | 단계 | 작업 | 구현 | 검증 | Agent |
 | --- | ---: | ---: | ---: | ---: |
-| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 2/9 · 부분 7 | 2/9 · 부분 7 | — |
+| [1단계 · 새 문서 작성에서 출력까지](#phase-1) | 9 | 3/9 · 부분 6 | 3/9 · 부분 6 | — |
 | [2단계 · 본문·표·문서 수명 확장](#phase-2) | 10 | 0/10 · 부분 10 | 0/10 · 부분 10 | — |
 | [3단계 · 업무·AI와 배포](#phase-3) | 7 | 0/7 · 부분 7 | 0/7 · 부분 7 | 0/6 · 부분 4 |
-| **전체 작업** | 26 | 2/26 · 부분 24 | 2/26 · 부분 24 | 0/6 · 부분 4 |
+| **전체 작업** | 26 | 3/26 · 부분 23 | 3/26 · 부분 23 | 0/6 · 부분 4 |
 
 ## 기능별 요약
 
 | 기능 | 상위 범위 | 구현 | 검증 | Agent | 첫 미완료 담당 |
 | --- | ---: | ---: | ---: | ---: | --- |
-| [업무·채팅·폴더 관리](#native-feature-workspaces) | 0 | 0/4 · 부분 4 | 0/4 · 부분 4 | — | [NR-18](#nr-18) |
+| [업무·채팅·폴더 관리](#native-feature-workspaces) | 0 | 1/4 · 부분 3 | 1/4 · 부분 3 | — | [NR-18](#nr-18) |
 | [AI 연결·Agent 실행](#native-feature-agent) | 0 | 0/21 · 부분 3 | 0/21 · 부분 3 | 0/20 · 부분 2 | [NR-20](#nr-20) |
 | [참고 자료·검색·RAG](#native-feature-references) | 0 | 0/11 · 부분 3 | 0/11 · 부분 3 | 0/7 | [NR-22](#nr-22) |
 | [반복 작업·공무원 업무 양식](#native-feature-macros) | 5 | 0/7 · 부분 1 | 0/7 · 부분 1 | 0/6 | [NR-23](#nr-23) |
@@ -49,7 +49,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-01"></a>NR-01 | rhwp-wrap과 Windows 빌드 | — | ☑ 완료 | ☑ 완료 | — | 고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. · [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md) |
 | <a id="nr-02"></a>NR-02 | Win32 창·빈 A4 표시 | — | ◐ 진행 | ◐ 부분 | — | 실제 Win32·Direct2D 첫 화면·창 크기 변경·UI Automation 창 확인. 다중 DPI 및 장치 복구 실측 대기. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) |
-| <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ◐ 진행 | ◐ 부분 | — | 공개 편집·저장 바이트 왕복과 이력 단축키 연결. 선택 복원과 특수 영역 적용 진행 중. · [Windows 문서 이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
+| <a id="nr-03"></a>NR-03 | 문서 엔진 주입·편집·실행 취소 | [NR-01](#nr-01) | ☑ 완료 | ☑ 완료 | — | 공개 파사드에서 서비스 생성자 주입, 오래된 문서·범위와 실패 보존, 한 단계 되돌리기와 이력 분리, 두 형식 재열기 검증. 영역별 선택 복원은 NR-04·NR-10·NR-14. · [Windows 공개 편집·이력 검사](evidence/native-rust/nr-03-edit-history-windows.md) · [Windows 문단·이력 키 검사](evidence/native-rust/nr-04-body-keyboard-windows.md) |
 | <a id="nr-04"></a>NR-04 | 한글 IME·선택·클립보드 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 실제 Korean IME 0x0412 본문·단순 셀 조합 및 다른 셀 클릭 중 보호, 두 번째 셀 확정·HWPX 재열기 검증. 여러 문단·다른 창·다중 모니터 회귀 진행 중. · [TSF 위치](evidence/native-rust/nr-04-tsf-caret-window.md) · [Windows 두벌식 본문·표 셀](evidence/native-rust/nr-04-cell-input-window.md) |
 | <a id="nr-05"></a>NR-05 | 기본 표·셀·쪽 배치 | [NR-02](#nr-02) · [NR-03](#nr-03) | ◐ 진행 | ◐ 부분 | — | 현재 쪽의 같은 단순 표에서 클릭과 Tab·Shift+Tab으로 셀을 이동하고 입력 위치를 동기화. 표 만들기·두 형식 재열기·Undo 확인. 여러 쪽·복합 표와 한글 조판 비교 진행 중. · [Windows 문서 쪽 이동](evidence/native-rust/nr-05-page-navigation.md) · [Windows 새 표](../apps/editor-native/.dosa/insert_table_dialog.md) · [셀 이동과 입력](evidence/native-rust/nr-04-cell-input-window.md) |
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ☑ 완료 | ☑ 완료 | — | 첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
@@ -95,7 +95,7 @@
 
 | 기존 항목 | 작업 | 구현 | 검증 | Agent | 근거 |
 | --- | --- | --- | --- | --- | --- |
-| [G005](<features/01-workspaces.md#g005>) 업무 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무·채팅 관리](evidence/native-rust/nr-18-workspace-store.md) |
+| [G005](<features/01-workspaces.md#g005>) 업무 생성·전환·이름 변경 | [NR-18](#nr-18) | ☑ 완료 | ☑ 완료 | — | [Windows 업무 생성·이름 변경·전환·재실행](evidence/native-rust/nr-18-workspace-store.md) |
 | [G006](<features/01-workspaces.md#g006>) 업무별 독립 채팅 생성·전환·이름 변경 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 관리](../apps/editor-native/.dosa/workspace_dialog.md) · [현재 채팅 기록](../apps/editor-native/.dosa/workspace_chat_view.md) |
 | [G007](<features/01-workspaces.md#g007>) 여러 로컬 폴더 연결과 계층 트리 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md) |
 | [G008](<features/01-workspaces.md#g008>) 폴더 연결 해제 시 원본 유지 | [NR-18](#nr-18) | ◐ 진행 | ◐ 부분 | — | [Windows 업무 폴더 관리](evidence/native-rust/nr-18-linked-folders.md) |

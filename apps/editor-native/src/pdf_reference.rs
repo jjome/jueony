@@ -165,6 +165,11 @@ impl PdfReferenceIndex {
         self.pages.iter().map(String::len).sum()
     }
 
+    /// Takes the extracted pages in Poppler order, including empty pages.
+    pub fn into_pages(self) -> Vec<String> {
+        self.pages
+    }
+
     pub fn page_count(&self) -> usize {
         self.pages.len()
     }

@@ -17,6 +17,7 @@
 | `Document::checkpoint()`, `restore_checkpoint(&DocumentCheckpoint)`, `discard_checkpoint(&DocumentCheckpoint)` | 문서 내용과 서식을 캡처하고 같은 문서에 반복 복원하거나 즉시 해제한다. | 다른 문서 또는 이미 해제한 토큰을 거절한다. 활성 체크포인트가 가득 차면 새 체크포인트 생성이 실패한다. |
 | `Document::layout(PageRange) -> Result<PageLayout, LayoutDocumentError>` | 전체 쪽 수, 지정 쪽의 크기와 수평 텍스트 런, 표 경계와 단일 셀의 표시 영역을 반환 | 쪽 범위와 조판 실패를 구별한다. |
 | `Document::caret_rect(TextPosition) -> Result<CaretRect, CaretRectError>` | 확정된 본문 텍스트의 UTF-8 위치를 쪽 번호와 쪽 좌상단 기준 DIP 캐럿 위치·높이로 반환 | 없는 문단, 잘못된 바이트 경계, 개체가 포함된 문단과 좌표 계산 실패를 구별한다. |
+| `Document::hit_test_body(page_index, x, y) -> Result<Option<TextPosition>, BodyHitTestError>` | 쪽 좌상단 DIP 좌표에서 그 줄에 가장 가까운 일반 본문 UTF-8 위치를 반환 | 잘못된 쪽 번호, 비유한 좌표와 조판 실패를 구별한다. 쪽 밖, 표나 특별 영역의 위치는 반환하지 않는다. |
 | `Document::export_pdf(PageRange) -> Result<Vec<u8>, PdfExportError>` | 지정한 쪽을 순서대로 포함하는 인쇄용 PDF 바이트를 반환 | 빈 범위와 유효하지 않은 쪽을 거절한다. 변환 실패 또는 쪽 누락을 오류로 반환한다. 파일 출력은 호출자가 맡는다. |
 | `Document::encode(DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError>` | HWP 또는 HWPX 바이트를 완성해 반환 | 엔진이 감지한 내용 손실과 직렬화 실패를 구별한다. 파일 쓰기와 바인딩은 호출자가 맡는다. |
 
@@ -31,6 +32,8 @@
 `Page::table_cells`에 본문 직속 표의 소유 주소, 행과 열, 쪽 안에서 보이는 단일 셀 영역이 들어간다. 병합 셀과 중첩 표, 본문 밖의 표는 이 목록에서 제외한다. 쪽·본문 경계로 잘린 영역은 보이는 부분만 반환한다. 이 목록은 편집 권한이나 특정 셀의 글자 위치를 나타내지 않는다. [셀 표시 영역 검증](../tests/table_regions.rs)
 
 `CaretRect`는 현재 문서의 일반 본문 조판 좌표다. 화면 배율, 스크롤과 물리 DPI는 호출자가 적용한다. 아직 확정되지 않은 IME 문자열의 위치는 이 계약에 넘기기 전에 호출자가 현재 문서의 앵커 위치로 해석한다. [본문 캐럿 검증](../tests/caret.rs)
+
+`hit_test_body`의 쪽 경계는 좌측·상단을 포함하고 우측·하단은 제외한다. 앱은 확대·스크롤을 적용하기 전 DIP 좌표를 넘긴다. 반환값은 현재 확정된 본문의 Unicode 스칼라 경계에 대응하는 UTF-8 바이트이며, 표 셀 선택과 머리말·꼬리말 등에는 별도 위치 계약이 필요하다. [본문 클릭 검증](../tests/body_hit_test.rs)
 
 PDF의 쪽 범위는 기존 `PageRange`와 같은 0부터 시작하는 반개구간이다. 화면과 PDF는 쪽 나눔과 용지 크기를 공유한다. PDF는 인쇄 프로필을 사용하고 Windows의 글꼴 환경에서 글꼴을 찾는다. 글꼴 임베딩이 실패하면 엔진이 해당 쪽을 외곽선으로 그릴 수 있으므로 모든 문서의 텍스트 검색 가능성을 보장하지 않는다. PDF와 화면의 글리프 배치 및 Windows 실물 인쇄는 별도 검증 범위다. [PDF 범위와 용지 검증](../tests/pdf_export.rs)
 

@@ -209,6 +209,13 @@ pub enum CaretRectError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyHitTestError {
+    PageOutOfRange,
+    InvalidPoint,
+    GeometryUnavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfExportError {
     InvalidPageRange,
     RenderFailed,
@@ -267,6 +274,11 @@ document_error!(CaretRectError,
     CaretRectError::InvalidPosition => "Caret position must be a UTF-8 boundary within the paragraph",
     CaretRectError::UnsupportedContent => "This body paragraph has unsupported caret positions",
     CaretRectError::GeometryUnavailable => "Could not resolve caret geometry",
+);
+document_error!(BodyHitTestError,
+    BodyHitTestError::PageOutOfRange => "Page index is out of range",
+    BodyHitTestError::InvalidPoint => "Hit test coordinates must be finite",
+    BodyHitTestError::GeometryUnavailable => "Could not locate a body position on the page",
 );
 document_error!(PdfExportError,
     PdfExportError::InvalidPageRange => "PDF export requires a non-empty range of existing pages",
@@ -359,6 +371,17 @@ impl Document {
     /// Look up the caret for a committed UTF-8 position in a plain body paragraph.
     pub fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         self.inner.caret_rect(position)
+    }
+
+    /// Resolve the nearest text position for a page-local point in DIPs.
+    /// Returns no body hit outside the sheet or in a different document story.
+    pub fn hit_test_body(
+        &self,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, BodyHitTestError> {
+        self.inner.hit_test_body(page_index, x, y)
     }
 
     /// Return a print-profile PDF for a non-empty range without writing an output file.

@@ -3,6 +3,7 @@ use ::rhwp::model::{
     paragraph::{ColumnBreakType, Paragraph},
     table::{Cell, Table},
 };
+use ::rhwp::paint::layer_tree::{GroupKind, LayerNode, LayerNodeKind};
 use ::rhwp::parser::{detect_format, parse_document_with_metadata, FileFormat, ParseError};
 use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType, TableNode};
 use ::rhwp::DocumentCore;
@@ -10,8 +11,8 @@ use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use crate::{
-    AppliedCellEdit, AppliedEdit, BodyParagraph, CaretRect, CaretRectError, CellParagraph,
-    CellTextPosition, CellTextRange, CheckpointError, CreateDocumentError, DocumentEdit,
+    AppliedCellEdit, AppliedEdit, BodyHitTestError, BodyParagraph, CaretRect, CaretRectError,
+    CellParagraph, CellTextPosition, CellTextRange, CheckpointError, CreateDocumentError, DocumentEdit,
     DocumentFormat, EditDocumentError, EncodeDocumentError, LayoutDocumentError, NewDocument,
     OpenDocumentError, Page, PageLayout,
     PageRange, PageTextRun, PdfExportError, ReadDocumentError, Rect, TableAddress,
@@ -407,6 +408,68 @@ impl EngineDocument {
             .ok_or(CaretRectError::GeometryUnavailable)
     }
 
+    pub(super) fn hit_test_body(
+        &self,
+        page_index: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<Option<TextPosition>, BodyHitTestError> {
+        if page_index >= self.core.page_count() {
+            return Err(BodyHitTestError::PageOutOfRange);
+        }
+        if !x.is_finite() || !y.is_finite() {
+            return Err(BodyHitTestError::InvalidPoint);
+        }
+        if x < 0.0 || y < 0.0 {
+            return Ok(None);
+        }
+
+        // The layer tree and hit_test_native both use the engine's page-tree cache.
+        let layers = self
+            .core
+            .build_page_layer_tree(page_index)
+            .map_err(|_| BodyHitTestError::GeometryUnavailable)?;
+        if !layers.page_width.is_finite() || !layers.page_height.is_finite()
+            || layers.page_width <= 0.0 || layers.page_height <= 0.0
+        {
+            return Err(BodyHitTestError::GeometryUnavailable);
+        }
+        if x >= layers.page_width || y >= layers.page_height
+            || exclude_nonbody_hit(&layers.root, x, y, false)
+        {
+            return Ok(None);
+        }
+        let response = self
+            .core
+            .hit_test_native(page_index, x, y)
+            .map_err(|_| BodyHitTestError::GeometryUnavailable)?;
+        let Some(hit) = parse_body_hit(&response, page_index)? else {
+            return Ok(None);
+        };
+        let paragraph = match editable_paragraph(&self.core, hit.paragraph) {
+            Ok(paragraph) if !has_unmapped_annotations(paragraph) => paragraph,
+            Err(EditDocumentError::ParagraphNotFound) => {
+                return Err(BodyHitTestError::GeometryUnavailable);
+            }
+            _ => return Ok(None),
+        };
+        let byte = paragraph
+            .text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain(std::iter::once(paragraph.text.len()))
+            .nth(hit.scalar)
+            .ok_or(BodyHitTestError::GeometryUnavailable)?;
+        let position = TextPosition { paragraph: hit.paragraph, byte };
+        if !hit.has_page_geometry
+            && !self.caret_rect(position).is_ok_and(|caret| caret.page_index == page_index)
+        {
+            // A blank-page fallback can refer to paragraph zero on an earlier page.
+            return Ok(None);
+        }
+        Ok(Some(position))
+    }
+
     pub(super) fn export_pdf(&self, range: PageRange) -> Result<Vec<u8>, PdfExportError> {
         if range.0.is_empty() || range.0.end > self.core.page_count() {
             return Err(PdfExportError::InvalidPageRange);
@@ -443,10 +506,10 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
         .strip_prefix('{')?
         .strip_suffix('}')?
         .split(',');
-    let page_index = caret_field(fields.next()?, "\"pageIndex\"")?;
-    let x: f64 = caret_field(fields.next()?, "\"x\"")?;
-    let y: f64 = caret_field(fields.next()?, "\"y\"")?;
-    let height: f64 = caret_field(fields.next()?, "\"height\"")?;
+    let page_index = scalar_json_field(fields.next()?, "\"pageIndex\"")?;
+    let x: f64 = scalar_json_field(fields.next()?, "\"x\"")?;
+    let y: f64 = scalar_json_field(fields.next()?, "\"y\"")?;
+    let height: f64 = scalar_json_field(fields.next()?, "\"height\"")?;
     if fields.next().is_some()
         || !x.is_finite()
         || !y.is_finite()
@@ -458,12 +521,87 @@ fn parse_body_caret_rect(response: &str) -> Option<CaretRect> {
     Some(CaretRect { page_index, x, y, height })
 }
 
-fn caret_field<T: std::str::FromStr>(field: &str, expected_name: &str) -> Option<T> {
+fn scalar_json_field<T: std::str::FromStr>(field: &str, expected_name: &str) -> Option<T> {
     let (name, value) = field.split_once(':')?;
     if name.trim() != expected_name {
         return None;
     }
     value.trim().parse().ok()
+}
+
+struct NativeBodyHit {
+    paragraph: BodyParagraph,
+    scalar: usize,
+    has_page_geometry: bool,
+}
+
+fn parse_body_hit(
+    response: &str,
+    page_index: u32,
+) -> Result<Option<NativeBodyHit>, BodyHitTestError> {
+    // The pinned native query starts every location result with these scalars.
+    // Cell and text-box locations add an owning path, which this API must not edit.
+    let invalid = BodyHitTestError::GeometryUnavailable;
+    let object = response.trim().strip_prefix('{').and_then(|value| value.strip_suffix('}'))
+        .ok_or(invalid)?;
+    let mut fields = object.splitn(4, ',');
+    let section = fields.next().and_then(|field| scalar_json_field(field, "\"sectionIndex\""))
+        .ok_or(invalid)?;
+    let paragraph = fields.next().and_then(|field| scalar_json_field(field, "\"paragraphIndex\""))
+        .ok_or(invalid)?;
+    let scalar = fields.next().and_then(|field| scalar_json_field(field, "\"charOffset\""))
+        .ok_or(invalid)?;
+    let mut hit = NativeBodyHit {
+        paragraph: BodyParagraph { section, paragraph },
+        scalar,
+        has_page_geometry: false,
+    };
+    let Some(tail) = fields.next() else {
+        return if paragraph == 0 && scalar == 0 { Ok(Some(hit)) } else { Err(invalid) };
+    };
+    let (key, value) = tail.split_once(':').ok_or(invalid)?;
+    match key.trim() {
+        "\"parentParaIndex\"" | "\"isField\"" | "\"cellPath\"" | "\"isTextBox\"" => return Ok(None),
+        "\"cursorRect\"" => {}
+        _ => return Err(invalid),
+    }
+    let end = value.find('}').ok_or(invalid)? + 1;
+    let (geometry, extra) = value.split_at(end);
+    if !extra.trim().is_empty() {
+        // Some nested shape hits append their cell path after the cursor.
+        return Ok(None);
+    }
+    let caret = parse_body_caret_rect(geometry).ok_or(invalid)?;
+    if caret.page_index != page_index {
+        return Err(invalid);
+    }
+    hit.has_page_geometry = true;
+    Ok(Some(hit))
+}
+
+fn inside_bounds(bounds: BoundingBox, x: f64, y: f64) -> bool {
+    x >= bounds.x && x < bounds.x + bounds.width
+        && y >= bounds.y && y < bounds.y + bounds.height
+}
+
+fn exclude_nonbody_hit(node: &LayerNode, x: f64, y: f64, in_master_page: bool) -> bool {
+    match &node.kind {
+        LayerNodeKind::Group { children, group_kind, .. } => {
+            let blocked = matches!(group_kind,
+                GroupKind::Header | GroupKind::Footer | GroupKind::FootnoteArea
+                | GroupKind::Table(_) | GroupKind::TableCell(_) | GroupKind::TextBox
+            ) || (in_master_page && matches!(group_kind, GroupKind::TextLine(_)));
+            if blocked && inside_bounds(node.bounds, x, y) {
+                return true;
+            }
+            let in_master_page = in_master_page || matches!(group_kind, GroupKind::MasterPage);
+            children.iter().any(|child| exclude_nonbody_hit(child, x, y, in_master_page))
+        }
+        LayerNodeKind::ClipRect { clip, child, .. } => {
+            inside_bounds(*clip, x, y) && exclude_nonbody_hit(child, x, y, in_master_page)
+        }
+        LayerNodeKind::Leaf { .. } => false,
+    }
 }
 
 fn pdf_page_tree_count(bytes: &[u8]) -> Option<usize> {
@@ -719,6 +857,33 @@ mod tests {
 
     fn first_visible_font_size(document: &EngineDocument) -> f64 {
         document.layout(PageRange(0..1)).unwrap().pages[0].text[0].font_size
+    }
+
+    #[test]
+    fn header_text_does_not_capture_regular_body_hits() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.apply(insert("본문")).unwrap();
+        let split = document.apply(DocumentEdit::SplitParagraph {
+            at: TextPosition { paragraph: FIRST, byte: "본문".len() },
+        }).unwrap();
+        let position = split.insertion_end.unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: position.paragraph, bytes: 0..0 },
+            replacement: "둘째 문단",
+        }).unwrap();
+        document.core.create_header_footer_native(0, true, 0).unwrap();
+        document.core.insert_text_in_header_footer_native(0, true, 0, 0, 0, "머리말").unwrap();
+
+        let page = &document.layout(PageRange(0..1)).unwrap().pages[0];
+        let header = page.text.iter().find(|run| run.text == "머리말").unwrap();
+        let header_x = header.bounds.x + header.bounds.width / 2.0;
+        assert_eq!(document.hit_test_body(0, header_x, header.baseline_y - 1.0).unwrap(), None);
+
+        let caret = document.caret_rect(position).unwrap();
+        assert_eq!(
+            document.hit_test_body(0, caret.x, caret.y + caret.height / 2.0).unwrap(),
+            Some(position)
+        );
     }
 
     #[test]

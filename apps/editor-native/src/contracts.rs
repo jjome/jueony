@@ -186,6 +186,12 @@ pub(crate) trait DocumentEngine {
 
     fn header_footers(&self, document: &Self::Document, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError>;
 
+    fn page_header_footer(
+        &self, _document: &Self::Document, _page: u32, _kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_header_footer(
         &self, document: &mut Self::Document, section: usize, kind: HeaderFooterKind, pages: HeaderFooterPages,
     ) -> Result<HeaderFooterAddress, DocumentError>;

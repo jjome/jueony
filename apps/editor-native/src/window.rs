@@ -59,6 +59,12 @@ mod window_body_font;
 mod window_table_calculation;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_indent_test.rs"]
+mod window_body_indent_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_spacing_test.rs"]
+mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -68,6 +74,9 @@ mod window_model_agent_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_inherited_story_test.rs"]
+mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -161,6 +170,8 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
+    EditObjectCaption,
+    ResizePicture,
     CreateStory(HeaderFooterKind),
     Close,
 }
@@ -559,6 +570,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionTwoColumns => self.apply_two_columns(hwnd),
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
@@ -581,6 +593,8 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
+            MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
@@ -601,6 +615,16 @@ impl WindowState {
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphFirstLineIndent => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::indent_body_first_line);
+                }
+            }
+            MenuCommand::ParagraphSpacingAfter => {
+                if !self.tsf_is_composing() {
+                    self.run_edit_key(hwnd, Preview::space_after_body_paragraph);
+                }
+            }
             MenuCommand::FontHangul | MenuCommand::FontLatin | MenuCommand::FontHanja
             | MenuCommand::FontJapanese | MenuCommand::FontOther | MenuCommand::FontSymbol
             | MenuCommand::FontUser => self.choose_body_font(hwnd, command),
@@ -1544,6 +1568,14 @@ impl WindowState {
         });
     }
 
+    fn apply_two_columns(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 단을 설정하세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, Preview::apply_two_columns);
+    }
+
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if self.cell_view_active() {
             return;
@@ -1735,6 +1767,8 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
+            FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
@@ -1798,11 +1832,100 @@ impl WindowState {
         }
     }
 
+    fn edit_selected_picture_size(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let placement = self.preview.borrow().picture_placement_for_edit();
+        if let Some(placement) = placement {
+            use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_OKCANCEL};
+            let choice = unsafe {
+                MessageBoxW(Some(hwnd), w!("선택한 PNG를 기존 본문 위치에서 글자처럼 취급할까요?"),
+                    w!("그림 크기 속성 · 배치"), MB_OKCANCEL)
+            };
+            if choice != IDOK {
+                return;
+            }
+            if tab != self.active_document_tab() {
+                return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 배치를 적용하지 않았습니다.");
+            }
+            let result = self.preview.borrow_mut().apply_inline_placement(placement);
+            match result {
+                Ok(true) => {
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                }
+                Ok(false) => {}
+                Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 배치를 적용하지 않았습니다."),
+                Err(_) => self.set_notice(hwnd, "선택한 그림을 글자처럼 배치할 수 없습니다."),
+            }
+            return;
+        }
+        let capture = self.preview.borrow().picture_resize_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "크기를 바꿀 본문 PNG 그림을 선택하세요.");
+        };
+        let (width, height) = capture.size;
+        let original = format!("{}, {}", width.0, height.0);
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "그림 크기 속성", "너비, 높이 (HWPUNIT, 1/7200인치)", &original,
+        ) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        let size = edited.split_once(',').and_then(|(width, height)| {
+            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
+        });
+        let Some((width, height)) = size.filter(|(width, height)| *width > 0 && *height > 0) else {
+            return self.set_notice(hwnd, "너비와 높이를 쉼표로 구분해 양의 정수로 입력하세요.");
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 그림 크기를 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_picture_resize(
+            capture, (jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)),
+        );
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
+        }
+    }
+
+    fn edit_selected_object_caption(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let capture = self.preview.borrow().selected_caption_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "기존 캡션이 있는 그림이나 본문 표의 셀을 선택하세요.");
+        };
+        let edited = match crate::story_dialog::edit_object_caption(hwnd, &capture.original) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 캡션 편집을 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_selected_caption_text(capture, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
+            Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
+        }
+    }
+
     fn edit_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let captured = self.preview.borrow().header_footer_for_edit(kind);
         let (version, address, original) = match captured {
             Ok(Some(captured)) => captured,
-            Ok(None) => return self.set_notice(hwnd, "현재 구역에는 편집할 머리말 또는 꼬리말이 없습니다."),
+            Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
         let edited = match edit_story_text(hwnd, kind, address.pages, &original) {
@@ -2650,6 +2773,10 @@ mod window_section_break_test;
 #[cfg(test)]
 #[path = "window_section_merge_test.rs"]
 mod window_section_merge_test;
+
+#[cfg(test)]
+#[path = "window_section_columns_test.rs"]
+mod window_section_columns_test;
 
 #[cfg(test)]
 mod tests {

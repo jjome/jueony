@@ -57,6 +57,16 @@ pub enum ParagraphAlignment {
     Split,
 }
 
+/// Paragraph distances in 1/14400 inch. A negative indent hangs the first line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphGeometry {
+    pub margin_left: i32,
+    pub margin_right: i32,
+    pub indent: i32,
+    pub spacing_before: i32,
+    pub spacing_after: i32,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,
@@ -77,6 +87,27 @@ pub struct HeaderFooterAddress {
     pub control: usize,
     pub kind: HeaderFooterKind,
     pub pages: HeaderFooterPages,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BodyObjectAddress {
+    pub anchor: Paragraph,
+    pub control: usize,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BodyObjectStory {
+    TextBox,
+    Caption,
+}
+
+pub struct ReplaceBodyObjectText<'a> {
+    pub version: DocumentVersion,
+    pub owner: BodyObjectAddress,
+    pub story: BodyObjectStory,
+    pub paragraph: usize,
+    pub bytes: Range<usize>,
+    pub replacement: &'a str,
 }
 
 pub struct ReplaceHeaderFooterText<'a> {
@@ -393,6 +424,8 @@ pub struct DocumentPage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PagePicture {
+    pub owner: Option<BodyObjectAddress>,
+    pub inline: bool,
     pub bounds: PageRect,
     pub png: Vec<u8>,
 }

@@ -44,6 +44,19 @@ $installed = & ./scripts/Install-NativeEditorPortable.ps1 `
 
 새 버전은 폴더 이동이 완료된 뒤에 실행 경로로 사용할 수 있다. 게시 전에 설치가 중단되면 기존 버전에서 계속 작업할 수 있다. 강제로 프로세스를 종료하면 해당 실행의 스테이징 폴더가 남을 수 있다. 새로 설치를 시도하면 별도 스테이징 폴더를 사용한다. 이전 버전으로 돌아갈 때는 기존 실행 파일 경로를 사용한다.
 
+## 업무 가져오기 CLI
+
+패키지 생성 시 `-IncludeWorkspaceCommandLine`을 지정하면 `jueony-workspace.exe`가 해시 검증 대상에 포함된다. `-IncludeCommandLine`으로 추가하는 문서 CLI와 함께 사용할 수 있다. 설치 결과의 `WorkspaceCommandLineExecutable`에서 설치된 경로를 얻는다.
+
+```powershell
+& $installed.WorkspaceCommandLineExecutable --help
+& $installed.WorkspaceCommandLineExecutable preview $exportAbsolutePath
+& $installed.WorkspaceCommandLineExecutable import $exportAbsolutePath $profileAbsolutePath $reviewedDigest
+& $installed.WorkspaceCommandLineExecutable inspect $profileAbsolutePath
+```
+
+격리 검수에서는 합성 익스포트와 worktree의 전용 임시 대상 폴더를 사용한다. 미리보기의 업무 요약과 SHA-256을 확인한 뒤 가져오기 인수로 전달한다.
+
 ## PDF 참고자료
 
 기본 휴대 키트에서 PDF 참고자료를 쓰려면 신뢰할 수 있는 로컬 `pdftotext.exe`와 실행에 필요한 DLL을 준비한다. 키트 생성 시 `-PopplerDirectory`와 별도로 확보한 `-ExpectedPopplerManifestSha256`을 함께 지정하면 준비 파일이 선택 의존성으로 복사된다. 입력은 하위 폴더가 없는 디렉터리다. `pdftotext.exe`, 필요한 DLL, `THIRD_PARTY_NOTICES.txt`, `poppler.json`을 준비한다. 매니페스트는 `{"schema":1,"files":[{"name":"pdftotext.exe","sha256":"…"}]}` 형식으로, 자신을 제외한 전체 파일의 SHA-256을 나열한다. 키트 생성기가 읽는 입력은 로컬 파일이며 도구를 다운로드하지 않는다.

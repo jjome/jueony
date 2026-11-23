@@ -60,9 +60,21 @@ HWP와 HWPX 모두 원본 파일 재열기, 복구본 게시와 복원, 같은 �
 
 고정 기준은 `6f4eed9a41ea7ab6de0c52b6d09370e91e3f21ac`이다. 구조 SHA-256은 `3c1ed9f08cfe412d5b968a4a7451dd0fb0ab00c6b106feee61555166abd41429`이다. Windows GNU 오프라인 `native_multipage_storage`에서 분할 사례와 기존 다쪽 회귀를 함께 검증했다. 실행 및 손실 보고 로그는 `build/nr-17/split-table`에 있다.
 
+## Windows 읽기 전용·공유 잠금·접근 거절
+
+기준 `99561837e62327a7ec3cf5919ed6f786397c01dd`에서 Windows 전용 통합 테스트 2개를 실행했다. 두 테스트는 각각 임시 합성 HWP와 HWPX를 생성한다.
+
+| 조건 | 관측 결과 |
+| --- | --- |
+| 읽기 전용 속성 | 열기 성공, 저장 `PermissionDenied`. 속성과 원본 바이트가 유지된다. |
+| 배타적 공유 잠금 | 열기 `ReadFailed`, 저장 `WriteFailed`. 임시 출력이 남지 않고 잠금 해제 직후 원본 바이트가 일치한다. 이후 정상 저장과 재열기가 된다. |
+| 원본·게시된 복구본 읽기 DACL 거절 | 직접 읽기 Win32 오류 5. 원본 열기와 저장은 `PermissionDenied`, 복구본 읽기와 같은 ID 게시는 누락과 구별되는 오류를 반환한다. 임시 게시 파일이 남지 않는다. DACL 복원 후 두 파일의 바이트가 일치하며 같은 ID 게시, 원본 연결 없는 복구, 사본 저장·재열기가 성공한다. |
+
+`cargo test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --test native_windows_file_permissions -- --nocapture`로 테스트를 빌드했다. Codex 샌드박스 안에서 실행하면 이 환경의 DACL이 읽기를 거절하지 않아 ACL 사례가 실패했다. 동일 바이너리를 Windows 호스트에서 `TEMP`와 `TMP`를 worktree의 `build/nr-17/windows-permissions/profiles` 절대 경로로 둔 뒤 `--nocapture`로 실행해 2개 모두 통과했다. 로그는 `build/nr-17/windows-permissions/host-permissions.log`에 있다.
+
 ## NR-17 기본 자동 검증 마감 기준
 
-- 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다.
+- 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다. Windows 권한 회귀는 DACL이 적용되는 호스트에서 재실행한다.
 - 비표시 Windows 데스크톱에서 두 형식의 강제 종료 후 시작 모달, 원본 연결 없는 복구, 새 사본 저장·재열기를 확인한다. 게시 실패 후 기존 초안 유지와 같은 ID 재시도 회귀는 `580915e7`에서 확인했으며 마감 후보에 포함해 재실행한다.
 - 중첩·겹침·행 단위 분할의 합성 시료에서 허용된 사본은 구조 지문을 유지하고, 알려진 손실은 typed 오류와 사용자 안내로 거절하며 원본과 기존 대상을 보호한다.
 

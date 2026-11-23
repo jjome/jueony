@@ -78,7 +78,7 @@ impl WindowState {
 mod tests {
     use super::*;
     use super::super::window_tabs_test::{click_table_cell, shortcut};
-    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions};
+    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -87,7 +87,13 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Mode { Apply, Stale, Integer, GroupedDecimal, FormulaApply, FormulaCancel }
+    enum Mode {
+        Apply,
+        Stale,
+        Format { precision: TablePrecision, grouped: bool, expected: &'static str },
+        FormulaApply,
+        FormulaCancel,
+    }
 
     struct Driver {
         preview: *const RefCell<Preview>,
@@ -139,7 +145,15 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
             let result = std::panic::catch_unwind(|| {
                 for extension in ["hwp", "hwpx"] {
-                    for mode in [Mode::Apply, Mode::Stale, Mode::Integer, Mode::GroupedDecimal] {
+                    let formats = [
+                        (TablePrecision::Integer, "1234", "1,234"),
+                        (TablePrecision::OneDecimal, "1234.5", "1,234.5"),
+                        (TablePrecision::TwoDecimals, "1234.46", "1,234.46"),
+                    ].into_iter().flat_map(|(precision, plain, grouped)| [
+                        Mode::Format { precision, grouped: false, expected: plain },
+                        Mode::Format { precision, grouped: true, expected: grouped },
+                    ]);
+                    for mode in [Mode::Apply, Mode::Stale].into_iter().chain(formats) {
                         exercise(extension, mode);
                         assert_eq!(unsafe { GetThreadLocale() }, test_locale);
                         let mut message = MSG::default();
@@ -279,48 +293,61 @@ mod tests {
             assert_eq!(preview.text_snapshot().unwrap().text, "old");
             (preview.page_with_version().unwrap().0, preview.calculation_target().unwrap())
         };
+        let original_bytes = std::fs::read(&path).unwrap();
 
         DRIVER.with(|driver| driver.replace(Some(Driver { preview: &preview, mode, attempts: 0, observed: false })));
         assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
         let approval = dialog::approve_calculation(owner, &|formula, format| {
             preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
-        }).unwrap().unwrap();
+        }).unwrap();
         let _ = unsafe { KillTimer(Some(owner), 221) };
-        assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+        if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
+            unsafe { DestroyWindow(owner) }.unwrap();
+            panic!("calculation modal did not complete its expected checks");
+        }
+        let approval = approval.unwrap();
 
         let mut preview = preview.borrow_mut();
         let apply = preview.apply_calculation(target, &approval.formula, approval.format, &approval.value);
         let current = preview.page_with_version().unwrap().0;
         let expected = match mode {
             Mode::Apply => "3.00",
-            Mode::Integer => "1234",
-            Mode::GroupedDecimal => "1,234.5",
+            Mode::Format { expected, .. } => expected,
             _ => "old",
         };
         match mode {
-            Mode::Apply | Mode::Integer | Mode::GroupedDecimal => {
+            Mode::Apply | Mode::Format { .. } => {
                 apply.unwrap();
                 assert_eq!(current.revision, original.revision + 1);
                 preview.restore_history(false);
                 assert_eq!(preview.text_snapshot().unwrap().text, "old");
+                let undone = preview.page_with_version().unwrap().0;
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, undone);
                 preview.restore_history(true);
                 assert_eq!(preview.text_snapshot().unwrap().text, expected);
             }
             Mode::Stale => {
                 assert_eq!(apply, Err(DocumentError::StaleVersion));
                 assert_eq!(current, original);
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, original);
             }
             Mode::FormulaApply | Mode::FormulaCancel => unreachable!("formula scenarios dispatch the editor menu"),
         }
-        preview.save_file().unwrap();
+        let output = folder.path().join(format!("result.{extension}"));
+        preview.save_new_file(output.clone()).unwrap();
+        assert!(std::fs::read(&path).unwrap() == original_bytes, "calculation changed the input file");
         unsafe { DestroyWindow(owner) }.unwrap();
         let mut editor = jueony_editor_native::open();
-        let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+        let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
         let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
         let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
         assert_eq!(editor.cell_paragraph(reopened, cell(0)).unwrap(), "2");
         assert_eq!(editor.cell_paragraph(reopened, cell(1)).unwrap(), expected);
         assert_eq!(editor.cell_paragraph(reopened, cell(2)).unwrap(), "");
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        assert!(layout.pages[0].text.iter().any(|run| run.text == expected));
     }
 
     unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -356,10 +383,9 @@ mod tests {
         let mode = DRIVER.with(|driver| driver.borrow().as_ref().map(|driver| driver.mode));
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
         let (expression, expected) = match mode {
-            Some(Mode::Integer) => (w!("=1234.4"), "1234"),
-            Some(Mode::GroupedDecimal) => (w!("=1234.5"), "1,234.5"),
+            Some(Mode::Format { expected, .. }) => (w!("=1234.46"), expected),
             _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
-            _ => (w!("=A1+1"), "3.00"),
+            _ => (w!("=SUM(A1,1)"), "3.00"),
         };
         let click = |id: u16| {
             let Ok(button) = (unsafe { GetDlgItem(Some(dialog), id.into()) }) else { return false };
@@ -367,19 +393,30 @@ mod tests {
             true
         };
         let observed = (|| {
-            match mode {
-                Some(Mode::Integer) if !click(dialog::INTEGER) => return false,
-                Some(Mode::GroupedDecimal) if !click(dialog::ONE_DECIMAL) || !click(dialog::GROUP_THOUSANDS) => return false,
-                _ => {}
+            if let Some(Mode::Format { precision, grouped, .. }) = mode {
+                let selected = match precision {
+                    TablePrecision::Integer => click(dialog::INTEGER),
+                    TablePrecision::OneDecimal => click(dialog::ONE_DECIMAL),
+                    TablePrecision::TwoDecimals => true,
+                };
+                if !selected || grouped && !click(dialog::GROUP_THOUSANDS) { return false; }
             }
             if !set(expression) { return false; }
             press(dialog::PREVIEW.into());
-            if !label().is_some_and(|text| text.contains(expected)) { return false; }
+            if !label().is_some_and(|text| {
+                if formula { text.contains(expected) } else { text == format!("결과  {expected}") }
+            }) { return false; }
             if !formula {
                 if !click(dialog::GROUP_THOUSANDS) { return false; }
                 press(IDOK.0 as usize);
                 if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
                 if !click(dialog::GROUP_THOUSANDS) { return false; }
+                if !set(w!("=1234,46")) { return false; }
+                press(dialog::PREVIEW.into());
+                if !label().is_some_and(|text| text == "계산할 수 없습니다.") { return false; }
+                if !set(expression) { return false; }
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
             }
             if !set(w!("=A1+2")) { return false; }
             press(IDOK.0 as usize);

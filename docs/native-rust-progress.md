@@ -55,7 +55,7 @@
 | <a id="nr-06"></a>NR-06 | HWP·HWPX 저장·재열기 | [NR-03](#nr-03) · [NR-05](#nr-05) | ☑ 완료 | ☑ 완료 | — | 첫 HWP/HWPX 파일 경로에서 모달 선택·취소, 디스크 저장, 외부 변경 거절, 별도 프로세스 재열기 완료. 복구·복합 형식은 NR-17. · [Windows 편집기·저장 검사](evidence/native-rust/nr-02-nr-06-editor-windows.md) · [Windows 파일 선택·재실행 검증](evidence/native-rust/nr-06-file-dialog-windows.md) |
 | <a id="nr-07"></a>NR-07 | PDF·미리보기·인쇄 | [NR-05](#nr-05) · [NR-06](#nr-06) | ◐ 진행 | ◐ 부분 | — | 전체 쪽 PDF 내보내기와 Windows 인쇄 명령을 연결하고 설정 해석·래스터·GDI 좌표를 검증. 실제 프린터 큐 및 미리보기 비교 대기. · [Windows PDF 출력·저장 검사](evidence/native-rust/nr-07-wrapper-pdf-windows.md) · [Windows 선택 쪽 인쇄](evidence/native-rust/nr-07-print-windows.md) |
 | <a id="nr-08"></a>NR-08 | 새 문서 한글 2024 비교 | [NR-04](#nr-04) · [NR-06](#nr-06) · [NR-07](#nr-07) | ◐ 진행 | ◐ 부분 | — | Jueony 새 A4 2쪽·한글 표·두 형식 재열기·PDF 생성 확인. 독립 한글 2024 재편집과 출력 비교 대기. · [두 쪽 새 문서·PDF 비교 입력](evidence/native-rust/nr-08-authoring-case.md) |
-| <a id="nr-09"></a>NR-09 | 네이티브 성능 실측 | [NR-02](#nr-02) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 두 쪽 HWP/HWPX 라이브러리 기준과 셀 적중의 본문·그림 복제 제거. 창·입력 지연·대형 문서와 한글/레거시 비교 진행 중. · [Windows 릴리스 첫 성능 기준](evidence/native-rust/nr-09-release-baseline.md) · [표 셀 조회와 그림 배치](evidence/native-rust/nr-05-cell-geometry.md) |
+| <a id="nr-09"></a>NR-09 | 네이티브 성능 실측 | [NR-02](#nr-02) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | Windows x64 release에서 30회 창·첫 프레임·입력·두 형식 열기·줌/스크롤 측정. 프로세스 시작·유휴 메모리·대형 문서·한글 및 레거시 비교 진행 중. · [Windows 라이브러리 기준](evidence/native-rust/nr-09-release-baseline.md) · [실제 Windows 창·화면 응답](../apps/editor-native/.dosa/window_performance_test.md) |
 
 <a id="phase-2"></a>
 ### 2단계 · 본문·표·문서 수명 확장

@@ -17,3 +17,5 @@
 Windows 모달 검증은 화면으로 전환하지 않는 별도 데스크톱의 소유 창에서 실행한다. 기본값, 잘못된 줄 수, 초과한 총 칸 수, 수정 후 Enter, Esc·취소·닫기, 소유 창의 비활성화와 복귀를 확인한다. [Windows 테스트 데스크톱 API](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-createdesktopw)
 
 **편집 → 표 만들기**에서 현재 본문에 표를 만든다. 생성 후 실제 조판이 반환한 첫 셀에서 입력을 시작한다. 앱에서 2×3 표, 첫 셀 한글 입력, HWP와 HWPX 재열기, 입력과 구조의 차례별 Undo를 확인했다. 편집기 107개가 통과한 `build/rhwp-wrap/test-editor-table-create-workflow.log` SHA-256은 `9ad597416dfcf1b15bee3979b6d807cd32b3c4d355747c0af73d13e00674ac6d`다. 격리 데스크톱에서 별도 실행한 Win32 모달 검사 `build/rhwp-wrap/test-insert-table-dialog-desktop.log` SHA-256은 `1c31dca4d5163edae33a98895057ce24ecbc4eae78f719e824066a42472a92d8`다.
+
+별도 비활성 Windows 데스크톱을 만드는 검사는 `--features native-isolated-desktop-tests`와 테스트 실행 옵션 `--ignored`로 선택한다. 일반 Windows 회귀에서는 이 데스크톱 생성 권한을 요구하지 않는다.

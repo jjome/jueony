@@ -208,17 +208,6 @@ fn native_template() -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::c_void;
-    use std::ptr::null;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItemTextW,
-        GetWindow, IsDialogMessageW, KillTimer, MSG, PostQuitMessage, SetTimer, WINDOW_EX_STYLE,
-        WM_KEYDOWN, WS_OVERLAPPEDWINDOW,
-    };
-    use windows::core::BOOL;
-
     #[test]
     fn table_axes_and_total_are_bounded() {
         assert_eq!(parse_axis(" 2 "), Some(2));
@@ -236,6 +225,22 @@ mod tests {
     fn rejects_a_missing_owner() {
         assert!(matches!(insert_table_dimensions(HWND::default()), Err(InsertTableDialogError::InvalidOwner)));
     }
+
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod desktop_tests {
+    use super::*;
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VIRTUAL_KEY, VK_ESCAPE, VK_RETURN};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, GW_ENABLEDPOPUP, GW_OWNER, GWLP_USERDATA, GetDlgItemTextW,
+        GetWindow, IsDialogMessageW, KillTimer, MSG, PostQuitMessage, SetTimer, WINDOW_EX_STYLE,
+        WM_KEYDOWN, WS_OVERLAPPEDWINDOW,
+    };
+    use windows::core::BOOL;
 
     #[test]
     #[ignore = "requires Windows permission to create an inactive test desktop"]

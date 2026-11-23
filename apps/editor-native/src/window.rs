@@ -1969,6 +1969,10 @@ fn pressed(key: u16) -> bool {
 #[path = "recovery_process_test.rs"]
 mod recovery_process_test;
 
+#[cfg(all(test, feature = "native-window-performance"))]
+#[path = "window_performance_test.rs"]
+mod window_performance_test;
+
 #[cfg(test)]
 mod tests {
     use super::*;

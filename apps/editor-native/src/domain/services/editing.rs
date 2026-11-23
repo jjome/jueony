@@ -109,6 +109,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style(&document.document, paragraph)
     }
 
+    pub(crate) fn paragraph_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.paragraph_style_declarations(&document.document)
+    }
+
     pub(crate) fn set_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         style_id: u8,

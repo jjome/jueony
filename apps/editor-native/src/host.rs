@@ -91,6 +91,10 @@ impl Host {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.editing.paragraph_style_declarations(self.current_document(version)?)
+    }
+
     pub(crate) fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

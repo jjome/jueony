@@ -1,7 +1,7 @@
 use ::rhwp::model::{
-    document::Section,
+    document::{DocInfo, Section},
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, TabDef, TabItem},
+    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::serialize_para_shape;
 use ::rhwp::DocumentCore;
@@ -125,6 +125,16 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        let resources = &self.core.document().doc_info;
+        resources.styles.iter().take(usize::from(u8::MAX) + 1).enumerate()
+            .filter(|(_, style)| style.style_type == 0 && style_references_exist(resources, style))
+            .map(|(id, style)| {
+                let name = if style.local_name.is_empty() { &style.english_name } else { &style.local_name };
+                (id as u8, name.clone())
+            }).collect()
+    }
+
     pub(crate) fn body_paragraph_style(&self, target: BodyParagraph) -> Result<u8, EditDocumentError> {
         supported_shape(&self.core, target)?;
         Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
@@ -143,13 +153,12 @@ impl EngineDocument {
         let previous_style = resources.styles.get(usize::from(paragraph.style_id))
             .filter(|style| style.style_type == 0)
             .ok_or(EditDocumentError::UnsupportedContent)?;
-        if paragraph.style_id == style_id {
-            return Ok(applied(target, false));
-        }
-        if resources.para_shapes.get(usize::from(style.para_shape_id)).is_none()
-            || resources.char_shapes.get(usize::from(style.char_shape_id)).is_none()
+        if !style_references_exist(resources, style) || !style_references_exist(resources, previous_style)
         {
             return Err(EditDocumentError::UnsupportedContent);
+        }
+        if paragraph.style_id == style_id {
+            return Ok(applied(target, false));
         }
         let original = &document.sections[target.section];
         let mut expected = copy_section_model(original);
@@ -309,6 +318,11 @@ impl EngineDocument {
     }
 }
 
+fn style_references_exist(resources: &DocInfo, style: &Style) -> bool {
+    usize::from(style.para_shape_id) < resources.para_shapes.len()
+        && usize::from(style.char_shape_id) < resources.char_shapes.len()
+}
+
 fn matches_section(expected: &mut Section, actual: &Section, paragraph: usize, allows_reflow: bool) -> bool {
     if allows_reflow {
         let Some(after) = actual.paragraphs.get(paragraph) else { return false };
@@ -386,6 +400,23 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn paragraph_style_rejects_missing_definition_resources() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞📝뒤").unwrap();
+        let original = document.body_paragraph_style(BODY).unwrap();
+        let target = document.paragraph_style_declarations().iter()
+            .find(|(id, name)| *id != original && name == "본문").unwrap().0;
+        document.core.document_mut().doc_info.styles[usize::from(target)].char_shape_id = u16::MAX;
+        let resource_state = document_resource_state(document.core.document());
+        let section = section_model_digest(&document.core.document().sections[0]);
+        assert!(!document.paragraph_style_declarations().iter().any(|(id, _)| *id == target));
+        assert_eq!(document.set_body_paragraph_style(BODY, target), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.body_paragraph_style(BODY), Ok(original));
+        assert_eq!(section_model_digest(&document.core.document().sections[0]), section);
+        assert!(document_resource_state(document.core.document()) == resource_state);
+    }
 
     #[test]
     fn ordinary_paragraph_style_preserves_direct_formatting_and_roundtrips() {

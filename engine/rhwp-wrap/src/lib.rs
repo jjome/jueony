@@ -847,6 +847,10 @@ impl Document {
         self.inner.body_paragraph_style(paragraph)
     }
 
+    pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.paragraph_style_declarations()
+    }
+
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
     }

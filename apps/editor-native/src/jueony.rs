@@ -91,6 +91,11 @@ impl Jueony {
         self.host.paragraph_style(version, paragraph)
     }
 
+    /// Lists stored paragraph-style IDs and display names for this revision.
+    pub fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.host.paragraph_style_declarations(version)
+    }
+
     /// Applies an existing paragraph style to one body paragraph.
     /// Reapplying its current style leaves the version unchanged.
     pub fn set_paragraph_style(

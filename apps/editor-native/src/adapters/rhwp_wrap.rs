@@ -306,6 +306,10 @@ impl DocumentEngine for RhwpWrap {
         document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
     }
 
+    fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Ok(document.paragraph_style_declarations())
+    }
+
     fn set_paragraph_style(
         &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
     ) -> Result<bool, DocumentError> {

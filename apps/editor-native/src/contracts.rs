@@ -93,6 +93,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_style(
         &self, _: &mut Self::Document, _: Paragraph, _: u8,
     ) -> Result<bool, DocumentError> {

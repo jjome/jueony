@@ -94,3 +94,81 @@ fn split_fixture(format: DocumentFormat) -> Vec<u8> {
         DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
     }).unwrap()
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn merged_header_copy_cannot_select_its_source_or_consume_undo() {
+    on_test_desktop("SplitMergedHeading", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/split-merged-heading.hwpx")).unwrap();
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("merged-header.{extension}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let original = editor.open_document(&bytes).unwrap();
+            let normalized = editor.encode_document(original, format).unwrap();
+            let before = {
+                state.open_document_path(hwnd, input.clone());
+                let mut preview = state.preview.borrow_mut();
+                assert_eq!(preview.page_count().unwrap(), 2);
+                assert!(preview.page().unwrap().merged_cells.iter().any(|cell| cell.row == 0 && cell.column == 0));
+                assert!(click_run(&mut preview, "병합제목"), "the source can be selected as a merged cell");
+                assert!(!preview.cell_has_focus(), "the merged heading must not become a plain text cell");
+
+                assert!(preview.browse_page(PageDirection::Next).unwrap());
+                let page = preview.page().unwrap();
+                let repeated = page.text.iter().find(|run| run.text == "병합제목").unwrap().bounds;
+                assert!(!page.merged_cells.iter().any(|cell| cell.row == 0));
+                let resolver = editor.cell_view_resolver(original).unwrap();
+                let hit = resolver.hit(1, repeated.x + repeated.width / 2.0, repeated.y + repeated.height / 2.0);
+                assert!(hit.is_none(), "an alternate hit route must reject the copy");
+                let before = preview.page_with_version().unwrap().0;
+                assert!(!click_run(&mut preview, "병합제목"));
+                assert!(!preview.can_edit_table_span(true));
+                preview.edit_table_span(true);
+                assert_eq!(preview.page_with_version().unwrap().0, before);
+                assert!(click_run(&mut preview, "마지막자료"));
+                state.sync_active_tsf(&mut preview);
+                before
+            };
+            unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('Z' as usize)), None) };
+
+            let undo_path = scratch.path().join(format!("merged-undo.{extension}"));
+            let result_path = scratch.path().join(format!("merged-edit.{extension}"));
+            {
+                let mut preview = state.preview.borrow_mut();
+                let edited = preview.page_with_version().unwrap().0;
+                assert_eq!(edited.revision, before.revision + 1);
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0.revision, edited.revision + 1);
+                let undone = preview.page_with_version().unwrap().0;
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, undone);
+                preview.save_new_file(undo_path.clone()).unwrap();
+                assert_eq!(std::fs::read(undo_path).unwrap(), normalized);
+                preview.restore_history(true);
+                assert_eq!(preview.page_with_version().unwrap().0.revision, edited.revision + 2);
+                preview.save_new_file(result_path.clone()).unwrap();
+            }
+            let reopened = editor.open_document(&std::fs::read(result_path).unwrap()).unwrap();
+            let layout = editor.page_layout(reopened, 0..2).unwrap();
+            let table = editor.tables(reopened, Paragraph { section: 0, index: 36 }).unwrap()[0];
+            assert!(layout.pages[0].merged_cells.iter().any(|cell| cell.table == table && cell.row == 0));
+            assert!(layout.pages[1].text.iter().any(|run| run.text == "병합제목"));
+            assert!(!layout.pages[1].merged_cells.iter().any(|cell| cell.row == 0));
+            let cell = CellParagraph { table, row: 11, column: 0, paragraph: 0 };
+            let changed = editor.cell_paragraph(reopened, cell).unwrap();
+            assert_eq!(changed.replace('Z', ""), "마지막자료");
+            assert_eq!(changed.matches('Z').count(), 1);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}

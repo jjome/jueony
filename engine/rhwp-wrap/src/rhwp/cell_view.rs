@@ -18,6 +18,21 @@ impl EngineDocument {
         let encoded = self.core.hit_test_native(page, x, y).ok()?;
         let (root, path, scalar, caret) = parse_hit(&encoded)?;
         let mut table = body_table(&self.core, root)?;
+        if let &[(_, index, _)] = path.as_slice() {
+            let cell = table.cells.get(index)?;
+            if cell.row_span > 1 || cell.col_span > 1 {
+                // Native hits can name the model cell of a repeated or cut
+                // frame. Only a complete frame on its owner page can select it.
+                let matching = self.view_table_regions(page, root, &[]).into_iter().filter(|region| {
+                    region.row == cell.row && region.column == cell.col
+                        && x >= region.bounds.x && x < region.bounds.x + region.bounds.width
+                        && y >= region.bounds.y && y < region.bounds.y + region.bounds.height
+                }).count();
+                if caret.page_index != page || matching != 1 {
+                    return None;
+                }
+            }
+        }
         let mut owners = Vec::new();
         for (index, &(_, cell, paragraph)) in path.iter().enumerate() {
             let cell = table.cells.get(cell)?;

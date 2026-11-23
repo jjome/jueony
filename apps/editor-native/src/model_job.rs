@@ -15,6 +15,8 @@ pub(crate) enum ModelOutput {
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     AnthropicRewrite(Vec<u8>),
+    GeminiRewrite(Vec<u8>),
+    HyperClovaRewrite(Vec<u8>),
 }
 
 type ModelResult = Result<ModelOutput, ModelFailure>;
@@ -73,6 +75,23 @@ impl ModelJob {
         })
     }
 
+    pub(crate) fn spawn_gemini_rewrite(
+        provider: GeminiGenerateContent, selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
+        })
+    }
+
+    pub(crate) fn spawn_hyperclova_rewrite(
+        provider: HyperClovaChatCompletions, selection: ModelSelection, prompt: String,
+        consent: NetworkConsent, key: Arc<ApiKey>,
+    ) -> io::Result<Self> {
+        Self::spawn_tool_rewrite_with(selection, prompt, consent, move |request, cancellation| {
+            provider.generate_body_tools(request, &key, cancellation, REQUEST_TIMEOUT)
+        })
+    }
+
     pub(crate) fn spawn_tool_rewrite_with(
         selection: ModelSelection, prompt: String, consent: NetworkConsent,
         complete: impl FnOnce(GenerationRequest<'_>, &Cancellation) -> Result<Vec<u8>, ModelFailure> + Send + 'static,
@@ -81,6 +100,10 @@ impl ModelJob {
             let output = match selection.provider() {
                 ProviderId::OpenAiResponses => ModelOutput::OpenAiRewrite,
                 ProviderId::AnthropicMessages => ModelOutput::AnthropicRewrite,
+                ProviderId::GeminiGenerateContent => ModelOutput::GeminiRewrite,
+                ProviderId::HyperClovaChatCompletions if HyperClovaChatCompletions::supports_body_tools(&selection) => {
+                    ModelOutput::HyperClovaRewrite
+                }
                 _ => return Err(ModelFailure::InvalidModel),
             };
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };

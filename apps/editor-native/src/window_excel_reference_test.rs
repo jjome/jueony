@@ -4,7 +4,7 @@ use super::*;
 mod workbook_fixture;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Case { Approved, Cancelled, OtherChat, ReplacedWorkbook, InvalidWorkbook }
+enum Case { Approved, Cancelled, OtherChat, ChangedModel, ReplacedWorkbook, InvalidWorkbook }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop"]
@@ -50,7 +50,7 @@ fn exercise_dispatch() {
         excluded: &["숨김", "이전", "48000.00", "미선택"],
     };
 
-    for case in [Approved, Cancelled, OtherChat, ReplacedWorkbook, InvalidWorkbook] {
+    for case in [Approved, Cancelled, OtherChat, ChangedModel, ReplacedWorkbook, InvalidWorkbook] {
         store.refresh().unwrap();
         store.apply(WorkspaceCommand::SwitchThread { workspace, thread: first }).unwrap();
         store.set_chat_model(workspace, first, store.state().revision(), Some(model.clone())).unwrap();
@@ -76,6 +76,10 @@ fn exercise_dispatch() {
                 OtherChat => competing.apply(WorkspaceCommand::SwitchThread {
                     workspace, thread: second,
                 }).is_ok(),
+                ChangedModel => competing.set_chat_model(
+                    workspace, first, competing.state().revision(),
+                    Some(ModelSelection::anthropic("claude-excel-later".into()).unwrap()),
+                ).is_ok(),
                 ReplacedWorkbook => std::fs::write(&source, &changed).is_ok(),
                 _ => true,
             };
@@ -90,8 +94,8 @@ fn exercise_dispatch() {
         if case == Approved {
             let pending = state.model_job.borrow_mut().take().expect("approved Excel worker");
             unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let crate::model_job::ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
-            else { panic!("expected reference text response") };
+            let ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            else { panic!("expected a text response to the approved XLSX reference") };
             assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(),
                 (model.clone(), "합성 질문".to_owned()));

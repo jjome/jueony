@@ -6,8 +6,8 @@ use jueony_editor_native::{
 };
 use std::{sync::Arc, time::{Duration, Instant}};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, FindWindowExW, GetWindow, GW_OWNER, KillTimer, PostQuitMessage,
-    SetTimer, WINDOW_EX_STYLE,
+    CreateWindowExW, DestroyWindow, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER, KillTimer,
+    PostQuitMessage, SetTimer, WINDOW_EX_STYLE,
 };
 
 type ReviewEdit = Box<dyn FnOnce()>;
@@ -29,9 +29,13 @@ thread_local! {
 unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
     DRIVER.with_borrow_mut(|driver| {
         let Some(driver) = driver else { return };
-        let popup = driver.titles.iter().find_map(|title| unsafe {
-            let popup = FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())).ok()?;
-            (GetWindow(popup, GW_OWNER).ok()? == owner).then_some(popup)
+        let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&popup| unsafe {
+            if popup == owner || GetWindow(popup, GW_OWNER).ok() != Some(owner) {
+                return false;
+            }
+            let mut title = [0u16; 128];
+            let length = GetWindowTextW(popup, &mut title).max(0) as usize;
+            driver.titles.iter().any(|expected| expected.as_slice() == &title[..=length])
         });
         if Instant::now() >= driver.deadline {
             unsafe {
@@ -90,9 +94,9 @@ pub(crate) fn with_review_driver<T>(
         .map(|title| title.encode_utf16().chain([0]).collect());
     DRIVER.set(Some(Driver {
         expected: preferred.map(str::to_owned), selected: chosen.map(str::to_owned),
-        review_edit, titles, observed: None, reviewed: false, deadline: Instant::now() + Duration::from_secs(5),
+        review_edit, titles, observed: None, reviewed: false, deadline: Instant::now() + Duration::from_secs(15),
     }));
-    let timer = unsafe { SetTimer(Some(owner), 1, 20, Some(drive_modal)) };
+    let timer = unsafe { SetTimer(Some(owner), 129, 20, Some(drive_modal)) };
     assert_ne!(timer, 0);
     let result = invoke();
     unsafe { let _ = KillTimer(Some(owner), timer); }

@@ -128,3 +128,49 @@ cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest
 구현 커밋 `7694b24e832021d536ba46f5e9e793c082eb3167`에서 비활성 데스크톱과 WinHTTP 루프백 검사 1개가 통과했다. 7개 시나리오는 확인 거절, 슬롯 범위 밖, 같은 슬롯에 서로 다른 ID, 중복 ID, 승인 후 취소, 승인 후 수동 입력으로 인한 오래된 승인, 정상 적용과 앱 Undo를 다뤘다. 첫 실행에서 테스트 창의 기본 제공자가 OpenAI로 남아 있어 Claude까지 도달하지 못했고, 테스트에 Claude 활성 선택을 지정해 다시 실행했다.
 
 실행 경로는 `build/rhwp-wrap/agent-review-batch-probe`의 `build-claude-rewrite.ps1`과 `run-claude-rewrite.ps1`이다. `claude-test.log`의 SHA-256은 `6a7d0ad063e827e780d0b3af0db748b148883d2bb141e587880b3a981d4a3a45`다. 동일 바이너리의 `agent_review::tests:: model_job::tests::` 회귀 검사 19개도 통과했으며 `claude-regression.log`의 SHA-256은 `4f22b1bc8e6dd49ce636a8443ee20f748f2671ee67d4a3044affd720a0a23331`이다.
+
+## 06:09 Gemini GenerateContent 단일 슬롯 응답 후보
+
+`AgentToolPort::receive_gemini_response`는 기존 GenerateContent 계약으로 후보 하나의 완료 상태 `STOP`, `model` 역할, `parts`의 `functionCall`과 객체형 `args`를 읽는다. Gemini에서 호출 ID는 선택 필드다. ID가 없으면 실제 로컬 회차에 대응하는 식별자를 사용하며, 제공자가 보낸 ID가 있으면 기존 포트의 중복 검사에 넘긴다. Claude의 `tool_use`·`input`과 OpenAI의 `function_call`·JSON 문자열 `arguments`는 각 디코더를 유지한다. [Google GenerateContent](https://ai.google.dev/api/generate-content) · [Google FunctionCall](https://ai.google.dev/api/caching#FunctionCall)
+
+합성 후보의 권한은 한 응답의 `replace_body_text` 호출 하나와 사용자 선택 슬롯 `0`이다. 일반 텍스트와 서명 메타데이터는 편집 입력으로 쓰이지 않는다. 미완료·차단·중복 호출·잘못된 슬롯·다른 회차의 응답·취소는 승인이나 적용으로 이어지지 않는다. 실제 Gemini 서비스, 키, 도구 등록 요청, 메뉴 연결은 이 응답 포트 검증 범위에 포함되지 않는다.
+
+고정 Windows GNU 캐시에서 `pwsh -File build/rhwp-wrap/agent-review-batch-probe/verify-gemini-wire.ps1`을 실행해 19개 검사가 통과했다. 새 Gemini 검사 2개는 ID가 없는 연속 회차, 지연·중복·차단·미완료, 승인 전 무변경, 승인 후 취소 및 한 단계 Undo를 검증했다. 같은 폴더의 `gemini-wire-test.log` SHA-256은 `569aed498f7eec5c4ef045554899cc7950da239feba9da0a50badf5dda29c5f9`이다. Cargo 재현에는 `agent_review::tests::` 필터를 사용한다.
+
+## 06:29 Gemini 재작성 메뉴의 WinHTTP 연결
+
+Gemini 재작성은 `functionDeclarations`와 `parametersJsonSchema`에 `replace_body_text` 하나를 등록한다. 도구 모드는 `ANY`이며 허용 함수 목록도 같은 도구 하나다. 스키마는 정수 슬롯 0과 교체 문자열을 요구한다. 서버 응답의 도구와 슬롯은 적용 전에 로컬에서 다시 검증한다. 완료 응답은 기존 승인 포트를 거쳐 명시 확인 뒤 Win32 메시지 큐에 들어간다. 일반 Gemini 질문은 도구가 없는 기존 텍스트 요청을 사용한다. [Google 함수 선언 및 호출 설정](https://ai.google.dev/api/caching#FunctionDeclaration)
+
+작업 06의 증거 커밋 `d27f2e5cbffebf29d5dc2ef3fea093b99cb4050c`는 일반 AI 메뉴의 합성 Gemini 재작성에서 `prompt.ends_with("ABCD")`가 간헐적으로 실패했다고 기록한다. 중간 후보 `546f8bb2`는 19회 통과했고 글상자 통합 후보 `0c8ac4c5`는 2회 통과·2회 실패했다. 새 하니스는 전송 전 캐럿·선택과 실제 WinHTTP JSON의 선택 본문을 따로 단언해 두 지점을 구분한다. 작업 06 후보의 원인과 글상자 병합의 인과관계는 여전히 미확인이다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/gemini-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration --nocapture
+```
+
+실제 실행은 `build/rhwp-wrap/agent-review-batch-probe`의 `build-gemini-rewrite.ps1`과 `run-gemini-rewrite.ps1`을 사용했다. 비활성 Win32의 일반 프롬프트 대조와 재작성 6개 시나리오가 통과했다. 재작성은 확인 거절, 미완료, 범위 밖 슬롯, 확인 후 취소, 확인 뒤 수동 편집으로 오래된 승인, 정상 적용과 Undo를 검사했다. 원본 파일도 바뀌지 않았다. WinHTTP는 로컬 합성 서버만 사용했다. `gemini-test.log`의 SHA-256은 `41b6743e62e11a29e74ca503ae9b2d1cd9455b7d2f7e3eb8668ee4f4a3b70dc3`이다.
+
+동일 바이너리의 기존 `native_model_agent_menu_integration` 필터는 별도 비활성 창에서 4회 통과했다. 작업 06의 단언 실패는 이 후보의 재실행에서 나타나지 않았다. `gemini-existing-menu-1.log`부터 `gemini-existing-menu-4.log`가 실행 결과를 보관한다. `agent_review::tests:: model_job::tests::` 회귀 검사도 21개 통과했다. `gemini-rewrite-regression.log`의 SHA-256은 `fd653b548769a7b5828652ecae83edc8b6b2d24aa78f6100852bd4a8257e05a1`이다.
+
+## 06:49 HyperCLOVA HCX-005 함수 호출
+
+후보는 공식 예제에서 확인한 `HCX-005`에 범위를 좁혔다. Chat Completions v3의 `tools[].function.parameters`와 객체형 `toolChoice`를 사용한다. 도구 요청에는 `maxTokens: 2048`을 설정하고 `thinking`을 생략한다. 성공 응답은 서비스 상태 `20000`, `finishReason: "tool_calls"`와 assistant 메시지의 `toolCalls[].function.arguments` 객체를 확인한다. 호출 하나와 슬롯 0, 교체 문자열만 허용한다. [NAVER Cloud 함수 호출 명세](https://api.ncloud-docs.com/docs/en/clovastudio-chatcompletionsv3-fc)
+
+기존 일반 요청과 `HCX-007` 및 `HCX-DASH-002`의 재작성은 기존 텍스트 처리와 로컬 검토 규칙을 유지한다. 이번 검증은 비활성 Win32 창과 `127.0.0.1`의 합성 WinHTTP 서버만 사용했다. 실제 계정, 키 저장소, 외부 추론은 사용하지 않았다.
+
+```powershell
+cargo test --offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/hyperclova-rewrite-target --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests -- --ignored --exact window::window_model_agent_test::window_hyperclova_agent_test::native_hyperclova_rewrite_winhttp_integration --nocapture
+```
+
+`build/rhwp-wrap/agent-review-batch-probe`의 `build-hyperclova-rewrite.ps1`과 `run-hyperclova-rewrite.ps1`로 일반 질문 대조 및 7개 재작성 시나리오가 통과했다. 확인 거절, 미완료, 범위 밖 슬롯, 필터 거절, 확인 후 취소와 수동 편집으로 오래된 승인을 검사했다. 정상 적용은 앱 Undo 한 번으로 돌아왔고 입력 파일은 보존됐다. `hyperclova-test.log` SHA-256은 `95ca81e39dcd18ee710d36ec117e4661479365455ce277e44561c2b5d7ef92e3`이다. 같은 바이너리에서 `agent_review::tests:: model_job::tests::` 21개가 통과했다. `hyperclova-regression.log` SHA-256은 `298f1159ec3d7dfb34e9ffaa850ffd11ccd6af262208028c6513be79ba450381`이다.
+
+## 07:09 네 제공자 결합 검증
+
+`codex/jueony-four-provider-validation`은 10번 후보 `8b1e235f`에서 시작해 HyperCLOVA 후보 `430b684f`를 `82c6b95b`로 적용했다. 창 import 충돌에서는 기준 후보의 `TableDateStep`과 HyperCLOVA 어댑터를 모두 유지했다.
+
+동일 Win32 앱 테스트 바이너리에서 네 제공자의 로컬 루프백 승인·취소 경로와 XLSX 참고 자료 연결을 실행한다. HyperCLOVA 일반 프롬프트는 HCX-005, HCX-007, HCX-DASH-002에 대해 전송 JSON 및 텍스트 응답과 문서 보존을 비교한다. 오래된 모델 검사는 전송 승인 화면이 열린 상태에서 별도 저장소 핸들로 같은 채팅의 모델을 갱신한 뒤 기존 승인이 요청을 시작하지 않는지 본다.
+
+검증은 임시 문서·업무 폴더, 메모리의 합성 키, 비활성 데스크톱 및 로컬 루프백을 사용한다. 실제 계정 검증 시 제공자별 도구 지원 모델과 해당 API 권한, 키·과금 및 승인된 전송 주소가 필요하다. 기관 환경에서는 망과 문서 전송 정책을 확인하고 비민감 사본으로 검증한다. 합성 결과만으로 실제 계정별 응답 호환성이나 기관 승인 조건을 충족했다고 판단할 수 없다.
+
+`pwsh -File build/rhwp-wrap/four-provider-build.ps1`과 `-TestOnly`로 고정 Windows GNU 테스트 바이너리를 빌드했다. 첫 컴파일에서 기준 후보가 추가한 `pdf_tool` 테스트 필드를 보완했다. 첫 묶음 실행은 OpenAI 선택 본문 단언과 기존 메뉴의 모달 탐지에서 실패했다. 모달 드라이버를 소유 창의 활성 팝업 기준으로 변경하고 전송 직전 선택과 실제 전송 텍스트 진단을 추가했다. 실패가 재현된 원인은 확정하지 못했다. 최초 로그는 `four-provider-first.log`, `four-provider-first-stderr.log`에 보관했다.
+
+`pwsh -File build/rhwp-wrap/four-provider-separate.ps1`에서 6개를 개별 프로세스로 실행해 모두 통과했다. `pwsh -File build/rhwp-wrap/four-provider-run.ps1`로 최초와 같은 단일 프로세스 순차 묶음을 재실행해 OpenAI·Claude·Gemini·HyperCLOVA, 오래된 모델 거절이 포함된 기존 메뉴, XLSX 참고 자료 검사가 모두 통과했다. `four-provider-win32.log`의 SHA-256은 `133b721640596b5ac12cb0ca05d84b9faeb3411f6e694ad019a1009c0347311f`다. 승인·워커 회귀 검사 21개의 로그 `four-provider-regression.log` SHA-256은 `b059c4143587407366f1d99e056e2de47c5086e59e7f84b88fb44fc7cc03bd75`다. 경로는 모두 `build/rhwp-wrap` 아래다.

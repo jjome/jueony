@@ -1098,6 +1098,12 @@ impl Document {
         self.inner.can_insert_page_break(at)
     }
 
+    /// Splits inside a plain body paragraph and starts a new section with the
+    /// current section's page setup. The resulting caret is at the new start.
+    pub fn insert_section_break(&mut self, at: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.insert_section_break(at)
+    }
+
     /// Atomically replace nonempty, disjoint UTF-8 ranges in editable body
     /// paragraphs. Every range refers to the document before the first edit.
     /// The return value counts ranges whose text changed.

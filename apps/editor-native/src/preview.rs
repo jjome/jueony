@@ -260,6 +260,23 @@ impl Preview {
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
 
+    pub(crate) fn insert_section_break(&mut self) -> bool {
+        let Ok((version, at)) = self.body_insertion() else {
+            self.show_notice("본문 문단 안에 캐럿을 놓고 구역을 나누세요.");
+            return false;
+        };
+        match self.editor.insert_section_break(version, at) {
+            Ok(receipt) => {
+                self.apply_edit(Ok(receipt));
+                true
+            }
+            Err(_) => {
+                self.show_notice("현재 위치에서 구역을 나눌 수 없습니다.");
+                false
+            }
+        }
+    }
+
     pub(crate) fn body_insertion(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         if self.cell_focus.is_some() || self.active_cell_view().is_some() || self.selected_bytes()?.is_some() {
             return Err(DocumentError::InvalidRange);

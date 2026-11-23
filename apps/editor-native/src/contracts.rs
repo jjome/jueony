@@ -163,6 +163,10 @@ pub(crate) trait DocumentEngine {
         first: Paragraph,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn insert_section_break(
+        &self, document: &mut Self::Document, at: TextPosition,
+    ) -> Result<TextPosition, DocumentError>;
+
     fn insert_table(
         &self,
         document: &mut Self::Document,

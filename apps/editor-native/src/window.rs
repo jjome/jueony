@@ -553,6 +553,7 @@ impl WindowState {
             MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
+            MenuCommand::InsertSectionBreak => self.insert_section_break(hwnd),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
@@ -1467,6 +1468,20 @@ impl WindowState {
                 invalidate(hwnd);
             }
         }
+    }
+
+    fn insert_section_break(&self, hwnd: HWND) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 구역을 나누세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| {
+            if preview.insert_section_break() {
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+            }
+        });
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
@@ -2464,6 +2479,10 @@ mod recovery_process_test;
 #[cfg(all(test, feature = "native-window-performance"))]
 #[path = "window_performance_test.rs"]
 mod window_performance_test;
+
+#[cfg(test)]
+#[path = "window_section_break_test.rs"]
+mod window_section_break_test;
 
 #[cfg(test)]
 mod tests {

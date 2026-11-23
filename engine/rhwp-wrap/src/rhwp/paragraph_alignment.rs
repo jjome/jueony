@@ -137,6 +137,59 @@ impl EngineDocument {
             }).collect()
     }
 
+    pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
+        if name.is_empty() || name.trim() != name || name.encode_utf16().count() > 80
+            || name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        let source = resources.styles.get(usize::from(source)).filter(|style| style.style_type == 0)
+            .ok_or(EditDocumentError::InvalidRange)?;
+        if resources.styles.iter().any(|style| style.local_name == name || style.english_name == name) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if !style_references_exist(resources, source) || !doc_info_can_rebuild(document) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = u8::try_from(resources.styles.len()).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let added = Style {
+            raw_data: None,
+            local_name: name.to_owned(),
+            english_name: String::new(),
+            style_type: 0,
+            next_style_id: id,
+            lang_id: 1042,
+            para_shape_id: source.para_shape_id,
+            char_shape_id: source.char_shape_id,
+            lock_form: false,
+        };
+        let mut planned = resources.clone();
+        planned.styles.push(added.clone());
+        planned.raw_stream_dirty = true;
+        let expected = document_resource_state_with_doc_info(document, &planned);
+        let sections = other_section_state(document, usize::MAX);
+        let raw = resources.raw_stream.as_deref().map(bytes_digest);
+        let seal = resources.raw_provenance.clone();
+        self.atomic_edit(|core| {
+            // An unused definition does not change layout. Applying it later
+            // goes through the normal style command and rebuilds that section.
+            let resources = &mut core.document_mut().doc_info;
+            resources.styles.push(added);
+            resources.raw_stream_dirty = true;
+            let document = core.document();
+            if document_resource_state(document) != expected
+                || other_section_state(document, usize::MAX) != sections
+                || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
+                || document.doc_info.raw_provenance != seal
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(id)
+        })
+    }
+
     pub(crate) fn body_paragraph_style(&self, target: BodyParagraph) -> Result<u8, EditDocumentError> {
         supported_shape(&self.core, target)?;
         Ok(structurally_editable_paragraph(&self.core, target)?.style_id)
@@ -452,6 +505,33 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn new_paragraph_style_reuses_stored_shapes_in_both_formats() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        document.core.insert_text_native(0, 0, 0, "앞📝뒤").unwrap();
+        document.core.apply_para_format_native(0, 0, r#"{"indent":1200}"#).unwrap();
+        let source = document.body_paragraph_style(BODY).unwrap();
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let resources = &document.core.document().doc_info;
+            let definition = resources.styles[usize::from(source)].clone();
+            let counts = (resources.styles.len(), resources.para_shapes.len(), resources.char_shapes.len());
+            assert_ne!(document.core.document().sections[0].paragraphs[0].para_shape_id, definition.para_shape_id);
+            let id = document.create_paragraph_style(source, "저장 모양 📝").unwrap();
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let resources = &reopened.core.document().doc_info;
+            let added = &resources.styles[usize::from(id)];
+            assert_eq!(added.local_name, "저장 모양 📝");
+            assert_eq!(added.next_style_id, id);
+            assert_eq!(added.para_shape_id, definition.para_shape_id);
+            assert_eq!(added.char_shape_id, definition.char_shape_id);
+            assert_eq!((resources.styles.len(), resources.para_shapes.len(), resources.char_shapes.len()),
+                (counts.0 + 1, counts.1, counts.2));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(source));
+            assert_eq!(reopened.body_paragraph_geometry(BODY).unwrap().indent, 1200);
+        }
+    }
 
     #[test]
     fn paragraph_style_rejects_missing_definition_resources() {

@@ -333,6 +333,10 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.paragraph_style_declarations())
     }
 
+    fn create_paragraph_style(&self, document: &mut Document, source: u8, name: &str) -> Result<u8, DocumentError> {
+        document.create_paragraph_style(source, name).map_err(edit_error)
+    }
+
     fn set_paragraph_style(
         &self, document: &mut Document, paragraph: Paragraph, style_id: u8,
     ) -> Result<bool, DocumentError> {

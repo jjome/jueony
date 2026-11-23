@@ -73,6 +73,13 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn create_paragraph_style(
+        &mut self, version: DocumentVersion, source: u8, name: &str,
+    ) -> Result<(DocumentVersion, u8), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_paragraph_style(doc, version, source, name)
+    }
+
     pub(crate) fn set_paragraph_style(
         &mut self, version: DocumentVersion, paragraph: Paragraph, style_id: u8,
     ) -> Result<DocumentVersion, DocumentError> {

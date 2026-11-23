@@ -85,6 +85,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn create_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<u8, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_style(
         &self, _: &mut Self::Document, _: Paragraph, _: u8,
     ) -> Result<bool, DocumentError> {

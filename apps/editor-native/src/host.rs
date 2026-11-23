@@ -29,6 +29,10 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    #[cfg(windows)]
+    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
+        Ok(self.current_document(version)?.engine_document())
+    }
     pub(crate) fn open() -> Self {
         Self {
             editing: Editing::new(factory::give()),

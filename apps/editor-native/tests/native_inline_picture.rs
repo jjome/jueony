@@ -40,3 +40,60 @@ fn picture_edit_and_history_preserve_visible_png_in_both_formats() {
         assert!(picture.bounds.x > 0.0 && picture.bounds.y > 0.0);
     }
 }
+
+#[test]
+fn stored_picture_selection_requires_the_exact_file_workspace_and_owner() {
+    use jueony_editor_native::view_preferences::{
+        BodyPictureAddress, StoredPictureSelection, ViewPreferences, ViewPreferencesError, ViewPreferencesStore,
+    };
+    use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore};
+    use std::fs;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut workspace_store = WorkspaceStore::open(scratch.path()).unwrap();
+    let mut workspace = |name| match workspace_store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
+        WorkspaceChange::WorkspaceCreated(id) => id,
+        _ => panic!("expected a workspace"),
+    };
+    let a = workspace("합성 A");
+    let b = workspace("합성 B");
+    let mut editor = open();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let blank = editor.create_document().unwrap();
+    let picture = editor.insert_inline_png(blank, at, PageLength(2400), PageLength(1200), &png_fixture()).unwrap();
+    for (suffix, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+        let file = scratch.path().join(format!("synthetic.{suffix}"));
+        let bytes = editor.encode_document(picture, format).unwrap();
+        fs::write(&file, &bytes).unwrap();
+        let file = fs::canonicalize(file).unwrap();
+        let original = editor.open_file(file.clone()).unwrap();
+        let store = ViewPreferencesStore::open_document(scratch.path(), a, &file).unwrap();
+        let foreign = ViewPreferencesStore::open_document(scratch.path(), b, &file).unwrap();
+        let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+        let owner = (0..8).find_map(|control| {
+            let owner = BodyPictureAddress { section: 0, paragraph: 0, control };
+            StoredPictureSelection::capture(fingerprint, &editor, original, owner).ok().map(|selection| (owner, selection))
+        }).expect("direct inline picture");
+        let (address, selected) = owner;
+        assert!(matches!(StoredPictureSelection::capture(fingerprint, &editor, original,
+            BodyPictureAddress { control: 999, ..address }), Err(ViewPreferencesError::InvalidEntry)));
+        store.save_document_picture_state(&store.load().unwrap(), ViewPreferences::ActualSize, None, selected).unwrap();
+        editor.close_document(original).unwrap();
+        let reopened = editor.open_file(file.clone()).unwrap();
+        let saved = ViewPreferencesStore::open_document(scratch.path(), a, &file).unwrap().load().unwrap();
+        let restored = saved.picture_selection().unwrap();
+        assert_eq!(restored.restore(fingerprint, &editor, reopened).unwrap(), address);
+        assert!(foreign.load().unwrap().picture_selection().is_none());
+        assert!(matches!(restored.restore(foreign.cell_document_fingerprint(&bytes).unwrap(), &editor, reopened),
+            Err(ViewPreferencesError::DocumentChanged)));
+        let other_blank = editor.create_document().unwrap();
+        let changed = editor.insert_inline_png(other_blank, at, PageLength(4800), PageLength(1200), &png_fixture()).unwrap();
+        let changed_bytes = editor.encode_document(changed, format).unwrap();
+        let changed = editor.open_document(&changed_bytes).unwrap();
+        assert!(matches!(restored.restore(fingerprint, &editor, changed),
+            Err(ViewPreferencesError::DocumentChanged)));
+        assert!(matches!(restored.restore(store.cell_document_fingerprint(&changed_bytes).unwrap(), &editor, changed),
+            Err(ViewPreferencesError::DocumentChanged)));
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+    }
+}

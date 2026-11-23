@@ -11,8 +11,10 @@ use serde_json::{Value, json};
 use super::{
     AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationRequest,
     HyperClovaChatCompletions, ModelFailure, ModelSelection, NetworkConsent, OpenAiResponses,
-    ProviderId, ProviderPort, winhttp::active_test_requests,
+    ProviderId, ProviderPort, reference_data::fixtures::{EXCERPT, LABEL, PREFIX, approved_data},
+    winhttp::active_test_requests,
 };
+use crate::DocumentFormat;
 
 const FAKE_KEY: &str = "synthetic-local-test-secret";
 const TIMEOUT: Duration = Duration::from_secs(4);
@@ -225,6 +227,102 @@ fn hyperclova_wire_returns_typed_safety_length_and_provider_failures() {
 }
 
 #[test]
+#[ignore = "requires Windows loopback access"]
+fn approved_citation_stays_in_a_separate_user_data_block_at_all_four_providers() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    const PROMPT: &str = "승인한 \"질문\"\n둘째 줄";
+    for (model, format) in test_models().into_iter().zip([
+        DocumentFormat::Hwp, DocumentFormat::Hwpx, DocumentFormat::Hwp, DocumentFormat::Hwpx,
+    ]) {
+        let provider = model.provider();
+        let response = match provider {
+            ProviderId::OpenAiResponses => completion(json!([{
+                "type":"message", "role":"assistant", "status":"completed",
+                "content":[{"type":"output_text","text":"합성 결과"}],
+            }])),
+            ProviderId::AnthropicMessages => json!({
+                "type":"message","role":"assistant","stop_reason":"end_turn",
+                "content":[{"type":"text","text":"합성 결과"}],
+            }).to_string(),
+            ProviderId::GeminiGenerateContent => json!({
+                "candidates":[{"finishReason":"STOP","content":{"role":"model","parts":[{"text":"합성 결과"}]}}],
+            }).to_string(),
+            ProviderId::HyperClovaChatCompletions => json!({
+                "status":{"code":"20000"},
+                "result":{"finishReason":"stop","message":{"role":"assistant","content":"합성 결과"}},
+            }).to_string(),
+        };
+        let (port, server) = mock(move |observed, mut stream| {
+            for field in ["instructions", "system", "systemInstruction", "developer", "tools"] {
+                assert!(observed.body.get(field).is_none(), "unexpected request field {field}");
+            }
+            let (messages, block_field, block_type, expected_path) = match provider {
+                ProviderId::OpenAiResponses => (&observed.body["input"], "content", Some("input_text"), "/v1/responses"),
+                ProviderId::AnthropicMessages => (&observed.body["messages"], "content", Some("text"), "/v1/messages"),
+                ProviderId::GeminiGenerateContent => (&observed.body["contents"], "parts", None, "/v1beta/models/gemini-synthetic:generateContent"),
+                ProviderId::HyperClovaChatCompletions => (&observed.body["messages"], "content", Some("text"), "/v3/chat-completions/HCX-005"),
+            };
+            assert_eq!(observed.line, format!("POST {expected_path} HTTP/1.1"));
+            let messages = messages.as_array().unwrap();
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0]["role"], "user");
+            let parts = messages[0][block_field].as_array().unwrap();
+            assert_eq!(parts.len(), 2);
+            for part in parts {
+                assert_eq!(part.get("type").and_then(Value::as_str), block_type);
+            }
+            assert_eq!(parts[0]["text"], PROMPT);
+            let data: Value = serde_json::from_str(parts[1]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(data, json!({
+                "type":"jueony_reference_data",
+                "citations":[{
+                    "label": LABEL,
+                    "location":{"kind":"body","section":0,"paragraph":0},
+                    "bytes":{"start":PREFIX.len(),"end":PREFIX.len()+EXCERPT.len()},
+                    "excerpt": EXCERPT,
+                }],
+            }));
+            reply(&mut stream, "200 OK", "", response.as_bytes()).unwrap();
+        });
+        let approval = NetworkConsent::from_user_approval(&model);
+        let request = GenerationRequest { selection: &model, prompt: PROMPT, consent: Some(&approval) };
+        let references = approved_data(&model, format);
+        let runtime = test_provider(provider, port);
+        let result = runtime.generate_with_references(request, references, &key(), &Cancellation::default(), TIMEOUT);
+        server.join().unwrap();
+        assert_eq!(result.unwrap().text, "합성 결과");
+        assert_released();
+    }
+}
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn a_reference_payload_for_another_model_or_provider_cannot_open_a_connection() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let listener = listener();
+    listener.set_nonblocking(true).unwrap();
+    let selected = selected("new-synthetic-model");
+    let port = listener.local_addr().unwrap().port();
+    let runtime = OpenAiResponses::loopback(port);
+    let consent = NetworkConsent::from_user_approval(&selected);
+    let request = || GenerationRequest { selection: &selected, prompt: "사용자 질문", consent: Some(&consent) };
+    for approved in [
+        ModelSelection::openai("approved-model".into()).unwrap(),
+        ModelSelection::anthropic(selected.name().to_owned()).unwrap(),
+    ] {
+        let references = approved_data(&approved, DocumentFormat::Hwp);
+        let err = runtime.generate_with_references(request(), references, &key(), &Cancellation::default(), TIMEOUT).unwrap_err();
+        assert_eq!(err, ModelFailure::ReferenceApprovalMismatch);
+    }
+    let no_consent = GenerationRequest { consent: None, ..request() };
+    let references = approved_data(&selected, DocumentFormat::Hwpx);
+    let err = runtime.generate_with_references(no_consent, references, &key(), &Cancellation::default(), TIMEOUT).unwrap_err();
+    assert_eq!(err, ModelFailure::ConsentRequired);
+    assert!(matches!(listener.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock));
+    assert_released();
+}
+
+#[test]
 fn consent_and_cancellation_preflight_never_open_a_connection() {
     let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let listener = listener();
@@ -383,6 +481,15 @@ fn test_models() -> [ModelSelection; 4] {
     ]
 }
 
+fn test_provider(provider: ProviderId, port: u16) -> Box<dyn ProviderPort> {
+    match provider {
+        ProviderId::OpenAiResponses => Box::new(OpenAiResponses::loopback(port)),
+        ProviderId::AnthropicMessages => Box::new(AnthropicMessages::loopback(port)),
+        ProviderId::GeminiGenerateContent => Box::new(GeminiGenerateContent::loopback(port)),
+        ProviderId::HyperClovaChatCompletions => Box::new(HyperClovaChatCompletions::loopback(port)),
+    }
+}
+
 fn key() -> ApiKey {
     ApiKey::new(FAKE_KEY.to_owned()).unwrap()
 }
@@ -396,13 +503,7 @@ fn generate(
 ) -> Result<super::GenerationOutcome, ModelFailure> {
     let approval = NetworkConsent::from_user_approval(selection);
     let request = GenerationRequest { selection, prompt, consent: Some(&approval) };
-    match selection.provider() {
-        ProviderId::OpenAiResponses => OpenAiResponses::loopback(port).generate(request, &key(), cancellation, timeout),
-        ProviderId::AnthropicMessages => AnthropicMessages::loopback(port).generate(request, &key(), cancellation, timeout),
-        ProviderId::GeminiGenerateContent => GeminiGenerateContent::loopback(port).generate(request, &key(), cancellation, timeout),
-        ProviderId::HyperClovaChatCompletions => HyperClovaChatCompletions::loopback(port)
-            .generate(request, &key(), cancellation, timeout),
-    }
+    test_provider(selection.provider(), port).generate(request, &key(), cancellation, timeout)
 }
 
 fn completion(output: Value) -> String {

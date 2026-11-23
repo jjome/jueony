@@ -15,6 +15,8 @@ mod hyperclova;
 #[cfg(windows)]
 mod openai;
 #[cfg(windows)]
+mod reference_data;
+#[cfg(windows)]
 #[path = "../model_credentials.rs"]
 pub mod model_credentials;
 #[cfg(windows)]
@@ -27,6 +29,8 @@ pub use gemini::GeminiGenerateContent;
 pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
 pub use openai::OpenAiResponses;
+#[cfg(windows)]
+pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]
 mod tests;
 
@@ -150,6 +154,24 @@ impl GenerationRequest<'_> {
         }
         Ok(())
     }
+
+    #[cfg(windows)]
+    fn encode_references(&self, references: Option<ModelReferenceData>) -> Result<Option<String>, ModelFailure> {
+        references.map(|references| references.encode(self.selection)).transpose()
+    }
+
+    #[cfg(windows)]
+    fn user_message_content(&self, references: Option<ModelReferenceData>) -> Result<serde_json::Value, ModelFailure> {
+        use serde_json::json;
+
+        Ok(match self.encode_references(references)? {
+            None => json!(self.prompt),
+            Some(data) => json!([
+                { "type": "text", "text": self.prompt },
+                { "type": "text", "text": data },
+            ]),
+        })
+    }
 }
 
 pub struct GenerationOutcome {
@@ -182,6 +204,19 @@ pub trait ProviderPort {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure>;
+
+    /// Sends a separately approved set of citations as user-role reference data.
+    #[cfg(windows)]
+    fn generate_with_references(
+        &self,
+        _request: GenerationRequest<'_>,
+        _references: ModelReferenceData,
+        _key: &ApiKey,
+        _cancellation: &Cancellation,
+        _timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        Err(ModelFailure::ReferenceDataUnsupported)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -189,6 +224,9 @@ pub enum ModelFailure {
     InvalidModel,
     InvalidCredential,
     ConsentRequired,
+    ReferenceApprovalMismatch,
+    ReferenceDataUnsupported,
+    InvalidReferenceData,
     InvalidPrompt,
     InvalidTimeout,
     Cancelled,
@@ -212,6 +250,9 @@ impl fmt::Display for ModelFailure {
             InvalidModel => output.write_str("선택한 모델 이름을 확인하세요."),
             InvalidCredential => output.write_str("API 키 형식을 확인하세요."),
             ConsentRequired => output.write_str("선택한 모델의 외부 연결을 승인해야 합니다."),
+            ReferenceApprovalMismatch => output.write_str("모델과 전송 주소의 인용문 승인을 다시 확인하세요."),
+            ReferenceDataUnsupported => output.write_str("선택한 모델 연결은 참고 자료 인용문을 지원하지 않습니다."),
+            InvalidReferenceData => output.write_str("승인한 인용문을 모델 요청 형식으로 준비할 수 없습니다."),
             InvalidPrompt => output.write_str("요청 내용과 크기를 확인하세요."),
             InvalidTimeout => output.write_str("모델 요청 시간 제한이 올바르지 않습니다."),
             Cancelled => output.write_str("모델 요청을 취소했습니다."),

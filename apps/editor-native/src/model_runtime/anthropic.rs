@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
+    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
     ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
 };
 
@@ -39,12 +39,37 @@ impl ProviderPort for AnthropicMessages {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, None, key, cancellation, timeout)
+    }
+
+    fn generate_with_references(
+        &self,
+        request: GenerationRequest<'_>,
+        references: ModelReferenceData,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, Some(references), key, cancellation, timeout)
+    }
+}
+
+impl AnthropicMessages {
+    fn generate_request(
+        &self,
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::AnthropicMessages)?;
+        let content = request.user_message_content(references)?;
         let payload = serde_json::to_vec(&json!({
             "model": request.selection.name(),
-            "messages": [{ "role": "user", "content": request.prompt }],
+            "messages": [{ "role": "user", "content": content }],
             "max_tokens": MAX_OUTPUT_TOKENS,
             "stream": false,
         })).map_err(|_| ModelFailure::InvalidPrompt)?;

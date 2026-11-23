@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
+    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
     ProviderPort, RequestBudget,
     winhttp::{Endpoint, post_json},
 };
@@ -39,12 +39,47 @@ impl ProviderPort for OpenAiResponses {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, None, key, cancellation, timeout)
+    }
+
+    fn generate_with_references(
+        &self,
+        request: GenerationRequest<'_>,
+        references: ModelReferenceData,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, Some(references), key, cancellation, timeout)
+    }
+}
+
+impl OpenAiResponses {
+    fn generate_request(
+        &self,
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
+        let input = match request.encode_references(references)? {
+            None => json!(request.prompt),
+            Some(data) => json!([{
+                "type": "message",
+                "role": "user",
+                "content": [
+                    { "type": "input_text", "text": request.prompt },
+                    { "type": "input_text", "text": data },
+                ],
+            }]),
+        };
         let payload = serde_json::to_vec(&json!({
             "model": request.selection.name(),
-            "input": request.prompt,
+            "input": input,
             "store": false,
             "stream": false,
             "max_output_tokens": MAX_OUTPUT_TOKENS,

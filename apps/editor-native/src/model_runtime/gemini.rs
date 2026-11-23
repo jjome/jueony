@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ProviderId,
+    ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData, ProviderId,
     ProviderPort, RequestBudget, winhttp::{Endpoint, post_json},
 };
 
@@ -38,11 +38,39 @@ impl ProviderPort for GeminiGenerateContent {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, None, key, cancellation, timeout)
+    }
+
+    fn generate_with_references(
+        &self,
+        request: GenerationRequest<'_>,
+        references: ModelReferenceData,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        self.generate_request(request, Some(references), key, cancellation, timeout)
+    }
+}
+
+impl GeminiGenerateContent {
+    fn generate_request(
+        &self,
+        request: GenerationRequest<'_>,
+        references: Option<ModelReferenceData>,
+        key: &ApiKey,
+        cancellation: &Cancellation,
+        timeout: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::GeminiGenerateContent)?;
+        let mut parts = vec![json!({ "text": request.prompt })];
+        if let Some(data) = request.encode_references(references)? {
+            parts.push(json!({ "text": data }));
+        }
         let payload = serde_json::to_vec(&json!({
-            "contents": [{ "role": "user", "parts": [{ "text": request.prompt }] }],
+            "contents": [{ "role": "user", "parts": parts }],
             "generationConfig": { "candidateCount": 1, "maxOutputTokens": MAX_OUTPUT_TOKENS },
         })).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;

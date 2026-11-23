@@ -294,6 +294,32 @@ impl Preview {
         Some(changed)
     }
 
+    pub(crate) fn cell_has_focus(&self) -> bool {
+        self.cell_focus.is_some()
+    }
+
+    pub(crate) fn move_table_cell(&mut self, backwards: bool) {
+        let Some(source) = self.cell_focus.map(|cell| cell.caret.paragraph) else { return };
+        let Some(page) = self.page.as_ref() else { return };
+        let current = (source.row, source.column);
+        let same_table = page.table_cells.iter().filter(|cell| cell.table == source.table);
+        let candidate = if backwards {
+            same_table.filter(|cell| (cell.row, cell.column) < current).max_by_key(|cell| (cell.row, cell.column))
+        } else {
+            same_table.filter(|cell| (cell.row, cell.column) > current).min_by_key(|cell| (cell.row, cell.column))
+        };
+        let Some(target) = candidate else {
+            return self.show_notice(if backwards { "이 쪽에서 표의 첫 셀입니다." } else { "이 쪽에서 표의 마지막 셀입니다." });
+        };
+        let paragraph = CellParagraph { row: target.row, column: target.column, paragraph: 0, ..source };
+        let caret = CellTextPosition { paragraph, byte: 0 };
+        if self.editor.cell_caret_rect(self.version, caret).is_ok_and(|geometry| geometry.page_index == page.index) {
+            self.set_cell_selection(caret, 0);
+        } else {
+            self.show_notice("다음 표 셀의 편집 위치를 확인할 수 없습니다.");
+        }
+    }
+
     fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {
         if self.cell_focus.is_some() {
             return Ok(None);

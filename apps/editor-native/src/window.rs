@@ -26,7 +26,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
     VK_ADD, VK_B, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
-    VK_SUBTRACT, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
+    VK_SUBTRACT, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -820,6 +820,7 @@ impl WindowState {
                 || workspace_shortcut(key, control, shift)
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
+                || (key == VK_TAB.0 && !control && self.cell_has_focus() && !self.tsf_is_composing())
             {
                 return false;
             }
@@ -827,6 +828,10 @@ impl WindowState {
         !self.file_prompt.get() && self.tsf.try_borrow().ok().is_some_and(|tsf| {
             tsf.as_ref().is_some_and(|tsf| tsf.route_key(message).unwrap_or(false))
         })
+    }
+
+    fn cell_has_focus(&self) -> bool {
+        self.preview.try_borrow().is_ok_and(|preview| preview.cell_has_focus())
     }
 
     fn route_find_dialog(&self, message: &MSG) -> bool {
@@ -1175,6 +1180,13 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_TAB.0 && !control && self.cell_has_focus() {
+            if !self.tsf_is_composing() {
+                self.cancel_text_drag(hwnd);
+                self.run_edit_key(hwnd, |preview| preview.move_table_cell(shift));
+            }
+            return true;
+        }
         if let Some(command) = file_shortcut(key, control, shift) {
             if state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_file_command(hwnd, command);
@@ -2188,6 +2200,33 @@ mod tests {
         window.draw_initial_frame().unwrap();
         let (_, carets) = window.state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
         assert_eq!(carets[0].position, 4);
+
+        let version = window.state.preview.borrow().text_snapshot().unwrap().version;
+        let mut saved = [0; 256];
+        unsafe { GetKeyboardState(&mut saved).unwrap() };
+        let mut keys = saved;
+        keys[VK_CONTROL.0 as usize] = 0;
+        keys[VK_SHIFT.0 as usize] = 0;
+        unsafe {
+            SetKeyboardState(&keys).unwrap();
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_TAB.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&saved).unwrap();
+        }
+        assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().paragraph,
+            DocumentSourceLocation::Cell(CellParagraph { column: 1, ..cell }));
+        assert!(window.state.tsf.borrow().as_ref().unwrap().staging_view().0.is_empty());
+
+        keys[VK_SHIFT.0 as usize] = 0x80;
+        unsafe {
+            SetKeyboardState(&keys).unwrap();
+            SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_TAB.0.into())), Some(LPARAM(1)));
+            SetKeyboardState(&saved).unwrap();
+        }
+        let preview = window.state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Cell(cell));
+        assert_eq!(snapshot.text, "셀😀한끝");
+        assert_eq!(snapshot.version, version);
     }
 
     fn verify_page_setup_command(window: &Window) {

@@ -5,7 +5,7 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
     DocumentVersion, EditReceipt, FormatBodyText, PageLayout, Paragraph,
-    ReplaceCellText, ReplaceText, TableAddress, TextPosition,
+    ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TextPosition,
 };
 use std::ops::Range;
 use std::path::PathBuf;
@@ -111,6 +111,24 @@ impl Jueony {
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
+    }
+
+    pub fn section_page_setup(
+        &self,
+        version: DocumentVersion,
+        section: usize,
+    ) -> Result<SectionPageSetup, DocumentError> {
+        self.host.section_page_setup(version, section)
+    }
+
+    /// Updates a supported section's paper stock, orientation and margins in one history entry.
+    pub fn set_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_setup(version, section, setup)
     }
 
     /// Returns actual engine geometry for a valid body position at the current version.

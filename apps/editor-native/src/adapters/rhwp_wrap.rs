@@ -1,8 +1,8 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat, DocumentPage,
-    FontSlant, FontWeight, PageLayout, PageRect,
-    PageTextRun, Paragraph, TableAddress, TableCellRegion, TextPosition, TextRange,
+    FontSlant, FontWeight, PageLayout, PageLength, PageMargins, PageOrientation, PageRect,
+    PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -83,9 +83,74 @@ fn app_slant(value: rhwp_wrap::FontSlant) -> FontSlant {
     }
 }
 
+fn page_setup_error(error: rhwp_wrap::PageSetupError) -> DocumentError {
+    use rhwp_wrap::PageSetupError::*;
+    match error {
+        SectionNotFound => DocumentError::InvalidRange,
+        InvalidGeometry => DocumentError::InvalidPageGeometry,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
+fn app_page_setup(setup: rhwp_wrap::SectionPageSetup) -> SectionPageSetup {
+    let margins = setup.margins;
+    SectionPageSetup {
+        paper_width: PageLength(setup.paper_width.0),
+        paper_height: PageLength(setup.paper_height.0),
+        orientation: match setup.orientation {
+            rhwp_wrap::PageOrientation::Portrait => PageOrientation::Portrait,
+            rhwp_wrap::PageOrientation::Landscape => PageOrientation::Landscape,
+        },
+        margins: PageMargins {
+            left: PageLength(margins.left.0),
+            right: PageLength(margins.right.0),
+            top: PageLength(margins.top.0),
+            bottom: PageLength(margins.bottom.0),
+            header: PageLength(margins.header.0),
+            footer: PageLength(margins.footer.0),
+            gutter: PageLength(margins.gutter.0),
+        },
+    }
+}
+
+fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
+    let margins = setup.margins;
+    rhwp_wrap::SectionPageSetup {
+        paper_width: rhwp_wrap::PageLength(setup.paper_width.0),
+        paper_height: rhwp_wrap::PageLength(setup.paper_height.0),
+        orientation: match setup.orientation {
+            PageOrientation::Portrait => rhwp_wrap::PageOrientation::Portrait,
+            PageOrientation::Landscape => rhwp_wrap::PageOrientation::Landscape,
+        },
+        margins: rhwp_wrap::PageMargins {
+            left: rhwp_wrap::PageLength(margins.left.0),
+            right: rhwp_wrap::PageLength(margins.right.0),
+            top: rhwp_wrap::PageLength(margins.top.0),
+            bottom: rhwp_wrap::PageLength(margins.bottom.0),
+            header: rhwp_wrap::PageLength(margins.header.0),
+            footer: rhwp_wrap::PageLength(margins.footer.0),
+            gutter: rhwp_wrap::PageLength(margins.gutter.0),
+        },
+    }
+}
+
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+
+    fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
+        document.section_page_setup(section).map(app_page_setup).map_err(page_setup_error)
+    }
+
+    fn set_section_page_setup(
+        &self,
+        document: &mut Document,
+        section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_page_setup(section, engine_page_setup(setup)).map_err(page_setup_error)
+    }
 
     fn create(&self) -> Result<Document, DocumentError> {
         rhwp_wrap::new_document(NewDocument::A4Portrait).map_err(|_| DocumentError::EngineFailure)

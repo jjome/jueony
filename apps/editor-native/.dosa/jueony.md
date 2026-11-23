@@ -36,6 +36,8 @@
 
 `replace_all_body_text`는 동일한 조건에서 현재 버전의 일치 범위를 한 변경으로 바꾼다. 4,096개를 넘으면 전체 요청을 거절하고, 실제 변경 건수와 문서 버전을 반환한다. 빈 검색어와 이전 버전은 오류다. [모두 바꾸기 통합 검사](../tests/native_body_search.rs)
 
+`section_page_setup`과 `set_section_page_setup`은 현재 버전의 일반 한 단 구역에서 용지·방향·여백을 정확한 물리 단위로 조회하고 변경한다. 실제 변경 한 건을 히스토리에 기록한다. [용지 변경 통합 검사](../tests/native_page_setup.rs)
+
 ## 로컬 IPR · 열기
 
 사용 가능한 편집기를 얻는다는 의도는 `open(config)`에서 비공개 host 준비 요청, 준비 완료된 host를 넣은 값 반환 또는 준비 오류 반환의 순서로 표현한다. 생성 과정과 수명은 host의 계약이 설명한다. 각 문서 요청은 해당 서비스로 위임한다. `src/jueony.rs`의 선언·host 호출·결과 반환에 구현 근거를 연결한다. [host 조립](host.md) · [편집 서비스](domain/services/editing.md)

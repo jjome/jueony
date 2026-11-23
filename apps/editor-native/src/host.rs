@@ -8,7 +8,7 @@ use crate::history::Direction;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph,
     DocumentId, DocumentVersion, EditReceipt, FormatBodyText, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition,
+    Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup, TableAddress, TextPosition,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -165,6 +165,24 @@ impl Host {
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.layout(doc, pages)
+    }
+
+    pub(crate) fn section_page_setup(
+        &self,
+        version: DocumentVersion,
+        section: usize,
+    ) -> Result<SectionPageSetup, DocumentError> {
+        self.editing.section_page_setup(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_setup(doc, version, section, setup)
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

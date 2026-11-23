@@ -11,3 +11,5 @@
 | `source-probe.log` | `6b162f0f00c431c2a62eb83091cbf772f954787e15669b24f10eb7666f1f79d5` |
 
 로그 위치는 `build/rhwp-wrap/paper-setup-qa`다. 앱 용지 설정과 한글 비교는 후속 범위다.
+
+앱에서 현재 버전의 용지·방향·여백을 조회하고 하나의 변경으로 적용한다. 예전 버전과 무효한 여백·크기를 거절하고, 같은 값은 문서 버전을 만들지 않는다. Windows 통합 검사에서 실제 가로 쪽 크기 및 Undo/Redo, HWP·HWPX 재열기를 확인했다. `build/rhwp-wrap/test-editor-page-setup.log` SHA-256은 `9cd5171893e01552528352f1b088798b06c83e9e398781b6ebd7a4813b47047f`다. [앱 통합 검사](../../../apps/editor-native/tests/native_page_setup.rs)

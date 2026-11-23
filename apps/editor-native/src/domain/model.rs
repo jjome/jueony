@@ -155,6 +155,36 @@ pub struct FormatBodyText {
     pub format: CharacterFormat,
 }
 
+/// Exact physical length in 1/7200 inch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PageLength(pub u32);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PageOrientation {
+    Portrait,
+    Landscape,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PageMargins {
+    pub left: PageLength,
+    pub right: PageLength,
+    pub top: PageLength,
+    pub bottom: PageLength,
+    pub header: PageLength,
+    pub footer: PageLength,
+    pub gutter: PageLength,
+}
+
+/// Paper stock dimensions before orientation and the section's exact margins.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SectionPageSetup {
+    pub paper_width: PageLength,
+    pub paper_height: PageLength,
+    pub orientation: PageOrientation,
+    pub margins: PageMargins,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRect {
     pub x: f64,

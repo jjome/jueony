@@ -2,7 +2,8 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, CellEditReceipt, CellParagraph, DocumentId, DocumentVersion,
-    EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, TableAddress, TextPosition, TextRange,
+    EditReceipt, FormatBodyText, PageLayout, Paragraph, ReplaceCellText, ReplaceText, SectionPageSetup,
+    TableAddress, TextPosition, TextRange,
 };
 use std::ops::Range;
 
@@ -289,6 +290,30 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_page_setup(
+        &self,
+        document: &EngineDocument<E>,
+        section: usize,
+    ) -> Result<SectionPageSetup, DocumentError> {
+        self.engine.section_page_setup(&document.document, section)
+    }
+
+    pub(crate) fn set_section_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_setup(document, section, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn pdf(
         &self,
         document: &EngineDocument<E>,
@@ -332,6 +357,14 @@ mod tests {
     impl DocumentEngine for TestEngine {
         type Document = String;
         type Checkpoint = String;
+
+        fn section_page_setup(&self, _: &String, _: usize) -> Result<SectionPageSetup, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_page_setup(&self, _: &mut String, _: usize, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
 
         fn create(&self) -> Result<String, DocumentError> {
             Ok(String::new())

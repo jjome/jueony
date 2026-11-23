@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
+    BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind,
@@ -44,6 +45,13 @@ pub struct Preview {
     page: Option<DocumentPage>,
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
+}
+
+pub(crate) struct TableCaptionEdit {
+    version: DocumentVersion,
+    owner: BodyObjectAddress,
+    paragraph: usize,
+    pub(crate) original: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,6 +199,57 @@ impl Preview {
         let (bytes, replacement) = story_difference(original, edited);
         let updated = self.editor.replace_header_footer_text(ReplaceHeaderFooterText {
             version, address, bytes, replacement,
+        })?;
+        self.refresh_story_page(updated);
+        Ok(updated != version)
+    }
+
+    fn selected_direct_table(&self) -> Option<BodyObjectAddress> {
+        let (path, _) = self.cell_view_location()?;
+        if !path.owners().is_empty() {
+            return None;
+        }
+        let table = path.root();
+        Some(BodyObjectAddress { anchor: table.anchor, control: table.control })
+    }
+
+    pub(crate) fn table_caption_for_edit(&self) -> Result<TableCaptionEdit, DocumentError> {
+        let owner = self.selected_direct_table().ok_or(DocumentError::Unsupported)?;
+        let story = BodyObjectStory::Caption;
+        if !self.editor.body_object_owners(self.version, owner.anchor, story)?.contains(&owner) {
+            return Err(DocumentError::Unsupported);
+        }
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(self.version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(self.version, owner, story, paragraph + 1) {
+                Ok(next) => {
+                    paragraph += 1;
+                    original = next;
+                }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(TableCaptionEdit { version: self.version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_table_caption_text(
+        &mut self, capture: TableCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let TableCaptionEdit { version, owner, paragraph, original } = capture;
+        let story = BodyObjectStory::Caption;
+        if self.version != version || self.selected_direct_table() != Some(owner)
+            || self.editor.body_object_text(version, owner, story, paragraph)? != original
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&original, edited);
+        let updated = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version, owner, story, paragraph, bytes, replacement,
         })?;
         self.refresh_story_page(updated);
         Ok(updated != version)
@@ -1411,6 +1470,64 @@ fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_table_caption_rejects_approval_after_owner_switch_in_both_formats() {
+        let select = |preview: &mut Preview, table: TableAddress| {
+            for page in 0..preview.page_count().unwrap() {
+                let layout = document_page(&preview.editor, preview.version, page).unwrap();
+                if let Some(cell) = layout.table_cells.iter().find(|cell| cell.table == table) {
+                    let x = cell.bounds.x + cell.bounds.width / 2.0;
+                    let y = cell.bounds.y + cell.bounds.height / 2.0;
+                    preview.page = Some(layout);
+                    assert!(preview.begin_text_drag(x, y).is_some());
+                    assert_eq!(preview.selected_direct_table(), Some(BodyObjectAddress {
+                        anchor: table.anchor, control: table.control,
+                    }));
+                    return;
+                }
+            }
+            panic!("table has no clickable cell");
+        };
+        for (format, fixture) in [
+            (DocumentFormat::Hwp, include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let mut preview = Preview::new().unwrap();
+            let version = preview.editor.open_document(fixture).unwrap();
+            let anchor = Paragraph { section: 0, index: 1 };
+            let first = preview.editor.tables(version, anchor).unwrap()[0];
+            let receipt = preview.editor.insert_table_with_width(version, TextPosition {
+                paragraph: Paragraph { section: 0, index: 2 }, byte: 0,
+            }, 1, 1, PageLength(6_000)).unwrap();
+            let before = preview.editor.encode_document(receipt.version, format).unwrap();
+            preview.version = preview.editor.open_document(&before).unwrap();
+            let before = preview.editor.encode_document(preview.version, format).unwrap();
+            let version = preview.version;
+
+            select(&mut preview, first);
+            let approved = preview.table_caption_for_edit().unwrap();
+            assert_eq!(approved.original, "가😀다");
+            select(&mut preview, receipt.table);
+            assert_eq!(preview.apply_table_caption_text(approved, "가한글𐐷다"), Err(DocumentError::StaleVersion));
+            assert_eq!(preview.version, version);
+            assert_eq!(preview.editor.encode_document(version, format).unwrap(), before);
+            assert_eq!(preview.editor.undo(version), Err(DocumentError::HistoryUnavailable));
+
+            select(&mut preview, first);
+            let approved = preview.table_caption_for_edit().unwrap();
+            let owner = approved.owner;
+            let paragraph = approved.paragraph;
+            assert_eq!(preview.apply_table_caption_text(approved, "가한글𐐷다"), Ok(true));
+            assert_eq!(preview.version.revision, version.revision + 1);
+            let output = preview.editor.encode_document(preview.version, format).unwrap();
+            let reopened = preview.editor.open_document(&output).unwrap();
+            assert_eq!(preview.editor.body_object_text(reopened, owner, BodyObjectStory::Caption, paragraph), Ok("가한글𐐷다"));
+            assert_eq!(preview.editor.tables(reopened, receipt.table.anchor).unwrap(), [receipt.table]);
+            let undone = preview.editor.undo(preview.version).unwrap();
+            assert_eq!(preview.editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
 
     struct TestClipboard {
         text: Option<String>,

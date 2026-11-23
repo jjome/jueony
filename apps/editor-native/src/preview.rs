@@ -24,6 +24,7 @@ use jueony_editor_native::view_preferences::{
     CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
 };
 use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
+use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
 use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
@@ -211,13 +212,47 @@ impl Preview {
         if updated == version {
             return Ok(false);
         }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_section_macro(
+        &self, version: DocumentVersion, section: usize, updated: SectionPageSetup,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        if section != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        SectionPageSetupProposal::preview(&self.editor, version, section, updated)
+    }
+
+    pub(crate) fn preview_recorded_section(
+        &self, recording: &DocumentMacro,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        recording.preview_recorded_section(&self.editor, self.version, self.active_section())
+    }
+
+    pub(crate) fn apply_section_macro(
+        &mut self, approved: ApprovedSectionPageSetup,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if approved.section() != self.active_section() {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_page_setup(&mut self.editor, self.version, approved)?;
+        if updated != self.version {
+            self.cancel_pending_input();
+            self.publish_page_setup(updated);
+        }
+        Ok(recording)
+    }
+
+    fn publish_page_setup(&mut self, updated: DocumentVersion) {
         let displayed = self.page().map_or(0, |page| page.index);
         self.version = updated;
         let index = self.active_caret_at(self.active_byte()).map_or(displayed, |rect| rect.page_index);
         self.page = document_page(&self.editor, updated, index)
             .or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
-        Ok(true)
     }
 
     fn active_section(&self) -> usize {
@@ -1838,7 +1873,7 @@ mod tests {
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
         use crate::{macro_dialog::read_template_recipe, macro_library_dialog::{MacroLibraryAction, show_macro_library},
-            model_dialog::confirm_cell_macro_edit};
+            model_dialog::{confirm_cell_macro_edit, confirm_section_macro_edit}};
         use jueony_editor_native::{CellParagraph, macro_store::MacroStore,
             workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore}};
         use std::{cell::RefCell, time::{Duration, Instant}};
@@ -1878,7 +1913,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if command == 619 {
+                    if matches!(command, 619..=621) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -1970,6 +2005,53 @@ mod tests {
             assert_eq!(view.editor.cell_paragraph(view.version, target).unwrap(), "원본");
             assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
             assert_eq!(std::fs::read(original).unwrap(), bytes);
+
+            let blank = Preview::new().unwrap();
+            let section_bytes = blank.editor.encode_document(blank.version, format).unwrap();
+            let section_file = scratch.path().join(format!("section-source.{ext}"));
+            std::fs::write(&section_file, &section_bytes).unwrap();
+            let mut author = Preview::new().unwrap();
+            author.open_file(section_file.clone()).unwrap();
+            let (version, section, before) = author.current_page_setup().unwrap();
+            let mut after = before;
+            after.margins.left = PageLength(before.margins.left.0 + 700);
+            let definitions = store.list(workspace).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 620, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordSection(0)));
+            let proposal = author.preview_section_macro(version, section, after).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, proposal.review())).unwrap());
+            let recording = author.apply_section_macro(proposal.approve()).unwrap();
+            let name = format!("구역 정의 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            let recording = MacroStore::open(scratch.path()).unwrap().load_recording(workspace, &name).unwrap().unwrap();
+
+            let mut consumer = Preview::new().unwrap();
+            consumer.open_file(section_file.clone()).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 621, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunSection(0)));
+            let original_version = consumer.version;
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(!modal(owner.0, "구역 용지 기록 확인", IDCANCEL.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            drop(preview);
+            assert_eq!(consumer.editor.undo(original_version), Err(DocumentError::HistoryUnavailable));
+            let preview = consumer.preview_recorded_section(&recording).unwrap();
+            assert!(modal(owner.0, "구역 용지 기록 확인", IDOK.0 as usize, ||
+                confirm_section_macro_edit(owner.0, preview.review())).unwrap());
+            consumer.apply_section_macro(preview.approve()).unwrap();
+            assert_eq!(consumer.version.revision, original_version.revision + 1);
+            assert_eq!(consumer.current_page_setup().unwrap().2, after);
+            assert!(consumer.preview_recorded_section(&recording).is_err());
+            let output = scratch.path().join(format!("section-output.{ext}"));
+            consumer.save_new_file(output.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(output).unwrap();
+            assert_eq!(reopened.current_page_setup().unwrap().2, after);
+            consumer.restore_history(false);
+            assert_eq!(consumer.current_page_setup().unwrap().2, before);
+            assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(section_file).unwrap(), section_bytes);
         }
     }
 

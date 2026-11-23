@@ -201,7 +201,26 @@ impl SectionPageSetupProposal {
 
 pub struct ApprovedSectionPageSetup(SectionPageSetupProposal);
 
+impl ApprovedSectionPageSetup {
+    pub fn section(&self) -> usize {
+        self.0.change.section
+    }
+}
+
 impl DocumentMacro {
+    /// Prepares a fresh approval for a stored, single-section command.
+    pub fn preview_recorded_section(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<SectionPageSetupProposal, ReplayError> {
+        let [Command::SetSectionPageSetup(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        };
+        let proposal = SectionPageSetupProposal::preview(editor, version, section, change.after)?;
+        if proposal.review() != *change {
+            return Err(ReplayError::ChangedSectionPageSetup);
+        }
+        Ok(proposal)
+    }
     pub fn record_cell_paragraph(
         &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedCellParagraph,
     ) -> Result<DocumentVersion, ReplayError> {

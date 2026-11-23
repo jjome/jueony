@@ -1,5 +1,6 @@
 use super::*;
 use super::window_claude_agent_test::serve_wire_bytes;
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
 use serde_json::json;
 
 #[test]
@@ -62,17 +63,31 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
             state.model_preferences.borrow_mut().push(ModelPreferences {
                 provider, model: model.into(), key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
             });
+            let declined = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            declined.set_nonblocking(true).unwrap();
+            let declined_port = declined.local_addr().unwrap().port();
+            fixture_port.set(Some(declined_port));
+            let before_review = store.state().revision();
+            decline_network_review(owner, provider, model, || menu(owner, MenuCommand::ModelRewrite));
+            assert!(state.model_job.borrow().is_none());
+            assert!(state.agent_review.borrow().is_none());
+            assert_eq!(fixture_port.take(), Some(declined_port));
+            assert!(matches!(declined.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+            store.refresh().unwrap();
+            assert_eq!(store.state().revision(), before_review, "{provider:?}: declined send changed chat");
+            assert_eq!(snapshot(), initial, "{provider:?}: declined send changed document");
             let completed = serde_json::to_vec(&response).unwrap();
             let mut cases = vec![
-                ("media", "200 OK", "text/html", completed.clone(), ModelFailure::InvalidResponse),
-                ("http", "503 Unavailable", "application/json", completed.clone(), ModelFailure::HttpStatus(503)),
-                ("json", "200 OK", "application/json", completed[..completed.len() / 2].to_vec(), ModelFailure::InvalidResponse),
+                ("valid", "200 OK", "application/json; charset=utf-8", completed.clone(), None),
+                ("media", "200 OK", "text/html", completed.clone(), Some(ModelFailure::InvalidResponse)),
+                ("http", "503 Unavailable", "application/json", completed.clone(), Some(ModelFailure::HttpStatus(503))),
+                ("json", "200 OK", "application/json", completed[..completed.len() / 2].to_vec(), Some(ModelFailure::InvalidResponse)),
             ];
             // Task 10 covers the separate OpenAI response-size regression.
             if provider != ProviderId::OpenAiResponses {
                 let mut oversized = completed;
                 oversized.resize(2 * 1024 * 1024 + 1, b' ');
-                cases.push(("size", "200 OK", "application/json", oversized, ModelFailure::ResponseTooLarge));
+                cases.push(("size", "200 OK", "application/json", oversized, Some(ModelFailure::ResponseTooLarge)));
             }
             for (case, status, media, bytes, failure) in cases {
                 let (port, observed, server) = serve_wire_bytes(path, status, media, String::new(), bytes);
@@ -88,8 +103,14 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 server.join().unwrap();
+                REVIEW_ACTION.set(Some((false, Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
+                assert_ne!(timer, 0);
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
-                assert_eq!(state.preview.borrow().notice(), Some(failure.to_string().as_str()), "{provider:?}/{case}");
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert_eq!(REVIEW_ACTION.take().is_none(), failure.is_none(), "{provider:?}/{case}: review visibility");
+                let notice = failure.map_or_else(|| "AI 제안 적용을 취소했습니다.".to_owned(), |error| error.to_string());
+                assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()), "{provider:?}/{case}");
                 assert!(state.agent_review.borrow().is_none());
                 let mut message = MSG::default();
                 assert!(!unsafe {

@@ -28,7 +28,7 @@ AI 메뉴에서 OpenAI·Claude·Gemini·HyperCLOVA X를 고른다. `Ctrl+Shift+M
 | --- | --- | --- |
 | 유효한 첫 표시부터 시작한다 | DPI를 구성한 후 창을 등록하고 만든다. 첫 Direct2D 프레임을 확인한 뒤 Windows 메시지를 계속 처리한다. | `run`, `Window::create`, `draw_initial_frame` |
 | 창의 보기와 확정 입력을 반영한다 | 크기·포커스·보기 값이 바뀌면 다시 그린다. 키 메시지는 TSF가 먼저 살피고, 조합 외 `WM_CHAR`는 현재 문단으로 전달한다. DPI 변경 시 Windows가 보낸 권장 창 크기를 적용한다. | `window_proc`, `WindowState` |
-| 본문 끌기 중 마우스를 추적한다 | 유효한 본문 클릭에서 마우스를 캡처하고, 버튼을 놓거나 포커스·캡처를 잃으면 끌기를 끝낸다. 새 선택을 TSF에 동기화한다. | `WindowState::begin_body_drag`, `extend_body_drag`, `cancel_body_drag` |
+| 본문·셀 끌기 중 마우스를 추적한다 | 유효한 편집 위치 클릭에서 마우스를 캡처하고, 버튼을 놓거나 포커스·캡처를 잃으면 끌기를 끝낸다. 새 선택을 TSF에 동기화한다. | `WindowState::begin_text_drag`, `extend_text_drag`, `cancel_text_drag` |
 | 검색 창의 명령을 현재 편집기에 전달한다 | 대화상자에 들어온 키를 해당 창에서 처리한다. 알림의 문자열을 검증한 뒤 현재 본문에서 명령을 실행하고 선택을 TSF에 반영한다. 검색 결과가 화면에서 벗어나면 쪽 맞춤으로 표시한다. | `route_find_dialog`, `find_notification`, `reveal_search_match` |
 | 표시된 좌표를 운영체제에 알린다 | 렌더러가 실제로 그린 캐럿을 DPI와 창 화면 원점으로 변환한다. 스크롤로 화면에서 벗어난 좌표를 표시하고, 최신 화면을 그리지 못하면 이전 좌표를 지운다. | `publish_tsf_viewport`, `screen_caret` |
 | 조합을 마친 뒤 파일이나 이력을 바꾼다 | 현재 조합을 끝내고 문단 버전을 검증해 적용한다. 파일 창과 이력을 다룬 뒤 현재 문단을 TSF에 동기화한다. | `WindowState::drain_tsf`, `run_file_command` |

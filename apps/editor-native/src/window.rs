@@ -55,7 +55,7 @@ use crate::{
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
     pointer::ClientPoint,
-    preview::{BodyDrag, CharacterCommand, Preview},
+    preview::{TextDrag, CharacterCommand, Preview},
     print_dialog::select_printer,
     print_sink::QueuedPrintJob,
     print_workflow::{PrintWorkflowError, start_print},
@@ -187,7 +187,7 @@ struct WindowState {
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
-    body_drag: Cell<Option<BodyDrag>>,
+    text_drag: Cell<Option<TextDrag>>,
     find_dialog: RefCell<Option<FindDialog>>,
     find_inputs: RefCell<FindInputs>,
     print_job: RefCell<Option<JoinHandle<std::result::Result<QueuedPrintJob, PrintWorkflowError>>>>,
@@ -247,7 +247,7 @@ impl Window {
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
-            body_drag: Cell::new(None),
+            text_drag: Cell::new(None),
             find_dialog: RefCell::new(None),
             find_inputs: RefCell::new(FindInputs::default()),
             print_job: RefCell::new(None),
@@ -346,19 +346,19 @@ unsafe extern "system" fn window_proc(
         WM_PAINT => state.paint(hwnd),
         WM_SIZE | WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
-            state.cancel_body_drag(hwnd);
+            state.cancel_text_drag(hwnd);
             if let Ok(mut preview) = state.preview.try_borrow_mut() {
                 preview.cancel_pending_input();
             }
             invalidate(hwnd);
         }
         WM_ERASEBKGND => return LRESULT(1),
-        WM_LBUTTONDOWN if state.begin_body_drag(hwnd, lparam) => (),
-        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_body_drag(hwnd, lparam) => (),
-        WM_LBUTTONUP if state.extend_body_drag(hwnd, lparam) => state.cancel_body_drag(hwnd),
-        WM_CAPTURECHANGED => state.body_drag.set(None),
+        WM_LBUTTONDOWN if state.begin_text_drag(hwnd, lparam) => (),
+        WM_MOUSEMOVE if wparam.0 & MK_LBUTTON != 0 && state.extend_text_drag(hwnd, lparam) => (),
+        WM_LBUTTONUP if state.extend_text_drag(hwnd, lparam) => state.cancel_text_drag(hwnd),
+        WM_CAPTURECHANGED => state.text_drag.set(None),
         WM_CANCELMODE => {
-            state.cancel_body_drag(hwnd);
+            state.cancel_text_drag(hwnd);
             return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
         }
         WM_DPICHANGED => {
@@ -448,7 +448,7 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
                 let directory = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?;
@@ -477,7 +477,7 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
             let busy = self.model_job.borrow().is_some();
             if busy {
@@ -592,7 +592,7 @@ impl WindowState {
         let Some(PendingModelRequest { worker, edit }) = self.model_job.borrow_mut().take() else { return };
         let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
         self.file_prompt.set(true);
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         match worker.finish() {
             Ok(Ok(result)) => match edit {
                 Some(edit) => self.review_agent_edit(hwnd, edit, result.text),
@@ -697,7 +697,7 @@ impl WindowState {
 
     fn attach_tsf(&self, hwnd: HWND) {
         let mut preview = self.preview.borrow_mut();
-        let session = preview.paragraph_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
+        let session = preview.text_snapshot().ok().and_then(|snapshot| TsfSession::new(hwnd, snapshot).ok());
         if session.is_none() {
             preview.notice_tsf_error();
         }
@@ -748,7 +748,7 @@ impl WindowState {
             self.set_notice(hwnd, "이전 찾기 대화상자를 닫지 못했습니다.");
             return;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
             Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
@@ -788,7 +788,7 @@ impl WindowState {
         if !self.find_input_ready(hwnd) {
             return true;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return true };
         let mut inputs = self.find_inputs.borrow_mut();
         let bounds = match event {
@@ -844,7 +844,7 @@ impl WindowState {
     }
 
     fn sync_tsf(&self, preview: &mut Preview, tsf: &TsfSession) -> bool {
-        let synced = preview.paragraph_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
+        let synced = preview.text_snapshot().ok().is_some_and(|snapshot| tsf.synchronize(snapshot).is_ok());
         if !synced {
             preview.notice_tsf_error();
         }
@@ -883,7 +883,7 @@ impl WindowState {
             invalidate(hwnd);
             return false;
         }
-        let (version, paragraph) = match preview.paragraph_snapshot() {
+        let (version, paragraph) = match preview.text_snapshot() {
             Ok(snapshot) => (snapshot.version, snapshot.paragraph),
             Err(_) => {
                 preview.notice_tsf_error();
@@ -891,7 +891,7 @@ impl WindowState {
                 return false;
             }
         };
-        let synchronized = match tsf.take_pending_edit(version, paragraph) {
+        let synchronized = match tsf.take_pending_edit_at(version, paragraph) {
             Ok(None) => true,
             Ok(Some(edit)) => {
                 preview.apply_tsf_edit(edit);
@@ -930,12 +930,11 @@ impl WindowState {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
-                let snapshot = preview.paragraph_snapshot().ok();
+                let snapshot = preview.text_snapshot().ok();
                 let composing = self.tsf_is_composing();
-                let preedit = self.tsf.try_borrow().ok().and_then(|tsf| tsf.as_ref()?.appended_preedit())
-                    .filter(|transient| snapshot.is_some_and(|snapshot| {
-                        snapshot.version == transient.expected && snapshot.paragraph == transient.paragraph
-                    }));
+                let preedit = snapshot.and_then(|snapshot| {
+                    self.tsf.try_borrow().ok()?.as_ref()?.appended_preedit_at(snapshot.version, snapshot.paragraph)
+                });
                 let caret = snapshot.and_then(|snapshot| {
                     if composing && preedit.is_none() {
                         return None;
@@ -944,7 +943,7 @@ impl WindowState {
                     let position = snapshot.text.get(..byte)?.encode_utf16().count();
                     Some(TextCaret {
                         position: i32::try_from(position).ok()?,
-                        source: preview.body_caret_at(byte).ok()?,
+                        source: preview.active_caret_at(byte).ok()?,
                     })
                 });
                 let anchor = if composing {
@@ -955,7 +954,7 @@ impl WindowState {
                         let position = snapshot.text.get(..byte)?.encode_utf16().count();
                         Some(TextCaret {
                             position: i32::try_from(position).ok()?,
-                            source: preview.body_caret_at(byte).ok()?,
+                            source: preview.active_caret_at(byte).ok()?,
                         })
                     })
                 };
@@ -1008,9 +1007,9 @@ impl WindowState {
         });
     }
 
-    fn begin_body_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
-        self.cancel_body_drag(hwnd);
-        let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_body_drag) else {
+    fn begin_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        self.cancel_text_drag(hwnd);
+        let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
             return false;
         };
         unsafe {
@@ -1019,16 +1018,16 @@ impl WindowState {
             }
             let _ = SetCapture(hwnd);
             if GetCapture() == hwnd {
-                self.body_drag.set(Some(drag));
+                self.text_drag.set(Some(drag));
             }
         }
         true
     }
 
-    fn extend_body_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
-        let Some(drag) = self.body_drag.get() else { return false };
+    fn extend_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
+        let Some(drag) = self.text_drag.get() else { return false };
         self.update_pointer(hwnd, lparam, |preview, x, y| {
-            preview.extend_body_drag(drag, x, y).then_some(())
+            preview.extend_text_drag(drag, x, y).then_some(())
         });
         true
     }
@@ -1052,8 +1051,8 @@ impl WindowState {
         Some(selected)
     }
 
-    fn cancel_body_drag(&self, hwnd: HWND) {
-        if self.body_drag.take().is_some() && unsafe { GetCapture() } == hwnd {
+    fn cancel_text_drag(&self, hwnd: HWND) {
+        if self.text_drag.take().is_some() && unsafe { GetCapture() } == hwnd {
             let _ = unsafe { ReleaseCapture() };
         }
     }
@@ -1186,7 +1185,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
         match preview.browse_page(direction) {
             Ok(true) => {
@@ -1213,7 +1212,7 @@ impl WindowState {
         if self.file_prompt.replace(true) {
             return;
         }
-        self.cancel_body_drag(hwnd);
+        self.cancel_text_drag(hwnd);
         if !self.close_find_dialog() {
             self.file_prompt.set(false);
             self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
@@ -1703,6 +1702,56 @@ mod tests {
         verify_document_menu(&window);
         verify_page_setup_command(&window);
         verify_character_format_commands(&window);
+        verify_cell_input(&window);
+    }
+
+    fn verify_cell_input(window: &Window) {
+        use jueony_editor_native::{CellParagraph, CellTextPosition, CellTextRange, DocumentSourceLocation,
+            Paragraph, ReplaceCellText, TextPosition, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let fixture = scratch.path().join("scoped-cell.hwpx");
+        let body = Paragraph { section: 0, index: 0 };
+        let mut editor = open();
+        let version = editor.create_document().unwrap();
+        let version = editor.insert_table(version, TextPosition { paragraph: body, byte: 0 }, 2, 2).unwrap();
+        let table = editor.tables(version, body).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "셀😀끝",
+        }).unwrap().version;
+        let expected = editor.cell_caret_rect(version, CellTextPosition { paragraph: cell, byte: 7 }).unwrap();
+        editor.save_new_file(version, fixture.clone()).unwrap();
+
+        let mut preview = window.state.preview.borrow_mut();
+        preview.open_file(fixture).unwrap();
+        window.state.sync_active_tsf(&mut preview);
+        let size = client_size(window.hwnd).unwrap();
+        let scale = dpi(window.hwnd) as f32 / 96.0;
+        let page = View::fit().page(size.width as f32 / scale, size.height as f32 / scale, preview.sheet());
+        let x = (page.left + expected.x as f32 * page.zoom) * scale;
+        let y = (page.top + (expected.y + expected.height / 2.0) as f32 * page.zoom) * scale;
+        let at = mouse_parameter(x.round() as i16, y.round() as i16);
+        drop(preview);
+        window.state.view.set(View::fit());
+        unsafe {
+            SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(at));
+            SendMessageW(window.hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(at));
+        }
+        let active = window.state.preview.borrow();
+        let snapshot = active.text_snapshot().unwrap();
+        assert_eq!(snapshot.paragraph, DocumentSourceLocation::Cell(cell));
+        assert_eq!(snapshot.caret, 7);
+        drop(active);
+        let (staging, selection) = window.state.tsf.borrow().as_ref().unwrap().staging_view();
+        assert_eq!(String::from_utf16(&staging).unwrap(), "셀😀끝");
+        assert_eq!(selection, Selection::caret(3));
+
+        unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM('한' as usize)), Some(LPARAM(1))) };
+        assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, "셀😀한끝");
+        window.draw_initial_frame().unwrap();
+        let (_, carets) = window.state.tsf.borrow().as_ref().unwrap().geometry_snapshot();
+        assert_eq!(carets[0].position, 4);
     }
 
     fn verify_page_setup_command(window: &Window) {
@@ -1861,9 +1910,9 @@ mod tests {
             let y = (page.top + (rect.y + rect.height / 2.0) as f32 * page.zoom) * px_per_dip;
             mouse_parameter(x.round() as i16, y.round() as i16)
         };
-        let first = parameter(preview.body_caret_at(3).unwrap());
-        let last = parameter(preview.body_caret_at(7).unwrap());
-        let end = parameter(preview.body_caret_at(10).unwrap());
+        let first = parameter(preview.active_caret_at(3).unwrap());
+        let last = parameter(preview.active_caret_at(7).unwrap());
+        let end = parameter(preview.active_caret_at(10).unwrap());
         let revision = preview.paragraph_snapshot().unwrap().version;
         drop(preview);
 

@@ -2,9 +2,10 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use jueony_editor_native::{
-    BodyCaretRect, BodyUnderline, CharacterFormat, DocumentError, DocumentFormat, DocumentPage,
-    DocumentVersion, DraftSnapshot, EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony,
-    Paragraph, ReplaceText, SaveReceipt, SectionPageSetup, TextPosition, TextRange, open,
+    BodyCaretRect, BodyUnderline, CellEditReceipt, CellTextPosition, CellTextRange, CharacterFormat,
+    DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
+    EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, Jueony, Paragraph, ReplaceCellText,
+    ReplaceText, SaveReceipt, SectionPageSetup, TextPosition, TextRange, open,
 };
 
 use crate::agent_review::{AgentEditCapture, AgentEditError, AgentEditOutcome, ApprovedAgentEdit};
@@ -12,8 +13,10 @@ use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_sel
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
 use crate::page::{PageDirection, Sheet};
-use crate::selection::{BodySelection, Direction};
-use crate::text_store::{ParagraphSnapshot, PendingEdit};
+use crate::selection::{BodySelection, Direction, horizontal_span, text_span};
+use crate::text_store::{LocatedPendingEdit, TextSnapshot};
+#[cfg(test)]
+use crate::text_store::ParagraphSnapshot;
 
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
@@ -24,6 +27,7 @@ pub struct Preview {
     saved_version: Option<DocumentVersion>,
     caret: TextPosition,
     selection: BodySelection,
+    cell_focus: Option<CellFocus>,
     file: Option<PathBuf>,
     recovered_format: Option<DocumentFormat>,
     page: Option<DocumentPage>,
@@ -39,9 +43,21 @@ pub(crate) enum CharacterCommand {
 }
 
 #[derive(Clone, Copy)]
-pub struct BodyDrag {
+pub struct TextDrag {
     version: DocumentVersion,
-    anchor: TextPosition,
+    anchor: PointerPosition,
+}
+
+#[derive(Clone, Copy)]
+enum PointerPosition {
+    Body(TextPosition),
+    Cell(CellTextPosition),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CellFocus {
+    caret: CellTextPosition,
+    anchor: Option<usize>,
 }
 
 impl Preview {
@@ -55,6 +71,7 @@ impl Preview {
             saved_version: Some(version),
             caret: START,
             selection: BodySelection::default(),
+            cell_focus: None,
             file: None,
             recovered_format: None,
             page: Some(page),
@@ -75,7 +92,7 @@ impl Preview {
     }
 
     pub(crate) fn current_page_setup(&self) -> Result<(DocumentVersion, usize, SectionPageSetup), DocumentError> {
-        let section = self.caret.paragraph.section;
+        let section = self.active_section();
         let setup = self.editor.section_page_setup(self.version, section)?;
         Ok((self.version, section, setup))
     }
@@ -83,7 +100,7 @@ impl Preview {
     pub(crate) fn apply_page_setup(
         &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {
-        if self.version != version || self.caret.paragraph.section != section {
+        if self.version != version || self.active_section() != section {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.set_section_page_setup(version, section, setup)?;
@@ -91,33 +108,71 @@ impl Preview {
             return Ok(false);
         }
         let displayed = self.page().map_or(0, |page| page.index);
-        let index = self.editor.caret_rect(updated, self.caret).map_or(displayed, |rect| rect.page_index);
         self.version = updated;
+        let index = self.active_caret_at(self.active_byte()).map_or(displayed, |rect| rect.page_index);
         self.page = document_page(&self.editor, updated, index)
             .or_else(|_| first_page(&self.editor, updated)).ok();
         self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
         Ok(true)
     }
 
+    fn active_section(&self) -> usize {
+        self.cell_focus.map_or(self.caret.paragraph.section, |cell| cell.caret.paragraph.table.anchor.section)
+    }
+
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
 
-    pub fn paragraph_snapshot(&self) -> Result<ParagraphSnapshot<'_>, DocumentError> {
+    pub fn text_snapshot(&self) -> Result<TextSnapshot<'_>, DocumentError> {
+        if let Some(cell) = self.cell_focus {
+            let at = cell.caret;
+            let text = self.editor.cell_paragraph(self.version, at.paragraph)?;
+            text_span(at.byte, cell.anchor, text).map_err(|_| DocumentError::InvalidRange)?;
+            return Ok(TextSnapshot {
+                version: self.version, paragraph: DocumentSourceLocation::Cell(at.paragraph),
+                text, caret: at.byte, anchor: cell.anchor,
+            });
+        }
         let paragraph = self.caret.paragraph;
         let text = self.editor.paragraph(self.version, paragraph)?;
         self.selection.range(self.caret, text).map_err(|_| DocumentError::InvalidRange)?;
-        Ok(ParagraphSnapshot {
+        Ok(TextSnapshot {
             version: self.version,
-            paragraph,
+            paragraph: DocumentSourceLocation::Body(paragraph),
             text,
             caret: self.caret.byte,
             anchor: self.selection.anchor().map(|anchor| anchor.byte),
         })
     }
 
+    #[cfg(test)]
+    pub fn paragraph_snapshot(&self) -> Result<ParagraphSnapshot<'_>, DocumentError> {
+        let snapshot = self.text_snapshot()?;
+        let DocumentSourceLocation::Body(paragraph) = snapshot.paragraph else {
+            return Err(DocumentError::InvalidRange);
+        };
+        Ok(ParagraphSnapshot {
+            version: snapshot.version, paragraph, text: snapshot.text, caret: snapshot.caret, anchor: snapshot.anchor,
+        })
+    }
+
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
         self.cancel_pending_input();
+        if let Some(cell) = self.cell_focus {
+            let moved = self.editor.cell_paragraph(self.version, cell.caret.paragraph).and_then(|text| {
+                horizontal_span(cell.caret.byte, cell.anchor, text, direction, extend)
+                    .map_err(|_| DocumentError::InvalidRange)
+            });
+            match moved {
+                Ok((byte, anchor)) => {
+                    self.cell_focus = Some(CellFocus { caret: CellTextPosition { byte, ..cell.caret }, anchor });
+                    self.notice = None;
+                }
+                Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
+            }
+            return;
+        }
         let moved = self.editor.paragraph(self.version, self.caret.paragraph)
             .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
                 .map_err(|_| DocumentError::InvalidRange));
@@ -130,20 +185,32 @@ impl Preview {
         }
     }
 
-    pub fn begin_body_drag(&mut self, x: f64, y: f64) -> Option<BodyDrag> {
-        let caret = self.body_hit(x, y)?;
-        self.set_pointer_selection(caret, caret)?;
-        Some(BodyDrag { version: self.version, anchor: caret })
+    pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        let (page, version) = (self.page.as_ref()?.index, self.version);
+        let anchor = if let Some(caret) = self.editor.hit_test_cell(version, page, x, y).ok().flatten() {
+            self.set_cell_selection(caret, caret.byte)?;
+            PointerPosition::Cell(caret)
+        } else {
+            let caret = self.body_hit(x, y)?;
+            self.set_pointer_selection(caret, caret)?;
+            PointerPosition::Body(caret)
+        };
+        Some(TextDrag { version, anchor })
     }
 
-    pub fn extend_body_drag(&mut self, drag: BodyDrag, x: f64, y: f64) -> bool {
+    pub fn extend_text_drag(&mut self, drag: TextDrag, x: f64, y: f64) -> bool {
         if drag.version != self.version {
             return false;
         }
-        self.body_hit(x, y)
-            .filter(|caret| caret.paragraph == drag.anchor.paragraph)
-            .and_then(|caret| self.set_pointer_selection(caret, drag.anchor))
-            .unwrap_or(false)
+        match drag.anchor {
+            PointerPosition::Body(anchor) => self.body_hit(x, y)
+                .filter(|caret| caret.paragraph == anchor.paragraph)
+                .and_then(|caret| self.set_pointer_selection(caret, anchor)),
+            PointerPosition::Cell(anchor) => self.page.as_ref().and_then(|page| {
+                self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
+            }).filter(|caret| caret.paragraph == anchor.paragraph)
+                .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
+        }.unwrap_or(false)
     }
 
     fn body_hit(&self, x: f64, y: f64) -> Option<TextPosition> {
@@ -154,7 +221,7 @@ impl Preview {
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let selection = BodySelection::between(caret, anchor, text).ok()?;
-        let changed = self.caret != caret || self.selection.anchor() != selection.anchor();
+        let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
         self.notice = None;
@@ -162,10 +229,34 @@ impl Preview {
         Some(changed)
     }
 
+    fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
+        let range = text_span(caret.byte, Some(anchor), text).ok()?;
+        let next = CellFocus { caret, anchor: range.map(|_| anchor) };
+        let changed = self.cell_focus != Some(next);
+        self.cell_focus = Some(next);
+        self.selection.clear();
+        self.notice = None;
+        self.cancel_pending_input();
+        Some(changed)
+    }
+
     fn selected_bytes(&self) -> Result<Option<Range<usize>>, DocumentError> {
+        if self.cell_focus.is_some() {
+            return Ok(None);
+        }
         let text = self.editor.paragraph(self.version, self.caret.paragraph)?;
         self.selection.range(self.caret, text).map(|range| range.map(|range| range.bytes))
             .map_err(|_| DocumentError::InvalidRange)
+    }
+
+    fn active_byte(&self) -> usize {
+        self.cell_focus.map_or(self.caret.byte, |cell| cell.caret.byte)
+    }
+
+    fn active_selection(&self) -> Result<Option<Range<usize>>, DocumentError> {
+        let snapshot = self.text_snapshot()?;
+        text_span(snapshot.caret, snapshot.anchor, snapshot.text).map_err(|_| DocumentError::InvalidRange)
     }
 
     pub(crate) fn toggle_character_format(&mut self, command: CharacterCommand) {
@@ -289,6 +380,7 @@ impl Preview {
         }
         self.selection = selection;
         self.caret = caret;
+        self.cell_focus = None;
         self.cancel_pending_input();
         Ok([start_rect, end_rect])
     }
@@ -351,9 +443,10 @@ impl Preview {
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
-        let Some(range) = self.selected_bytes().map_err(|_| ClipboardError::InvalidText)? else { return Ok(()) };
-        let text = self.editor.paragraph(self.version, self.caret.paragraph).map_err(|_| ClipboardError::InvalidText)?;
-        let selected = text.get(range.clone()).ok_or(ClipboardError::InvalidText)?;
+        let snapshot = self.text_snapshot().map_err(|_| ClipboardError::InvalidText)?;
+        let Some(range) = text_span(snapshot.caret, snapshot.anchor, snapshot.text)
+            .map_err(|_| ClipboardError::InvalidText)? else { return Ok(()) };
+        let selected = snapshot.text.get(range.clone()).ok_or(ClipboardError::InvalidText)?;
         if copy_selection(clipboard, selected)? && cut {
             self.cancel_pending_input();
             self.replace(range, "");
@@ -363,31 +456,46 @@ impl Preview {
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
         if let Some(text) = read_paragraph(clipboard)? {
-            let range = self.selected_bytes().map_err(|_| ClipboardError::InvalidText)?
-                .unwrap_or(self.caret.byte..self.caret.byte);
+            let at = self.active_byte();
+            let range = self.active_selection().map_err(|_| ClipboardError::InvalidText)?.unwrap_or(at..at);
             self.cancel_pending_input();
             self.replace(range, &text);
         }
         Ok(())
     }
 
-    pub fn body_caret_at(&self, byte: usize) -> Result<BodyCaretRect, DocumentError> {
-        self.editor.caret_rect(self.version, TextPosition { byte, ..self.caret })
+    pub fn active_caret_at(&self, byte: usize) -> Result<BodyCaretRect, DocumentError> {
+        match self.cell_focus {
+            Some(cell) => self.editor.cell_caret_rect(self.version, CellTextPosition { byte, ..cell.caret }),
+            None => self.editor.caret_rect(self.version, TextPosition { byte, ..self.caret }),
+        }
     }
 
-    pub fn apply_tsf_edit(&mut self, edit: PendingEdit) {
-        if edit.expected != self.version || edit.paragraph != self.caret.paragraph {
+    pub fn apply_tsf_edit(&mut self, edit: LocatedPendingEdit) {
+        if !self.text_snapshot().is_ok_and(|snapshot| {
+            snapshot.version == edit.expected && snapshot.paragraph == edit.paragraph
+        }) {
             self.notice_tsf_error();
             return;
         }
+        if let DocumentSourceLocation::Cell(paragraph) = edit.paragraph {
+            let result = self.editor.replace_cell_text(ReplaceCellText {
+                version: edit.expected,
+                range: CellTextRange { paragraph, bytes: edit.bytes },
+                replacement: &edit.replacement,
+            });
+            self.apply_cell_edit(result, Some(edit.caret));
+            return;
+        }
+        let DocumentSourceLocation::Body(paragraph) = edit.paragraph else { return };
         let request = ReplaceText {
             version: edit.expected,
-            range: TextRange { paragraph: edit.paragraph, bytes: edit.bytes },
+            range: TextRange { paragraph, bytes: edit.bytes },
             replacement: &edit.replacement,
         };
         let result = self.editor.replace_text(request).map(|version| EditReceipt {
             version,
-            caret: TextPosition { paragraph: edit.paragraph, byte: edit.caret },
+            caret: TextPosition { paragraph, byte: edit.caret },
         });
         self.apply_edit(result);
     }
@@ -481,6 +589,7 @@ impl Preview {
         self.version = version;
         self.caret = START;
         self.selection.clear();
+        self.cell_focus = None;
         self.page = Some(page);
         self.cancel_pending_input();
         Ok(())
@@ -556,6 +665,10 @@ impl Preview {
         }
         if unit == 13 {
             self.cancel_pending_input();
+            if self.cell_focus.is_some() {
+                self.show_notice("현재 표에서는 한 문단 안의 입력을 지원합니다.");
+                return true;
+            }
             let result = self.editor.split_paragraph(self.version, self.caret);
             self.apply_edit(result);
             return true;
@@ -563,8 +676,9 @@ impl Preview {
         let Some(character) = self.decode_unit(unit).filter(|character| !character.is_control()) else {
             return false;
         };
-        match self.selected_bytes() {
-            Ok(range) => self.replace(range.unwrap_or(self.caret.byte..self.caret.byte), character.encode_utf8(&mut [0; 4])),
+        let at = self.active_byte();
+        match self.active_selection() {
+            Ok(range) => self.replace(range.unwrap_or(at..at), character.encode_utf8(&mut [0; 4])),
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
         true
@@ -585,10 +699,20 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
-        match self.selected_bytes() {
+        match self.active_selection() {
             Ok(Some(range)) => { self.replace(range, ""); return true; }
             Err(_) => { self.show_notice("선택 위치를 확인할 수 없습니다."); return true; }
             Ok(None) => {}
+        }
+        if let Some(cell) = self.cell_focus {
+            let byte = cell.caret.byte;
+            let previous = self.editor.cell_paragraph(self.version, cell.caret.paragraph).ok()
+                .and_then(|text| text.get(..byte)).and_then(|prefix| prefix.char_indices().next_back());
+            if let Some((last, _)) = previous {
+                self.replace(last..byte, "");
+                return true;
+            }
+            return false;
         }
         let TextPosition { paragraph, byte } = self.caret;
         if byte == 0 {
@@ -608,13 +732,15 @@ impl Preview {
 
     pub fn delete(&mut self) {
         self.cancel_pending_input();
-        let range = self.selected_bytes().and_then(|selected| {
+        let range = self.text_snapshot().and_then(|snapshot| {
+            let selected = text_span(snapshot.caret, snapshot.anchor, snapshot.text)
+                .map_err(|_| DocumentError::InvalidRange)?;
             if selected.is_some() {
                 return Ok(selected);
             }
-            let text = self.editor.paragraph(self.version, self.caret.paragraph)?;
-            let tail = text.get(self.caret.byte..).ok_or(DocumentError::InvalidRange)?;
-            Ok(tail.chars().next().map(|next| self.caret.byte..self.caret.byte + next.len_utf8()))
+            let at = snapshot.caret;
+            let tail = snapshot.text.get(at..).ok_or(DocumentError::InvalidRange)?;
+            Ok(tail.chars().next().map(|next| at..at + next.len_utf8()))
         });
         match range {
             Ok(Some(range)) => self.replace(range, ""),
@@ -624,6 +750,15 @@ impl Preview {
     }
 
     fn replace(&mut self, bytes: Range<usize>, replacement: &str) {
+        if let Some(cell) = self.cell_focus {
+            let result = self.editor.replace_cell_text(ReplaceCellText {
+                version: self.version,
+                range: CellTextRange { paragraph: cell.caret.paragraph, bytes },
+                replacement,
+            });
+            self.apply_cell_edit(result, None);
+            return;
+        }
         let paragraph = self.caret.paragraph;
         let next_byte = bytes.start + replacement.len();
         let request = ReplaceText {
@@ -638,11 +773,42 @@ impl Preview {
         self.apply_edit(result);
     }
 
+    fn apply_cell_edit(&mut self, result: Result<CellEditReceipt, DocumentError>, requested_byte: Option<usize>) {
+        let Ok(CellEditReceipt { version, mut caret }) = result else {
+            return self.show_notice("현재 셀의 입력을 적용할 수 없습니다.");
+        };
+        if let Some(byte) = requested_byte.filter(|&byte| {
+            self.editor.cell_paragraph(version, caret.paragraph).is_ok_and(|text| text.is_char_boundary(byte))
+        }) {
+            caret.byte = byte;
+        }
+        self.publish_cell_caret(version, caret);
+    }
+
+    fn publish_cell_caret(&mut self, version: DocumentVersion, caret: CellTextPosition) {
+        let displayed = self.page().map_or(0, |page| page.index);
+        let page_index = self.editor.cell_caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
+        let page = document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version));
+        self.version = version;
+        self.cell_focus = Some(CellFocus { caret, anchor: None });
+        self.page = page.ok();
+        self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+    }
+
     pub fn restore_history(&mut self, redo: bool) {
         self.cancel_pending_input();
         let result = if redo { self.editor.redo(self.version) } else { self.editor.undo(self.version) };
         match result {
             Ok(version) => {
+                if let Some(mut at) = self.cell_focus.map(|cell| cell.caret) {
+                    if let Ok(text) = self.editor.cell_paragraph(version, at.paragraph) {
+                        at.byte = text.floor_char_boundary(at.byte.min(text.len()));
+                        if self.editor.cell_caret_rect(version, at).is_ok() {
+                            self.publish_cell_caret(version, at);
+                            return;
+                        }
+                    }
+                }
                 let caret = self.adjusted_caret(version);
                 self.apply_edit(Ok(EditReceipt { version, caret }));
             }
@@ -667,6 +833,7 @@ impl Preview {
                 self.version = version;
                 self.caret = caret;
                 self.selection.clear();
+                self.cell_focus = None;
                 self.page = page.ok();
                 self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
             }
@@ -764,36 +931,72 @@ mod tests {
             assert!(preview.committed_unit(unit));
         }
         let source = preview.editor.caret_rect(preview.version, START).unwrap();
-        let other = preview.body_caret_at(0).unwrap();
+        let other = preview.active_caret_at(0).unwrap();
         let hit_y = |rect: BodyCaretRect| rect.y + rect.height / 2.0;
-        let drag = preview.begin_body_drag(source.x, hit_y(source)).unwrap();
+        let drag = preview.begin_text_drag(source.x, hit_y(source)).unwrap();
         assert_eq!(preview.caret, START);
-        assert!(!preview.extend_body_drag(drag, other.x, hit_y(other)));
+        assert!(!preview.extend_text_drag(drag, other.x, hit_y(other)));
         assert_eq!(preview.caret, START);
         assert!(preview.selection.anchor().is_none());
 
         assert!(preview.committed_unit('새' as u16));
         let current = preview.caret;
-        assert!(!preview.extend_body_drag(drag, source.x, hit_y(source)));
+        assert!(!preview.extend_text_drag(drag, source.x, hit_y(source)));
         assert_eq!(preview.caret, current);
         assert!(preview.selection.anchor().is_none());
 
         let other = preview.editor.caret_rect(preview.version, TextPosition {
             paragraph: Paragraph { section: 0, index: 1 }, byte: 0,
         }).unwrap();
-        assert!(preview.begin_body_drag(other.x, hit_y(other)).is_some());
+        assert!(preview.begin_text_drag(other.x, hit_y(other)).is_some());
         assert_eq!(preview.paragraph_snapshot().unwrap().text, "둘");
     }
 
     #[test]
-    fn clicking_a_drawn_table_cell_preserves_the_body_caret() {
+    fn table_cell_selection_edits_only_its_scoped_unicode_paragraph() {
+        use jueony_editor_native::CellParagraph;
+
         let mut preview = Preview::new().unwrap();
         preview.version = preview.editor.insert_table(preview.version, START, 2, 2).unwrap();
+        let table = preview.editor.tables(preview.version, START.paragraph).unwrap()[0];
+        let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..target };
+        preview.version = preview.editor.replace_cell_text(ReplaceCellText {
+            version: preview.version, range: CellTextRange { paragraph: target, bytes: 0..0 },
+            replacement: "셀😀끝",
+        }).unwrap().version;
         preview.page = Some(first_page(&preview.editor, preview.version).unwrap());
-        let cell = preview.page().unwrap().table_cells[0].bounds;
-        assert!(preview.begin_body_drag(cell.x + cell.width / 2.0, cell.y + cell.height / 2.0).is_none());
+        let hit = preview.editor.cell_caret_rect(preview.version, CellTextPosition { paragraph: target, byte: 7 }).unwrap();
+        assert!(preview.begin_text_drag(hit.x, hit.y + hit.height / 2.0).is_some());
+        assert_eq!(preview.text_snapshot().unwrap().paragraph, DocumentSourceLocation::Cell(target));
         assert_eq!(preview.caret, START);
         assert!(preview.selection.anchor().is_none());
+
+        preview.move_horizontal(Direction::Left, true);
+        assert_eq!(preview.active_selection().unwrap(), Some(3..7));
+        let version = preview.version;
+        preview.apply_tsf_edit(LocatedPendingEdit {
+            expected: version, paragraph: DocumentSourceLocation::Cell(neighbor), bytes: 3..7,
+            replacement: "다른 셀 변경".into(), caret: 6,
+        });
+        assert_eq!(preview.version, version);
+        preview.apply_tsf_edit(LocatedPendingEdit {
+            expected: version, paragraph: DocumentSourceLocation::Cell(target), bytes: 3..7,
+            replacement: "한글".into(), caret: 9,
+        });
+        assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
+        assert!(preview.committed_unit(13));
+        assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
+        assert_eq!(preview.editor.cell_paragraph(preview.version, neighbor).unwrap(), "");
+        assert_eq!(preview.editor.paragraph(preview.version, START.paragraph).unwrap(), "");
+        preview.restore_history(false);
+        assert_eq!(preview.text_snapshot().unwrap().text, "셀😀끝");
+        preview.restore_history(true);
+        assert_eq!(preview.text_snapshot().unwrap().text, "셀한글끝");
+
+        let mut clipboard = TestClipboard { text: Some(" 새".into()), reject_writes: false };
+        preview.clipboard(ClipboardCommand::Paste, &mut clipboard);
+        assert!(preview.text_snapshot().unwrap().text.contains(" 새"));
     }
 
     #[test]

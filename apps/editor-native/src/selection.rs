@@ -30,15 +30,11 @@ impl BodySelection {
     }
 
     pub fn range(self, caret: TextPosition, text: &str) -> Result<Option<TextRange>, InvalidSelection> {
-        validate_boundary(caret.byte, text)?;
-        let Some(anchor) = self.anchor else { return Ok(None) };
-        if anchor.paragraph != caret.paragraph {
+        if self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
             return Err(InvalidSelection);
         }
-        validate_boundary(anchor.byte, text)?;
-        let start = anchor.byte.min(caret.byte);
-        let end = anchor.byte.max(caret.byte);
-        Ok((start != end).then_some(TextRange { paragraph: caret.paragraph, bytes: start..end }))
+        Ok(text_span(caret.byte, self.anchor.map(|anchor| anchor.byte), text)?
+            .map(|bytes| TextRange { paragraph: caret.paragraph, bytes }))
     }
 
     pub fn horizontal(
@@ -48,23 +44,40 @@ impl BodySelection {
         direction: Direction,
         extend: bool,
     ) -> Result<TextPosition, InvalidSelection> {
-        if let Some(range) = self.range(caret, text)?.filter(|_| !extend) {
-            self.clear();
-            let byte = match direction {
-                Direction::Left => range.bytes.start,
-                Direction::Right => range.bytes.end,
-            };
-            return Ok(TextPosition { byte, ..caret });
+        if self.anchor.is_some_and(|anchor| anchor.paragraph != caret.paragraph) {
+            return Err(InvalidSelection);
         }
-        let byte = match direction {
-            Direction::Left => text[..caret.byte].char_indices().next_back().map_or(caret.byte, |(byte, _)| byte),
-            Direction::Right => text[caret.byte..].chars().next().map_or(caret.byte, |next| caret.byte + next.len_utf8()),
-        };
-        let target = TextPosition { byte, ..caret };
-        let anchor = self.anchor.unwrap_or(caret);
-        self.anchor = (extend && anchor != target).then_some(anchor);
-        Ok(target)
+        let (byte, anchor) = horizontal_span(caret.byte, self.anchor.map(|anchor| anchor.byte), text, direction, extend)?;
+        self.anchor = anchor.map(|byte| TextPosition { byte, ..caret });
+        Ok(TextPosition { byte, ..caret })
     }
+}
+
+pub(crate) fn text_span(
+    caret: usize, anchor: Option<usize>, text: &str,
+) -> Result<Option<std::ops::Range<usize>>, InvalidSelection> {
+    validate_boundary(caret, text)?;
+    let Some(anchor) = anchor else { return Ok(None) };
+    validate_boundary(anchor, text)?;
+    Ok((anchor != caret).then_some(anchor.min(caret)..anchor.max(caret)))
+}
+
+pub(crate) fn horizontal_span(
+    caret: usize, anchor: Option<usize>, text: &str, direction: Direction, extend: bool,
+) -> Result<(usize, Option<usize>), InvalidSelection> {
+    if let Some(range) = text_span(caret, anchor, text)?.filter(|_| !extend) {
+        let byte = match direction {
+            Direction::Left => range.start,
+            Direction::Right => range.end,
+        };
+        return Ok((byte, None));
+    }
+    let byte = match direction {
+        Direction::Left => text[..caret].char_indices().next_back().map_or(caret, |(byte, _)| byte),
+        Direction::Right => text[caret..].chars().next().map_or(caret, |next| caret + next.len_utf8()),
+    };
+    let anchor = anchor.unwrap_or(caret);
+    Ok((byte, (extend && anchor != byte).then_some(anchor)))
 }
 
 fn validate_boundary(byte: usize, text: &str) -> Result<(), InvalidSelection> {

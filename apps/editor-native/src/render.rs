@@ -20,7 +20,7 @@ use windows::core::{PCWSTR, Result, w};
 use windows_numerics::Vector2;
 
 use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
-use crate::text_store::Preedit;
+use crate::text_store::LocatedPreedit;
 
 pub struct TextCaret {
     pub position: i32,
@@ -41,7 +41,7 @@ pub struct Frame<'a> {
     pub focused: bool,
     pub caret: Option<TextCaret>,
     pub anchor: Option<TextCaret>,
-    pub preedit: Option<&'a Preedit>,
+    pub preedit: Option<&'a LocatedPreedit>,
 }
 
 pub struct Renderer {
@@ -309,7 +309,7 @@ struct CompositionLayout {
 }
 
 impl CompositionLayout {
-    fn new(write: &IDWriteFactory, paper: &D2D_RECT_F, preedit: &Preedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
+    fn new(write: &IDWriteFactory, paper: &D2D_RECT_F, preedit: &LocatedPreedit, anchor: D2D_RECT_F) -> Result<Option<Self>> {
         let text: Vec<_> = preedit.text.encode_utf16().collect();
         let origin = Vector2::new(anchor.left, anchor.top);
         let width = paper.right - origin.X;

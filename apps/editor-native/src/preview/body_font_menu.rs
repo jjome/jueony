@@ -78,28 +78,38 @@ impl Drop for Popup {
     }
 }
 
-impl BodyFontMenu {
-    fn build_popup(&self) -> WinResult<Popup> {
-        let popup = Popup(unsafe { CreatePopupMenu()? });
-        for (index, (id, name)) in self.declarations.iter().enumerate() {
-            let title: Vec<_> = menu_title(index, *id, name).encode_utf16().chain([0]).collect();
-            let flags = if Some(*id) == self.current { MF_STRING | MF_CHECKED } else { MF_STRING };
-            unsafe { AppendMenuW(popup.0, flags, usize::from(*id) + 1, PCWSTR(title.as_ptr()))? };
-        }
-        Ok(popup)
+fn build_popup<Id: Copy + Into<u16>>(declarations: &[(Id, String)], current: Option<u16>) -> WinResult<Popup> {
+    let popup = Popup(unsafe { CreatePopupMenu()? });
+    for (index, (id, name)) in declarations.iter().enumerate() {
+        let id = (*id).into();
+        let title: Vec<_> = menu_title(index, id, name).encode_utf16().chain([0]).collect();
+        let flags = if Some(id) == current { MF_STRING | MF_CHECKED } else { MF_STRING };
+        unsafe { AppendMenuW(popup.0, flags, usize::from(id) + 1, PCWSTR(title.as_ptr()))? };
     }
+    Ok(popup)
+}
 
+impl BodyFontMenu {
     /// Show the selector at screen coordinates without borrowing the Preview.
     pub(crate) fn choose(&self, window: HWND, screen_x: i32, screen_y: i32) -> WinResult<Option<u16>> {
-        if self.declarations.is_empty() {
-            return Ok(None);
-        }
-        let popup = self.build_popup()?;
-        let choice = unsafe {
-            TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
-        }.0;
-        Ok(u16::try_from(choice - 1).ok().filter(|choice| self.declarations.iter().any(|(id, _)| id == choice)))
+        choose_declaration(window, screen_x, screen_y, &self.declarations, self.current)
     }
+}
+
+pub(super) fn choose_declaration<Id: Copy + Into<u16>>(
+    window: HWND, screen_x: i32, screen_y: i32, declarations: &[(Id, String)], current: Option<u16>,
+) -> WinResult<Option<Id>> {
+    if declarations.is_empty() {
+        return Ok(None);
+    }
+    let popup = build_popup(declarations, current)?;
+    let choice = unsafe {
+        TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
+    }.0;
+    Ok(declarations.iter().find_map(|(id, _)| {
+        let command: u16 = (*id).into();
+        (i32::from(command) + 1 == choice).then_some(*id)
+    }))
 }
 
 fn menu_title(index: usize, id: u16, name: &str) -> String {
@@ -133,7 +143,7 @@ mod tests {
         let original = captured.source_ids;
         let (index, (id, name)) = captured.declarations.iter().cloned().enumerate()
             .find(|(_, (id, name))| *id != original[language] && !name.is_empty()).unwrap();
-        let popup = captured.build_popup().unwrap();
+        let popup = build_popup(&captured.declarations, captured.current).unwrap();
         assert_eq!(unsafe { GetMenuItemCount(Some(popup.0)) }, captured.declarations.len() as i32);
         let mut label = [0u16; 256];
         let length = unsafe { GetMenuStringW(popup.0, u32::from(id) + 1, Some(&mut label), MF_BYCOMMAND) };

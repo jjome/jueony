@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use jueony_editor_native::{DocumentError, DocumentVersion, TextRange};
+use windows::{Win32::Foundation::HWND, core::Result as WinResult};
 
 use super::Preview;
+use super::body_font_menu::choose_declaration;
 
 pub(crate) struct BodyStyleSelection {
     owner: Arc<()>,
@@ -10,6 +12,12 @@ pub(crate) struct BodyStyleSelection {
     range: TextRange,
     pub(crate) current: u8,
     pub(crate) declarations: Vec<(u8, String)>,
+}
+
+impl BodyStyleSelection {
+    pub(crate) fn choose(&self, window: HWND, screen_x: i32, screen_y: i32) -> WinResult<Option<u8>> {
+        choose_declaration(window, screen_x, screen_y, &self.declarations, Some(u16::from(self.current)))
+    }
 }
 
 impl Preview {

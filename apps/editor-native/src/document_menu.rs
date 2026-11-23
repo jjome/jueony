@@ -95,6 +95,7 @@ pub(crate) enum MenuCommand {
     ParagraphStyle = 1509,
     ParagraphFirstLineIndent = 1510,
     ParagraphSpacingAfter = 1512,
+    ParagraphStyleCreate = 1515,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -151,6 +152,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),

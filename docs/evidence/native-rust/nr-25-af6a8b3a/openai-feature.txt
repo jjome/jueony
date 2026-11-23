@@ -1,0 +1,22 @@
+   Compiling jueony-editor-native v0.1.0 (C:\Users\jjome\.codex\worktrees\c923\jueony\apps\editor-native)
+    Finished `release` profile [optimized] target(s) in 1m 29s
+     Running unittests src\lib.rs (build\nr25\baseline-build/target\x86_64-pc-windows-gnu\release\deps\jueony_editor_native-072af211f7ad42b7.exe)
+
+running 1 test
+test model_runtime::tests::openai_chat_wire_test::openai_chat_approval_controls_real_wire_dispatch_and_cancellation ... FAILED
+
+failures:
+
+---- model_runtime::tests::openai_chat_wire_test::openai_chat_approval_controls_real_wire_dispatch_and_cancellation stdout ----
+
+thread 'model_runtime::tests::openai_chat_wire_test::openai_chat_approval_controls_real_wire_dispatch_and_cancellation' (18892) panicked at src\model_runtime\openai_chat_wire_test.rs:49:77:
+called `Result::unwrap()` on an `Err` value: Transport(12029)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    model_runtime::tests::openai_chat_wire_test::openai_chat_approval_controls_real_wire_dispatch_and_cancellation
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 133 filtered out; finished in 0.38s
+
+error: test failed, to rerun pass `--lib`

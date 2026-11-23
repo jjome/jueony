@@ -1,16 +1,19 @@
 use ::rhwp::model::{
     control::Control,
     paragraph::{ColumnBreakType, Paragraph},
+    table::Cell,
 };
 use ::rhwp::parser::{detect_format, parse_document_with_metadata, FileFormat, ParseError};
 use ::rhwp::renderer::render_tree::{BoundingBox, RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
+use std::ops::Range;
 use std::sync::{Arc, Weak};
 
 use crate::{
-    AppliedEdit, BodyParagraph, CheckpointError, CreateDocumentError, DocumentEdit, DocumentFormat,
-    EditDocumentError, EncodeDocumentError, LayoutDocumentError, NewDocument, OpenDocumentError,
-    Page, PageLayout, PageRange, PageTextRun, ReadDocumentError, Rect, TextPosition, TextRange,
+    AppliedCellEdit, AppliedEdit, BodyParagraph, CellParagraph, CellTextPosition, CellTextRange,
+    CheckpointError, CreateDocumentError, DocumentEdit, DocumentFormat, EditDocumentError,
+    EncodeDocumentError, LayoutDocumentError, NewDocument, OpenDocumentError, Page, PageLayout,
+    PageRange, PageTextRun, ReadDocumentError, Rect, TableAddress, TextPosition, TextRange,
 };
 
 pub(super) struct EngineDocument {
@@ -57,6 +60,79 @@ impl EngineDocument {
             .ok_or(ReadDocumentError::ParagraphNotFound)
     }
 
+    pub(super) fn tables_in_paragraph(
+        &self,
+        anchor: BodyParagraph,
+    ) -> Result<Vec<TableAddress>, ReadDocumentError> {
+        let paragraph = body_paragraph(&self.core, anchor)
+            .ok_or(ReadDocumentError::ParagraphNotFound)?;
+        Ok(paragraph.controls.iter().enumerate().filter_map(|(control, object)| {
+            matches!(object, Control::Table(_)).then_some(TableAddress { anchor, control })
+        }).collect())
+    }
+
+    pub(super) fn cell_paragraph_text(
+        &self,
+        paragraph: CellParagraph,
+    ) -> Result<&str, ReadDocumentError> {
+        let cell = resolve_cell_paragraph(&self.core, paragraph)
+            .map_err(|_| ReadDocumentError::ParagraphNotFound)?;
+        Ok(cell.paragraph.text.as_str())
+    }
+
+    pub(super) fn replace_cell_text(
+        &mut self,
+        range: CellTextRange,
+        replacement: &str,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
+        let target = range.paragraph;
+        let resolved = resolve_cell_paragraph(&self.core, target)?;
+        if resolved.cell.cell_protect()
+            || resolved.cell.field_name.is_some()
+            || resolved.cell.text_direction != 0
+            || has_unmapped_annotations(resolved.paragraph)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let original = resolved.paragraph.text.as_str();
+        let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
+        let caret = CellTextPosition {
+            paragraph: target,
+            byte: range.bytes.start + replacement.len(),
+        };
+        let changed = selected != replacement;
+        if changed {
+            let start = before.chars().count();
+            let count = selected.chars().count();
+            let cell_index = resolved.index;
+            let TableAddress { anchor, control } = target.table;
+            let mut expected = original.to_owned();
+            expected.replace_range(range.bytes, replacement);
+
+            self.atomic_edit(|core| {
+                if count != 0 {
+                    core.delete_text_in_cell_native(
+                        anchor.section, anchor.paragraph, control, cell_index,
+                        target.paragraph, start, count,
+                    ).map_err(|_| EditDocumentError::EditFailed)?;
+                }
+                if !replacement.is_empty() {
+                    core.insert_text_in_cell_native(
+                        anchor.section, anchor.paragraph, control, cell_index,
+                        target.paragraph, start, replacement,
+                    ).map_err(|_| EditDocumentError::EditFailed)?;
+                }
+                let after = resolve_cell_paragraph(core, target)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                if after.index != cell_index || after.paragraph.text != expected {
+                    return Err(EditDocumentError::EditFailed);
+                }
+                Ok(())
+            })?;
+        }
+        Ok(AppliedCellEdit { changed, caret })
+    }
+
     pub(super) fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {
         match edit {
             DocumentEdit::ReplaceText { range, replacement } => {
@@ -75,15 +151,7 @@ impl EngineDocument {
     ) -> Result<AppliedEdit, EditDocumentError> {
         let target = range.paragraph;
         let original = editable_paragraph(&self.core, target)?.text.as_str();
-        let before = original
-            .get(..range.bytes.start)
-            .ok_or(EditDocumentError::InvalidRange)?;
-        let selected = original
-            .get(range.bytes.clone())
-            .ok_or(EditDocumentError::InvalidRange)?;
-        if replacement.chars().any(char::is_control) || selected.chars().any(char::is_control) {
-            return Err(EditDocumentError::UnsupportedContent);
-        }
+        let (before, selected) = replacement_source(original, &range.bytes, replacement)?;
 
         let insertion_end = Some(TextPosition {
             paragraph: target,
@@ -343,6 +411,50 @@ fn body_paragraph(core: &DocumentCore, target: BodyParagraph) -> Option<&Paragra
         .get(target.paragraph)
 }
 
+struct ResolvedCellParagraph<'a> {
+    cell: &'a Cell,
+    paragraph: &'a Paragraph,
+    index: usize,
+}
+
+fn resolve_cell_paragraph(
+    core: &DocumentCore,
+    target: CellParagraph,
+) -> Result<ResolvedCellParagraph<'_>, EditDocumentError> {
+    let missing = EditDocumentError::ParagraphNotFound;
+    let anchor = body_paragraph(core, target.table.anchor).ok_or(missing)?;
+    let Some(Control::Table(table)) = anchor.controls.get(target.table.control) else {
+        return Err(missing);
+    };
+    // An out-of-bounds column would otherwise alias a cell on the next row.
+    if target.row >= table.row_count || target.column >= table.col_count {
+        return Err(missing);
+    }
+    let index = table.cell_index_at(target.row, target.column).ok_or(missing)?;
+    let cell = table.cells.get(index).ok_or(missing)?;
+    if cell.row != target.row || cell.col != target.column || cell.row_span != 1 || cell.col_span != 1 {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    let paragraph = cell.paragraphs.get(target.paragraph).ok_or(missing)?;
+    if !paragraph.controls.is_empty() {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(ResolvedCellParagraph { cell, paragraph, index })
+}
+
+fn replacement_source<'a>(
+    original: &'a str,
+    bytes: &Range<usize>,
+    replacement: &str,
+) -> Result<(&'a str, &'a str), EditDocumentError> {
+    let before = original.get(..bytes.start).ok_or(EditDocumentError::InvalidRange)?;
+    let selected = original.get(bytes.clone()).ok_or(EditDocumentError::InvalidRange)?;
+    if replacement.chars().any(char::is_control) || selected.chars().any(char::is_control) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok((before, selected))
+}
+
 fn editable_paragraph(core: &DocumentCore, target: BodyParagraph) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = body_paragraph(core, target).ok_or(EditDocumentError::ParagraphNotFound)?;
     if !paragraph.field_ranges.is_empty()
@@ -360,22 +472,25 @@ fn structurally_editable_paragraph(
     target: BodyParagraph,
 ) -> Result<&Paragraph, EditDocumentError> {
     let paragraph = editable_paragraph(core, target)?;
+    if has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control) {
+        return Err(EditDocumentError::UnsupportedContent);
+    }
+    Ok(paragraph)
+}
+
+fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
     // The ten standard header bytes contain counters and the paragraph instance ID.
     // Nonzero trailing bytes can describe revision metadata that a join would discard.
     let extended_revision = paragraph
         .raw_header_extra
         .get(10..)
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
-    if !paragraph.orphan_field_ends.is_empty()
+    !paragraph.field_ranges.is_empty()
+        || !paragraph.orphan_field_ends.is_empty()
         || !paragraph.range_tags.is_empty()
         || !paragraph.title_marks.is_empty()
         || !paragraph.markpen_marks.is_empty()
-        || paragraph.text.chars().any(char::is_control)
         || extended_revision
-    {
-        return Err(EditDocumentError::UnsupportedContent);
-    }
-    Ok(paragraph)
 }
 
 fn page_rect(bounds: BoundingBox) -> Rect {
@@ -462,5 +577,68 @@ mod tests {
         let newest = document.checkpoint().unwrap();
         document.restore_checkpoint(&newest).unwrap();
         assert!(matches!(document.checkpoint(), Err(CheckpointError::CapacityReached)));
+    }
+
+    fn sample_cell(document: &mut EngineDocument) -> CellParagraph {
+        document.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: FIRST, byte: 0 },
+            rows: 2,
+            columns: 2,
+        }).unwrap();
+        let table = document.tables_in_paragraph(FIRST).unwrap()[0];
+        CellParagraph { table, row: 0, column: 0, paragraph: 0 }
+    }
+
+    #[test]
+    fn cell_edit_preserves_existing_character_format_after_reopening() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let target = sample_cell(&mut document);
+        document.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..0 }, "셀가나").unwrap();
+        let control = target.table.control;
+        let original_size = first_visible_font_size(&document);
+        document.core.apply_char_format_in_cell_native(0, 0, control, 0, 0, 0, 3, r#"{"fontSize":1800}"#).unwrap();
+        let formatted_size = first_visible_font_size(&document);
+        assert!(formatted_size > original_size);
+
+        document.replace_cell_text(CellTextRange {
+            paragraph: target,
+            bytes: "셀".len().."셀가".len(),
+        }, "편집").unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&bytes).unwrap();
+            let reopened_target = CellParagraph {
+                table: reopened.tables_in_paragraph(FIRST).unwrap()[0],
+                ..target
+            };
+            assert_eq!(reopened.cell_paragraph_text(reopened_target).unwrap(), "셀편집나");
+            let page = &reopened.layout(PageRange(0..1)).unwrap().pages[0];
+            assert!(page.text.iter().any(|run| run.text.contains("편집")));
+            assert!(page.text.iter().filter(|run| run.text.chars().any(|ch| "셀편집나".contains(ch)))
+                .all(|run| run.font_size == formatted_size));
+        }
+    }
+
+    #[test]
+    fn merged_and_protected_cells_refuse_changes_to_both_formats() {
+        let mut document = EngineDocument::create(NewDocument::default()).unwrap();
+        let target = sample_cell(&mut document);
+        let control = target.table.control;
+        document.core.merge_table_cells_native(0, 0, control, 0, 0, 0, 1).unwrap();
+        let covered = CellParagraph { column: 1, ..target };
+        let protected = CellParagraph { row: 1, ..target };
+        let protected_index = resolve_cell_paragraph(&document.core, protected).unwrap().index;
+        document.core.set_cell_properties_native(0, 0, control, protected_index, r#"{"cellProtect":true}"#).unwrap();
+        let formats = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+        let original = formats.map(|format| document.encode(format).unwrap());
+        assert_eq!(document.cell_paragraph_text(covered), Err(ReadDocumentError::ParagraphNotFound));
+        assert_eq!(document.cell_paragraph_text(protected).unwrap(), "");
+        for paragraph in [target, covered, protected] {
+            assert_eq!(
+                document.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, "X"),
+                Err(EditDocumentError::UnsupportedContent)
+            );
+        }
+        assert_eq!(formats.map(|format| document.encode(format).unwrap()), original);
     }
 }

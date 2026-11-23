@@ -10,7 +10,7 @@ NR-08,새 문서 한글 2024 비교,PLANNED,NOT_RUN,NA,,
 NR-09,네이티브 성능 실측,PLANNED,NOT_RUN,NA,,
 NR-10,찾기·바꾸기·본문 편집 확장,PARTIAL,PARTIAL,NA,[Windows 문단·공개 명령 검사](evidence/native-rust/nr-10-paragraph-wrapper.md),래퍼와 앱의 문단 나누기·합치기 및 HWP/HWPX 왕복 검증. Windows 키 연결과 찾기·클립보드 확장 진행 중.
 NR-11,글자·문단 서식과 스타일,PLANNED,NOT_RUN,NA,,
-NR-12,표 병합·분할·계산·쪽 나눔,PLANNED,NOT_RUN,NA,,
+NR-12,표 병합·분할·계산·쪽 나눔,PARTIAL,PARTIAL,NA,[Windows 기본 표 셀 검사](evidence/native-rust/nr-12-cell-wrapper.md),본문 직속 표 셀 주소·읽기·한글 편집과 두 형식 왕복 확인. 앱 명령·셀 선택·복합 표 기능 대기.
 NR-13,구역·다단·용지·바탕쪽,PLANNED,NOT_RUN,NA,,
 NR-14,머리말·각주·책갈피·필드·메모,PLANNED,NOT_RUN,NA,,
 NR-15,그림·도형·글상자·개체,PLANNED,NOT_RUN,NA,,

@@ -4,7 +4,7 @@
 
 ## 자기 계약
 
-현재 계약은 A4 기본 템플릿, 일반 본문의 텍스트 교체·문단 나누기·합치기, 기본 표 삽입과 쪽 미리보기를 지원한다.
+현재 계약은 A4 기본 템플릿, 일반 본문의 텍스트 교체·문단 나누기·합치기, 기본 표 삽입·셀 편집과 쪽 미리보기를 지원한다.
 
 | 요청 | 결과와 완료 | 실패와 효과 |
 | --- | --- | --- |
@@ -12,6 +12,8 @@
 | `open_document(&[u8]) -> Result<Document, OpenDocumentError>` | 입력 바이트에서 형식을 확인하고 편집 가능한 문서 반환 | 미지원 형식, 손상, 보호된 문서와 처리 실패를 구별. 파일 경로와 입력 바이트는 호출자가 소유. |
 | `Document::paragraph_text(BodyParagraph) -> Result<&str, ReadDocumentError>` · `read_text(TextRange) -> Result<String, ReadDocumentError>` | 본문 한 문단 또는 유효 범위의 텍스트 반환 | 문단 위치와 UTF-8 범위를 검증한다. |
 | `Document::apply(DocumentEdit) -> Result<AppliedEdit, EditDocumentError>` | 본문 텍스트 교체, 문단 나누기·합치기 또는 기본 표 삽입을 완료하고 영향 문단을 반환 | 대상·범위·지원 여부와 엔진 실패를 구별한다. 엔진 실패 시 스냅샷을 복원하고 복원 실패는 별도로 전달한다. |
+| `Document::tables_in_paragraph(BodyParagraph)`, `cell_paragraph_text(CellParagraph)`, `read_cell_text(CellTextRange)` | 본문 직속 표의 주소, 단일 셀 문단 전체 또는 요청 범위의 텍스트를 반환 | 없는 주소, 병합 영역과 개체가 든 셀 문단은 조회할 수 없다. 범위는 UTF-8 경계에서 확인한다. |
+| `Document::replace_cell_text(CellTextRange, &str) -> Result<AppliedCellEdit, EditDocumentError>` | 단일 셀 문단에서 범위를 교체하고 편집 여부와 캐럿을 반환 | 병합·보호·필드·개체·세로쓰기 등 별도 계약이 필요한 편집을 거절한다. 적용 실패는 스냅샷에서 복원한다. |
 | `Document::checkpoint()`, `restore_checkpoint(&DocumentCheckpoint)`, `discard_checkpoint(&DocumentCheckpoint)` | 문서 내용과 서식을 캡처하고 같은 문서에 반복 복원하거나 즉시 해제한다. | 다른 문서 또는 이미 해제한 토큰을 거절한다. 활성 체크포인트가 가득 차면 새 체크포인트 생성이 실패한다. |
 | `Document::layout(PageRange) -> Result<PageLayout, LayoutDocumentError>` | 전체 쪽 수, 지정 쪽의 크기와 수평 텍스트 런, 표 경계를 반환 | 쪽 범위와 조판 실패를 구별한다. |
 | `Document::encode(DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError>` | HWP 또는 HWPX 바이트를 완성해 반환 | 엔진이 감지한 내용 손실과 직렬화 실패를 구별한다. 파일 쓰기와 바인딩은 호출자가 맡는다. |
@@ -19,6 +21,8 @@
 `Document`는 엔진 문서를 소유하는 불투명 핸들이다. 범위는 0부터 시작하는 구역·본문 문단의 경로와 문단 상대 UTF-8 반개구간이다. 교체 텍스트에 줄바꿈·탭 등 제어 문자가 있거나 문단에 표·필드·그림 등 개체가 있으면 별도 편집 명령이 필요하다. 구역·단 정의가 붙은 일반 본문은 편집할 수 있다. 문단 경로는 현재 구조에 종속되므로 Jueony가 문서 버전을 확인한 뒤 넘긴다. 운영체제 TSF의 UTF-16 위치와 선택 방향은 Jueony 입력 경계가 번역한다.
 
 `SplitParagraph { at }`는 같은 구역에 다음 문단을 만들고 새 문단의 바이트 0을 캐럿으로 돌려준다. `JoinParagraphs { first }`는 그 문단과 같은 구역의 바로 다음 문단을 합치고 앞 문단의 이전 끝을 캐럿으로 반환한다. 합치기는 두 문단의 문단 스타일과 모양이 같고 뒤 문단에 쪽·단 나누기 또는 번호 재시작이 없는 일반 본문에 적용한다. 표·필드·개체와 위치 기반 표식이 있는 문단의 구조 편집은 거절한다. [문단 검증](../tests/paragraphs.rs)
+
+`TableAddress`는 본문 문단과 그 문단 안의 표 제어 번호로 표를 가리킨다. `CellParagraph`는 표 주소에 0부터 시작하는 행·열과 셀 내부 문단 번호를 더한다. 주소는 현재 문서 구조에 종속된다. 보호된 셀의 일반 텍스트는 조회할 수 있다. 편집은 병합되지 않은 직속 표 셀의 일반 텍스트에 적용하고, 새 캐럿은 셀 문단 상대 UTF-8 바이트로 반환한다. [셀 편집 검증](../tests/cells.rs)
 
 `PageLayout` 좌표는 쪽 좌상단 기준 1/96인치의 DIP 단위다. 쪽 범위와 번호는 0부터 시작한다. 결과를 소유해 이후 문서 편집과 독립적으로 참조할 수 있다. 정확한 글리프·선택 좌표, 세로쓰기·미리보기 장식·표의 셀 배치는 `NR-05` 검증에서 다룬다.
 

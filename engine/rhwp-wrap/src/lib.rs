@@ -47,6 +47,42 @@ pub struct TextRange {
     pub bytes: Range<usize>,
 }
 
+/// A top-level table control in a body paragraph. Indices are zero-based.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+/// A paragraph inside an unmerged cell of a top-level table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellParagraph {
+    pub table: TableAddress,
+    pub row: u16,
+    pub column: u16,
+    pub paragraph: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellTextPosition {
+    pub paragraph: CellParagraph,
+    /// A paragraph-relative UTF-8 byte boundary.
+    pub byte: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellTextRange {
+    pub paragraph: CellParagraph,
+    /// A half-open range of cell paragraph-relative UTF-8 bytes.
+    pub bytes: Range<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppliedCellEdit {
+    pub changed: bool,
+    pub caret: CellTextPosition,
+}
+
 pub enum DocumentEdit<'a> {
     ReplaceText {
         range: TextRange,
@@ -222,6 +258,33 @@ impl Document {
             .get(range.bytes)
             .map(str::to_owned)
             .ok_or(ReadDocumentError::InvalidRange)
+    }
+
+    /// List top-level tables hosted directly by this paragraph.
+    pub fn tables_in_paragraph(
+        &self,
+        anchor: BodyParagraph,
+    ) -> Result<Vec<TableAddress>, ReadDocumentError> {
+        self.inner.tables_in_paragraph(anchor)
+    }
+
+    pub fn cell_paragraph_text(&self, paragraph: CellParagraph) -> Result<&str, ReadDocumentError> {
+        self.inner.cell_paragraph_text(paragraph)
+    }
+
+    pub fn read_cell_text(&self, range: CellTextRange) -> Result<String, ReadDocumentError> {
+        self.cell_paragraph_text(range.paragraph)?
+            .get(range.bytes)
+            .map(str::to_owned)
+            .ok_or(ReadDocumentError::InvalidRange)
+    }
+
+    pub fn replace_cell_text(
+        &mut self,
+        range: CellTextRange,
+        replacement: &str,
+    ) -> Result<AppliedCellEdit, EditDocumentError> {
+        self.inner.replace_cell_text(range, replacement)
     }
 
     pub fn apply(&mut self, edit: DocumentEdit<'_>) -> Result<AppliedEdit, EditDocumentError> {

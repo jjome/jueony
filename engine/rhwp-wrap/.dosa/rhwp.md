@@ -9,6 +9,7 @@
 | 빈 문서 또는 문서 바이트 | 기본 A4 템플릿을 만들거나 HWP·HWPX를 해석한다. 손상·보호·지원 여부를 해석 실패와 구별한다. | `create_blank_document_native`, `from_bytes`. 파서 오류 유형은 열기에 실패했을 때 확인한다. |
 | 문서 영역과 범위 편집 | 일반 본문의 UTF-8 경계를 Unicode 스칼라 인덱스로 변환한다. 텍스트 교체나 기본 표 삽입이 영향을 준 문단을 반환한다. | `delete_text_native`, `insert_text_native`, `create_table_native`. 두 텍스트 호출의 실제 결과를 기대 문자열과 대조한다. |
 | 본문 문단 나누기와 합치기 | 일반 문단의 경계와 구조를 검사하고 반환 캐럿을 UTF-8 바이트로 결정한다. | `split_paragraph_native`, `merge_paragraph_native`. 영향 구역의 문단 개수와 편집한 문단의 실제 텍스트가 예상과 다르면 원복한다. |
+| 직속 표의 셀 문단 조회·교체 | 행과 열을 각각 검증한 다음 그리드에서 실제 셀 인덱스를 찾고 단일 셀 앵커인지 검사한다. 보호·필드·개체가 포함된 내용의 변경은 거절한다. | `cell_index_at`, `delete_text_in_cell_native`, `insert_text_in_cell_native`. 재확인한 셀과 텍스트가 예상과 다르면 원복한다. |
 | 편집 상태 캡처와 복원 | 래퍼가 소유한 토큰과 엔진 스냅샷을 연결한다. 토큰이 발급된 문서에서만 사용할 수 있다. | `save_snapshot_native`, `restore_snapshot_native`, `discard_snapshot_native`. 활성 체크포인트에는 `MAX_SNAPSHOTS`에서 한 칸을 뺀 수를 할당해 편집 원복 자리를 확보한다. |
 | 쪽 범위와 조판 | 쪽 크기, 수평 텍스트, 표 경계를 래퍼 미리보기 값으로 번역한다. | `page_count`, `build_page_render_tree`. 표시하지 않는 노드와 편집기 보조 표시는 제외한다. |
 | HWP·HWPX 바이트 생성 | 엔진이 기록한 내용 손실을 검사하고 지정 형식으로 직렬화한 바이트를 반환한다. | `export_hwp_with_adapter_snapshot_with_report`, `export_hwpx_native_with_report`. |

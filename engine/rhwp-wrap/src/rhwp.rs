@@ -519,24 +519,20 @@ impl EngineDocument {
 
         let mut pages = Vec::new();
         for index in range.0 {
-            let tree = self
-                .core
-                .build_page_render_tree(index)
-                .map_err(|_| LayoutDocumentError::LayoutFailed)?;
-            let mut page = Page {
-                index,
-                size: page_rect(tree.root.bbox),
-                text: Vec::new(),
-                tables: Vec::new(),
-                table_cells: Vec::new(),
-                pictures: Vec::new(),
-            };
-            let page_bounds = page.size;
-            let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
-            collect_preview(&tree.root, &self.core, &mut page, Some(page_bounds), &mut picture_budget);
-            pages.push(page);
+            pages.push(self.project_page(index, true)?);
         }
         Ok(PageLayout { total_pages, pages })
+    }
+
+    fn project_page(&self, index: u32, include_content: bool) -> Result<Page, LayoutDocumentError> {
+        let tree = self.core.build_page_render_tree(index).map_err(|_| LayoutDocumentError::LayoutFailed)?;
+        let size = page_rect(tree.root.bbox);
+        let mut page = Page {
+            index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), pictures: Vec::new(),
+        };
+        let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
+        collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
+        Ok(page)
     }
 
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
@@ -1106,13 +1102,14 @@ fn collect_table_cells(
 }
 
 fn collect_preview(
-    node: &RenderNode, core: &DocumentCore, page: &mut Page, mut hit_clip: Option<Rect>, picture_budget: &mut usize,
+    node: &RenderNode, core: &DocumentCore, page: &mut Page, mut hit_clip: Option<Rect>,
+    include_content: bool, picture_budget: &mut usize,
 ) {
     if !node.visible || node.editor_only {
         return;
     }
     match &node.node_type {
-        RenderNodeType::TextRun(run) if !run.is_vertical && run.rotation == 0.0 => {
+        RenderNodeType::TextRun(run) if include_content && !run.is_vertical && run.rotation == 0.0 => {
             let text = run.display_or_text();
             if !text.is_empty() {
                 let format = character_format_from_flags(run.style.bold, run.style.italic);
@@ -1129,12 +1126,14 @@ fn collect_preview(
             }
         }
         RenderNodeType::Table(table) => {
-            page.tables.push(page_rect(node.bbox));
+            if include_content {
+                page.tables.push(page_rect(node.bbox));
+            }
             if let Some(clip) = hit_clip.take() {
                 collect_table_cells(core, node, table, page, clip);
             }
         }
-        RenderNodeType::Image(image) => {
+        RenderNodeType::Image(image) if include_content => {
             if let Some(picture) = hit_clip.filter(|_| page.pictures.len() < 32).and_then(|clip| {
                 pictures::preview_picture(core, node, image, clip, picture_budget)
             }) {
@@ -1154,7 +1153,7 @@ fn collect_preview(
         _ => {}
     }
     for child in &node.children {
-        collect_preview(child, core, page, hit_clip, picture_budget);
+        collect_preview(child, core, page, hit_clip, include_content, picture_budget);
     }
 }
 

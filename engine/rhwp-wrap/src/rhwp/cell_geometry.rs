@@ -4,7 +4,7 @@ use super::sources::{supports_cell_paragraph_source, supports_cell_source, suppo
 use super::{body_paragraph, body_table, parse_body_caret_rect, resolve_cell_paragraph,
     scalar_json_field, EngineDocument, ResolvedCellParagraph};
 use crate::{BodyParagraph, CaretRect, CellGeometryError, CellParagraph, CellTextPosition,
-    EditDocumentError, Page, PageRange, Rect, TableCellRegion};
+    EditDocumentError, Page, Rect, TableCellRegion};
 
 impl EngineDocument {
     pub(crate) fn cell_caret_rect(&self, position: CellTextPosition) -> Result<CaretRect, CellGeometryError> {
@@ -67,8 +67,7 @@ impl EngineDocument {
         if page >= self.core.page_count() {
             return Err(CellGeometryError::PageOutOfRange);
         }
-        self.layout(PageRange(page..page + 1)).map_err(|_| CellGeometryError::GeometryUnavailable)?
-            .pages.pop().ok_or(CellGeometryError::GeometryUnavailable)
+        self.project_page(page, false).map_err(|_| CellGeometryError::GeometryUnavailable)
     }
 }
 

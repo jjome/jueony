@@ -235,8 +235,8 @@ impl Preview {
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
-        let (page, version) = (self.page.as_ref()?.index, self.version);
-        let anchor = if let Some(caret) = self.editor.hit_test_cell(version, page, x, y).ok().flatten() {
+        let version = self.version;
+        let anchor = if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
         } else {
@@ -255,9 +255,7 @@ impl Preview {
             PointerPosition::Body(anchor) => self.body_hit(x, y)
                 .filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_pointer_selection(caret, anchor)),
-            PointerPosition::Cell(anchor) => self.page.as_ref().and_then(|page| {
-                self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
-            }).filter(|caret| caret.paragraph == anchor.paragraph)
+            PointerPosition::Cell(anchor) => self.cell_hit(x, y).filter(|caret| caret.paragraph == anchor.paragraph)
                 .and_then(|caret| self.set_cell_selection(caret, anchor.byte)),
         }.unwrap_or(false)
     }
@@ -265,6 +263,12 @@ impl Preview {
     fn body_hit(&self, x: f64, y: f64) -> Option<TextPosition> {
         let page_index = self.page.as_ref()?.index;
         self.editor.hit_test_body(self.version, page_index, x, y).ok().flatten()
+    }
+
+    fn cell_hit(&self, x: f64, y: f64) -> Option<CellTextPosition> {
+        let page = self.page.as_ref()?;
+        page.table_cell_at(x, y)?;
+        self.editor.hit_test_cell(self.version, page.index, x, y).ok().flatten()
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {

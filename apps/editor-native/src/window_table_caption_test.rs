@@ -99,17 +99,22 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     };
     let point = point_for_bounds(&window, primary.bounds).0;
     let other = point_for_bounds(&window, neighbor.bounds).0;
-    let pixels = [point, other].map(|point| (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16)));
+    let extra = point_for_bounds(&window, jueony_editor_native::PageRect {
+        x: primary.bounds.x + primary.bounds.width * 0.75,
+        y: primary.bounds.y + primary.bounds.height * 0.25,
+        width: 0.0, height: 0.0,
+    }).0;
+    let pixels = [point, extra, other].map(|point| (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16)));
     state.renderer.borrow_mut().sample_window_pixels(pixels.to_vec());
     window.draw_initial_frame().unwrap();
     let unselected = state.renderer.borrow().sampled_window_pixels().to_vec();
-    assert_eq!(unselected.len(), 2);
+    assert_eq!(unselected.len(), 3);
     click(hwnd, point);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
     window.draw_initial_frame().unwrap();
     let selected = state.renderer.borrow().sampled_window_pixels().to_vec();
-    assert_ne!(selected[0], unselected[0]);
-    assert_eq!(selected[1], unselected[1]);
+    assert_ne!(&selected[..2], &unselected[..2]);
+    assert_eq!(selected[2], unselected[2]);
 
     modal_input(&window, MenuCommand::InspectEquation, Action::Inspect {
         script: primary.script.clone(),
@@ -136,6 +141,68 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert!(reopened_layout.pages[0].equations.contains(&primary));
     assert!(reopened_layout.pages[0].equations.contains(&neighbor));
     assert_eq!(std::fs::read(input).unwrap(), source);
+}
+
+#[test]
+fn native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds() {
+    on_caption_desktop("native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds", || {
+        let hwp = fraction_pixels(DocumentFormat::Hwp, "hwp");
+        clear_quit();
+        let hwpx = fraction_pixels(DocumentFormat::Hwpx, "hwpx");
+        assert_eq!(hwp, hwpx);
+        clear_quit();
+    });
+}
+
+fn fraction_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::PageRect, Vec<bool>) {
+    use jueony_editor_native::PageRect;
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("fraction.{ext}"));
+    std::fs::write(&path, &source).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    let (bounds, fraction_line) = {
+        let preview = state.preview.borrow();
+        let equation = preview.page().unwrap().equations.iter()
+            .find(|equation| equation.script == "1 over 2").unwrap();
+        let svg = format!("<equation>{}</equation>", equation.svg_content.as_deref().unwrap());
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let line = document.descendants().find(|node| node.has_tag_name("line")).unwrap();
+        (equation.bounds, line.attribute("y1").unwrap().parse::<f64>().unwrap())
+    };
+    let pixel = |x, y| {
+        let packed = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+        (i32::from(packed as u16), i32::from((packed >> 16) as u16))
+    };
+    let (left, top) = pixel(bounds.x, bounds.y);
+    let (right, bottom) = pixel(bounds.x + bounds.width, bounds.y + bounds.height);
+    let (_, line_y) = pixel(bounds.x, bounds.y + fraction_line);
+    let xs = left + 2..right - 1;
+    let ys = top + 2..bottom - 1;
+    assert!(xs.len() >= 4 && line_y - top >= 4 && bottom - line_y >= 4);
+    state.renderer.borrow_mut().sample_window_pixels(ys.clone().flat_map(|y| {
+        xs.clone().map(move |x| (x, y))
+    }).collect());
+    window.draw_initial_frame().unwrap();
+    let mask: Vec<_> = state.renderer.borrow().sampled_window_pixels().iter().map(|color| {
+        [0, 8, 16].into_iter().all(|shift| ((color >> shift) & 255) < 215)
+    }).collect();
+    assert_eq!(mask.len(), xs.len() * ys.len());
+    let rows: Vec<_> = mask.chunks_exact(xs.len()).map(|row| row.iter().filter(|&&ink| ink).count()).collect();
+    let near_line = |y: i32| (y - line_y).abs() <= 1;
+    assert!(ys.clone().zip(&rows).any(|(y, &ink)| y < line_y - 1 && ink > 0), "numerator pixels");
+    assert!(ys.clone().zip(&rows).any(|(y, &ink)| near_line(y) && ink >= xs.len() / 2), "fraction rule pixels");
+    assert!(ys.zip(&rows).any(|(y, &ink)| y > line_y + 1 && ink > 0), "denominator pixels");
+    assert_eq!(std::fs::read(path).unwrap(), source);
+    println!("{format:?}: numerator, fraction rule and denominator pixels inside {bounds:?}");
+    (bounds, mask)
 }
 
 #[test]

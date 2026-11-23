@@ -1023,6 +1023,7 @@ impl DocumentEngine for RhwpWrap {
                 },
                 bounds: page_rect(equation.bounds),
                 script: equation.script,
+                svg_content: equation.svg_content,
             }).collect(),
             text_boxes: page.text_boxes.into_iter().map(|text_box| crate::model::PageTextBox {
                 owner: BodyObjectAddress {

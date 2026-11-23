@@ -28,6 +28,7 @@ use crate::text_store::LocatedPreedit;
 
 mod picture;
 use self::picture::PictureCache;
+mod equation;
 
 mod text_formats;
 use self::text_formats::TextFormats;
@@ -162,6 +163,7 @@ struct Surface {
     shadow: ID2D1SolidColorBrush,
     status: ID2D1SolidColorBrush,
     text: ID2D1SolidColorBrush,
+    equation_ink: ID2D1SolidColorBrush,
     pictures: PictureCache,
     target: ID2D1HwndRenderTarget,
     size: D2D_SIZE_U,
@@ -197,6 +199,7 @@ impl Surface {
                 shadow: target.CreateSolidColorBrush(&rgb(196, 205, 215), None)?,
                 status: target.CreateSolidColorBrush(&rgb(247, 249, 251), None)?,
                 text: target.CreateSolidColorBrush(&rgb(29, 49, 69), None)?,
+                equation_ink: target.CreateSolidColorBrush(&rgb(0, 0, 0), None)?,
                 pictures: PictureCache::default(),
                 target,
                 size,
@@ -308,6 +311,10 @@ impl Surface {
             };
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             { self.search_highlights = 0; }
+            let fractions: Vec<_> = document_page.into_iter()
+                .flat_map(|document| &document.equations)
+                .filter_map(|equation| equation::prepare(formats, &page, equation))
+                .collect();
             self.target.BeginDraw();
             self.target.Clear(Some(&rgb(227, 233, 240)));
             if draw_body {
@@ -370,6 +377,9 @@ impl Surface {
                             &bounds, if selected { &self.focus } else { &self.outline },
                             1.0, None::<&ID2D1StrokeStyle>,
                         );
+                    }
+                    for fraction in &fractions {
+                        fraction.draw(&self.target, &self.equation_ink);
                     }
                 }
                 if let Some(composition) = &composition {

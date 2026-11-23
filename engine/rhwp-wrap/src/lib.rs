@@ -477,6 +477,8 @@ pub struct PageEquation {
     pub bounds: Rect,
     /// Original HWP equation script.
     pub script: String,
+    /// Engine-generated SVG fragment when the complete equation fits its clip.
+    pub svg_content: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

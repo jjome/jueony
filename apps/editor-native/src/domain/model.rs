@@ -436,6 +436,7 @@ pub struct PageEquation {
     pub owner: BodyObjectAddress,
     pub bounds: PageRect,
     pub script: String,
+    pub svg_content: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

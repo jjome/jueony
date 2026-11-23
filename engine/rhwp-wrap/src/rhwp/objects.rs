@@ -29,8 +29,17 @@ pub(super) fn preview_equation(
     if source.script.is_empty() || source.script != equation.script {
         return None;
     }
-    let bounds = intersect_rects(page_rect(node.bbox), clip)?;
-    Some(PageEquation { owner: BodyObjectAddress { anchor, control }, bounds, script: source.script.clone() })
+    let frame = page_rect(node.bbox);
+    let untouched = frame.x >= clip.x && frame.y >= clip.y
+        && frame.x + frame.width <= clip.x + clip.width
+        && frame.y + frame.height <= clip.y + clip.height;
+    let clipped = intersect_rects(frame, clip)?;
+    let bounds = if untouched { frame } else { clipped };
+    let svg_content = (untouched && equation.svg_content.len() <= 4096)
+        .then(|| equation.svg_content.clone());
+    Some(PageEquation {
+        owner: BodyObjectAddress { anchor, control }, bounds, script: source.script.clone(), svg_content,
+    })
 }
 
 pub(super) fn preview_text_box(

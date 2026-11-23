@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
@@ -28,6 +29,11 @@ impl Jueony {
         Arc::clone(&self.identity)
     }
 
+    /// Binds a pending review to this editor instance.
+    pub fn review_identity(&self) -> Arc<()> {
+        self.host_identity()
+    }
+
     pub fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.host.create_document()
     }
@@ -47,6 +53,16 @@ impl Jueony {
 
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
+    }
+
+    pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.host.paragraph_tabs(version, paragraph)
+    }
+
+    pub fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
@@ -94,6 +110,13 @@ impl Jueony {
 
     pub fn replace_text(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace(request)
+    }
+
+    /// Applies disjoint body replacements anchored to one revision as one undoable edit.
+    pub fn replace_text_batch(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_batch(version, requests)
     }
 
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
@@ -219,6 +242,14 @@ impl Jueony {
         self.host.cell_paragraph(version, address)
     }
 
+    /// Borrows the exact open revision for read-only cell state validation.
+    #[cfg(windows)]
+    pub fn cell_view_resolver(
+        &self, version: DocumentVersion,
+    ) -> Result<crate::view_preferences::EngineCellViewResolver<'_>, DocumentError> {
+        self.host.cell_view_resolver(version)
+    }
+
     pub fn cell_caret_rect(
         &self,
         version: DocumentVersion,
@@ -235,6 +266,63 @@ impl Jueony {
         y: f64,
     ) -> Result<Option<CellTextPosition>, DocumentError> {
         self.host.hit_test_cell(version, page_index, x, y)
+    }
+
+    /// Return page text-run indices and UTF-16 subranges for drawing a cell search match.
+    pub fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.host.cell_search_fragments(version, location, bytes)
+    }
+
+    /// Read the plain leaf paragraph at a nested cell address for this document revision.
+    pub fn nested_cell_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.nested_cell_text(version, address)
+    }
+
+    /// Find literal matches within editable leaf paragraphs in nested tables.
+    pub fn find_nested_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::NestedCellTextMatches, DocumentError> {
+        self.host.find_nested_cell_text(version, needle)
+    }
+
+    /// Verify the revision, path, and literal before replacing this result.
+    pub fn replace_nested_cell_match(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_nested_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible nested matches in one undoable transaction.
+    pub fn replace_all_nested_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_nested_cell_text(version, needle, replacement)
+    }
+
+    /// Find case-sensitive literal matches within editable direct table-cell paragraphs.
+    /// Results do not cross paragraph boundaries. Nested tables have no editable address here.
+    pub fn find_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::CellTextMatches, DocumentError> {
+        self.host.find_cell_text(version, needle)
+    }
+
+    /// Verify the revision, source address, and literal before replacing a result.
+    pub fn replace_cell_match(
+        &mut self, found: crate::CellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible cell matches in one undoable transaction.
+    pub fn replace_all_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_cell_text(version, needle, replacement)
     }
 
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
@@ -274,6 +362,20 @@ impl Jueony {
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
+    }
+
+    /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
+    pub fn section_default_tab_spacing(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_default_tab_spacing(version, section)
+    }
+
+    /// Changes a section's default tab interval in one undoable edit.
+    pub fn set_section_default_tab_spacing(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_default_tab_spacing(version, section, spacing)
     }
 
     pub fn section_page_setup(

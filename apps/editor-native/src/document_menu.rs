@@ -74,6 +74,9 @@ pub(crate) enum MenuCommand {
     MarkMergeStart,
     MergeTableCells,
     SplitTableCell,
+    PrintOrdered,
+    SectionDefaultTabs,
+    ParagraphTabs,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -98,9 +101,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
+        (MenuCommand::PrintOrdered, w!("쪽 순서 지정 인쇄")),
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
@@ -117,6 +122,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
+        (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),

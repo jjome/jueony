@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::history::{Direction, History};
 use crate::model::{
@@ -13,6 +14,10 @@ use std::ops::Range;
 
 #[path = "body_paste.rs"]
 mod body_paste;
+#[path = "cell_find.rs"]
+pub(crate) mod cell_find;
+#[path = "nested_cell_find.rs"]
+pub(crate) mod nested_cell_find;
 
 const MAX_BODY_MATCHES: usize = 4096;
 
@@ -30,6 +35,11 @@ impl<D, C> OpenDocument<D, C> {
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
     }
+
+    #[cfg(windows)]
+    pub(crate) fn engine_document(&self) -> &D {
+        &self.document
+    }
 }
 
 type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as DocumentEngine>::Checkpoint>;
@@ -37,6 +47,24 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    pub(crate) fn paragraph_tabs(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphTabs, DocumentError> {
+        self.engine.paragraph_tabs(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_tabs(doc, paragraph, tabs).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn paragraph_alignment(
@@ -166,6 +194,53 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| {
             engine.replace(document, request.range, request.replacement)
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn replace_batch(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        mut requests: Vec<ReplaceText<'_>>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() || requests.iter().any(|request| request.version != version) {
+            return Err(DocumentError::StaleVersion);
+        }
+        requests.sort_by_key(|request| {
+            let range = &request.range;
+            (range.paragraph.section, range.paragraph.index, range.bytes.start)
+        });
+        if requests.windows(2).any(|pair| {
+            let left = &pair[0].range;
+            let right = &pair[1].range;
+            left.paragraph == right.paragraph
+                && (left.bytes.start == right.bytes.start || left.bytes.end > right.bytes.start)
+        }) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let mut changes = Vec::new();
+        for request in requests {
+            let text = self.paragraph(document, request.range.paragraph)?;
+            let before = text.get(request.range.bytes.clone()).ok_or(DocumentError::InvalidRange)?;
+            if before != request.replacement {
+                changes.push(request);
+            }
+        }
+        if changes.is_empty() {
+            return Ok(version);
+        }
+
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        // Right-to-left keeps the remaining UTF-8 offsets anchored to the reviewed revision.
+        for request in changes.into_iter().rev() {
+            if let Err(error) = self.engine.replace(&mut document.document, request.range, request.replacement) {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        }
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok(next)
     }
 
     pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
@@ -479,6 +554,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_default_tab_spacing(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_default_tab_spacing(&document.document, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_default_tab_spacing(document, section, spacing)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -587,6 +680,14 @@ mod tests {
         }
 
         fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_default_tab_spacing(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_default_tab_spacing(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

@@ -9,6 +9,8 @@ use zeroize::Zeroizing;
 #[cfg(windows)]
 mod anthropic;
 #[cfg(windows)]
+mod chat_model_settings;
+#[cfg(windows)]
 mod gemini;
 #[cfg(windows)]
 mod hyperclova;
@@ -23,6 +25,8 @@ pub mod model_credentials;
 mod winhttp;
 #[cfg(windows)]
 pub use anthropic::AnthropicMessages;
+#[cfg(windows)]
+pub use chat_model_settings::{ChatModelApproval, ChatModelSettings, ChatModelSettingsError};
 #[cfg(windows)]
 pub use gemini::GeminiGenerateContent;
 #[cfg(windows)]

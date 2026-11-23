@@ -16,3 +16,5 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 ```
 
 준비된 Windows GNU 도구로 현재 래퍼와 편집기를 컴파일하고 고정 엔진 캐시를 링크했다. `build/rhwp-wrap/fonts-editor-tests.exe --nocapture`는 1건 통과했다. 테스트는 한글·이모지·라틴 혼합 문단의 3..8 바이트를 선택해 일곱 참조 중 한글 및 라틴 참조를 변경한다. 선택 안팎의 글꼴과 밑줄, 잘못된 UTF-8 바이트 경계 및 오래된 리비전 거절, 빈 범위와 동일 값 처리, HWP·HWPX 저장·재열기 후 같은 범위 재편집, Undo/Redo를 확인했다.
+
+범위 보호 검사에서 이모지 중간으로 시작하거나 끝나는 범위, 역순 범위, 문단 길이를 넘는 범위, 존재하지 않는 문단을 거절했다. 모든 거절 뒤 두 형식의 저장 바이트가 편집 전과 일치했다. Undo 다음에 잘못된 범위를 다시 적용해도 Redo가 유지됐으며, Undo와 Redo의 저장 바이트는 각각 원본과 글꼴 적용 직후 결과에 일치했다.

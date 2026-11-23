@@ -63,7 +63,7 @@
 | ID | 구현 작업 | 선행 | 구현 | 검증 | Agent | 메모·근거 |
 | --- | --- | --- | --- | --- | --- | --- |
 | <a id="nr-10"></a>NR-10 | 찾기·바꾸기·본문 편집 확장 | [NR-03](#nr-03) · [NR-04](#nr-04) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | Ctrl+F/H 일반 본문 이전·다음 및 한 건·모두 바꾸기, 다른 쪽 이동과 단일 Undo/Redo 확인. 표·중첩 영역과 여러 줄 시각 선택 진행 중. · [Windows 문단 명령](evidence/native-rust/nr-10-paragraph-wrapper.md) · [Windows 본문 찾기·교체](evidence/native-rust/nr-10-editable-body.md) |
-| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 굵게·기울임·밑줄 Windows 연결과 rhwp-wrap의 여섯 정렬 조회·적용. 정렬의 HWP·HWPX 재열기와 실패 원복 검증. 앱 정렬 메뉴·스타일 진행 중. · [Windows 본문 글자 서식](evidence/native-rust/nr-11-character-format-wrapper.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
+| <a id="nr-11"></a>NR-11 | 글자·문단 서식과 스타일 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 편집 메뉴에서 일반 문단의 여섯 정렬과 굵게·기울임·밑줄. 실제 좌우 캐럿 이동·선택/서식 보존, 두 형식 재열기·Undo 확인. 기타 문단·글꼴·스타일 진행 중. · [Windows 글자 서식](evidence/native-rust/nr-11-underline.md) · [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
 | <a id="nr-12"></a>NR-12 | 표 병합·분할·계산·쪽 나눔 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 한 쪽 단순 표에서 선택 셀의 위·아래 행 삽입, 기존 입력 위치와 내용 유지 및 구조 Undo에서 대상 재선택. 양형식 재열기 확인. 열·병합·복합 표는 진행 중. · [Windows 표 셀 편집](evidence/native-rust/nr-12-cell-wrapper.md) · [Windows 표 행 삽입](evidence/native-rust/nr-12-table-row.md) |
 | <a id="nr-13"></a>NR-13 | 구역·다단·용지·바탕쪽 | [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 파일 메뉴의 용지 설정에서 현재 구역 크기·방향·7개 여백을 적용. 실제 Windows 메뉴·대화상자, Undo/Redo와 두 형식 재열기 확인. 다단·바탕쪽 진행 중. · [Windows 용지 설정 메뉴·방향·여백](evidence/native-rust/nr-13-page-setup.md) |
 | <a id="nr-14"></a>NR-14 | 머리말·각주·책갈피·필드·메모 | [NR-03](#nr-03) · [NR-05](#nr-05) · [NR-08](#nr-08) | ◐ 진행 | ◐ 부분 | — | 기존 선언의 Windows 내용 편집과 두 형식 재열기. 래퍼에 빈 머리말·꼬리말 선언 생성, 중복·복합 거절과 원복 추가. 생성 UI·상속·각주 진행 중. · [Windows 머리말·꼬리말 편집](evidence/native-rust/nr-14-header-footer.md) · [구역 직속 선언 생성](../engine/rhwp-wrap/.dosa/header_footer.md) |
@@ -238,7 +238,7 @@
 | [A016](<features/07-formatting-and-styles.md#a016>) 문단 기본 테두리·배경 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A017](<features/07-formatting-and-styles.md#a017>) 문단 사용자·자동 탭 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [A029](<features/07-formatting-and-styles.md#a029>) 본문 글꼴·글자 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 글자 서식 단축키](evidence/native-rust/nr-11-underline.md) |
-| [A030](<features/07-formatting-and-styles.md#a030>) 본문 문단 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 여섯 문단 정렬](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
+| [A030](<features/07-formatting-and-styles.md#a030>) 본문 문단 서식 | [NR-11](#nr-11) | ◐ 진행 | ◐ 부분 | ☐ 미연결 | [Windows 문단 정렬 메뉴·래퍼](../engine/rhwp-wrap/.dosa/paragraph_alignment.md) |
 | [A039](<features/07-formatting-and-styles.md#a039>) 기존 문단 스타일 적용 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | ☐ 미연결 | — |
 | [G020](<features/07-formatting-and-styles.md#g020>) Ctrl+1~0 기본 스타일과 입력 문맥 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | — | — |
 | [G021](<features/07-formatting-and-styles.md#g021>) 문단 여백·첫 줄 증감 빠른키 | [NR-11](#nr-11) | ☐ 계획 | ☐ 미검증 | — | — |

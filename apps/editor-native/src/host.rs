@@ -9,7 +9,8 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout,
-    Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
+    Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
+    TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::collections::HashMap;
 use std::ops::Range;
@@ -49,6 +50,17 @@ impl Host {
 
     pub(crate) fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.register(Editing::create)
+    }
+
+    pub(crate) fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
+        self.editing.paragraph_alignment(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_alignment(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_alignment(doc, version, paragraph, alignment)
     }
 
     pub(crate) fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {

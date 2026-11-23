@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, HeaderFooterKind, SectionPageSetup, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -492,6 +492,12 @@ impl WindowState {
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
+            MenuCommand::ParagraphLeft => self.align_body_paragraph(hwnd, ParagraphAlignment::Left),
+            MenuCommand::ParagraphCenter => self.align_body_paragraph(hwnd, ParagraphAlignment::Center),
+            MenuCommand::ParagraphRight => self.align_body_paragraph(hwnd, ParagraphAlignment::Right),
+            MenuCommand::ParagraphJustify => self.align_body_paragraph(hwnd, ParagraphAlignment::Justify),
+            MenuCommand::ParagraphDistribute => self.align_body_paragraph(hwnd, ParagraphAlignment::Distribute),
+            MenuCommand::ParagraphSplit => self.align_body_paragraph(hwnd, ParagraphAlignment::Split),
             MenuCommand::Find => self.open_find_dialog(hwnd, FindDialogMode::Find),
             MenuCommand::Replace => self.open_find_dialog(hwnd, FindDialogMode::Replace),
             MenuCommand::PreviousPage => self.navigate_document_page(hwnd, PageDirection::Previous),
@@ -1317,6 +1323,14 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         self.run_edit_key(hwnd, |preview| preview.insert_table_row(below));
+    }
+
+    fn align_body_paragraph(&self, hwnd: HWND, alignment: ParagraphAlignment) {
+        if self.tsf_is_composing() {
+            return self.set_notice(hwnd, "한글 조합을 마친 뒤 문단을 정렬하세요.");
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| preview.align_body_paragraph(alignment));
     }
 
     fn navigate_document_page(&self, hwnd: HWND, direction: PageDirection) {
@@ -2485,6 +2499,20 @@ mod tests {
         assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), "한글");
         assert!(page.text.iter().all(|run| run.font_weight == FontWeight::Bold
             && run.font_slant == FontSlant::Italic && run.underline == BodyUnderline::Single));
+        let selection = preview.text_snapshot().unwrap();
+        let original = (selection.caret, selection.anchor);
+        drop(preview);
+        let align = |command| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), Some(LPARAM(0)))
+        };
+        align(MenuCommand::ParagraphLeft);
+        let left = window.state.preview.borrow().active_caret_at(original.0).unwrap().x;
+        align(MenuCommand::ParagraphRight);
+        let preview = window.state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        assert_eq!((snapshot.caret, snapshot.anchor), original);
+        assert!(preview.active_caret_at(original.0).unwrap().x > left + 50.0);
+        assert!(preview.page().unwrap().text.iter().all(|run| run.font_weight == FontWeight::Bold && run.underline == BodyUnderline::Single));
     }
 
     fn verify_document_menu(window: &Window) {

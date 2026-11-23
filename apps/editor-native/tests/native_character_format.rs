@@ -89,3 +89,27 @@ fn body_underline_marks_only_the_selected_unicode_range_and_round_trips() {
     let undone = editor.undo(cleared).unwrap();
     assert_eq!(editor.body_underline_at(undone, emoji).unwrap(), BodyUnderline::Single);
 }
+#[test]
+fn paragraph_alignment_is_one_edit_and_round_trips_for_both_native_formats() {
+    use jueony_editor_native::{DocumentError, Paragraph, ParagraphAlignment, TextPosition, open};
+
+    let mut editor = open();
+    let start = editor.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let initial = editor.paragraph_alignment(start, paragraph).unwrap();
+    let alignment = if initial == ParagraphAlignment::Center { ParagraphAlignment::Right } else { ParagraphAlignment::Center };
+    let aligned = editor.set_paragraph_alignment(start, paragraph, alignment).unwrap();
+    assert_eq!(aligned.revision, start.revision + 1);
+    assert_eq!(editor.paragraph_alignment(start, paragraph), Err(DocumentError::StaleVersion));
+    assert_eq!(editor.set_paragraph_alignment(aligned, paragraph, alignment).unwrap(), aligned);
+    let undone = editor.undo(aligned).unwrap();
+    assert_eq!(editor.paragraph_alignment(undone, paragraph).unwrap(), initial);
+    let redone = editor.redo(undone).unwrap();
+    let caret = TextPosition { paragraph, byte: 0 };
+    assert!(editor.caret_rect(redone, caret).unwrap().x > 0.0);
+    for format in [jueony_editor_native::DocumentFormat::Hwp, jueony_editor_native::DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(redone, format).unwrap();
+        let reopened = editor.open_document(&bytes).unwrap();
+        assert_eq!(editor.paragraph_alignment(reopened, paragraph).unwrap(), alignment);
+    }
+}

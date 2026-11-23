@@ -5,7 +5,7 @@ use crate::host::Host;
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline,
     CellEditReceipt, CellParagraph, CellTextPosition, DocumentSourceLocation, DocumentVersion, EditReceipt,
-    FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph,
+    FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SectionPageSetup, TableAddress, TableRowReceipt, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -40,6 +40,17 @@ impl Jueony {
 
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
+    }
+
+    pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
+        self.host.paragraph_alignment(version, paragraph)
+    }
+
+    /// Updates one general body paragraph. Equal alignment leaves the version unchanged.
+    pub fn set_paragraph_alignment(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_alignment(version, paragraph, alignment)
     }
 
     /// Lists readable body and direct table-cell locations at this document revision.

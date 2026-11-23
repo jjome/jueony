@@ -1,6 +1,6 @@
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
-    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph,
+    CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment,
     SectionPageSetup, TableAddress, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -56,6 +56,12 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
+
+    fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
+
+    fn set_paragraph_alignment(
+        &self, document: &mut Self::Document, paragraph: Paragraph, alignment: ParagraphAlignment,
+    ) -> Result<bool, DocumentError>;
 
     fn source_locations<'a>(
         &self,

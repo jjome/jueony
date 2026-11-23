@@ -16,3 +16,5 @@
 - Windows x86_64 GNU에서 잠긴 오프라인 라이브러리 검사 26건과 정렬 통합 검사 2건이 통과했다. 거부와 무변경의 바이트 기준은 같은 열린 문서에서 명령 직전에 만든 인코딩이다.
 
 Windows GNU 고정 오프라인 최적화 검증에서 래퍼 단위 26개와 문단 정렬 통합 2개가 통과했다. 두 형식에서 여섯 정렬과 실제 캐럿 좌표, 주변 서식·구역·자산 보존, 재열기 및 적용 결과 불일치 원복을 확인했다. `build/rhwp-wrap/paragraph-alignment-probe/final.log` SHA-256은 `06ccf9d65183b626d382b764e7fd0429e6ddca1a0adbdb24b29fabf79dd382fb`다.
+
+**편집 → 문단 정렬**에서 현재 일반 본문 문단에 여섯 정렬을 설정한다. 실제 Windows 메뉴로 왼쪽과 오른쪽을 적용해 캐럿 좌표 변화와 기존 한글 선택·굵게·밑줄 보존을 확인했다. 앱 공개 API에서 같은 값은 새 버전을 만들지 않고, Undo/Redo 및 HWP·HWPX 재열기의 정렬을 검증했다. Windows 편집기 119개와 통합 3개가 통과한 `build/rhwp-wrap/test-editor-paragraph-alignment-workflow.log` SHA-256은 `fbe4c21420c94bb1da21023a706d0bd2b1d020ad81204e3cca15607f25b0724d`다.

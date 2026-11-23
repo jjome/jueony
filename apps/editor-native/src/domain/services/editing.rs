@@ -3,7 +3,7 @@ use crate::history::{Direction, History};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
-    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, Paragraph, ReplaceCellText,
+    EditReceipt, FormatBodyText, HeaderFooterAddress, PageCaretRect, PageLayout, Paragraph, ParagraphAlignment, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableDimensions, TableRowReceipt, TextPosition, TextRange,
 };
@@ -32,6 +32,24 @@ type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as Doc
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
+    }
+
+    pub(crate) fn paragraph_alignment(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<ParagraphAlignment, DocumentError> {
+        self.engine.paragraph_alignment(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_alignment(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        alignment: ParagraphAlignment,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_alignment(doc, paragraph, alignment).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn create(&self, id: DocumentId) -> Result<EngineDocument<E>, DocumentError> {
@@ -468,6 +486,14 @@ mod tests {
 
     impl DocumentEngine for TestEngine {
         type Document = String;
+
+        fn paragraph_alignment(&self, _: &String, _: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_paragraph_alignment(&self, _: &mut String, _: Paragraph, _: ParagraphAlignment) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
         type Checkpoint = String;
 
         fn cell_caret_rect(&self, _: &String, _: CellTextPosition) -> Result<PageCaretRect, DocumentError> {

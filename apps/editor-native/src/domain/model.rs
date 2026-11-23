@@ -32,6 +32,16 @@ pub struct Paragraph {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParagraphAlignment {
+    Justify,
+    Left,
+    Right,
+    Center,
+    Distribute,
+    Split,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeaderFooterKind {
     Header,
     Footer,

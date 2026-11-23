@@ -6,7 +6,7 @@ use jueony_editor_native::{
     BodyCaretRect, BodyUnderline, CellEditReceipt, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentError, DocumentFormat, DocumentPage, DocumentSourceLocation, DocumentVersion, DraftSnapshot,
     EditReceipt, FileError, FontSlant, FontWeight, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, Jueony,
-    PageLength, Paragraph, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
+    PageLength, Paragraph, ParagraphAlignment, ReplaceCellText, ReplaceHeaderFooterText, ReplaceText, SaveReceipt, SectionPageSetup,
     TableDimensions, TextPosition, TextRange, open,
 };
 
@@ -431,15 +431,28 @@ impl Preview {
             }),
         };
         match result {
-            Ok(version) => {
-                self.version = version;
-                let current = self.page().map_or(0, |page| page.index);
-                let index = self.editor.caret_rect(version, self.caret).map_or(current, |rect| rect.page_index);
-                self.page = document_page(&self.editor, version, index).ok();
-                self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
-            }
+            Ok(version) => self.refresh_formatted_body(version),
             Err(_) => self.show_notice("선택 범위의 글자 서식을 바꿀 수 없습니다."),
         }
+    }
+
+    pub(crate) fn align_body_paragraph(&mut self, alignment: ParagraphAlignment) {
+        if self.cell_focus.is_some() {
+            return self.show_notice("정렬할 일반 본문 문단에 캐럿을 놓으세요.");
+        }
+        match self.editor.set_paragraph_alignment(self.version, self.caret.paragraph, alignment) {
+            Ok(version) if version != self.version => self.refresh_formatted_body(version),
+            Ok(_) => self.show_notice("현재 문단에 같은 정렬이 적용되어 있습니다."),
+            Err(_) => self.show_notice("현재 문단의 정렬을 바꿀 수 없습니다."),
+        }
+    }
+
+    fn refresh_formatted_body(&mut self, version: DocumentVersion) {
+        self.version = version;
+        let current = self.page().map_or(0, |page| page.index);
+        let index = self.editor.caret_rect(version, self.caret).map_or(current, |rect| rect.page_index);
+        self.page = document_page(&self.editor, version, index).ok();
+        self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
 
     pub fn find_body(&mut self, query: &str, direction: FindDirection) -> Option<[BodyCaretRect; 2]> {

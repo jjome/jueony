@@ -53,11 +53,26 @@ pub(crate) enum MenuCommand {
     EditHeader,
     EditFooter,
     PrintPreview,
+    ParagraphLeft,
+    ParagraphCenter,
+    ParagraphRight,
+    ParagraphJustify,
+    ParagraphDistribute,
+    ParagraphSplit,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
 const RECENT_FIRST: usize = 1600;
 pub(crate) const RECENT_COUNT: usize = 10;
+
+const ALIGNMENT_ITEMS: MenuItems = &[
+    (MenuCommand::ParagraphLeft, w!("왼쪽 정렬")),
+    (MenuCommand::ParagraphCenter, w!("가운데 정렬")),
+    (MenuCommand::ParagraphRight, w!("오른쪽 정렬")),
+    (MenuCommand::ParagraphJustify, w!("양쪽 정렬")),
+    (MenuCommand::ParagraphDistribute, w!("배분 정렬")),
+    (MenuCommand::ParagraphSplit, w!("나눔 정렬")),
+];
 
 const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("파일(&F)"), &[
@@ -119,7 +134,7 @@ impl MenuCommand {
         if lparam.0 != 0 || wparam.0 > usize::from(u16::MAX) {
             return None;
         }
-        MENUS.iter().flat_map(|(_, items)| items.iter()).find_map(|(command, _)| {
+        MENUS.iter().flat_map(|(_, items)| items.iter()).chain(ALIGNMENT_ITEMS).find_map(|(command, _)| {
             (*command as usize == wparam.0).then_some(*command)
         })
     }
@@ -149,6 +164,14 @@ fn create_menu_bar() -> Result<(OwnedMenu, HMENU)> {
                 unsafe { AppendMenuW(popup.0, MF_POPUP, recent.0.0 as usize, w!("최근 문서"))? };
                 std::mem::forget(recent);
             }
+        }
+        if index == 1 {
+            let alignment = OwnedMenu(unsafe { CreatePopupMenu()? });
+            for (command, title) in ALIGNMENT_ITEMS {
+                unsafe { AppendMenuW(alignment.0, MF_STRING, *command as usize, *title)? };
+            }
+            unsafe { AppendMenuW(popup.0, MF_POPUP, alignment.0.0 as usize, w!("문단 정렬"))? };
+            std::mem::forget(alignment);
         }
         unsafe { AppendMenuW(menu.0, MF_POPUP, popup.0.0 as usize, *heading)? };
         std::mem::forget(popup);
@@ -204,13 +227,22 @@ mod tests {
         let mut ids = HashSet::new();
         for (group, (_, items)) in MENUS.iter().enumerate() {
             let popup = unsafe { GetSubMenu(menu.0, group as i32) };
-            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + usize::from(group == 0)) as i32);
+            assert_eq!(unsafe { GetMenuItemCount(Some(popup)) }, (items.len() + usize::from(group < 2)) as i32);
             for (index, (command, _)) in items.iter().enumerate() {
                 let id = unsafe { GetMenuItemID(popup, index as i32) } as usize;
                 assert!(ids.insert(id));
                 assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
                 assert!(MenuCommand::from_window_message(WPARAM(id), LPARAM(1)).is_none());
                 assert!(MenuCommand::from_window_message(WPARAM(id | (1 << 16)), LPARAM(0)).is_none());
+            }
+            if group == 1 {
+                let alignment = unsafe { GetSubMenu(popup, items.len() as i32) };
+                assert_eq!(unsafe { GetMenuItemCount(Some(alignment)) }, ALIGNMENT_ITEMS.len() as i32);
+                for (index, (command, _)) in ALIGNMENT_ITEMS.iter().enumerate() {
+                    let id = unsafe { GetMenuItemID(alignment, index as i32) } as usize;
+                    assert!(ids.insert(id));
+                    assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(*command));
+                }
             }
         }
         assert!(MenuCommand::from_window_message(WPARAM(0), LPARAM(0)).is_none());

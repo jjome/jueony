@@ -3,7 +3,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
     DocumentPage, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
     FontSlant, FontWeight, PageCaretRect, PageLayout, PageLength, PageMargins, PageOrientation, PagePicture, PageRect,
-    PageTextRun, Paragraph, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
+    PageTextRun, Paragraph, ParagraphAlignment, SectionPageSetup, TableAddress, TableCellRegion, TableDimensions, TextPosition, TextRange,
 };
 use rhwp_wrap::{
     BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
@@ -22,6 +22,30 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
 
 fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
+}
+
+fn app_paragraph_alignment(alignment: rhwp_wrap::ParagraphAlignment) -> ParagraphAlignment {
+    use rhwp_wrap::ParagraphAlignment as Engine;
+    match alignment {
+        Engine::Justify => ParagraphAlignment::Justify,
+        Engine::Left => ParagraphAlignment::Left,
+        Engine::Right => ParagraphAlignment::Right,
+        Engine::Center => ParagraphAlignment::Center,
+        Engine::Distribute => ParagraphAlignment::Distribute,
+        Engine::Split => ParagraphAlignment::Split,
+    }
+}
+
+fn engine_paragraph_alignment(alignment: ParagraphAlignment) -> rhwp_wrap::ParagraphAlignment {
+    use rhwp_wrap::ParagraphAlignment as Engine;
+    match alignment {
+        ParagraphAlignment::Justify => Engine::Justify,
+        ParagraphAlignment::Left => Engine::Left,
+        ParagraphAlignment::Right => Engine::Right,
+        ParagraphAlignment::Center => Engine::Center,
+        ParagraphAlignment::Distribute => Engine::Distribute,
+        ParagraphAlignment::Split => Engine::Split,
+    }
 }
 
 fn footer_address(address: rhwp_wrap::HeaderFooterAddress) -> HeaderFooterAddress {
@@ -58,7 +82,7 @@ fn footer_error(error: rhwp_wrap::HeaderFooterError) -> DocumentError {
     use rhwp_wrap::HeaderFooterError::*;
     match error {
         SectionNotFound | StoryNotFound | InvalidRange => DocumentError::InvalidRange,
-        AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
+        AlreadyDeclared | AmbiguousDeclaration | UnsupportedContent => DocumentError::Unsupported,
         UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }
@@ -218,6 +242,17 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
+
+    fn paragraph_alignment(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
+        document.body_paragraph_alignment(body_paragraph(paragraph)).map(app_paragraph_alignment).map_err(edit_error)
+    }
+
+    fn set_paragraph_alignment(
+        &self, document: &mut Document, paragraph: Paragraph, alignment: ParagraphAlignment,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_alignment(body_paragraph(paragraph), engine_paragraph_alignment(alignment))
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
 
     fn cell_caret_rect(&self, document: &Document, at: CellTextPosition) -> Result<PageCaretRect, DocumentError> {
         let at = rhwp_wrap::CellTextPosition { paragraph: engine_cell(at.paragraph), byte: at.byte };

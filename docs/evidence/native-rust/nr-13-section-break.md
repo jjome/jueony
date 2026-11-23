@@ -14,4 +14,16 @@ Windows GNU `native_section_break` 통합 테스트가 통과했다. 같은 구�
 cargo test --offline --locked -j 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target-fast --test native_section_break
 ```
 
-문단 시작과 끝, 복합 개체·다단·세로쓰기 구역의 나누기, 창·메뉴 연결과 독립 한글 비교는 후속 범위다.
+## Win32 메뉴 후보
+
+편집 메뉴의 **구역 나누기**는 고유 명령 ID 1500으로 등록한다. 한글 조합이 끝난 상태에서 선택 영역이 없는 일반 본문 캐럿을 사용한다. 성공하면 새 구역의 첫 쪽으로 이동하고 기존 Win32 Undo/Redo를 사용한다.
+
+표시와 포커스 이동 없이 만든 실제 Win32 창에서 편집 메뉴의 명령 ID를 조회하여 `WM_COMMAND`로 실행했다. HWP·HWPX 각각에서 문단 시작 요청 거절, 새 구역의 용지 설정과 캐럿, 기존 명시적 쪽 나누기와 인접 가로 용지 구역의 조판, 메뉴 Undo/Redo를 확인했다. 로그는 `build/rhwp-wrap/nr-13-win32-section-break.log`와 `build/rhwp-wrap/nr-13-win32-section-break-menu-regression.log`에 있다.
+
+```powershell
+cargo test --offline --locked -j 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/target-fast --bin jueony-editor-native hidden_win32_section_break_menu
+```
+
+01 기본 탭 후보와 공유하는 파일은 `document_menu.rs`, `preview.rs`, `window.rs`다. 기본 탭은 파일 메뉴와 설정 대화상자 경로를 사용하고 구역 나누기는 편집 메뉴와 본문 편집 경로를 사용한다. 통합 시 기존 암시적 번호가 유지되도록 명시적 ID 1500은 메뉴 열거형 끝에 둔다. 기존 쪽 나누기 명령은 별도 항목으로 유지한다.
+
+문단 시작과 끝, 복합 개체·다단·세로쓰기 구역의 나누기, main 통합과 독립 한글 비교는 후속 범위다.

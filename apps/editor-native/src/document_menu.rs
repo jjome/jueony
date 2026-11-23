@@ -77,6 +77,7 @@ pub(crate) enum MenuCommand {
     PrintOrdered,
     SectionDefaultTabs,
     ParagraphTabs,
+    InsertSectionBreak = 1500,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -125,6 +126,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
         (MenuCommand::Find, w!("본문 찾기\tCtrl+F")),
         (MenuCommand::Replace, w!("본문 바꾸기\tCtrl+H")),
+        (MenuCommand::InsertSectionBreak, w!("구역 나누기")),
         (MenuCommand::InsertSymbol, w!("특수 문자 넣기")),
         (MenuCommand::InsertPageBreak, w!("쪽 나누기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),

@@ -1,3 +1,4 @@
+use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::os::windows::ffi::OsStrExt;
@@ -6,7 +7,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TextPosition};
+use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{ApiKey, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
@@ -50,6 +51,8 @@ use window_tabs::WindowTabs;
 #[path = "window_document_view.rs"]
 mod window_document_view;
 use window_document_view::DocumentViewBinding;
+#[path = "window_paragraph_tabs.rs"]
+mod window_paragraph_tabs;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
@@ -72,7 +75,7 @@ use crate::{
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
     file_dialog,
-    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
+    find_dialog::{FindDialog, FindDialogEvent, FindDialogMode, FindScope},
     image_file_dialog::open_png,
     insert_table_dialog::insert_table_options,
     launch_arguments::{LaunchArguments, parse_launch_arguments},
@@ -108,6 +111,10 @@ use crate::{
     workspace_dialog::show_workspace_dialog,
 };
 
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_cell_find_test.rs"]
+mod cell_find_test;
+
 const WINDOW_CLASS: PCWSTR = w!("JueonyNativeWindow");
 // Button and modifier flags in the low word of the mouse message's WPARAM.
 const MK_LBUTTON: usize = 0x0001;
@@ -130,6 +137,8 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    SectionDefaultTabs,
+    ParagraphTabs,
     InsertPng,
     InsertSymbol,
     InsertTable,
@@ -236,6 +245,7 @@ struct PendingModelRequest {
 struct FindInputs {
     query: String,
     replacement: String,
+    scope: FindScope,
 }
 
 struct WindowState {
@@ -539,12 +549,18 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::ParagraphTabs => self.run_file_command(hwnd, FileCommand::ParagraphTabs),
             MenuCommand::InsertPng => self.run_file_command(hwnd, FileCommand::InsertPng),
             MenuCommand::InsertSymbol => self.run_file_command(hwnd, FileCommand::InsertSymbol),
             MenuCommand::InsertTable => self.run_file_command(hwnd, FileCommand::InsertTable),
             MenuCommand::InsertPageBreak => self.insert_page_break(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
+            MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
+            MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
+            MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
+            MenuCommand::FillTableDatesYearly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Years(1))),
             MenuCommand::SplitTableCell => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(true)),
             MenuCommand::InsertRowAbove => self.edit_table_row(hwnd, false),
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
@@ -958,15 +974,24 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         let inputs = self.find_inputs.borrow().clone();
         match FindDialog::open(hwnd, mode, &inputs.query, &inputs.replacement) {
-            Ok(dialog) => *self.find_dialog.borrow_mut() = Some(dialog),
+            Ok(dialog) => {
+                dialog.set_scope(inputs.scope);
+                *self.find_dialog.borrow_mut() = Some(dialog);
+            }
             Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
     fn close_find_dialog(&self) -> bool {
-        self.find_dialog.try_borrow().is_ok_and(|slot| {
+        let closed = self.find_dialog.try_borrow().is_ok_and(|slot| {
             slot.as_ref().is_none_or(|dialog| dialog.close().is_ok())
-        })
+        });
+        if closed {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+            }
+        }
+        closed
     }
 
     fn find_input_ready(&self, hwnd: HWND) -> bool {
@@ -986,10 +1011,18 @@ impl WindowState {
 
     fn find_notification(&self, hwnd: HWND, message: u32, lparam: LPARAM) -> bool {
         let event = self.find_dialog.try_borrow().ok().and_then(|slot| {
-            slot.as_ref()?.notification(message, lparam)
+            let dialog = slot.as_ref()?;
+            dialog.notification(message, lparam).map(|event| (event, dialog.scope()))
         });
-        let Some(event) = event else { return false };
-        if matches!(event, FindDialogEvent::Closed) || self.file_prompt.get() {
+        let Some((event, scope)) = event else { return false };
+        if matches!(event, FindDialogEvent::Closed) {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_cell_search();
+                invalidate(hwnd);
+            }
+            return true;
+        }
+        if self.file_prompt.get() {
             return true;
         }
         if !self.find_input_ready(hwnd) {
@@ -1001,15 +1034,16 @@ impl WindowState {
         let bounds = match event {
             FindDialogEvent::Find { query, direction } => {
                 inputs.query = query;
-                preview.find_body(&inputs.query, direction)
+                inputs.scope = scope;
+                preview.find_in_scope(scope, &inputs.query, direction)
             }
             FindDialogEvent::Replace { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_search_match(&inputs.query, &inputs.replacement)
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_in_scope(scope, &inputs.query, &inputs.replacement)
             }
             FindDialogEvent::ReplaceAll { query, replacement } => {
-                *inputs = FindInputs { query, replacement };
-                preview.replace_all_search_matches(&inputs.query, &inputs.replacement);
+                *inputs = FindInputs { query, replacement, scope };
+                preview.replace_all_in_scope(scope, &inputs.query, &inputs.replacement);
                 None
             }
             FindDialogEvent::InvalidText => {
@@ -1183,6 +1217,7 @@ impl WindowState {
                     caret,
                     anchor,
                     preedit: preedit.as_ref(),
+                    search: preview.cell_search_fragments(),
                     cell_block,
                 };
                 match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
@@ -1453,8 +1488,45 @@ impl WindowState {
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
+        MenuCommand::FillTableIntegers.set_available(menu, preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Integers)));
+        let date_available = preview.is_some_and(|preview| preview.can_fill_table(TableFillKind::Dates(TableDateStep::Days(1))));
+        for command in [MenuCommand::FillTableDatesDaily, MenuCommand::FillTableDatesMonthly, MenuCommand::FillTableDatesYearly] {
+            command.set_available(menu, date_available);
+        }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         true
+    }
+
+    fn run_table_fill(&self, hwnd: HWND, kind: TableFillKind) {
+        let (title, selection_help) = match kind {
+            TableFillKind::Integers => (w!("정수 채우기"), "정수 두 개로 시작하는 한 행 또는 열의 셀 블록을 선택하세요."),
+            TableFillKind::Dates(_) => (w!("날짜 채우기"), "YYYY-MM-DD 날짜로 시작하는 한 행 또는 열과 날짜 범위를 확인하세요."),
+        };
+        if self.tsf_is_composing() || self.file_prompt.get() {
+            return self.set_notice(hwnd, "현재 셀 채우기를 실행할 수 없습니다.");
+        }
+        self.cancel_text_drag(hwnd);
+        let proposal = self.preview.borrow().preview_table_fill(kind);
+        let proposal = match proposal {
+            Ok(proposal) => proposal,
+            Err(_) => return self.set_notice(hwnd, selection_help),
+        };
+        let count = proposal.values.len();
+        let sample = proposal.values.iter().take(8).map(String::as_str).collect::<Vec<_>>().join(", ");
+        let suffix = if count > 8 { ", …" } else { "" };
+        let question: Vec<_> = format!("대상 {count}개 셀을 다음 값으로 채울까요?\n\n{sample}{suffix}")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), title,
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        if confirmed && !self.tsf_is_composing() && !self.file_prompt.get() {
+            self.run_edit_key(hwnd, |preview| match preview.apply_table_fill(proposal) {
+                Ok(()) => preview.show_notice("셀 채우기를 적용했습니다."),
+                Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 미리 보세요."),
+                Err(_) => preview.show_notice("선택한 셀을 채울 수 없습니다."),
+            });
+        }
     }
 
     fn run_table_span_command(&self, hwnd: HWND, edit: impl FnOnce(&mut Preview)) {
@@ -1571,6 +1643,8 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
+            FileCommand::ParagraphTabs => self.change_paragraph_tabs(hwnd),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
             FileCommand::InsertTable => self.insert_table(hwnd),
@@ -1899,6 +1973,30 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 구역에 용지 설정을 적용할 수 없습니다."),
+        }
+    }
+
+    fn change_section_tabs(&self, hwnd: HWND) {
+        let Ok(captured) = self.preview.borrow().current_section_tabs() else {
+            return self.set_notice(hwnd, "구역 기본 탭 간격을 읽을 수 없습니다.");
+        };
+        let value = crate::story_dialog::edit_single_line(
+            hwnd, "구역 기본 탭 간격", "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string(),
+        );
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "구역 기본 탭 간격 창을 열 수 없습니다."),
+        };
+        let Ok(value) = value.trim().parse::<u32>() else {
+            return self.set_notice(hwnd, "탭 간격을 HWPUNIT 정수로 입력하세요.");
+        };
+        let result = self.preview.borrow_mut().apply_section_tabs(captured, jueony_editor_native::PageLength(value));
+        if result.is_err() {
+            self.set_notice(hwnd, "현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
+        } else {
+            self.sync_active_tsf(&mut self.preview.borrow_mut());
+            self.refresh_file_view(hwnd);
         }
     }
 

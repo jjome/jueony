@@ -1,6 +1,6 @@
 use rhwp_wrap::{
     new_document, open_document, BodyParagraph, CellParagraph, CellTextRange, Document, DocumentEdit,
-    DocumentFormat, LayoutDocumentError, NewDocument, PageRange, Rect, TextPosition,
+    DocumentFormat, LayoutDocumentError, NewDocument, PageRange, Rect, TextPosition, TextRange,
 };
 
 const FIRST: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -75,4 +75,70 @@ fn empty_or_invalid_page_ranges_do_not_synthesize_table_regions() {
     assert!(document.layout(PageRange(1..1)).unwrap().pages.is_empty());
     assert_eq!(document.layout(PageRange(1..2)), Err(LayoutDocumentError::InvalidPageRange));
     assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), bytes);
+}
+
+#[test]
+fn table_moves_across_an_automatic_page_boundary_after_body_edit() {
+    let mut document = new_document(NewDocument::default()).unwrap();
+    for index in 0..38 {
+        let paragraph = BodyParagraph { section: 0, paragraph: index };
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 },
+            replacement: "본문",
+        }).unwrap();
+        if index < 37 {
+            document.apply(DocumentEdit::SplitParagraph {
+                at: TextPosition { paragraph, byte: "본문".len() },
+            }).unwrap();
+        }
+    }
+    let predecessor = BodyParagraph { section: 0, paragraph: 37 };
+    document.apply(DocumentEdit::InsertTable {
+        at: TextPosition { paragraph: predecessor, byte: "본문".len() },
+        rows: 3,
+        columns: 2,
+    }).unwrap();
+    let anchor = BodyParagraph { section: 0, paragraph: 38 };
+    let table = document.tables_in_paragraph(anchor).unwrap()[0];
+    let target = CellParagraph { table, row: 2, column: 1, paragraph: 0 };
+    document.replace_cell_text(CellTextRange { paragraph: target, bytes: 0..0 }, "경계표").unwrap();
+
+    let before = document.layout(PageRange(0..1)).unwrap();
+    assert_eq!(before.total_pages, 1);
+    assert_eq!(before.pages[0].table_cells.len(), 6);
+    let checkpoint = document.checkpoint().unwrap();
+
+    for _ in 0..4 {
+        document.apply(DocumentEdit::SplitParagraph {
+            at: TextPosition { paragraph: FIRST, byte: 0 },
+        }).unwrap();
+        document.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: FIRST, bytes: 0..0 },
+            replacement: "추가",
+        }).unwrap();
+    }
+
+    let anchor = BodyParagraph { section: 0, paragraph: 42 };
+    let table = document.tables_in_paragraph(anchor).unwrap()[0];
+    let target = CellParagraph { table, ..target };
+    document.replace_cell_text(CellTextRange { paragraph: target, bytes: 0.."경계표".len() }, "경계편집").unwrap();
+    for format in FORMATS {
+        let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+        let layout = reopened.layout(PageRange(0..2)).unwrap();
+        assert_eq!(layout.total_pages, 2);
+        assert!(layout.pages[0].table_cells.is_empty());
+        let page = &layout.pages[1];
+        assert_eq!(page.table_cells.len(), 6);
+        let table = reopened.tables_in_paragraph(anchor).unwrap()[0];
+        assert!(page.table_cells.iter().all(|cell| cell.table == table));
+        let region = page.table_cells.iter().find(|cell| cell.row == 2 && cell.column == 1).unwrap();
+        let run = page.text.iter().find(|run| run.text == "경계편집").unwrap();
+        assert!(contains(region.bounds, (run.bounds.x + run.bounds.width / 2.0, run.baseline_y)));
+        assert_eq!(reopened.cell_paragraph_text(CellParagraph { table, ..target }).unwrap(), "경계편집");
+    }
+
+    document.restore_checkpoint(&checkpoint).unwrap();
+    assert_eq!(document.layout(PageRange(0..1)).unwrap(), before);
+    let original = document.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 38 }).unwrap()[0];
+    assert_eq!(document.cell_paragraph_text(CellParagraph { table: original, ..target }).unwrap(), "경계표");
 }

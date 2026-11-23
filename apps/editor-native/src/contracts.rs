@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
@@ -21,6 +22,8 @@ pub enum DocumentError {
     InvalidPageRange,
     InvalidPageGeometry,
     InvalidTableWidth,
+    InvalidTableFormula,
+    InvalidTableDate,
     InvalidPoint,
     Unsupported,
     InvalidDocument,
@@ -62,6 +65,16 @@ pub(crate) trait DocumentEngine {
         document: &'a Self::Document,
     ) -> impl Iterator<Item = (Paragraph, &'a str)> + 'a;
 
+    fn paragraph_tabs(&self, _: &Self::Document, _: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_tabs(
+        &self, _: &mut Self::Document, _: Paragraph, _: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_alignment(&self, document: &Self::Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError>;
 
     fn set_paragraph_alignment(
@@ -94,6 +107,36 @@ pub(crate) trait DocumentEngine {
         ranges: &[TextRange],
         replacement: &str,
     ) -> Result<usize, DocumentError>;
+
+    fn cell_search_fragments(
+        &self, _document: &Self::Document, _location: crate::CellSearchLocation<'_>, _bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, _document: &'a Self::Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        std::iter::empty()
+    }
+
+    fn nested_cell_text<'a>(
+        &self, _document: &'a Self::Document, _address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, _document: &mut Self::Document, _matches: &[crate::NestedCellTextMatch], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_cell_ranges(
+        &self, _document: &mut Self::Document, _ranges: &[CellTextRange], _replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paste_body(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
@@ -168,6 +211,26 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn fill_table_formulas(
+        &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError>;
+
+    fn preview_table_dates(
+        &self, document: &Self::Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn preview_table_integers(
+        &self, document: &Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError>;
+
+    fn fill_table_integers(
+        &self, document: &mut Self::Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError>;
+
+    /// Return the value result and whether the document changed. Errors preserve the document.
+    fn edit_table_values(
+        &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
 
     /// Apply one table-span transaction. Errors preserve the document.
@@ -231,6 +294,12 @@ pub(crate) trait DocumentEngine {
     }
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
+
+    fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 

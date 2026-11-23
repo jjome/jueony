@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
 use crate::history::Direction;
@@ -52,6 +53,16 @@ impl Jueony {
 
     pub fn paragraph(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<&str, DocumentError> {
         self.host.paragraph(version, paragraph)
+    }
+
+    pub fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.host.paragraph_tabs(version, paragraph)
+    }
+
+    pub fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_tabs(version, paragraph, tabs)
     }
 
     pub fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
@@ -202,13 +213,49 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
-    /// Apply a merge or split as one versioned Undo entry.
+    /// Resolve a template for each selected cell and store the formulas in one versioned edit.
+    pub fn fill_table_formulas(
+        &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.fill_table_formulas(version, request)
+    }
+
+    /// Read the destination dates for the specified selection and interval.
+    pub fn preview_table_dates(
+        &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_dates(version, seed, through, step)
+    }
+
+    /// Read proposed integer values after the first two cells, in selection order.
+    pub fn preview_table_integers(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.host.preview_table_integers(version, first, through)
+    }
+
+    /// Fill an integer series in one versioned edit, using the first two cells as seeds.
+    pub fn fill_table_integers(
+        &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        self.host.fill_table_integers(version, first, through)
+    }
+
+    /// Apply a manual calculation or date fill at the supplied document revision.
+    pub fn edit_table_values(
+        &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        self.host.edit_table_values(version, edit)
+    }
+
+    /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
         self.host.can_edit_table_span(version, table, edit)
     }
 
+    /// Apply a merge or split as one versioned Undo entry.
     pub fn edit_table_span(
         &mut self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -257,6 +304,63 @@ impl Jueony {
         self.host.hit_test_cell(version, page_index, x, y)
     }
 
+    /// Return page text-run indices and UTF-16 subranges for drawing a cell search match.
+    pub fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.host.cell_search_fragments(version, location, bytes)
+    }
+
+    /// Read the plain leaf paragraph at a nested cell address for this document revision.
+    pub fn nested_cell_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.nested_cell_text(version, address)
+    }
+
+    /// Find literal matches within editable leaf paragraphs in nested tables.
+    pub fn find_nested_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::NestedCellTextMatches, DocumentError> {
+        self.host.find_nested_cell_text(version, needle)
+    }
+
+    /// Verify the revision, path, and literal before replacing this result.
+    pub fn replace_nested_cell_match(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_nested_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible nested matches in one undoable transaction.
+    pub fn replace_all_nested_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_nested_cell_text(version, needle, replacement)
+    }
+
+    /// Find case-sensitive literal matches within editable direct table-cell paragraphs.
+    /// Results do not cross paragraph boundaries. Nested tables have no editable address here.
+    pub fn find_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::CellTextMatches, DocumentError> {
+        self.host.find_cell_text(version, needle)
+    }
+
+    /// Verify the revision, source address, and literal before replacing a result.
+    pub fn replace_cell_match(
+        &mut self, found: crate::CellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_cell_match(found, needle, replacement)
+    }
+
+    /// Replace all eligible cell matches in one undoable transaction.
+    pub fn replace_all_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        self.host.replace_all_cell_text(version, needle, replacement)
+    }
+
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
     }
@@ -294,6 +398,20 @@ impl Jueony {
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
+    }
+
+    /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
+    pub fn section_default_tab_spacing(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_default_tab_spacing(version, section)
+    }
+
+    /// Changes a section's default tab interval in one undoable edit.
+    pub fn set_section_default_tab_spacing(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_default_tab_spacing(version, section, spacing)
     }
 
     pub(crate) fn project_table_cells(

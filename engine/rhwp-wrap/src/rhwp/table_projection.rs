@@ -217,4 +217,3 @@ fn collect_text(
         collect_text(child, owner, model_cell, paragraphs, text);
     }
 }
-

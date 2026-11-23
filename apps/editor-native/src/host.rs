@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
@@ -51,6 +52,17 @@ impl Host {
 
     pub(crate) fn create_document(&mut self) -> Result<DocumentVersion, DocumentError> {
         self.register(Editing::create)
+    }
+
+    pub(crate) fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        self.editing.paragraph_tabs(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_tabs(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_tabs(doc, version, paragraph, tabs)
     }
 
     pub(crate) fn paragraph_alignment(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
@@ -245,6 +257,39 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn fill_table_formulas(
+        &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.fill_table_formulas(doc, version, request)
+    }
+
+    pub(crate) fn preview_table_dates(
+        &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_dates(self.current_document(version)?, seed, through, step)
+    }
+
+    pub(crate) fn preview_table_integers(
+        &self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_integers(self.current_document(version)?, first, through)
+    }
+
+    pub(crate) fn fill_table_integers(
+        &mut self, version: DocumentVersion, first: CellParagraph, through: (u16, u16),
+    ) -> Result<crate::model::TableIntegerFillReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.fill_table_integers(doc, version, first, through)
+    }
+
+    pub(crate) fn edit_table_values(
+        &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<crate::model::TableValueReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_table_values(doc, version, edit)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -300,6 +345,58 @@ impl Host {
         self.editing.hit_test_cell(self.current_document(version)?, page_index, x, y)
     }
 
+    pub(crate) fn cell_search_fragments(
+        &self, version: DocumentVersion, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        self.editing.cell_search_fragments(self.current_document(version)?, location, bytes)
+    }
+
+    pub(crate) fn nested_cell_text(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress,
+    ) -> Result<&str, DocumentError> {
+        self.editing.nested_cell_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn find_nested_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::NestedCellTextMatches, DocumentError> {
+        self.editing.find_nested_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn replace_nested_cell_match(
+        &mut self, found: crate::NestedCellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&found.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_nested_cell_match(doc, found, needle, replacement)
+    }
+
+    pub(crate) fn replace_all_nested_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_all_nested_cell_text(doc, version, needle, replacement)
+    }
+
+    pub(crate) fn find_cell_text(
+        &self, version: DocumentVersion, needle: &str,
+    ) -> Result<crate::CellTextMatches, DocumentError> {
+        self.editing.find_cell_text(self.current_document(version)?, needle)
+    }
+
+    pub(crate) fn replace_cell_match(
+        &mut self, found: crate::CellTextMatch, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&found.version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_cell_match(doc, found, needle, replacement)
+    }
+
+    pub(crate) fn replace_all_cell_text(
+        &mut self, version: DocumentVersion, needle: &str, replacement: &str,
+    ) -> Result<crate::CellReplacementReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_all_cell_text(doc, version, needle, replacement)
+    }
+
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_cell_text(doc, request)
@@ -340,6 +437,19 @@ impl Host {
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.layout(doc, pages)
+    }
+
+    pub(crate) fn section_default_tab_spacing(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.editing.section_default_tab_spacing(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_default_tab_spacing(
+        &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_default_tab_spacing(document, version, section, spacing)
     }
 
     pub(crate) fn project_table_cells(

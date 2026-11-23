@@ -1,3 +1,4 @@
+pub use model::{ParagraphTabStop, ParagraphTabs};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
 mod contracts;
@@ -35,6 +36,8 @@ pub mod workspaces;
 mod native_storage;
 
 pub use contracts::{DocumentError, DocumentFormat};
+pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};
+pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
@@ -46,5 +49,5 @@ pub use model::{
     PageMargins, PageOrientation, PagePicture, PageRect, PageTextRun, Paragraph, ParagraphAlignment,
     ReplaceCellText, ReplaceHeaderFooterText, ReplaceText,
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
-    TableDimensions, TableRowReceipt, TableSpanEdit, TextPosition, TextRange,
+    TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };

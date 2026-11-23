@@ -1,3 +1,4 @@
+use crate::model::{ParagraphTabStop, ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange, CharacterFormat,
@@ -23,6 +24,13 @@ fn body_paragraph(paragraph: Paragraph) -> BodyParagraph {
 
 fn app_paragraph(paragraph: BodyParagraph) -> Paragraph {
     Paragraph { section: paragraph.section, index: paragraph.paragraph }
+}
+
+fn engine_nested_cell(address: &crate::NestedCellAddress) -> rhwp_wrap::NestedCellAddress {
+    let path = address.path.iter().map(|step| rhwp_wrap::CellPathStep {
+        control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+    }).collect();
+    rhwp_wrap::NestedCellAddress { anchor: body_paragraph(address.anchor), path }
 }
 
 fn app_paragraph_alignment(alignment: rhwp_wrap::ParagraphAlignment) -> ParagraphAlignment {
@@ -146,6 +154,40 @@ pub(crate) fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
     PageRect { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
 }
 
+fn engine_table_date_step(step: crate::model::TableDateStep) -> rhwp_wrap::TableDateStep {
+    use crate::model::TableDateStep;
+    match step {
+        TableDateStep::Days(n) => rhwp_wrap::TableDateStep::Days(n),
+        TableDateStep::Months(n) => rhwp_wrap::TableDateStep::Months(n),
+        TableDateStep::Years(n) => rhwp_wrap::TableDateStep::Years(n),
+    }
+}
+
+fn table_date_error(error: rhwp_wrap::TableDateFillError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableDateFillError::InvalidRange => DocumentError::InvalidRange,
+        rhwp_wrap::TableDateFillError::InvalidDate => DocumentError::InvalidTableDate,
+        rhwp_wrap::TableDateFillError::Edit(error) => edit_error(error),
+    }
+}
+
+fn engine_table_precision(precision: crate::model::TablePrecision) -> rhwp_wrap::TablePrecision {
+    use crate::model::TablePrecision;
+    match precision {
+        TablePrecision::Integer => rhwp_wrap::TablePrecision::Integer,
+        TablePrecision::OneDecimal => rhwp_wrap::TablePrecision::OneDecimal,
+        TablePrecision::TwoDecimals => rhwp_wrap::TablePrecision::TwoDecimals,
+    }
+}
+
+fn table_calculation_error(error: rhwp_wrap::TableCalculationError) -> DocumentError {
+    match error {
+        rhwp_wrap::TableCalculationError::InvalidTarget => DocumentError::InvalidRange,
+        rhwp_wrap::TableCalculationError::InvalidFormula => DocumentError::InvalidTableFormula,
+        rhwp_wrap::TableCalculationError::Edit(error) => edit_error(error),
+    }
+}
+
 fn edit_error(error: EditDocumentError) -> DocumentError {
     match error {
         EditDocumentError::ParagraphNotFound | EditDocumentError::InvalidRange => {
@@ -258,6 +300,31 @@ impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
 
+    fn paragraph_tabs(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
+        let tabs = document.body_paragraph_tabs(body_paragraph(paragraph)).map_err(edit_error)?;
+        Ok(ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        })
+    }
+
+    fn set_paragraph_tabs(
+        &self, document: &mut Document, paragraph: Paragraph, tabs: ParagraphTabs,
+    ) -> Result<bool, DocumentError> {
+        let tabs = rhwp_wrap::ParagraphTabs {
+            stops: tabs.stops.into_iter().map(|stop| rhwp_wrap::ParagraphTabStop {
+                position: stop.position, alignment: stop.alignment, leader: stop.leader,
+            }).collect(),
+            auto_left: tabs.auto_left,
+            auto_right: tabs.auto_right,
+        };
+        document.set_body_paragraph_tabs(body_paragraph(paragraph), tabs)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_alignment(&self, document: &Document, paragraph: Paragraph) -> Result<ParagraphAlignment, DocumentError> {
         document.body_paragraph_alignment(body_paragraph(paragraph)).map(app_paragraph_alignment).map_err(edit_error)
     }
@@ -313,6 +380,55 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn fill_table_formulas(
+        &self, document: &mut Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<(), DocumentError> {
+        let precision = engine_table_precision(request.precision);
+        let format = rhwp_wrap::TableNumberFormat { precision, group_thousands: request.group_thousands };
+        document.fill_table_formulas(engine_cell(request.first), request.through, request.template, format)
+            .map(|_| ()).map_err(table_calculation_error)
+    }
+
+    fn preview_table_dates(
+        &self, document: &Document, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_dates(engine_cell(seed), through, engine_table_date_step(step)).map_err(table_date_error)
+    }
+
+    fn preview_table_integers(
+        &self, document: &Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
+    fn fill_table_integers(
+        &self, document: &mut Document, first: CellParagraph, through: (u16, u16),
+    ) -> Result<usize, DocumentError> {
+        document.fill_table_integers(engine_cell(first), through).map_err(edit_error)
+    }
+
+    fn edit_table_values(
+        &self, document: &mut Document, edit: crate::model::TableValueEdit<'_>,
+    ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
+        use crate::model::{TableValueEdit, TableValueOutcome};
+        match edit {
+            TableValueEdit::Calculate { target, formula, precision, group_thousands } => {
+                let target = engine_cell(target);
+                let before = document.cell_paragraph_text(target).ok().map(str::to_owned);
+                let precision = engine_table_precision(precision);
+                let format = rhwp_wrap::TableNumberFormat { precision, group_thousands };
+                let result = document.calculate_table_cell(target, formula, format).map_err(table_calculation_error)?;
+                let changed = before.as_deref() != Some(result.as_str());
+                Ok((TableValueOutcome::Calculated(result), changed))
+            }
+            TableValueEdit::FillDates { seed, through, step } => {
+                let changed = document.fill_table_dates(engine_cell(seed), through, engine_table_date_step(step))
+                    .map_err(table_date_error)?;
+                Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
+            }
+        }
+    }
+
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
         use crate::model::TableSpanEdit;
 
@@ -362,6 +478,16 @@ impl DocumentEngine for RhwpWrap {
             })?;
         let dimensions = TableDimensions { rows: inserted.rows, columns: inserted.columns };
         Ok((inserted.inserted_column, dimensions))
+    }
+
+    fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {
+        document.section_default_tab_spacing(section).map(|spacing| crate::PageLength(spacing.0)).map_err(page_setup_error)
+    }
+
+    fn set_section_default_tab_spacing(
+        &self, document: &mut Document, section: usize, spacing: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_default_tab_spacing(section, rhwp_wrap::PageLength(spacing.0)).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -420,6 +546,60 @@ impl DocumentEngine for RhwpWrap {
             .apply(DocumentEdit::ReplaceText { range, replacement })
             .map(|_| ())
             .map_err(edit_error)
+    }
+
+    fn cell_search_fragments(
+        &self, document: &Document, location: crate::CellSearchLocation<'_>, bytes: Range<usize>,
+    ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {
+        let fragments = match location {
+            crate::CellSearchLocation::Direct(cell) => document.cell_search_fragments(&rhwp_wrap::CellTextRange {
+                paragraph: engine_cell(cell), bytes,
+            }),
+            crate::CellSearchLocation::Nested(cell) => document.nested_cell_search_fragments(&rhwp_wrap::NestedCellRange {
+                address: engine_nested_cell(cell), bytes,
+            }),
+        }.map_err(edit_error)?;
+        Ok(fragments.into_iter().map(|fragment| crate::CellSearchFragment {
+            page_index: fragment.page_index, run: fragment.run, utf16: fragment.utf16,
+            bounds: crate::PageRect {
+                x: fragment.bounds.x, y: fragment.bounds.y, width: fragment.bounds.width, height: fragment.bounds.height,
+            },
+        }).collect())
+    }
+
+    fn nested_cell_sources<'a>(
+        &self, document: &'a Document,
+    ) -> impl Iterator<Item = (crate::NestedCellAddress, &'a str)> + 'a {
+        document.nested_cell_sources().map(|(address, text)| {
+            let path = address.path.into_iter().map(|step| crate::CellPathStep {
+                control: step.control, row: step.row, column: step.column, paragraph: step.paragraph,
+            }).collect();
+            (crate::NestedCellAddress { anchor: app_paragraph(address.anchor), path }, text)
+        })
+    }
+
+    fn nested_cell_text<'a>(
+        &self, document: &'a Document, address: &crate::NestedCellAddress,
+    ) -> Result<&'a str, DocumentError> {
+        document.nested_cell_text(&engine_nested_cell(address)).map_err(edit_error)
+    }
+
+    fn replace_nested_cell_matches(
+        &self, document: &mut Document, matches: &[crate::NestedCellTextMatch], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = matches.iter().map(|found| rhwp_wrap::NestedCellRange {
+            address: engine_nested_cell(found.address()), bytes: found.bytes(),
+        }).collect();
+        document.replace_nested_cell_ranges(&ranges, replacement).map_err(edit_error)
+    }
+
+    fn replace_cell_ranges(
+        &self, document: &mut Document, ranges: &[CellTextRange], replacement: &str,
+    ) -> Result<usize, DocumentError> {
+        let ranges: Vec<_> = ranges.iter().map(|range| rhwp_wrap::CellTextRange {
+            paragraph: engine_cell(range.paragraph), bytes: range.bytes.clone(),
+        }).collect();
+        document.replace_cell_ranges(&ranges, replacement).map_err(edit_error)
     }
 
     fn paste_body(

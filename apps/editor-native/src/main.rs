@@ -17,6 +17,8 @@ mod folder_picker;
 #[cfg(windows)]
 mod image_file_dialog;
 #[cfg(windows)]
+mod launch_arguments;
+#[cfg(windows)]
 mod model_dialog;
 #[cfg(windows)]
 mod model_job;
@@ -64,7 +66,15 @@ fn main() -> std::process::ExitCode {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::{PCWSTR, w};
 
-    match window::run() {
+    let launch = match launch_arguments::parse_launch_arguments(std::env::args_os().skip(1)) {
+        Ok(launch) => launch,
+        Err(error) => {
+            let message: Vec<_> = error.to_string().encode_utf16().chain([0]).collect();
+            unsafe { MessageBoxW(None, PCWSTR(message.as_ptr()), w!("Jueony"), MB_OK | MB_ICONERROR) };
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    match window::run(launch) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             let message: Vec<_> = format!("Jueony 창을 열 수 없습니다.\n{error}")

@@ -48,6 +48,7 @@ use crate::{
     file_dialog,
     find_dialog::{FindDialog, FindDialogEvent, FindDialogMode},
     image_file_dialog::open_png,
+    launch_arguments::LaunchArguments,
     model_dialog::{
         ApprovedModelRequest, confirm_agent_edit, confirm_model_request,
         show_model_response,
@@ -206,13 +207,13 @@ struct Window {
     state: Box<WindowState>,
 }
 
-pub fn run() -> Result<()> {
+pub fn run(launch: LaunchArguments) -> Result<()> {
     configure_dpi()?;
     let window = Window::create()?;
     unsafe {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
-        window.state.restore_on_startup(window.hwnd);
+        window.open_initial_document(launch);
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, None, 0, 0).0 {
@@ -239,6 +240,18 @@ fn configure_dpi() -> Result<()> {
 }
 
 impl Window {
+    fn open_initial_document(&self, launch: LaunchArguments) {
+        match launch {
+            LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
+            LaunchArguments::Open(path) => {
+                if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery) {
+                    self.state.start_recovery_timer(self.hwnd, profile);
+                }
+                self.state.open_document_path(self.hwnd, path);
+            }
+        }
+    }
+
     fn create() -> Result<Self> {
         let preview = Preview::new()
             .map_err(|error| Error::new(E_FAIL, format!("빈 문서를 준비할 수 없습니다. {error:?}")))?;
@@ -654,9 +667,7 @@ impl WindowState {
         self.file_prompt.set(true);
         let selected = location.and_then(|path| {
             let selected = startup_draft(hwnd, &path);
-            if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
-                self.recovery.replace(Some(AutoRecovery::new(path)));
-            }
+            self.start_recovery_timer(hwnd, path);
             selected
         });
         {
@@ -678,6 +689,12 @@ impl WindowState {
         }
         self.file_prompt.set(false);
         self.refresh_file_view(hwnd);
+    }
+
+    fn start_recovery_timer(&self, hwnd: HWND, profile: ProfileDirectory) {
+        if unsafe { SetTimer(Some(hwnd), RECOVERY_TIMER, 1000, None) } != 0 {
+            self.recovery.replace(Some(AutoRecovery::new(profile)));
+        }
     }
 
     fn poll_auto_recovery(&self, hwnd: HWND) {
@@ -1260,6 +1277,10 @@ impl WindowState {
         if !self.confirm_document_change(hwnd) {
             return;
         }
+        self.open_document_path(hwnd, path);
+    }
+
+    fn open_document_path(&self, hwnd: HWND, path: std::path::PathBuf) {
         let result = self.preview.borrow_mut().open_file(path);
         match result {
             Ok(()) => {
@@ -1749,6 +1770,35 @@ mod tests {
         verify_character_format_commands(&window);
         verify_cell_input(&window);
         verify_picture_input(&window);
+        verify_explicit_document_launch(&window);
+    }
+
+    fn verify_explicit_document_launch(window: &Window) {
+        use crate::launch_arguments::parse_launch_arguments;
+        use jueony_editor_native::{Paragraph, ReplaceText, TextRange, open};
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+            replacement: "명시해서 연 파일 📝",
+        }).unwrap();
+        for name in ["시작 원본 한글 📝.HWP", "시작 원본 서식 📝.HwpX"] {
+            let path = scratch.path().join(name);
+            editor.save_new_file(version, path.clone()).unwrap();
+            let original = std::fs::read(&path).unwrap();
+            let launch = parse_launch_arguments([path.clone().into_os_string()]).unwrap();
+            window.open_initial_document(launch);
+            let _ = unsafe { KillTimer(Some(window.hwnd), RECOVERY_TIMER) };
+            window.state.recovery.take();
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.file_path(), Some(path.as_path()));
+            assert_eq!(preview.text_snapshot().unwrap().text, "명시해서 연 파일 📝");
+            assert!(!preview.has_unsaved_changes());
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+        }
     }
 
     fn verify_picture_input(window: &Window) {

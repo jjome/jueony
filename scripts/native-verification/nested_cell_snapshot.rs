@@ -9,8 +9,14 @@ use jueony_editor_native::{
 use std::{fs, path::PathBuf};
 
 fn main() {
-    let [fixture, root]: [PathBuf; 2] = std::env::args_os().skip(1).map(PathBuf::from)
-        .collect::<Vec<_>>().try_into().expect("Usage: nested_cell_snapshot <hwpx-fixture> <new-root>");
+    let mut args = std::env::args_os().skip(1);
+    let fixture = PathBuf::from(args.next().expect("Expected a HWPX fixture"));
+    let root = PathBuf::from(args.next().expect("Expected a new output directory"));
+    let require_end_caret = match args.next() {
+        None => false,
+        Some(flag) if flag == "--require-end-caret" && args.next().is_none() => true,
+        _ => panic!("Usage: nested_cell_snapshot <hwpx-fixture> <new-root> [--require-end-caret]"),
+    };
     fs::create_dir(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let hwpx = fs::read(&fixture).unwrap();
@@ -28,6 +34,7 @@ fn main() {
         NestedTableOwner { cell: CellCoordinate { row: 0, column: 1 }, paragraph: 0, control: 0 },
         NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 },
     ];
+    let mut missing_end_carets = Vec::new();
     for (name, bytes) in [("nested.hwp", hwp.as_slice()), ("nested.hwpx", hwpx.as_slice())] {
         let file = root.join(name);
         fs::write(&file, bytes).unwrap();
@@ -63,7 +70,11 @@ fn main() {
         assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
         let end_snapshot = StoredCellSelection::capture(fingerprint, path.clone(), end, &resolver).unwrap();
         assert_eq!(end_snapshot.restore(fingerprint, &resolver).unwrap(), (&path, end));
-        println!("{name}: final emoji boundary geometry available={}", resolver.caret(&path, end).is_some());
+        let end_geometry = resolver.caret(&path, end);
+        println!("{name}: final emoji boundary geometry available={}", end_geometry.is_some());
+        if end_geometry.is_none() {
+            missing_end_carets.push(name);
+        }
         let block = CellViewLocation::Block { anchor, focus };
         let snapshot = StoredCellSelection::capture(fingerprint, path.clone(), block, &resolver).unwrap();
         store.save_document_cell_state(&loaded, ViewPreferences::FitPage, None, snapshot).unwrap();
@@ -83,4 +94,6 @@ fn main() {
         println!("{name}: two owners, second-open caret page 1, reversed F5 endpoints, four visible cells, source preserved");
     }
     assert_eq!(fs::read(fixture).unwrap(), hwpx);
+    assert!(!require_end_caret || missing_end_carets.is_empty(),
+        "Missing geometry after the final emoji in {}", missing_end_carets.join(", "));
 }

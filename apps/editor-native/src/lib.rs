@@ -7,6 +7,8 @@ mod factory;
 #[path = "adapters/file_storage.rs"]
 mod file_storage;
 mod host;
+#[path = "domain/services/history.rs"]
+mod history;
 mod jueony;
 #[path = "domain/model.rs"]
 mod model;

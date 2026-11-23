@@ -1,5 +1,6 @@
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, SaveReceipt};
+use crate::history::Direction;
 use crate::host::Host;
 use crate::model::{DocumentVersion, PageLayout, Paragraph, ReplaceText};
 use std::ops::Range;
@@ -32,6 +33,14 @@ impl Jueony {
 
     pub fn replace_text(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace(request)
+    }
+
+    pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
+        self.host.restore(version, Direction::Undo)
+    }
+
+    pub fn redo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
+        self.host.restore(version, Direction::Redo)
     }
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

@@ -17,15 +17,25 @@ pub enum DocumentError {
     InvalidDocument,
     ProtectedDocument,
     EngineFailure,
+    HistoryUnavailable,
     DocumentIdExhausted,
     RevisionExhausted,
 }
 
 pub(crate) trait DocumentEngine {
     type Document;
+    type Checkpoint;
 
     fn create(&self) -> Result<Self::Document, DocumentError>;
     fn open(&self, bytes: &[u8]) -> Result<Self::Document, DocumentError>;
+
+    fn checkpoint(&self, document: &mut Self::Document) -> Result<Self::Checkpoint, DocumentError>;
+
+    fn restore(
+        &self,
+        document: &mut Self::Document,
+        checkpoint: &Self::Checkpoint,
+    ) -> Result<(), DocumentError>;
 
     fn paragraph<'a>(
         &self,

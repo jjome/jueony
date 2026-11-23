@@ -1,4 +1,5 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
+use crate::history::{Direction, History};
 use crate::model::{DocumentId, DocumentVersion, PageLayout, Paragraph, ReplaceText};
 use std::ops::Range;
 
@@ -6,26 +7,30 @@ pub(crate) struct Editing<E> {
     engine: E,
 }
 
-pub(crate) struct OpenDocument<D> {
+pub(crate) struct OpenDocument<D, C> {
     document: D,
     version: DocumentVersion,
+    history: History<C>,
 }
 
-impl<D> OpenDocument<D> {
+impl<D, C> OpenDocument<D, C> {
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
     }
 }
+
+type EngineDocument<E> = OpenDocument<<E as DocumentEngine>::Document, <E as DocumentEngine>::Checkpoint>;
 
 impl<E: DocumentEngine> Editing<E> {
     pub(crate) fn new(engine: E) -> Self {
         Self { engine }
     }
 
-    pub(crate) fn create(&self, id: DocumentId) -> Result<OpenDocument<E::Document>, DocumentError> {
+    pub(crate) fn create(&self, id: DocumentId) -> Result<EngineDocument<E>, DocumentError> {
         Ok(OpenDocument {
             document: self.engine.create()?,
             version: DocumentVersion::initial(id),
+            history: History::new(),
         })
     }
 
@@ -33,16 +38,17 @@ impl<E: DocumentEngine> Editing<E> {
         &self,
         id: DocumentId,
         bytes: &[u8],
-    ) -> Result<OpenDocument<E::Document>, DocumentError> {
+    ) -> Result<EngineDocument<E>, DocumentError> {
         Ok(OpenDocument {
             document: self.engine.open(bytes)?,
             version: DocumentVersion::initial(id),
+            history: History::new(),
         })
     }
 
     pub(crate) fn paragraph<'a>(
         &self,
-        document: &'a OpenDocument<E::Document>,
+        document: &'a EngineDocument<E>,
         paragraph: Paragraph,
     ) -> Result<&'a str, DocumentError> {
         self.engine.paragraph(&document.document, paragraph)
@@ -50,7 +56,7 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn replace(
         &self,
-        document: &mut OpenDocument<E::Document>,
+        document: &mut EngineDocument<E>,
         request: ReplaceText<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
         if request.version != document.version() {
@@ -64,14 +70,34 @@ impl<E: DocumentEngine> Editing<E> {
             return Ok(document.version());
         }
         let next = document.version().next().ok_or(DocumentError::RevisionExhausted)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
         self.engine.replace(&mut document.document, request.range, request.replacement)?;
+        document.history.record_edit(previous);
+        document.version = next;
+        Ok(next)
+    }
+
+    pub(crate) fn restore(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        direction: Direction,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
+        let target = document.history.target(direction).ok_or(DocumentError::HistoryUnavailable)?;
+        let previous = self.engine.checkpoint(&mut document.document)?;
+        self.engine.restore(&mut document.document, target)?;
+        document.history.record_restore(direction, previous);
         document.version = next;
         Ok(next)
     }
 
     pub(crate) fn encode(
         &self,
-        document: &OpenDocument<E::Document>,
+        document: &EngineDocument<E>,
         format: DocumentFormat,
     ) -> Result<Vec<u8>, DocumentError> {
         self.engine.encode(&document.document, format)
@@ -79,7 +105,7 @@ impl<E: DocumentEngine> Editing<E> {
 
     pub(crate) fn layout(
         &self,
-        document: &OpenDocument<E::Document>,
+        document: &EngineDocument<E>,
         pages: Range<u32>,
     ) -> Result<PageLayout, DocumentError> {
         self.engine.layout(&document.document, pages)
@@ -97,6 +123,7 @@ mod tests {
 
     impl DocumentEngine for TestEngine {
         type Document = String;
+        type Checkpoint = String;
 
         fn create(&self) -> Result<String, DocumentError> {
             Ok(String::new())
@@ -104,6 +131,15 @@ mod tests {
 
         fn open(&self, bytes: &[u8]) -> Result<String, DocumentError> {
             String::from_utf8(bytes.to_vec()).map_err(|_| DocumentError::InvalidDocument)
+        }
+
+        fn checkpoint(&self, doc: &mut String) -> Result<String, DocumentError> {
+            Ok(doc.clone())
+        }
+
+        fn restore(&self, doc: &mut String, checkpoint: &String) -> Result<(), DocumentError> {
+            doc.clone_from(checkpoint);
+            Ok(())
         }
 
         fn paragraph<'a>(&self, doc: &'a String, _: Paragraph) -> Result<&'a str, DocumentError> {

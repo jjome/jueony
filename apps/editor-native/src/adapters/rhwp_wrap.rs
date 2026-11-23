@@ -1,7 +1,7 @@
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::model::{DocumentPage, PageLayout, PageRect, PageTextRun, Paragraph, TextRange};
 use rhwp_wrap::{
-    BodyParagraph, Document, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
+    BodyParagraph, Document, DocumentCheckpoint, DocumentEdit, EditDocumentError, NewDocument, OpenDocumentError,
     LayoutDocumentError, PageRange, ReadDocumentError,
 };
 use std::ops::Range;
@@ -21,6 +21,7 @@ fn page_rect(rect: rhwp_wrap::Rect) -> PageRect {
 
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
+    type Checkpoint = DocumentCheckpoint;
 
     fn create(&self) -> Result<Document, DocumentError> {
         rhwp_wrap::new_document(NewDocument::A4Portrait).map_err(|_| DocumentError::EngineFailure)
@@ -33,6 +34,14 @@ impl DocumentEngine for RhwpWrap {
             OpenDocumentError::InvalidDocument => DocumentError::InvalidDocument,
             OpenDocumentError::OpenFailed => DocumentError::EngineFailure,
         })
+    }
+
+    fn checkpoint(&self, document: &mut Document) -> Result<DocumentCheckpoint, DocumentError> {
+        document.checkpoint().map_err(|_| DocumentError::EngineFailure)
+    }
+
+    fn restore(&self, document: &mut Document, checkpoint: &DocumentCheckpoint) -> Result<(), DocumentError> {
+        document.restore_checkpoint(checkpoint).map_err(|_| DocumentError::EngineFailure)
     }
 
     fn paragraph<'a>(

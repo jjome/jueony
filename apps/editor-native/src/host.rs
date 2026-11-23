@@ -3,16 +3,17 @@ use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
 use crate::editing::{Editing, OpenDocument};
 use crate::factory;
 use crate::file_storage::{FileBinding, FileError, SaveReceipt};
+use crate::history::Direction;
 use crate::model::{DocumentId, DocumentVersion, PageLayout, Paragraph, ReplaceText};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
 
-type EngineDocument = <RhwpWrap as DocumentEngine>::Document;
+type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
 pub(crate) struct Host {
     editing: Editing<RhwpWrap>,
-    documents: HashMap<DocumentId, OpenDocument<EngineDocument>>,
+    documents: HashMap<DocumentId, EngineDocument>,
     files: HashMap<DocumentId, FileBinding>,
     next_id: u64,
 }
@@ -29,7 +30,7 @@ impl Host {
 
     fn register(
         &mut self,
-        prepare: impl FnOnce(&Editing<RhwpWrap>, DocumentId) -> Result<OpenDocument<EngineDocument>, DocumentError>,
+        prepare: impl FnOnce(&Editing<RhwpWrap>, DocumentId) -> Result<EngineDocument, DocumentError>,
     ) -> Result<DocumentVersion, DocumentError> {
         let next = self.next_id.checked_add(1).ok_or(DocumentError::DocumentIdExhausted)?;
         let id = DocumentId(self.next_id);
@@ -55,7 +56,7 @@ impl Host {
         Ok(version)
     }
 
-    fn current_document(&self, version: DocumentVersion) -> Result<&OpenDocument<EngineDocument>, DocumentError> {
+    fn current_document(&self, version: DocumentVersion) -> Result<&EngineDocument, DocumentError> {
         let doc = self.documents.get(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         if doc.version() != version {
             return Err(DocumentError::StaleVersion);
@@ -71,6 +72,15 @@ impl Host {
     pub(crate) fn replace(&mut self, request: ReplaceText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace(doc, request)
+    }
+
+    pub(crate) fn restore(
+        &mut self,
+        version: DocumentVersion,
+        direction: Direction,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.restore(doc, version, direction)
     }
 
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {

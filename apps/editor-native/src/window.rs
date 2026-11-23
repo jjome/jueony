@@ -2491,6 +2491,13 @@ fn spawn_window_model(
         }
     }
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if selection.provider() == ProviderId::OpenAiResponses && references.is_some() {
+        if let Some(port) = window_model_agent_test::take_openai_loopback_port() {
+            use jueony_editor_native::model_runtime::OpenAiResponses;
+            return ModelJob::spawn_with(OpenAiResponses::loopback(port), selection, prompt, consent, key, references);
+        }
+    }
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(port) = window_model_agent_test::fixture_port() {
         return ModelJob::spawn_with(port, selection, prompt, consent, key, references);
     }
@@ -2531,14 +2538,14 @@ fn approve_reference_request(
             let Some(approved) = confirm_pdf_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(references.consume_pdf_approval(store, model, approved)?));
         }
-        SelectedReference::Word { reference, citation } => {
-            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
-            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
-            return Ok(Some(reference.consume_approval(store, model, approved)?));
-        }
         SelectedReference::Excel { reference, citation } => {
             let review = reference.capture_review(store, model, citation)?;
             let Some(approved) = confirm_excel_reference_transfer(hwnd, review)? else { return Ok(None) };
+            return Ok(Some(reference.consume_approval(store, model, approved)?));
+        }
+        SelectedReference::Word { reference, citation } => {
+            let review = reference.capture_review(store, model, std::slice::from_ref(citation))?;
+            let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
     };

@@ -694,6 +694,10 @@ impl Preview {
             }
             return;
         }
+        if extend {
+            self.extend_body_horizontal(direction);
+            return;
+        }
         let moved = self.editor.paragraph(self.version, self.caret.paragraph)
             .and_then(|text| self.selection.horizontal(self.caret, text, direction, extend)
                 .map_err(|_| DocumentError::InvalidRange));
@@ -704,6 +708,25 @@ impl Preview {
             }
             Err(_) => self.show_notice("선택 위치를 확인할 수 없습니다."),
         }
+    }
+
+    fn extend_body_horizontal(&mut self, direction: Direction) {
+        let caret = self.caret;
+        let anchor = self.selection.anchor().unwrap_or(caret);
+        let Ok(text) = self.editor.paragraph(self.version, caret.paragraph) else { return };
+        let Ok((byte, _)) = horizontal_span(caret.byte, None, text, direction, true) else { return };
+        let mut next = TextPosition { byte, ..caret };
+        if byte == caret.byte {
+            let index = match direction {
+                Direction::Left => caret.paragraph.index.checked_sub(1),
+                Direction::Right => caret.paragraph.index.checked_add(1),
+            };
+            let Some(index) = index else { return };
+            next.paragraph.index = index;
+            let Ok(adjacent) = self.editor.paragraph(self.version, next.paragraph) else { return };
+            next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
+        }
+        self.set_pointer_selection(next, anchor);
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {

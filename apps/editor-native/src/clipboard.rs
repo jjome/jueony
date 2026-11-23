@@ -211,6 +211,17 @@ mod tests {
     }
 
     #[test]
+    fn unicode_text_wire_fields_preserve_tabs_crlf_and_supplementary_characters() {
+        // Two tab-delimited fields, followed by an empty final row and a terminator.
+        let wire = [0xd55c, 9, 0xd83d, 0xde80, 13, 10, 0];
+        assert_eq!(encode("한\t🚀\n").unwrap(), wire);
+        assert_eq!(decode(&wire).unwrap(), "한\t🚀\r\n");
+        assert_eq!(decode(&[wire.as_slice(), &[0xdbff, 0]].concat()).unwrap(), "한\t🚀\r\n");
+        assert_eq!(decode(&wire[..wire.len() - 1]), Err(ClipboardError::InvalidText));
+        assert_eq!(decode(&[0xde80, 0xd83d, 0]), Err(ClipboardError::InvalidText));
+    }
+
+    #[test]
     fn only_a_successful_nonempty_transfer_approves_a_cut() {
         let mut clipboard = TestClipboard { input: None, output: Vec::new(), busy: true };
         assert_eq!(copy_selection(&mut clipboard, ""), Ok(false));

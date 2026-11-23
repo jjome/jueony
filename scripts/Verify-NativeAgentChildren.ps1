@@ -7,13 +7,14 @@ param(
     [switch]$EditingCheckpoint,
     [switch]$GeminiExcel,
     [switch]$LayoutObjects,
+    [switch]$FourProviders,
     [string]$PdfToText,
     [string]$PdfFixture
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -21,6 +22,10 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output direct
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $before = (Get-FileHash -LiteralPath $executable).Hash
 $pdfInputs = @()
+if ($FourProviders) {
+    $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
+    $pdfInputs = @(Get-FileHash -LiteralPath $PdfToText)
+}
 if ($OpenAiPdf) {
     $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
     $PdfFixture = (Resolve-Path -LiteralPath $PdfFixture).ProviderPath
@@ -42,7 +47,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
@@ -53,11 +58,13 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
         $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText
         $start.Environment['JUEONY_PDF_UI_FIXTURE'] = $PdfFixture
     }
+    if ($FourProviders) { $start.Environment['JUEONY_PDFTOTEXT'] = $PdfToText }
     $child = [Diagnostics.Process]::Start($start)
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $finished = $child.WaitForExit(30000)
+        $timeout = if ($FourProviders) { 75000 } else { 30000 }
+        $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
             $child.WaitForExit()
@@ -105,6 +112,13 @@ if ($LayoutObjects) {
     $results += Invoke-Scenario 'claude-wire' 'window::window_model_agent_test::window_claude_agent_test::native_claude_rewrite_winhttp_integration'
     $results += Invoke-Scenario 'word-reference' 'window::window_model_agent_test::native_word_reference_dispatch'
     $results += Invoke-Scenario 'workspace-import' 'workspace_dialog::tests::legacy_import_native_preview_cancel_approve_and_conflict'
+} elseif ($FourProviders) {
+    $prefix = 'window::window_model_agent_test'
+    $results += Invoke-Scenario 'openai-wire' "${prefix}::native_openai_rewrite_wire_integration"
+    foreach ($provider in 'claude', 'gemini', 'hyperclova') {
+        $results += Invoke-Scenario "$provider-wire" "${prefix}::window_${provider}_agent_test::native_${provider}_rewrite_winhttp_integration"
+    }
+    $results += Invoke-Scenario 'mixed-reference' "${prefix}::office_reference_test::native_ranked_office_reference_dispatch"
 } elseif ($GeminiExcel) {
     $results += Invoke-Scenario 'gemini-wire' 'window::window_model_agent_test::window_gemini_agent_test::native_gemini_rewrite_winhttp_integration' -Marker 'Gemini apply: tool contract and source bytes verified'
     $results += Invoke-Scenario 'excel-reference' 'window::window_model_agent_test::excel_reference_test::native_excel_reference_dispatch' -Marker 'Excel InvalidWorkbook: rejected and workbook bytes verified'

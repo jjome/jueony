@@ -83,6 +83,9 @@ mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use window_tabs_test::on_test_desktop;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_body_span_paste_test.rs"]
+mod body_span_paste_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_g019_test.rs"]
 mod g019_test;
 use windows::core::{Error, HRESULT, PCWSTR, Result, w};
@@ -288,6 +291,8 @@ struct WindowState {
     paint_error: Cell<Option<HRESULT>>,
     file_prompt: Cell<bool>,
     text_drag: Cell<Option<TextDrag>>,
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    scripted_paste: Cell<Option<&'static str>>,
     find_dialog: RefCell<Option<FindDialog>>,
     find_inputs: RefCell<FindInputs>,
     recent_menu: Cell<Option<HMENU>>,
@@ -378,6 +383,8 @@ impl Window {
             paint_error: Cell::new(None),
             file_prompt: Cell::new(false),
             text_drag: Cell::new(None),
+            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+            scripted_paste: Cell::new(None),
             find_dialog: RefCell::new(None),
             find_inputs: RefCell::new(FindInputs::default()),
             recent_menu: Cell::new(None),
@@ -1587,6 +1594,15 @@ impl WindowState {
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
         if self.cell_view_active() {
             return;
+        }
+        #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+        if command == ClipboardCommand::Paste {
+            if let Some(text) = self.scripted_paste.get() {
+                self.run_edit_key(hwnd, |preview| {
+                    preview.clipboard(command, &mut body_span_paste_test::ScriptedClipboard(text));
+                });
+                return;
+            }
         }
         self.run_edit_key(hwnd, |preview| preview.clipboard(command, &mut WindowsClipboard(hwnd)));
     }

@@ -62,7 +62,7 @@ fn native_claude_rewrite_winhttp_integration() {
             let path = scratch.path().join(format!("claude-{scenario}.hwpx"));
             std::fs::write(&path, &original).unwrap();
             state.open_document_path(owner, path.clone());
-            select_wire_test_body(state, &original);
+            select_fixture_body(state);
             let response = json!({"type":"message", "role":"assistant", "stop_reason":"tool_use", "content":content});
             let (port, request, server) = serve_wire("POST /v1/messages HTTP/1.1", response);
             CLAUDE_PORT.set(Some(port));
@@ -130,6 +130,18 @@ fn native_claude_rewrite_winhttp_integration() {
 pub(super) fn serve_wire(
     request_line: &'static str, response: Value,
 ) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+    serve_wire_status(request_line, "200 OK", String::new(), response)
+}
+
+pub(super) fn serve_wire_status(
+    request_line: &'static str, status: &'static str, headers: String, response: Value,
+) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
+    serve_wire_bytes(request_line, status, "application/json", headers, serde_json::to_vec(&response).unwrap())
+}
+
+pub(super) fn serve_wire_bytes(
+    request_line: &'static str, status: &'static str, media: &'static str, headers: String, bytes: Vec<u8>,
+) -> (u16, Receiver<Value>, std::thread::JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
     let (send, receive) = mpsc::channel();
@@ -137,6 +149,7 @@ pub(super) fn serve_wire(
         let (mut stream, peer) = listener.accept().unwrap();
         assert!(peer.ip().is_loopback());
         stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream.set_write_timeout(Some(Duration::from_secs(10))).unwrap();
         let request = {
             let mut reader = BufReader::new(&mut stream);
             let mut line = String::new();
@@ -158,10 +171,10 @@ pub(super) fn serve_wire(
             reader.read_exact(&mut bytes).unwrap();
             serde_json::from_slice(&bytes).unwrap()
         };
-        let bytes = serde_json::to_vec(&response).unwrap();
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
-        stream.write_all(&bytes).unwrap();
         send.send(request).unwrap();
+        write!(stream, "HTTP/1.1 {status}\r\n{headers}Content-Type: {media}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+        // A typed HTTP, media, or response-size rejection may close the connection early.
+        let _ = stream.write_all(&bytes);
     });
     (port, receive, worker)
 }

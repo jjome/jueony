@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::{DocumentFormat, DocumentVersion, Jueony, Paragraph, ReplaceText, SectionPageSetup, TextRange};
+use crate::{CellParagraph, CellTextRange, ReplaceCellText};
 use crate::macro_recipe::{BodyReplacementRecipe, MacroRecipeError, document_error, valid_variable_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum ReplayError {
     InvalidVariable(String),
     ChangedText,
     ChangedSectionPageSetup,
+    ChangedCellText,
     MissingMatch,
 }
 
@@ -41,7 +43,66 @@ enum Command {
     },
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
+    ReplaceCellParagraph(CellParagraphChange),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub struct CellParagraphChange {
+    pub target: CellParagraph,
+    pub anchor_text: String,
+    pub before: String,
+    pub after: String,
+}
+
+impl CellParagraphChange {
+    fn apply(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let anchor = editor.paragraph(version, self.target.table.anchor)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        let cell = editor.cell_paragraph(version, self.target)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        if anchor != self.anchor_text || cell != self.before {
+            return Err(ReplayError::ChangedCellText);
+        }
+        editor.replace_cell_text(ReplaceCellText {
+            version,
+            range: CellTextRange { paragraph: self.target, bytes: 0..self.before.len() },
+            replacement: &self.after,
+        }).map(|receipt| receipt.version).map_err(|error| ReplayError::Recipe(document_error(error)))
+    }
+}
+
+pub struct CellParagraphProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: CellParagraphChange,
+}
+
+impl CellParagraphProposal {
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, target: CellParagraph, after: &str,
+    ) -> Result<Self, ReplayError> {
+        let anchor_text = editor.paragraph(version, target.table.anchor)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?.to_owned();
+        let before = editor.cell_paragraph(version, target)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?.to_owned();
+        Ok(Self {
+            owner: editor.host_identity(),
+            version,
+            change: CellParagraphChange { target, anchor_text, before, after: after.into() },
+        })
+    }
+
+    pub fn review(&self) -> &CellParagraphChange {
+        &self.change
+    }
+
+    pub fn approve(self) -> ApprovedCellParagraph {
+        ApprovedCellParagraph(self)
+    }
+}
+
+pub struct ApprovedCellParagraph(CellParagraphProposal);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
@@ -94,17 +155,24 @@ impl SectionPageSetupProposal {
 pub struct ApprovedSectionPageSetup(SectionPageSetupProposal);
 
 impl DocumentMacro {
+    pub fn record_cell_paragraph(
+        &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedCellParagraph,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let proposal = approved.0;
+        check_approval(&proposal.owner, proposal.version, editor, current)?;
+        let updated = proposal.change.apply(editor, current)?;
+        if updated != current {
+            self.commands.push(Command::ReplaceCellParagraph(proposal.change));
+        }
+        Ok(updated)
+    }
+
     /// Apply one approved change and record it only after the document port commits it.
     pub fn record_section_page_setup(
         &mut self, editor: &mut Jueony, current: DocumentVersion, approved: ApprovedSectionPageSetup,
     ) -> Result<DocumentVersion, ReplayError> {
         let proposal = approved.0;
-        if !Arc::ptr_eq(&proposal.owner, &editor.host_identity()) || proposal.version.document != current.document {
-            return Err(ReplayError::Recipe(MacroRecipeError::StaleDocument));
-        }
-        if proposal.version != current {
-            return Err(ReplayError::Recipe(MacroRecipeError::StaleRevision));
-        }
+        check_approval(&proposal.owner, proposal.version, editor, current)?;
         let updated = proposal.change.apply(editor, current)?;
         if updated != current {
             self.commands.push(Command::SetSectionPageSetup(proposal.change));
@@ -113,8 +181,12 @@ impl DocumentMacro {
     }
 
     #[cfg(windows)]
-    pub(crate) fn has_section_page_setup(&self) -> bool {
-        self.commands.iter().any(|command| matches!(command, Command::SetSectionPageSetup(_)))
+    pub(crate) fn recording_schema(&self) -> u32 {
+        self.commands.iter().map(|command| match command {
+            Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
+            Command::SetSectionPageSetup(_) => 2,
+            Command::ReplaceCellParagraph(_) => 3,
+        }).max().unwrap_or(1)
     }
 
     pub fn declare_variable(&mut self, name: &str, kind: VariableType) -> Result<(), ReplayError> {
@@ -173,6 +245,7 @@ impl DocumentMacro {
                         .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
+                Command::ReplaceCellParagraph(change) => change.before != change.after,
             })
     }
 
@@ -239,10 +312,21 @@ impl DocumentMacro {
                         .map_err(ReplayError::Recipe)?.version
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
+                Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
             };
         }
         Ok((editor, version))
     }
+}
+
+fn check_approval(owner: &Arc<()>, version: DocumentVersion, editor: &Jueony, current: DocumentVersion) -> Result<(), ReplayError> {
+    if !Arc::ptr_eq(owner, &editor.host_identity()) || version.document != current.document {
+        return Err(ReplayError::Recipe(MacroRecipeError::StaleDocument));
+    }
+    if version != current {
+        return Err(ReplayError::Recipe(MacroRecipeError::StaleRevision));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

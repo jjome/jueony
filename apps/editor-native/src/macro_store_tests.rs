@@ -342,14 +342,14 @@ fn nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_sna
     drop(blocker);
     reopened.save_recording(workspace, "새 이름", &loaded).unwrap();
 
-    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":3}"#.as_slice(), true)] {
+    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":4}"#.as_slice(), true)] {
         fs::write(&snapshot, invalid).unwrap();
         for result in [
             reopened.load_recording(workspace, name).map(|_| ()),
             reopened.save_recording(workspace, "다른 이름", &loaded),
         ] {
             if future {
-                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(3))));
+                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(4))));
             } else {
                 assert!(matches!(result, Err(MacroStoreError::CorruptSnapshot)));
             }
@@ -405,4 +405,97 @@ fn nr23_section_recording_upgrades_only_the_recording_schema() {
     assert!(matches!(reopened.load_recording(workspace, "구역 기록"), Err(MacroStoreError::CorruptSnapshot)));
     assert!(matches!(reopened.save_recording(workspace, "구역 기록", &loaded), Err(MacroStoreError::CorruptSnapshot)));
     assert_eq!(fs::read(path).unwrap(), malformed);
+}
+
+#[test]
+fn nr23_cell_recording_replays_reviewed_copies_and_preserves_old_schemas() {
+    use crate::business_form::BusinessForm;
+    use crate::macro_replay::{CellParagraphProposal, ReplayError, SectionPageSetupProposal};
+    use crate::{CellParagraph, DocumentError, DocumentFormat, PageLength, Paragraph, TextPosition, open};
+
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let scratch = tempfile::tempdir().unwrap();
+        let workspace = new_workspace(scratch.path(), "표 기록");
+        let profile = scratch.path().join("macros");
+        fs::create_dir(&profile).unwrap();
+        let store = MacroStore::open(&profile).unwrap();
+        let snapshot = store.workspace_path(workspace, "recordings.json").unwrap();
+        let mut body = DocumentMacro::default();
+        body.add_replacement("a", "b").unwrap();
+        store.save_recording(workspace, "본문", &body).unwrap();
+
+        let anchor = Paragraph { section: 0, index: 0 };
+        let mut original = open();
+        let blank = original.create_document().unwrap();
+        let table = original.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 2).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        original.save_new_file(table, source.clone()).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let mut editor = open();
+        let version = editor.open_document(&bytes).unwrap();
+        let target = CellParagraph { table: editor.tables(version, anchor).unwrap()[0], row: 1, column: 1, paragraph: 0 };
+
+        let mut section = DocumentMacro::default();
+        let mut section_editor = open();
+        let section_version = section_editor.create_document().unwrap();
+        let mut setup = section_editor.section_page_setup(section_version, 0).unwrap();
+        setup.margins.left = PageLength(setup.margins.left.0 + 700);
+        let approved = SectionPageSetupProposal::preview(&section_editor, section_version, 0, setup).unwrap().approve();
+        section.record_section_page_setup(&mut section_editor, section_version, approved).unwrap();
+        store.save_recording(workspace, "구역", &section).unwrap();
+
+        let text = "검토된 셀 📝";
+        let preview = || CellParagraphProposal::preview(&editor, version, target, text).unwrap();
+        assert_eq!(preview().review().after, text);
+        let approved = preview().approve();
+        let stale = preview().approve();
+        let foreign = preview().approve();
+        let mut record = DocumentMacro::default();
+        let mut other = open();
+        let other_version = other.open_document(&bytes).unwrap();
+        assert_eq!(other_version, version);
+        assert_eq!(record.record_cell_paragraph(&mut other, other_version, foreign),
+            Err(ReplayError::Recipe(MacroRecipeError::StaleDocument)));
+        let edited = record.record_cell_paragraph(&mut editor, version, approved).unwrap();
+        assert_eq!(edited.revision, version.revision + 1);
+        assert_eq!(record.record_cell_paragraph(&mut editor, edited, stale),
+            Err(ReplayError::Recipe(MacroRecipeError::StaleRevision)));
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.cell_paragraph(undone, target).unwrap(), "");
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.cell_paragraph(redone, target).unwrap(), text);
+        let wrong_context = editor.encode_document(redone, format).unwrap();
+
+        store.save_recording(workspace, "표", &record).unwrap();
+        let upgraded = fs::read(&snapshot).unwrap();
+        let mut wire: Value = serde_json::from_slice(&upgraded).unwrap();
+        assert_eq!(wire["schema"], 3);
+        let reopened = MacroStore::open(&profile).unwrap();
+        assert_eq!(reopened.load_recording(workspace, "본문").unwrap(), Some(body));
+        assert_eq!(reopened.load_recording(workspace, "구역").unwrap(), Some(section));
+        let loaded = reopened.load_recording(workspace, "표").unwrap().unwrap();
+        assert_eq!(loaded, record);
+        let empty = Default::default();
+        assert_eq!(loaded.replay(&wrong_context, format, &empty), Err(ReplayError::ChangedCellText));
+        let (mut staged, applied) = loaded.stage(&bytes, &empty).unwrap();
+        let undone = staged.undo(applied).unwrap();
+        assert_eq!(staged.cell_paragraph(undone, target).unwrap(), "");
+        assert_eq!(staged.undo(undone), Err(DocumentError::HistoryUnavailable));
+        let redone = staged.redo(undone).unwrap();
+        assert_eq!(staged.cell_paragraph(redone, target).unwrap(), text);
+
+        let review = BusinessForm::new(bytes.clone(), loaded).preview(&empty).unwrap();
+        let output = scratch.path().join(format!("output.{ext}"));
+        review.approve().save_new_file(output.clone()).unwrap();
+        let reopened_output = other.open_file(output).unwrap();
+        assert_eq!(other.cell_paragraph(reopened_output, target).unwrap(), text);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+
+        wire["schema"] = json!(2);
+        let invalid = serde_json::to_vec(&wire).unwrap();
+        fs::write(&snapshot, &invalid).unwrap();
+        assert!(matches!(reopened.save_recording(workspace, "표", &record), Err(MacroStoreError::CorruptSnapshot)));
+        assert_eq!(fs::read(snapshot).unwrap(), invalid);
+    }
 }

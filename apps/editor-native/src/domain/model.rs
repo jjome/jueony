@@ -42,6 +42,7 @@ impl DocumentVersion {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct Paragraph {
     pub section: usize,
     pub index: usize,
@@ -116,6 +117,7 @@ pub struct EditReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct TableAddress {
     pub anchor: Paragraph,
     pub control: usize,
@@ -212,6 +214,7 @@ pub struct TableCreationReceipt {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
 pub struct CellParagraph {
     pub table: TableAddress,
     pub row: u16,

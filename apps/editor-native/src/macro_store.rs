@@ -12,7 +12,7 @@ use crate::macro_replay::DocumentMacro;
 use crate::workspaces::{CheckedDirectory, LinkedFolderError, WorkspaceId};
 
 const SCHEMA: u32 = 1;
-const SECTION_RECORDING_SCHEMA: u32 = 2;
+const LATEST_RECORDING_SCHEMA: u32 = 3;
 const MAX_NAME_BYTES: usize = 512;
 const MAX_DEFINITIONS: usize = 128;
 const MAX_SNAPSHOT_BYTES: usize = 4 * 1024 * 1024;
@@ -247,11 +247,7 @@ impl MacroStore {
             return Err(MacroStoreError::TooLarge);
         }
         recordings.insert(insertion, Recording { name: name.into(), recipe: recipe.clone() });
-        let schema = if recordings.iter().any(|entry| entry.recipe.has_section_page_setup()) {
-            SECTION_RECORDING_SCHEMA
-        } else {
-            SCHEMA
-        };
+        let schema = recordings.iter().map(|entry| entry.recipe.recording_schema()).max().unwrap_or(SCHEMA);
         self.publish(&path, previous.as_deref(), workspace, schema, &recordings, decode_recordings)
     }
 
@@ -334,7 +330,7 @@ fn decode_snapshot(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<E
 fn decode_recordings(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec<Recording>, MacroStoreError> {
     let Some(bytes) = bytes else { return Ok(Vec::new()) };
     let header: SnapshotHeader = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
-    if !matches!(header.schema, SCHEMA | SECTION_RECORDING_SCHEMA) {
+    if !(SCHEMA..=LATEST_RECORDING_SCHEMA).contains(&header.schema) {
         return Err(MacroStoreError::UnsupportedSchema(header.schema));
     }
     let saved: Snapshot<Vec<Recording>> = serde_json::from_slice(bytes).map_err(|_| MacroStoreError::CorruptSnapshot)?;
@@ -342,7 +338,7 @@ fn decode_recordings(bytes: Option<&[u8]>, workspace: WorkspaceId) -> Result<Vec
         || saved.definitions.windows(2).any(|pair| pair[0].name >= pair[1].name)
         || saved.definitions.iter().any(|entry| {
             !valid_name(&entry.name) || !entry.recipe.is_valid_recording()
-                || (saved.schema == SCHEMA && entry.recipe.has_section_page_setup())
+                || saved.schema < entry.recipe.recording_schema()
         })
     {
         return Err(MacroStoreError::CorruptSnapshot);

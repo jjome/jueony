@@ -257,6 +257,12 @@ impl Host {
         self.editing.insert_table_row(doc, version, table, row)
     }
 
+    pub(crate) fn preview_table_formulas(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.editing.preview_table_formulas(self.current_document(version)?, request)
+    }
+
     pub(crate) fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -915,6 +915,13 @@ impl Document {
         self.inner.edit_nested_table_span(table, row, column, None)
     }
 
+    /// Resolve the A1 references for every destination without writing fields.
+    pub fn preview_table_formulas(
+        &self, first: CellParagraph, through: (u16, u16), template: &str,
+    ) -> Result<Vec<String>, TableCalculationError> {
+        self.inner.preview_table_formulas(first, through, template)
+    }
+
     /// Fill a row or column with native stored formulas. Dollar markers in the
     /// template fix the corresponding axes while resolving each A1 expression.
     pub fn fill_table_formulas(

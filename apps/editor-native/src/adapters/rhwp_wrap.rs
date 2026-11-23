@@ -380,6 +380,13 @@ impl DocumentEngine for RhwpWrap {
         Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
     }
 
+    fn preview_table_formulas(
+        &self, document: &Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        document.preview_table_formulas(engine_cell(request.first), request.through, request.template)
+            .map_err(table_calculation_error)
+    }
+
     fn fill_table_formulas(
         &self, document: &mut Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError> {

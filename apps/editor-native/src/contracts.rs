@@ -211,6 +211,10 @@ pub(crate) trait DocumentEngine {
         row: u16,
     ) -> Result<TableDimensions, DocumentError>;
 
+    fn preview_table_formulas(
+        &self, document: &Self::Document, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError>;
+
     fn fill_table_formulas(
         &self, document: &mut Self::Document, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<(), DocumentError>;

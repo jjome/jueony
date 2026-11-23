@@ -395,6 +395,12 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(TableRowReceipt { version, table, inserted_row: row, dimensions })
     }
 
+    pub(crate) fn preview_table_formulas(
+        &self, document: &EngineDocument<E>, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<String>, DocumentError> {
+        self.engine.preview_table_formulas(&document.document, request)
+    }
+
     pub(crate) fn fill_table_formulas(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -845,6 +851,12 @@ mod tests {
         }
 
         fn insert_table_row(&self, _: &mut String, _: TableAddress, _: u16) -> Result<TableDimensions, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn preview_table_formulas(
+            &self, _: &String, _: crate::model::TableFormulaFill<'_>,
+        ) -> Result<Vec<String>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

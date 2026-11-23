@@ -258,6 +258,10 @@ impl TsfSession {
         }
         Ok(())
     }
+
+    pub fn document_change_ready(&self) -> bool {
+        !self.state.await_commit.get() && !self.state.locks.borrow().has_pending() && !self.is_composing()
+    }
 }
 
 impl Drop for TsfSession {

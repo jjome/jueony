@@ -12,6 +12,7 @@ param(
     [switch]$KeyboardEvidence,
     [switch]$NotesEquations,
     [switch]$StyleBackgroundStory,
+    [switch]$PageTextboxAudit,
     [switch]$MacroStyle
 )
 
@@ -20,6 +21,9 @@ $source = (Resolve-Path -LiteralPath $SourceDirectory).ProviderPath
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output directory.' }
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 Copy-Item -LiteralPath "$source/apps", "$source/engine" -Destination $output -Recurse
+if (Test-Path -LiteralPath "$source/fixtures") {
+    Copy-Item -LiteralPath "$source/fixtures" -Destination $output -Recurse
+}
 
 function Update-Source([string]$RelativePath, [scriptblock]$Edit) {
     $path = Join-Path $output "apps/editor-native/src/$RelativePath"
@@ -44,8 +48,50 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($PageTextboxAudit) {
+    Update-Source 'window_body_span_paste_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $text.Replace('    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };' + "`n" +
+            '    let version = editor.open_document(&std::fs::read(path).unwrap()).unwrap();', @'
+    let scratch = tempfile::tempdir_in(path.parent().unwrap()).unwrap();
+    let copy = scratch.path().join(path.file_name().unwrap());
+    window.state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let version = editor.open_file(copy).unwrap();
+'@).Replace('            std::fs::write(&path, bytes).unwrap();', '            std::fs::write(&path, &bytes).unwrap();').
+            Replace('            println!("{name}: keyboard selection crossed', '            assert_eq!(std::fs::read(&path).unwrap(), bytes);' + "`n" +
+            '            println!("{name}: keyboard selection crossed')
+    }
+    Update-Source 'window_tabs_test.rs' {
+        param($text)
+        $anchor = '        let directory = PathBuf::from(std::env::var_os("JUEONY_AUDIT_FIXTURES").unwrap());'
+        $text.Replace($anchor, @'
+        unsafe extern "system" fn cancel(owner: HWND, _: u32, _: usize, _: u32) {
+            use windows::Win32::UI::WindowsAndMessaging::{GW_OWNER, IDCANCEL};
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner)
+                && unsafe { GetDlgItem(Some(dialog), 440) }.is_ok()
+            {
+                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None) };
+            }
+        }
+'@ + "`n" + $anchor).Replace('            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 10, Some(select)) }, 0);', @'
+            let prior = state.preview.borrow().cell_view_overlay().0;
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 10, Some(cancel)) }, 0);
+            command(hwnd, MenuCommand::AuditCells);
+            let _ = unsafe { KillTimer(Some(hwnd), 127) };
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, prior);
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 10, Some(select)) }, 0);
+'@).Replace('            assert!(!state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));', @'
+            assert!(!state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));
+            println!("{ext}: warning cancel, second-row navigation, stale binding and original preserved");
+'@)
+    }
+    return
 }
 
 if ($StyleBackgroundStory) {

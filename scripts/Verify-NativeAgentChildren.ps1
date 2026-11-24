@@ -12,6 +12,8 @@ param(
     [switch]$CalculationLayout,
     [switch]$NotesEquations,
     [switch]$StyleBackgroundStory,
+    [switch]$PageTextboxAudit,
+    [string]$AuditFixtures,
     [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
@@ -19,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -27,6 +29,11 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new output direct
 $output = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $before = (Get-FileHash -LiteralPath $executable).Hash
 $pdfInputs = @()
+$auditInputs = @()
+if ($PageTextboxAudit) {
+    $AuditFixtures = (Resolve-Path -LiteralPath $AuditFixtures).ProviderPath
+    $auditInputs = Get-FileHash -LiteralPath (Join-Path $AuditFixtures 'merged-overflow-hwp.hwp'), (Join-Path $AuditFixtures 'merged-overflow-hwpx.hwpx')
+}
 if ($FourProviders -or $KeyboardEvidence) {
     $PdfToText = (Resolve-Path -LiteralPath $PdfToText).ProviderPath
     $pdfInputs = @(Get-FileHash -LiteralPath $PdfToText)
@@ -52,6 +59,12 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
+    if ($PageTextboxAudit) {
+        $start.Environment['LOCALAPPDATA'] = $scratch
+        $start.Environment['APPDATA'] = $scratch
+        $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1'
+        $start.Environment['JUEONY_AUDIT_FIXTURES'] = $AuditFixtures
+    }
     if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
@@ -73,7 +86,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory) { 75000 } else { 30000 }
+        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -97,10 +110,14 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($StyleBackgroundStory) {
+if ($PageTextboxAudit) {
+    $results += Invoke-Scenario 'cross-page-selection' 'window::body_span_paste_test::native_shift_selection_across_a_paginated_body_and_undo' -Unignored -Marker 'pages.hwpx: keyboard selection crossed'
+    $results += Invoke-Scenario 'textbox' 'window::window_tabs_test::window_table_caption_test::native_selected_textbox_modal_recovers_both_formats' -Unignored
+    $results += Invoke-Scenario 'audit-navigation' 'window::window_tabs_test::audit_menu_selects_second_actual_warning_in_both_formats' -Marker 'hwpx: warning cancel, second-row navigation, stale binding and original preserved'
+} elseif ($StyleBackgroundStory) {
     $results += Invoke-Scenario 'style-import' 'window::window_body_style::tests::import_body_style_menu_preserves_source_and_target_history' -Unignored -Marker 'hwpx to hwp: imported=false; source and target originals unchanged'
     $results += Invoke-Scenario 'solid-background' 'window::window_solid_background_test::solid_background_menu_preserves_master_and_neighbor_in_both_formats' -Unignored
     $results += Invoke-Scenario 'story-selection' 'window::window_tabs_test::native_story_range_and_body_return_restore_in_both_formats' -Unignored
@@ -183,6 +200,9 @@ if ($StyleBackgroundStory) {
 foreach ($file in $pdfInputs) {
     if ((Get-FileHash -LiteralPath $file.Path).Hash -ne $file.Hash) { throw 'PDF input or extractor changed.' }
 }
+foreach ($file in $auditInputs) {
+    if ((Get-FileHash -LiteralPath $file.Path).Hash -ne $file.Hash) { throw 'Audit fixture changed.' }
+}
 if ((Get-FileHash -LiteralPath $executable).Hash -ne $before) { throw 'Test executable changed.' }
 $failed = @($results | Where-Object status -ne 'PASS')
 [ordered]@{
@@ -190,6 +210,7 @@ $failed = @($results | Where-Object status -ne 'PASS')
     testExecutableSha256 = $before
     scenarios = $results
     pdfFixtureSha256 = if ($OpenAiPdf) { $pdfInputs[1].Hash }
+    auditFixtureSha256 = if ($PageTextboxAudit) { @($auditInputs.Hash) }
     manualChecks = @{ realAccounts = 'NOT_RUN'; hancom2024 = 'NOT_RUN'; physicalPrint = 'NOT_RUN' }
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $output 'agent-children.json') -Encoding utf8
 if ($failed.Count) { throw "Isolated child checks failed: $($failed.id -join ', ')." }

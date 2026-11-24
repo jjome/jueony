@@ -1229,6 +1229,138 @@ fn native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_file
 }
 
 const VIEW_RESTART_PROFILE: &str = "JUEONY_G111_SYNTHETIC_PROFILE";
+
+const G025_PROFILE: &str = "JUEONY_G025_SYNTHETIC_PROFILE";
+const G025_RESTART: &str = "window::window_tabs_test::g025_restart_probe";
+
+#[test]
+fn g025_native_zoom_modes_round_trip() {
+    on_worker_desktop("g025_native_zoom_modes_round_trip", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "원래 업무" }).unwrap();
+        let owner = workspaces.state().active_workspace().unwrap();
+        let first = scratch.path().join("first.hwp");
+        let second = scratch.path().join("second.hwpx");
+        let first_bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwp");
+        let second_bytes = include_bytes!("../tests/fixtures/win32-point-memo.hwpx");
+        std::fs::write(&first, first_bytes).unwrap();
+        std::fs::write(&second, second_bytes).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile.clone());
+        state.open_document_path(hwnd, first.clone());
+        command(hwnd, MenuCommand::FitPage);
+        g025_assert_geometry(state, ViewPreferences::FitPage);
+        command(hwnd, MenuCommand::FitWidth);
+        g025_assert_geometry(state, ViewPreferences::FitWidth);
+        assert!(state.create_document_tab(hwnd, Some(second.clone())));
+        for zoom in [85, 175] {
+            let pref = g025_percent(zoom);
+            state.change_view(hwnd, |view, _, _, _| *view = View::from_preference(pref));
+            g025_assert_geometry(state, pref);
+        }
+        let startup = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        let existing = startup.load().unwrap();
+        let saved = startup.save(&existing, ViewPreferences::FitPage).unwrap();
+        let backup = br#"{"format":"jueony-startup-view","version":99,"view":{"mode":"fit_width"}}"#;
+        assert!(matches!(startup.import_startup_view(&saved, backup),
+            Err(jueony_editor_native::view_preferences::ViewPreferencesError::UnsupportedSchema(99))));
+        assert_eq!(startup.load().unwrap().value(), Some(ViewPreferences::FitPage));
+        let roundtrip = startup.export_startup_view().unwrap();
+        assert_eq!(startup.import_startup_view(&saved, &roundtrip).unwrap().value(), Some(ViewPreferences::FitPage));
+        shortcut(state, hwnd, VK_TAB.0, true, true);
+        g025_assert_geometry(state, ViewPreferences::FitWidth);
+        shortcut(state, hwnd, VK_TAB.0, true, false);
+        g025_assert_geometry(state, g025_percent(175));
+        unsafe { SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0))) };
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        drop(window);
+        assert_eq!(std::fs::read(&first).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(&second).unwrap(), second_bytes);
+
+        // Replace the HWP entry with independent, valid HWP bytes. View mode
+        // is scoped to path and workspace, while content identity is separate.
+        let parked = scratch.path().join("previous.hwp");
+        std::fs::rename(&first, &parked).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let empty = editor.create_document().unwrap();
+        editor.save_new_file(empty, first.clone()).unwrap();
+        assert_ne!(std::fs::read(&first).unwrap(), first_bytes);
+        let owned_workspace = WorkspaceStore::open(&workspace_path).unwrap();
+        assert_eq!(owned_workspace.state().active_workspace(), Some(owner));
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", G025_RESTART, "--nocapture"])
+            .env(G025_PROFILE, scratch.path()).output().unwrap();
+        assert!(child.status.success(), "{} {}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+        assert_eq!(std::fs::read(parked).unwrap(), first_bytes);
+        assert_eq!(std::fs::read(second).unwrap(), second_bytes);
+    });
+}
+
+fn g025_percent(value: u16) -> ViewPreferences {
+    ViewPreferences::Percent(jueony_editor_native::view_preferences::ZoomPercent::new(value).unwrap())
+}
+
+fn g025_assert_geometry(state: &WindowState, mode: ViewPreferences) {
+    let view = state.view.get();
+    assert_eq!(view.preference(), mode);
+    let sheet = state.preview.borrow().sheet();
+    let scaled = |pixels: (f32, f32), dpi: f32| {
+        view.page(pixels.0 * 96.0 / dpi, pixels.1 * 96.0 / dpi, sheet).zoom
+    };
+    let wide = scaled((1000.0, 550.0), 96.0);
+    let narrow = scaled((750.0, 550.0), 144.0);
+    match mode {
+        ViewPreferences::FitPage => {
+            assert!(narrow < wide);
+            assert!(wide * sheet.height <= 550.0 - crate::page::STATUS_HEIGHT);
+        }
+        ViewPreferences::FitWidth => {
+            assert!(narrow < wide);
+            assert!((wide * sheet.width - 952.0).abs() < 0.01);
+            assert!((narrow * sheet.width - 452.0).abs() < 0.01);
+            assert!(wide * sheet.height > 550.0);
+        }
+        ViewPreferences::Percent(value) => {
+            assert_eq!(wide, f32::from(value.get()) / 100.0);
+            assert_eq!(wide, narrow);
+        }
+        ViewPreferences::ActualSize => unreachable!(),
+    }
+}
+
+#[test]
+fn g025_restart_probe() {
+    if std::env::var_os(G025_PROFILE).is_none() { return; }
+    on_worker_desktop(G025_RESTART, || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = PathBuf::from(std::env::var_os(G025_PROFILE).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        g025_assert_geometry(state, ViewPreferences::FitPage);
+        let first = root.join("first.hwp");
+        let second = root.join("second.hwpx");
+        state.open_document_path(hwnd, first.clone());
+        assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "");
+        g025_assert_geometry(state, ViewPreferences::FitWidth);
+        assert!(state.create_document_tab(hwnd, Some(second.clone())));
+        g025_assert_geometry(state, g025_percent(175));
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap();
+        state.open_document_path(hwnd, first);
+        g025_assert_geometry(state, ViewPreferences::FitPage);
+    });
+}
 const VIEW_RESTART_PROBE: &str = "window::window_tabs_test::startup_view_modes_restart_probe";
 
 #[test]

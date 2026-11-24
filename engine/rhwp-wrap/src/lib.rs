@@ -423,6 +423,29 @@ pub enum DocumentEdit<'a> {
     /// Convert complete body paragraphs into rows of a rectangular tab-separated table.
     ConvertTabularText { start: TextPosition, end: TextPosition },
     ConvertTableToText { table: TableAddress },
+    ConvertDelimitedText { start: TextPosition, end: TextPosition, delimiter: TableDelimiter },
+    ConvertTableToDelimitedText { table: TableAddress, delimiter: TableDelimiter },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableDelimiter {
+    Tab,
+    Comma,
+    Semicolon,
+}
+
+impl TableDelimiter {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Tab => "\t",
+            Self::Comma => ",",
+            Self::Semicolon => ";",
+        }
+    }
+
+    fn rejects_quotes(self) -> bool {
+        self != Self::Tab
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

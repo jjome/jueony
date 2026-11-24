@@ -445,12 +445,12 @@ pub(crate) trait DocumentEngine {
     ) -> Result<(), DocumentError>;
 
     fn convert_tabular_text(
-        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
+        &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition, _delimiter: crate::TableDelimiter,
     ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
-    fn convert_table_to_text(&self, _document: &mut Self::Document, _table: TableAddress) -> Result<(), DocumentError> {
+    fn convert_table_to_text(&self, _document: &mut Self::Document, _table: TableAddress, _delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

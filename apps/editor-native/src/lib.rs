@@ -72,3 +72,4 @@ pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolic
 
 pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};
+pub use rhwp_wrap::TableDelimiter;

@@ -210,3 +210,91 @@ fn assert_rejected(window: &Window, file: &std::path::Path, bytes: &[u8], second
     assert!(state.preview.borrow().is_current_version(before));
     assert_eq!(std::fs::read(file).unwrap(), bytes);
 }
+
+#[test]
+fn native_explicit_delimiters_roundtrip_both_formats() {
+    window_tabs_test::on_worker_desktop("native_explicit_delimiters_roundtrip_both_formats", || {
+        use jueony_editor_native::{CellTextRange, DocumentError, ReplaceCellText, TableDelimiter};
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            for (symbol, delimiter, to_text, to_table) in [
+                (",", TableDelimiter::Comma, MenuCommand::ConvertTableToCommaText, MenuCommand::ConvertCommaTextToTable),
+                (";", TableDelimiter::Semicolon, MenuCommand::ConvertTableToSemicolonText, MenuCommand::ConvertSemicolonTextToTable),
+            ] {
+                let mut editor = jueony_editor_native::open();
+                let seed = fixture(&mut editor, false, false);
+                let version = editor.open_document(&seed).unwrap();
+                let end = TextPosition { paragraph: SECOND, byte: ROWS[1].len() };
+                let table_version = editor.convert_tabular_text(version, TextPosition { paragraph: FIRST, byte: 0 }, end).unwrap().version;
+                let bytes = editor.encode_document(table_version, format).unwrap();
+                for literal in [symbol, "\"인용\""] {
+                    let table_version = editor.open_document(&bytes).unwrap();
+                    let table = editor.tables(table_version, FIRST).unwrap()[0];
+                    let cell = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+                    let bad = editor.replace_cell_text(ReplaceCellText {
+                        version: table_version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: literal,
+                    }).unwrap().version;
+                    assert_eq!(editor.convert_table_to_delimited_text(bad, table, delimiter), Err(DocumentError::Unsupported));
+                    assert_eq!(editor.cell_paragraph(bad, cell).unwrap(), literal);
+                    let undone = editor.undo(bad).unwrap();
+                    assert_eq!(editor.cell_paragraph(undone, cell).unwrap(), "");
+                }
+                let file = scratch.path().join(format!("{delimiter:?}-table.{ext}"));
+                std::fs::write(&file, &bytes).unwrap();
+                state.open_document_path(window.hwnd, file.clone());
+                let initial = state.preview.borrow().page_with_version().unwrap().0;
+                window_tabs_test::click_table_cell(&window, 0, 0, false);
+                command(&window, to_text);
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, initial.revision + 1);
+                assert!(std::fs::read(&file).unwrap() == bytes);
+                command(&window, MenuCommand::Save);
+                let version = editor.open_file(file.clone()).unwrap();
+                let rows = ROWS.map(|row| row.replace('\t', symbol));
+                assert_eq!(editor.paragraph(version, FIRST).unwrap(), rows[0]);
+                assert_eq!(editor.paragraph(version, SECOND).unwrap(), rows[1]);
+                let text_bytes = std::fs::read(&file).unwrap();
+                command(&window, MenuCommand::Undo);
+                let undone = state.preview.borrow().page_with_version().unwrap().0;
+                command(&window, MenuCommand::Undo);
+                assert!(state.preview.borrow().is_current_version(undone));
+                command(&window, MenuCommand::Save);
+                let restored = editor.open_file(file).unwrap();
+                assert_eq!(editor.tables(restored, FIRST).unwrap().len(), 1);
+
+                let text_file = scratch.path().join(format!("{delimiter:?}-text.{ext}"));
+                std::fs::write(&text_file, &text_bytes).unwrap();
+                state.open_document_path(window.hwnd, text_file.clone());
+                let initial = state.preview.borrow().page_with_version().unwrap().0;
+                select_rows(&window, &rows[1]);
+                command(&window, to_table);
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, initial.revision + 1);
+                assert!(std::fs::read(&text_file).unwrap() == text_bytes);
+                command(&window, MenuCommand::Save);
+                let version = editor.open_file(text_file.clone()).unwrap();
+                let table = editor.tables(version, FIRST).unwrap()[0];
+                for (row, value) in ROWS.into_iter().enumerate() {
+                    for (column, expected) in value.split('\t').enumerate() {
+                        let cell = CellParagraph { table, row: row as u16, column: column as u16, paragraph: 0 };
+                        assert_eq!(editor.cell_paragraph(version, cell).unwrap(), expected);
+                    }
+                }
+                command(&window, MenuCommand::Undo);
+                let undone = state.preview.borrow().page_with_version().unwrap().0;
+                command(&window, MenuCommand::Undo);
+                assert!(state.preview.borrow().is_current_version(undone));
+                command(&window, MenuCommand::Save);
+                let version = editor.open_file(text_file).unwrap();
+                assert_eq!(editor.paragraph(version, FIRST).unwrap(), rows[0]);
+                assert_eq!(editor.paragraph(version, SECOND).unwrap(), rows[1]);
+                let quoted = editor.replace_text(ReplaceText {
+                    version, range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: "\"",
+                }).unwrap();
+                assert_eq!(editor.convert_delimited_text(quoted, TextPosition { paragraph: FIRST, byte: 0 }, end, delimiter),
+                    Err(DocumentError::Unsupported));
+            }
+        }
+    });
+}

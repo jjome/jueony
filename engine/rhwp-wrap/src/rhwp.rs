@@ -45,6 +45,7 @@ mod table_spans;
 mod table_columns;
 mod table_creation;
 mod table_to_text;
+mod cell_subdivision;
 pub(crate) mod table_projection;
 
 use ::rhwp::model::{

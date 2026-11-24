@@ -1233,6 +1233,16 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(version)
     }
 
+    pub(crate) fn subdivide_body_cell(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, rows: u16, columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.subdivide_body_cell(document, cell, rows, columns))
+            .map(|(version, ())| version)
+    }
+
     pub(crate) fn split_table_span_for_preview(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, page: u32,
         validate: impl FnOnce(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,

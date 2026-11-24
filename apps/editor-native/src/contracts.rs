@@ -659,6 +659,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> Result<(), DocumentError>;
 
+    fn subdivide_body_cell(&self, _document: &mut Self::Document, _cell: CellParagraph, _rows: u16, _columns: u16) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     /// Returns the new column index and table dimensions. On failure the document is unchanged.
     fn insert_table_column(
         &self,

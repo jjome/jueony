@@ -877,6 +877,13 @@ impl Jueony {
         self.host.edit_table_span(version, table, edit)
     }
 
+    /// Subdivide one unmerged body cell while preserving its original content in the first piece.
+    pub fn subdivide_body_cell(
+        &mut self, version: DocumentVersion, cell: CellParagraph, rows: u16, columns: u16,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.subdivide_body_cell(version, cell, rows, columns)
+    }
+
     /// Splits one table cell and commits only after the resulting page has been validated.
     pub fn split_table_span_for_preview(
         &mut self, version: DocumentVersion, cell: CellParagraph, page: u32,

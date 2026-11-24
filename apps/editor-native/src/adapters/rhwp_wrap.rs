@@ -898,6 +898,13 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn subdivide_body_cell(&self, document: &mut Document, cell: CellParagraph, rows: u16, columns: u16) -> Result<(), DocumentError> {
+        if cell.paragraph != 0 {
+            return Err(DocumentError::InvalidRange);
+        }
+        document.subdivide_body_cell(engine_table(cell.table), cell.row, cell.column, rows, columns).map_err(edit_error)
+    }
+
     fn insert_table_column(
         &self,
         document: &mut Document,

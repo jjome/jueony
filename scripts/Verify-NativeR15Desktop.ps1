@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$Probe,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$MingwBinDirectory,
-    [switch]$ApprovedCopiesAndInputs
+    [switch]$ApprovedCopiesAndInputs,
+    [switch]$QuestionFormattingAndRecovery
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +24,9 @@ $cases = [ordered]@{
     latest_recovery = @('recovery_prompt::tests::startup_prefers_latest_valid_draft_after_a_failed_update_and_restart')
     forced_recovery = @('window::recovery_process_test::forced_editor_exit_restores_both_native_formats', '--ignored')
 }
+if ($ApprovedCopiesAndInputs -and $QuestionFormattingAndRecovery) {
+    throw 'Choose one targeted regression suite.'
+}
 if ($ApprovedCopiesAndInputs) {
     $cases = [ordered]@{
         form_copy = @('window::window_form_copy_test::native_business_form_menu_saves_only_approved_new_paths', '--ignored')
@@ -33,6 +37,24 @@ if ($ApprovedCopiesAndInputs) {
         reference_drop = @('window::window_model_agent_test::temporary_reference_test::native_dropped_reference_dispatch', '--ignored')
         reference_synthetic_clipboard = @('window::window_model_agent_test::temporary_reference_test::native_synthetic_pasted_reference_dispatch', '--ignored')
         reference_clipboard = @('window::window_model_agent_test::temporary_reference_test::native_pasted_reference_dispatch', '--ignored')
+        institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
+    }
+}
+if ($QuestionFormattingAndRecovery) {
+    $cases = [ordered]@{
+        question = @('window::window_model_agent_test::temporary_reference_test::native_question_reference_dispatch', '--ignored')
+        table_padding = @('window::window_table_cell_padding::tests::native_table_default_padding_reflows_only_inheriting_cells')
+        gradient = @('window::window_page_gradient::tests::native_two_color_background_menu_renders_and_reopens')
+        story_center = @('window::window_inherited_story_test::center_story_from_direct_and_inherited_pages_roundtrips_both_formats')
+        story_delete = @('window::window_inherited_story_test::direct_story_delete_preserves_inherited_scope_and_neighbors_in_both_formats')
+        story_focus = @('window::window_inherited_story_test::inherited_story_edits_restore_win32_body_focus_in_both_formats')
+        chat_pane = @('window::window_chat_pane::tests::native_chat_pane_width_keyboard_mouse_and_restart')
+        chat_history_approval = @('window::window_model_agent_test::native_response_history_requires_separate_save_confirmation', '--ignored')
+        footnote = @('window::window_footnote_test::native_body_footnote_modal_restores_owner_and_caret_in_both_formats')
+        footnote_restart = @('window::window_footnote_test::footnote_view_win32_preserves_directed_selection_and_caret_after_restart')
+        recovery_readback = @('agent_review::tests::g068_readable_recovery_bytes_do_not_verify_the_new_edit')
+        recovery_preview = @('preview::tests::g068_recovery_render_cannot_authorize_a_new_document_or_revision')
+        approved_copy_failure = @('agent_review::tests::checked_approval_preserves_workspace_and_undo_on_copy_failure_in_both_formats')
         institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
     }
 }

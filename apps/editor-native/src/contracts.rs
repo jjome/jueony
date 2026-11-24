@@ -534,6 +534,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn equal_columns_pending(&self, _doc: &Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_columns(&self, _doc: &mut Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_cell_size(
         &self, _document: &mut Self::Document, _cell: CellParagraph, _size: (PageLength, PageLength),
     ) -> Result<(), DocumentError> {
@@ -682,6 +690,12 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_section_range_page_setup(
+        &self,
+        document: &mut Self::Document,
+        sections: Range<usize>, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError>;
 
     fn caret_rect(&self, document: &Self::Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError>;

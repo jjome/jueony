@@ -183,6 +183,10 @@ pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bo
     confirm_text_change(owner, "빈 표 레시피 실행 확인", "빈 본문 문단", detail, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "문단 가운데 정렬 확인", before, after, &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

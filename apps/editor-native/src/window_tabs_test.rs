@@ -808,7 +808,10 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
         }
         let _ = unsafe { KillTimer(Some(owner), timer) };
         if STORY_RANGE.get().is_none() {
-            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1))) };
+            unsafe {
+                let _ = SetFocus(Some(edit));
+                SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1)));
+            }
         }
         STORY_RANGE.set(Some(range));
         unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None) };
@@ -858,6 +861,101 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
                 assert_eq!(second.state.preview.borrow().text_snapshot().unwrap().caret, body.byte);
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
+        }
+    });
+}
+
+const STORY_RESTART_ROOT: &str = "JUEONY_G099_SYNTHETIC_ROOT";
+const STORY_RESTART_PROBE: &str = "window::window_tabs_test::story_selection_restart_probe";
+
+fn story_selection_cases() -> [(MenuCommand, HeaderFooterKind, (usize, usize), (usize, usize), &'static str, &'static [u8]); 6] {
+    let hwp = include_bytes!("../tests/fixtures/story.hwp");
+    let hwpx = include_bytes!("../tests/fixtures/story.hwpx");
+    [
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwp", hwp),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwpx", hwpx),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwpx", hwpx),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (1, 1), (3, 3), "header-caret.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 2), (6, 6), "footer-caret.hwpx", hwpx),
+    ]
+}
+
+#[test]
+fn story_selection_restarts_with_original_owner_and_preserves_cancelled_changes() {
+    on_worker_desktop("story_selection_restarts_with_original_owner_and_preserves_cancelled_changes", || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "머리말·꼬리말 선택 검사" }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        for (menu, kind, range, bytes_range, name, bytes) in story_selection_cases() {
+            let path = scratch.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(window.hwnd, path.clone());
+            let (version, address, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some(range), true), range);
+            let saved = state.restored_story_selection(address).unwrap();
+            assert_eq!((saved.anchor, saved.focus), bytes_range);
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some((0, 0)), false), (0, 0));
+            assert_eq!(state.restored_story_selection(address), Some(saved));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", STORY_RESTART_PROBE, "--nocapture"])
+            .env(STORY_RESTART_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn story_selection_restart_probe() {
+    if std::env::var_os(STORY_RESTART_ROOT).is_none() { return; }
+    on_worker_desktop(STORY_RESTART_PROBE, || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::{DocumentFormat, ReplaceHeaderFooterText};
+        let root = PathBuf::from(std::env::var_os(STORY_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        for (menu, kind, range, _, name, bytes) in story_selection_cases() {
+            let path = root.join(name);
+            state.open_document_path(window.hwnd, path.clone());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), range);
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            let opposite = match kind { HeaderFooterKind::Header => HeaderFooterKind::Footer, HeaderFooterKind::Footer => HeaderFooterKind::Header };
+            let (_, other, _) = state.preview.borrow().header_footer_for_edit(opposite).unwrap().unwrap();
+            assert!(state.restored_story_selection(other).is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let version = editor.open_document(bytes).unwrap();
+            let address = editor.page_header_footer(version, 0, kind).unwrap().unwrap();
+            let changed = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version, address, bytes: 0..0, replacement: "새",
+            }).unwrap();
+            let format = if name.ends_with(".hwpx") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            let changed = editor.encode_document(changed, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            state.open_document_path(window.hwnd, path.clone());
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
+            assert_eq!(std::fs::read(path).unwrap(), changed);
         }
     });
 }
@@ -1588,6 +1686,164 @@ fn native_table_span_menus_edit_one_history_step_and_reopen_both_formats() {
 }
 
 #[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_hwpx_rectangle_merge_preserves_other_tables_and_rejects_stale_owners() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition};
+
+    on_test_desktop("RectangleTableOwners", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = |index| Paragraph { section: 0, index };
+        let at = |index| TextPosition { paragraph: paragraph(index), byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let body = editor.paste_body(blank, at(0), at(0), "\n사이\n").unwrap().version;
+        let inserted = editor.insert_table_with_width(body, at(0), 3, 3, PageLength(27000)).unwrap();
+        let table = inserted.table;
+        let separator = (1..=3).find(|&index| editor.paragraph(inserted.version, paragraph(index)) == Ok("사이")).unwrap();
+        let appended = editor.insert_table_with_width(inserted.version, at(separator + 1), 1, 2, PageLength(18000)).unwrap();
+        let sibling = appended.table;
+        let addr = |table, row, column, paragraph| CellParagraph { table, row, column, paragraph };
+        let entries = [(0, 0, "AA"), (0, 1, "AB"), (0, 2, "AC"), (1, 0, "BA"), (1, 1, "BB"),
+            (1, 2, "BC"), (2, 0, "CA"), (2, 1, "CB"), (2, 2, "CC")];
+        let mut seed = appended.version;
+        for (cell, value) in entries.map(|(row, col, text)| (addr(table, row, col, 0), text))
+            .into_iter().chain([(addr(sibling, 0, 0, 0), "XY"), (addr(sibling, 0, 1, 0), "XZ")])
+        {
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: value,
+            }).unwrap().version;
+        }
+        for row in 0..3 {
+            let cell = addr(table, row, 0, 0);
+            let (width, _) = editor.table_cell_size(seed, cell).unwrap();
+            seed = editor.set_table_cell_size(seed, cell, (width, PageLength(5000))).unwrap();
+        }
+
+        let source = scratch.path().join("two-tables.hwpx");
+        let bytes = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        state.open_document_path(hwnd, source.clone());
+        let activate = |owner, row, col, merged| {
+            let point = table_cell_pointer_for(&window, Some(owner), row, col, merged);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+        };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = version();
+        assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 11);
+        activate(table, 0, 0, false);
+        for key in [VK_F5, VK_RIGHT, VK_DOWN] {
+            shortcut(state, hwnd, key.0, false, false);
+        }
+        assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 4);
+        activate(table, 0, 0, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(sibling, 0, 1, false);
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), before);
+        assert!(state.preview.borrow_mut().committed_unit(u16::from(b'Q')));
+        command(hwnd, MenuCommand::Undo);
+        activate(table, 1, 1, false);
+        let stale = version();
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), stale);
+
+        // Reload a clean history before the real rectangle edit.
+        state.open_document_path(hwnd, source.clone());
+        let regions = || state.preview.borrow().page().unwrap().table_cells.clone();
+        let original = regions();
+        activate(table, 1, 1, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(table, 0, 0, false);
+        let before = version();
+        assert!(edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+        let merged_bounds = state.preview.borrow().page().unwrap().merged_cells[0].bounds;
+        let original_at = |row, column| original.iter().find(|entry| {
+            entry.table == table && (entry.row, entry.column) == (row, column)
+        }).unwrap().bounds;
+        let top_left = original_at(0, 0);
+        let bottom_right = original_at(1, 1);
+        assert!((merged_bounds.height - (bottom_right.y + bottom_right.height - top_left.y)).abs() < 0.2);
+        assert!((merged_bounds.width - (bottom_right.x + bottom_right.width - top_left.x)).abs() < 0.2);
+        assert_eq!(regions(), original.iter().filter(|cell| cell.table != table || cell.row >= 2 || cell.column >= 2)
+            .copied().collect::<Vec<_>>());
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(regions(), original);
+        let undone = version();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(version(), undone);
+        command(hwnd, MenuCommand::Redo);
+        let output = scratch.path().join("merged.hwpx");
+        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let reopened = editor.open_file(output.clone()).unwrap();
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        let merged_text: Vec<_> = layout.pages[0].text.iter().filter(|run| {
+            let mid_x = run.bounds.x + run.bounds.width / 2.0;
+            let mid_y = run.bounds.y + run.bounds.height / 2.0;
+            (merged_bounds.x..merged_bounds.x + merged_bounds.width).contains(&mid_x)
+                && (merged_bounds.y..merged_bounds.y + merged_bounds.height).contains(&mid_y)
+        }).map(|run| run.text.as_str()).collect();
+        assert_eq!(merged_text, ["AA", "AB", "BA", "BB"]);
+        for (row, col, value) in entries.into_iter().filter(|(row, col, _)| *row >= 2 || *col >= 2) {
+            assert_eq!(editor.cell_paragraph(reopened, addr(table, row, col, 0)), Ok(value));
+        }
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 0, 0)), Ok("XY"));
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 1, 0)), Ok("XZ"));
+        assert_eq!(editor.paragraph(reopened, paragraph(separator)), Ok("사이"));
+        state.open_document_path(hwnd, output);
+        let restored = state.preview.borrow().page().unwrap().merged_cells[0].bounds;
+        assert_eq!(restored, merged_bounds);
+        activate(table, 2, 0, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(table, 0, 2, false);
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        let before = version();
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), before);
+        activate(table, 0, 0, true);
+        assert!(edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+        command(hwnd, MenuCommand::SplitTableCell);
+        assert_eq!(version().revision, before.revision + 1);
+        let split_regions = regions();
+        assert_eq!(split_regions.len(), original.len());
+        for (actual, prior) in split_regions.iter().zip(&original) {
+            assert_eq!((actual.table, actual.row, actual.column), (prior.table, prior.row, prior.column));
+            assert_eq!((actual.bounds.x, actual.bounds.width), (prior.bounds.x, prior.bounds.width));
+            if actual.table == sibling {
+                assert_eq!(actual.bounds, prior.bounds);
+            }
+        }
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap().merged_cells[0].bounds, restored);
+        let undone = version();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(version(), undone);
+        command(hwnd, MenuCommand::Redo);
+        assert_eq!(regions(), split_regions);
+        let split = scratch.path().join("split.hwpx");
+        state.preview.borrow_mut().save_new_file(split.clone()).unwrap();
+        let reopened = editor.open_file(split.clone()).unwrap();
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 0, 0)), Ok("XY"));
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 1, 0)), Ok("XZ"));
+        state.open_document_path(hwnd, split);
+        assert_eq!(regions(), split_regions);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    });
+}
+
+#[test]
 fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
     on_test_desktop("TableFill", |_| {
         use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
@@ -1842,13 +2098,20 @@ pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: b
 }
 
 fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
+    table_cell_pointer_for(window, None, row, column, merged)
+}
+
+fn table_cell_pointer_for(
+    window: &Window, table: Option<jueony_editor_native::TableAddress>, row: u16, column: u16, merged: bool,
+) -> LPARAM {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {
         let preview = state.preview.borrow();
         let page = preview.page().unwrap();
         let regions = if merged { &page.merged_cells } else { &page.table_cells };
-        let bounds = regions.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap().bounds;
+        let bounds = regions.iter().find(|cell| table.is_none_or(|owner| cell.table == owner)
+            && (cell.row, cell.column) == (row, column)).unwrap().bounds;
         let view = state.view.get().page(width, height, preview.sheet());
         let pixels = f64::from(dpi(window.hwnd)) / 96.0;
         let x = (f64::from(view.left) + (bounds.x + bounds.width / 2.0) * f64::from(view.zoom)) * pixels;

@@ -56,6 +56,7 @@ pub struct Paragraph {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(rename_all = "snake_case"))]
 pub enum ParagraphAlignment {
     Justify,
     Left,
@@ -445,6 +446,28 @@ pub struct DocumentPage {
     pub pictures: Vec<PagePicture>,
     pub equations: Vec<PageEquation>,
     pub text_boxes: Vec<PageTextBox>,
+    /// Paint data only. Selection must also validate the active page, owner, and viewport.
+    pub basic_rectangle: Option<PageBasicRectangle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageBasicRectangle {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+    pub fill: Option<[u8; 3]>,
+    pub stroke: Option<([u8; 3], f64)>,
+}
+
+impl PageBasicRectangle {
+    pub fn hits(self, x: f64, y: f64) -> bool {
+        let bounds = self.bounds;
+        let contains = |pad: f64| {
+            x >= bounds.x - pad && x < bounds.x + bounds.width + pad
+                && y >= bounds.y - pad && y < bounds.y + bounds.height + pad
+        };
+        self.fill.is_some() && contains(0.0)
+            || self.stroke.is_some_and(|(_, width)| contains(width / 2.0) && !contains(-width / 2.0))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

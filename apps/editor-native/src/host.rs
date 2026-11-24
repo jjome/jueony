@@ -664,6 +664,15 @@ impl Host {
         self.editing.table_cell_size(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_columns_pending(self.current_document(version)?, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&mut self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_columns(doc, version, table, rows, columns)
+    }
+
     pub(crate) fn set_table_cell_size(
         &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1032,6 +1041,15 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_all_section_page_setup(doc, version, setup)
+    }
+
+    pub(crate) fn set_section_range_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_range_page_setup(doc, version, sections, setup)
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

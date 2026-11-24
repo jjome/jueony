@@ -11,8 +11,9 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetParent,
+                CheckMenuItem, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_READONLY, GetMenu, GetParent,
                 GetWindowTextLengthW, IDC_SIZEWE, LoadCursorW, MA_NOACTIVATEANDEAT,
+                MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED,
                 SB_BOTTOM, SW_HIDE, SW_SHOWNOACTIVATE, SendMessageW, SetCursor, WM_CANCELMODE,
                 WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_NCDESTROY,
                 WM_MOUSEACTIVATE, WM_SETCURSOR, WM_VSCROLL, WS_BORDER, WS_CHILD, WS_TABSTOP, WS_VSCROLL,
@@ -25,6 +26,7 @@ use windows::{
 use super::*;
 
 const WIDTH_FILE: &str = "chat-pane-width-v1.txt";
+const VIEW_FILE: &str = "chat-pane-view-v1.txt";
 const DEFAULT_WIDTH: i32 = 360;
 const MIN_WIDTH: i32 = 200;
 const MAX_WIDTH: i32 = 720;
@@ -44,15 +46,45 @@ struct Drag {
     saved: i32,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct PaneView {
+    requested: bool,
+    focused: bool,
+}
+
+impl PaneView {
+    fn parse(value: &str) -> Self {
+        match value.trim() {
+            "shown" => Self { requested: true, focused: false },
+            "focus" => Self { requested: false, focused: true },
+            "focus-and-restore" => Self { requested: true, focused: true },
+            _ => Self::default(),
+        }
+    }
+
+    fn setting(self) -> &'static str {
+        match (self.requested, self.focused) {
+            (false, false) => "hidden",
+            (true, false) => "shown",
+            (false, true) => "focus",
+            (true, true) => "focus-and-restore",
+        }
+    }
+}
+
 pub(super) struct ChatPane {
     controls: Cell<Option<Controls>>,
     width: Cell<i32>,
     drag: Cell<Option<Drag>>,
+    view: Cell<PaneView>,
 }
 
 impl Default for ChatPane {
     fn default() -> Self {
-        Self { controls: Cell::new(None), width: Cell::new(DEFAULT_WIDTH), drag: Cell::new(None) }
+        Self {
+            controls: Cell::new(None), width: Cell::new(DEFAULT_WIDTH),
+            drag: Cell::new(None), view: Cell::default(),
+        }
     }
 }
 
@@ -91,43 +123,91 @@ impl WindowState {
     }
 
     pub(super) fn toggle_chat_pane(&self, owner: HWND) {
-        if self.file_prompt.get() || self.tsf_is_composing() {
+        if !self.can_change_pane_view(owner) {
             return;
         }
-        if self.chat_pane.controls.get().is_some() {
-            self.close_chat_pane(owner);
-            return;
-        }
-        if !self.drain_tsf(owner, false) || self.tsf_is_composing() {
-            return;
-        }
-        let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let session = WorkspaceSession::existing(workspace_session_fixture())?;
-            let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
-                .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            let chat = workspace.threads().iter().find(|chat| chat.id() == thread)
-                .ok_or("선택한 업무에서 해당 채팅을 찾을 수 없습니다.")?;
-            let (transcript, _) = crate::workspace_chat_view::recent_transcript(chat.messages());
-            let mut text: Vec<_> = format!("{} · {}\r\n\r\n", workspace.name(), chat.title()).encode_utf16().collect();
-            text.extend(transcript);
-            let width = self.view_profile.borrow().as_ref().and_then(|profile| {
-                let path = profile.existing().ok().flatten()?.join(WIDTH_FILE);
-                let bytes = std::fs::read(path).ok()?;
-                std::str::from_utf8(&bytes).ok()?.trim().parse::<i32>().ok()
-            });
-            self.chat_pane.width.set(width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, MAX_WIDTH));
-            let controls = Controls::create(owner, self, &text)?;
-            self.chat_pane.controls.set(Some(controls));
-            self.layout_chat_pane(owner);
-            unsafe { SendMessageW(controls.transcript, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None); }
+        let previous = self.chat_pane.view.get();
+        let requested = previous.focused || self.chat_pane.controls.get().is_none();
+        self.chat_pane.view.set(PaneView { requested, focused: false });
+        if requested {
+            if let Err(error) = self.open_chat_pane(owner) {
+                self.chat_pane.view.set(previous);
+                self.set_notice(owner, error.to_string());
+                return;
+            }
             if !self.focus_chat_splitter(owner) {
                 self.set_notice(owner, "문서 옆 채팅 기록을 보려면 창을 넓히세요.");
             }
-            Ok(())
-        })();
-        if let Err(error) = result {
-            self.set_notice(owner, error.to_string());
+        } else {
+            self.close_chat_pane(owner);
         }
+        self.update_focus_menu(owner);
+        self.save_pane_view(owner);
+    }
+
+    pub(super) fn toggle_document_focus(&self, owner: HWND) {
+        if !self.can_change_pane_view(owner) {
+            return;
+        }
+        let mut view = self.chat_pane.view.get();
+        view.focused = !view.focused;
+        self.chat_pane.view.set(view);
+        if view.focused {
+            self.finish_chat_drag(owner, false);
+            if self.chat_pane.controls.get().is_some_and(|controls| unsafe { GetCapture() } == controls.splitter) {
+                let _ = unsafe { ReleaseCapture() };
+            }
+        }
+        self.refresh_requested_chat_pane(owner);
+        self.update_focus_menu(owner);
+        self.save_pane_view(owner);
+    }
+
+    fn can_change_pane_view(&self, owner: HWND) -> bool {
+        !self.file_prompt.get() && !self.tsf_is_composing() && self.drain_tsf(owner, false)
+            && !self.tsf_is_composing()
+    }
+
+    pub(super) fn restore_chat_pane_view(&self, owner: HWND) {
+        let view = self.read_chat_setting(VIEW_FILE).map_or_else(PaneView::default, |value| PaneView::parse(&value));
+        self.chat_pane.view.set(view);
+        self.refresh_requested_chat_pane(owner);
+        self.update_focus_menu(owner);
+    }
+
+    pub(super) fn refresh_requested_chat_pane(&self, owner: HWND) {
+        let view = self.chat_pane.view.get();
+        if view.requested && !view.focused && !self.file_prompt.get() && !self.tsf_is_composing() {
+            let _ = self.open_chat_pane(owner);
+        }
+        self.layout_chat_pane(owner);
+    }
+
+    fn update_focus_menu(&self, owner: HWND) {
+        let checked = if self.chat_pane.view.get().focused { MF_CHECKED } else { MF_UNCHECKED };
+        unsafe { CheckMenuItem(GetMenu(owner), MenuCommand::DocumentFocusView as u32, (MF_BYCOMMAND | checked).0); }
+    }
+
+    fn open_chat_pane(&self, owner: HWND) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        if self.chat_pane.controls.get().is_some() {
+            self.layout_chat_pane(owner);
+            return Ok(());
+        }
+        let session = WorkspaceSession::existing(workspace_session_fixture())?;
+        let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
+            .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
+        let chat = workspace.threads().iter().find(|chat| chat.id() == thread)
+            .ok_or("선택한 업무에서 해당 채팅을 찾을 수 없습니다.")?;
+        let (transcript, _) = crate::workspace_chat_view::recent_transcript(chat.messages());
+        let mut text: Vec<_> = format!("{} · {}\r\n\r\n", workspace.name(), chat.title()).encode_utf16().collect();
+        text.extend(transcript);
+        let width = self.read_chat_setting(WIDTH_FILE).and_then(|value| value.trim().parse::<i32>().ok());
+        self.chat_pane.width.set(width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, MAX_WIDTH));
+        let controls = Controls::create(owner, self, &text)?;
+        self.chat_pane.controls.set(Some(controls));
+        self.layout_chat_pane(owner);
+        unsafe { SendMessageW(controls.transcript, WM_VSCROLL, Some(WPARAM(SB_BOTTOM.0 as usize)), None); }
+        Ok(())
     }
 
     pub(super) fn close_chat_pane(&self, owner: HWND) {
@@ -167,18 +247,31 @@ impl WindowState {
     }
 
     fn save_chat_width(&self, owner: HWND) {
-        let Some(profile) = self.view_profile.borrow().clone() else { return };
-        let save = || -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let dir = profile.ensure()?;
-            let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
-            writeln!(temporary, "{}", self.chat_pane.width.get())?;
-            temporary.as_file().sync_all()?;
-            temporary.persist(dir.join(WIDTH_FILE))?;
-            Ok(())
-        };
-        if save().is_err() {
+        if self.write_chat_setting(WIDTH_FILE, &self.chat_pane.width.get().to_string()).is_err() {
             self.set_notice(owner, "채팅 영역 너비를 저장할 수 없습니다.");
         }
+    }
+
+    fn save_pane_view(&self, owner: HWND) {
+        if self.write_chat_setting(VIEW_FILE, self.chat_pane.view.get().setting()).is_err() {
+            self.set_notice(owner, "문서 집중 보기 설정을 저장할 수 없습니다.");
+        }
+    }
+
+    fn read_chat_setting(&self, file: &str) -> Option<String> {
+        let profile = self.view_profile.borrow();
+        let path = profile.as_ref()?.existing().ok().flatten()?.join(file);
+        std::fs::read_to_string(path).ok()
+    }
+
+    fn write_chat_setting(&self, file: &str, value: &str) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let Some(profile) = self.view_profile.borrow().clone() else { return Ok(()) };
+        let dir = profile.ensure()?;
+        let mut temporary = tempfile::NamedTempFile::new_in(&dir)?;
+        writeln!(temporary, "{value}")?;
+        temporary.as_file().sync_all()?;
+        temporary.persist(dir.join(file))?;
+        Ok(())
     }
 
     fn finish_chat_drag(&self, owner: HWND, commit: bool) {
@@ -193,6 +286,9 @@ impl WindowState {
 
 impl ChatPane {
     fn limits(&self, width: u32, dpi: u32) -> Option<i32> {
+        if self.view.get().focused {
+            return None;
+        }
         self.controls.get()?;
         let available = unscale(width as i32, dpi) - MIN_DOCUMENT - HANDLE_WIDTH;
         (available >= MIN_WIDTH).then_some(available.min(MAX_WIDTH))
@@ -269,6 +365,10 @@ unsafe extern "system" fn pane_proc(
             return LRESULT(1);
         }
         let key = word.0 as u16;
+        if message == WM_KEYDOWN && key == VK_F6.0 && pressed(VK_CONTROL.0) && pressed(VK_SHIFT.0) {
+            unsafe { SendMessageW(owner, message, Some(word), Some(parameter)); }
+            return LRESULT(1);
+        }
         if message == WM_KEYDOWN && key == VK_TAB.0 && pressed(VK_CONTROL.0) {
             unsafe {
                 let _ = SetFocus(Some(owner));
@@ -373,6 +473,7 @@ fn splitter_message(
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
+    use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
     use jueony_editor_native::workspaces::WorkspaceCommand;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, GetWindowTextW, IsWindowVisible};
@@ -380,6 +481,9 @@ mod tests {
     const PROFILE: &str = "JUEONY_G013_RESTART_PROFILE";
     const CASE: &str = "native_chat_pane_width_keyboard_mouse_and_restart";
     const RESTART: &str = "native_chat_pane_width_restart_probe";
+    const FOCUS_PROFILE: &str = "JUEONY_G015_RESTART_PROFILE";
+    const FOCUS_CASE: &str = "native_document_focus_view_preserves_both_formats_and_restarts";
+    const FOCUS_RESTART: &str = "native_document_focus_view_restart_probe";
 
     fn key(window: HWND, key: u16) {
         unsafe { SendMessageW(window, WM_KEYDOWN, Some(WPARAM(key.into())), Some(LPARAM(1))); }
@@ -387,6 +491,30 @@ mod tests {
 
     fn menu(owner: HWND) {
         unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::WorkspaceChatPane as usize)), None); }
+    }
+
+    fn focus_menu(owner: HWND) {
+        unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::DocumentFocusView as usize)), None); }
+    }
+
+    fn focus_shortcut(window: HWND) {
+        let mut saved = [0; 256];
+        unsafe {
+            GetKeyboardState(&mut saved).unwrap();
+            let mut pressed = saved;
+            pressed[VK_CONTROL.0 as usize] = 0x80;
+            pressed[VK_SHIFT.0 as usize] = 0x80;
+            SetKeyboardState(&pressed).unwrap();
+            key(window, VK_F6.0);
+            SetKeyboardState(&saved).unwrap();
+        }
+    }
+
+    fn focused_menu(owner: HWND) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::GetMenuState;
+        let state = unsafe { GetMenuState(GetMenu(owner), MenuCommand::DocumentFocusView as u32, MF_BYCOMMAND) };
+        assert_ne!(state, u32::MAX);
+        state & MF_CHECKED.0 != 0
     }
 
     fn resize(owner: HWND, width: i32) {
@@ -530,6 +658,144 @@ mod tests {
             assert_eq!(rect.right - rect.left, scale(desired, dpi(window.hwnd)));
             unsafe { SendMessageW(controls.splitter, WM_LBUTTONDBLCLK, Some(WPARAM(1)), Some(LPARAM(12))); }
             assert_eq!(window.state.chat_pane.width.get(), DEFAULT_WIDTH);
+        });
+    }
+
+    #[test]
+    fn native_document_focus_view_preserves_both_formats_and_restarts() {
+        window_tabs_test::on_worker_desktop(FOCUS_CASE, || {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(root.to_owned()));
+            let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+            WorkspaceStore::open(&workspaces).unwrap()
+                .apply(WorkspaceCommand::CreateWorkspace { name: "집중 보기 합성 업무" }).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: "본문 가😀나다",
+            }).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
+            state.enable_document_tabs(owner).unwrap();
+            resize(owner, 1050);
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetActiveWindow(owner);
+                let _ = SetFocus(Some(owner));
+            }
+            let files = [(DocumentFormat::Hwp, "focus.hwp"), (DocumentFormat::Hwpx, "focus.hwpx")]
+                .map(|(format, name)| {
+                    let path = root.join(name);
+                    let bytes = editor.encode_document(version, format).unwrap();
+                    std::fs::write(&path, &bytes).unwrap();
+                    (path, bytes)
+                });
+            state.open_document_path(owner, files[0].0.clone());
+            assert!(state.create_document_tab(owner, Some(files[1].0.clone())));
+            let full = client_size(owner).unwrap().width;
+            menu(owner);
+            let controls = state.chat_pane.controls.get().unwrap();
+            key(controls.splitter, VK_LEFT.0);
+            let width = state.chat_pane.width.get();
+            assert_eq!(width, DEFAULT_WIDTH + 10);
+            let tsf_width = || {
+                window.draw_initial_frame().unwrap();
+                let viewport = state.tsf.borrow().as_ref().unwrap().geometry_snapshot().0.unwrap();
+                (viewport.right - viewport.left) as u32
+            };
+            for _ in 0..2 {
+                let tab = state.active_document_tab();
+                unsafe { let _ = SetFocus(Some(owner)); }
+                key(owner, VK_RIGHT.0);
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                let before = (snapshot.version, snapshot.paragraph, snapshot.caret);
+                drop(preview);
+                assert!(state.focus_chat_splitter(owner));
+                focus_shortcut(controls.splitter);
+                assert!(focused_menu(owner));
+                assert_eq!(state.document_client_size(owner).unwrap().width, full);
+                assert_eq!(tsf_width(), full);
+                assert_eq!(unsafe { GetFocus() }, owner);
+                assert!(!unsafe { IsWindowVisible(controls.transcript).as_bool() });
+                state.file_prompt.set(true);
+                focus_shortcut(owner);
+                assert!(focused_menu(owner));
+                state.file_prompt.set(false);
+                focus_menu(owner);
+                assert!(!focused_menu(owner));
+                assert_eq!(unsafe { GetFocus() }, owner);
+                assert!(unsafe { IsWindowVisible(controls.transcript).as_bool() });
+                assert_eq!(tsf_width(), state.document_client_size(owner).unwrap().width);
+                assert_eq!(state.chat_pane.width.get(), width);
+                assert_eq!(state.active_document_tab(), tab);
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                assert_eq!((snapshot.version, snapshot.paragraph, snapshot.caret), before);
+                assert!(!preview.has_unsaved_changes());
+                drop(preview);
+                window.draw_initial_frame().unwrap();
+                window_tabs_test::shortcut(state, owner, VK_TAB.0, true, false);
+                assert_ne!(state.active_document_tab(), tab);
+            }
+            focus_menu(owner);
+            assert!(focused_menu(owner));
+            drop(window);
+
+            for expected in ["focus-and-restore", "shown"] {
+                let child = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([FOCUS_RESTART, "--test-threads=1", "--nocapture"])
+                    .env(FOCUS_PROFILE, root)
+                    .env("JUEONY_G015_RESTART_EXPECTED", expected)
+                    .output().unwrap();
+                let output = String::from_utf8_lossy(&child.stdout);
+                assert!(child.status.success() && output.contains("1 passed"),
+                    "{output} {}", String::from_utf8_lossy(&child.stderr));
+            }
+            for (path, bytes) in files {
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+        });
+    }
+
+    #[test]
+    fn native_document_focus_view_restart_probe() {
+        if std::env::var_os(FOCUS_PROFILE).is_none() {
+            return;
+        }
+        window_tabs_test::on_worker_desktop(FOCUS_RESTART, || {
+            let root = PathBuf::from(std::env::var_os(FOCUS_PROFILE).unwrap());
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(root.clone()));
+            let window = Window::create().unwrap();
+            let owner = window.hwnd;
+            let state = &window.state;
+            state.load_view_profile(ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap());
+            resize(owner, 1050);
+            unsafe {
+                let _ = ShowWindow(owner, SW_SHOW);
+                let _ = SetActiveWindow(owner);
+                let _ = SetFocus(Some(owner));
+            }
+            state.open_document_path(owner, root.join("focus.hwp"));
+            state.restore_chat_pane_view(owner);
+            let expected = std::env::var("JUEONY_G015_RESTART_EXPECTED").unwrap();
+            assert_eq!(state.chat_pane.view.get().setting(), expected);
+            assert_eq!(unsafe { GetFocus() }, owner);
+            if expected == "focus-and-restore" {
+                assert!(focused_menu(owner));
+                assert!(state.chat_pane.controls.get().is_none());
+                focus_menu(owner);
+            }
+            assert!(!focused_menu(owner));
+            let controls = state.chat_pane.controls.get().unwrap();
+            let mut rect = RECT::default();
+            unsafe { GetWindowRect(controls.transcript, &mut rect).unwrap(); }
+            assert_eq!(rect.right - rect.left, scale(DEFAULT_WIDTH + 10, dpi(owner)));
+            assert_eq!(unsafe { GetFocus() }, owner);
         });
     }
 }

@@ -619,6 +619,14 @@ impl Jueony {
     }
 
     /// Resize the selected cell's column and row together on a simple grid.
+    pub fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.host.equal_columns_pending(version, table, rows, columns)
+    }
+
+    pub fn equalize_columns(&mut self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        self.host.equalize_columns(version, table, rows, columns)
+    }
+
     pub fn set_table_cell_size(
         &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
     ) -> Result<DocumentVersion, DocumentError> {
@@ -979,6 +987,14 @@ impl Jueony {
         setup: SectionPageSetup,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_all_section_page_setup(version, setup)
+    }
+
+    pub fn set_section_range_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_range_page_setup(version, sections, setup)
     }
 
     /// Returns actual engine geometry for a valid body position at the current version.

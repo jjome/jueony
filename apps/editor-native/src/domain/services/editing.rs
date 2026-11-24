@@ -972,6 +972,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_size(&document.document, cell)
     }
 
+    pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_columns_pending(&doc.document, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_columns_pending(doc, table, rows, columns)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_columns(doc, table, rows, columns))?;
+        Ok(version)
+    }
+
     pub(crate) fn set_table_cell_size(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         cell: CellParagraph, size: (PageLength, PageLength),
@@ -1399,6 +1414,21 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_section_range_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_range_page_setup(document, sections, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn pdf(
         &self,
         document: &EngineDocument<E>,
@@ -1604,6 +1634,10 @@ mod tests {
         }
 
         fn set_all_section_page_setup(&self, _: &mut String, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_range_page_setup(&self, _: &mut String, _: std::ops::Range<usize>, _: SectionPageSetup) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

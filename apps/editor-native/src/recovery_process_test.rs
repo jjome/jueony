@@ -442,6 +442,30 @@ fn loss_notice_explains_the_rejection_and_same_format_save_as_works() {
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
+#[test]
+fn reserved_textbox_alignment_save_as_refuses_loss_without_creating_a_copy() {
+    super::window_tabs_test::on_test_desktop("TextboxAlignmentSaveAs", |_| {
+        use jueony_editor_native::DocumentError;
+
+        let window = show_test_window();
+        let scratch = tempfile::tempdir().unwrap();
+        let input = include_bytes!("../tests/fixtures/textbox-reserved-alignment.hwp");
+        let source = scratch.path().join("원본.hwp");
+        fs::write(&source, input).unwrap();
+        let mut preview = window.state.preview.borrow_mut();
+        preview.open_file(source.clone()).unwrap();
+        let rejected = scratch.path().join("변환.hwpx");
+        assert_eq!(preview.save_new_file(rejected.clone()), Err(FileError::Document(DocumentError::ContentLoss)));
+        assert!(!rejected.exists());
+        assert_eq!(preview.file_path(), Some(source.as_path()));
+        let copy = scratch.path().join("같은 형식.hwp");
+        preview.save_new_file(copy.clone()).unwrap();
+        assert_eq!(fs::read(copy).unwrap(), input);
+        assert_eq!(fs::read(source).unwrap(), input);
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn exercise_loss_notice(_: usize) {
     use jueony_editor_native::DocumentError;
     use windows::Win32::UI::WindowsAndMessaging::{

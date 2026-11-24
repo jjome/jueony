@@ -46,6 +46,10 @@ fn parse_flags(input: &str) -> Option<PageHideFlags> {
 
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "page_hide_wire_test_protocol.rs"]
+mod page_hide_wire_test_protocol;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 mod tests {
     use super::*;
     use crate::find_dialog::FindDirection;
@@ -86,7 +90,10 @@ mod tests {
         });
     }
 
+    const RESPONSE: &str = r#"[{"name":"set_page_hide","arguments":{"slot":0}}]"#;
+
     struct CapturedPage {
+        flags: PageHideFlags,
         window: *const WindowState,
         tab: Option<crate::document_tabs::DocumentTabId>,
         version: jueony_editor_native::DocumentVersion,
@@ -94,15 +101,18 @@ mod tests {
     }
 
     impl CapturedPage {
-        fn capture(state: &WindowState) -> Self {
+        fn capture(state: &WindowState, flags: PageHideFlags) -> Self {
             let (version, plan) = state.preview.borrow().capture_page_hide().unwrap();
-            Self { window: std::ptr::from_ref(state), tab: state.active_document_tab(), version, plan }
+            Self { flags, window: std::ptr::from_ref(state), tab: state.active_document_tab(), version, plan }
         }
 
-        fn review(self, state: &WindowState, response: Option<PageHideFlags>)
+        fn review(self, state: &WindowState, response: Option<&str>)
             -> Option<(crate::agent_review::AgentReviewText, PendingPageHide)>
         {
-            let flags = response?;
+            if !page_hide_wire_test_protocol::accepts_slot_zero(response?) {
+                return None;
+            }
+            let flags = self.flags;
             let (version, current) = state.preview.borrow().capture_page_hide().ok()?;
             if version != self.version || current.page() != self.plan.page()
                 || !std::ptr::eq(self.window, state) || state.active_document_tab() != self.tab
@@ -172,8 +182,24 @@ mod tests {
             state.enable_document_tabs(hwnd).unwrap();
             assert!(state.create_document_tab(hwnd, Some(path.clone())));
             let base = select();
-            assert!(CapturedPage::capture(state).review(state, None).is_none());
-            let review = |state: &WindowState| CapturedPage::capture(state).review(state, Some(expected)).unwrap();
+            assert!(CapturedPage::capture(state, expected).review(state, None).is_none());
+            for invalid in [
+                r#"[]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":1}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":"0"}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0.0}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0,"slot":0}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0,"page":1,"row":2}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0,"hideFooter":true}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0,"flags":[false,false,false,false,false,false]}}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0},"document":"other.hwpx"}]"#,
+                r#"[{"name":"set_page_hide","arguments":{"slot":0}},{"name":"set_page_hide","arguments":{"slot":0}}]"#,
+                r#"[{"name":"split_primary_merged_cell","arguments":{"slot":0}}]"#,
+            ] {
+                assert!(CapturedPage::capture(state, expected).review(state, Some(invalid)).is_none(), "{invalid}");
+                assert!(state.preview.borrow().is_current_version(base));
+            }
+            let review = |state: &WindowState| CapturedPage::capture(state, expected).review(state, Some(RESPONSE)).unwrap();
             let (text, pending) = review(state);
             assert_eq!(text.changed, 1);
             assert_eq!(text.before, "2쪽 · 머리말 false, 꼬리말 false, 바탕쪽 false, 테두리 false, 채우기 false, 쪽 번호 false");
@@ -183,7 +209,7 @@ mod tests {
 
             let mut foreign = jueony_editor_native::open();
             let foreign_version = foreign.open_file(path.clone()).unwrap();
-            let CapturedPage { plan, .. } = CapturedPage::capture(state);
+            let CapturedPage { plan, .. } = CapturedPage::capture(state, expected);
             assert_eq!(foreign.set_page_hide_flags(foreign_version, 1, plan, expected),
                 Err(jueony_editor_native::DocumentError::StaleVersion));
             let approved = review(state).1.approve(true).unwrap();
@@ -192,22 +218,24 @@ mod tests {
             state.cycle_document_tab(hwnd, false);
             select();
 
-            let response_pending = CapturedPage::capture(state);
+            let response_pending = CapturedPage::capture(state, expected);
             let approved = review(state).1.approve(true).unwrap();
             state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
-            assert!(response_pending.review(state, Some(expected)).is_none());
+            assert!(response_pending.review(state, Some(RESPONSE)).is_none());
             assert!(approved.apply(state).is_err());
             select();
 
-            let response_pending = CapturedPage::capture(state);
+            let response_pending = CapturedPage::capture(state, expected);
             let approved = review(state).1.approve(true).unwrap();
             state.preview.borrow_mut().committed_unit('x' as u16);
-            assert!(response_pending.review(state, Some(expected)).is_none());
+            assert!(response_pending.review(state, Some(RESPONSE)).is_none());
             assert_eq!(approved.apply(state), Err(jueony_editor_native::DocumentError::StaleVersion));
             assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
 
             let approved = review(state).1.approve(true).unwrap();
+            let response_pending = CapturedPage::capture(state, expected);
             let version = select();
+            assert!(response_pending.review(state, Some(RESPONSE)).is_none());
             assert_eq!(approved.apply(state), Err(jueony_editor_native::DocumentError::StaleVersion));
             assert_eq!(review(state).1.approve(true).unwrap().apply(state), Ok(true));
             version

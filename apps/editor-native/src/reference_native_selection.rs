@@ -540,4 +540,59 @@ mod tests {
             &mut store, &current_source, &model, |review| Ok(Some(review.approve()))).unwrap().is_some());
         println!("selected=2 fixture_bytes={fixture_bytes} changed=1 deleted=1 restored=1 cross_profile_reads=0 cold_reads=2 warm_reads=2 reopened_reads=2 cold_us={cold_us} warm_us={warm_us} reopened_us={reopened_us}");
     }
+
+    #[test]
+    fn linked_cancelled_search_reopens_with_only_current_sources() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 검색 취소" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let revision = store.state().revision();
+        let stable = linked.join("stable.hwp");
+        let changed = linked.join("changed.hwpx");
+        write(&stable, "합성 근거 유지 10");
+        write(&changed, "합성 근거 이전 20");
+        let stable_bytes = std::fs::read(&stable).unwrap();
+        let paths = ["stable.hwp", "changed.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            assert_eq!((owner, root), (workspace, folder));
+            assert!(paths.contains(path));
+            store.read_linked_document(owner, root, path)
+        };
+
+        let old = {
+            let mut session = NativeSources::new(&store, workspace, revision, folder, paths.to_vec()).unwrap();
+            let hits = session.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+            assert_eq!(hits.len(), 2);
+            std::fs::remove_file(&changed).unwrap();
+            assert_eq!(session.search(&mut store, &reader, "합성 근거", false).unwrap().citations, [hits[0].clone()]);
+            assert!(session.preview(&mut store, &reader, &hits[1]).is_err());
+            // Cancel discards the local search session without returning a selection.
+            hits
+        };
+        assert_eq!(store.state().revision(), revision);
+
+        let mut reopened = NativeSources::new(&store, workspace, revision, folder, paths.to_vec()).unwrap();
+        let hits = reopened.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(reopened.read(&hits[0]).unwrap().0, "stable.hwp");
+        write(&changed, "합성 근거 재추가 30");
+        let hits = reopened.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(hits.len(), 2);
+        assert_eq!(reopened.read(&hits[0]).unwrap().0, "stable.hwp");
+        assert_eq!(reopened.read(&hits[1]).unwrap().0, "changed.hwpx");
+        for citation in old {
+            assert!(reopened.preview(&mut store, &reader, &citation).is_err());
+        }
+        assert!(reopened.search(&mut store, &reader, "이전 20", false).unwrap().citations.is_empty());
+        let current = reopened.search(&mut store, &reader, "재추가 30", false).unwrap().citations;
+        assert_eq!(current.len(), 1);
+        assert_eq!(reopened.preview(&mut store, &reader, &current[0]).unwrap(), "재추가 30");
+        assert_eq!(store.state().revision(), revision);
+        assert_eq!(std::fs::read(stable).unwrap(), stable_bytes);
+    }
 }

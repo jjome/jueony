@@ -1,0 +1,80 @@
+diff --git a/src/document_core/commands/object_ops/shape.rs b/src/document_core/commands/object_ops/shape.rs
+index f97b0ab2..52b45711 100644
+--- a/src/document_core/commands/object_ops/shape.rs
++++ b/src/document_core/commands/object_ops/shape.rs
+@@ -683,6 +683,75 @@ impl DocumentCore {
+         });
+         Ok("{\"ok\":true}".to_string())
+     }
++    /// Resize one absolute axis of a direct body rectangle without normalizing its vertices.
++    /// The expected common extents must still match the inspected target.
++    pub fn resize_direct_rectangle_axis_native(
++        &mut self,
++        section_index: usize,
++        paragraph_index: usize,
++        control_index: usize,
++        expected: (u32, u32),
++        horizontal: bool,
++        extent: u32,
++    ) -> Result<bool, HwpError> {
++        use crate::model::shape::SizeCriterion;
++
++        let unsupported = || HwpError::RenderError("Unsupported direct rectangle resize".into());
++        if extent == 0 || extent > i32::MAX as u32 {
++            return Err(HwpError::RenderError("Rectangle extent out of range".into()));
++        }
++
++        let section = self.document.sections.get_mut(section_index).ok_or_else(unsupported)?;
++        let paragraph = section.paragraphs.get_mut(paragraph_index).ok_or_else(unsupported)?;
++        if paragraph.controls.iter().filter(|item| matches!(item, Control::Shape(_))).count() != 1 {
++            return Err(unsupported());
++        }
++        let Some(Control::Shape(shape)) = paragraph.controls.get_mut(control_index) else {
++            return Err(unsupported());
++        };
++        let ShapeObject::Rectangle(rectangle) = shape.as_mut() else {
++            return Err(unsupported());
++        };
++        let common = &mut rectangle.common;
++        let transform = &mut rectangle.drawing.shape_attr;
++        if (common.width, common.height) != expected
++            || common.locked || common.size_protect || common.treat_as_char
++            || common.width_criterion != SizeCriterion::Absolute
++            || common.height_criterion != SizeCriterion::Absolute
++            || rectangle.drawing.text_box.is_some() || rectangle.drawing.caption.is_some()
++            || transform.rotation_angle != 0 || transform.rotate_image || transform.group_level != 0
++            || transform.offset_x != 0 || transform.offset_y != 0
++            || transform.flip != 0 || transform.horz_flip || transform.vert_flip
++            || [transform.render_sx, transform.render_b, transform.render_tx,
++                transform.render_c, transform.render_sy, transform.render_ty]
++                != [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
++            || transform.original_width_was_zero || transform.original_height_was_zero
++            || transform.current_width_was_zero || transform.current_height_was_zero
++            || transform.original_width == 0 || transform.original_height == 0
++            || (transform.current_width, transform.current_height) != expected
++            || [expected.0, expected.1, transform.original_width, transform.original_height]
++                .into_iter().any(|size| size == 0 || size > i32::MAX as u32)
++        {
++            return Err(unsupported());
++        }
++        let (common_extent, current_extent) = if horizontal {
++            (&mut common.width, &mut transform.current_width)
++        } else {
++            (&mut common.height, &mut transform.current_height)
++        };
++        if *common_extent == extent {
++            return Ok(false);
++        }
++        *common_extent = extent;
++        *current_extent = extent;
++
++        section.raw_stream = None;
++        self.recompose_section(section_index);
++        self.paginate_if_needed();
++        self.invalidate_page_tree_cache();
++        Ok(true)
++    }
++
+     /// [Task #1138] Shape 속성 → JSON. get_shape_properties_native +
+     /// get_cell_shape_properties_by_path_native 공유.
+     pub(crate) fn format_shape_props_inner(

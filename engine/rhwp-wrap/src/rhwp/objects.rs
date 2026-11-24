@@ -1,6 +1,6 @@
 use ::rhwp::model::{
     control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
-    shape::{RectangleControlKind, ShapeObject, TextWrap}, style::FillType,
+    shape::{HorzAlign, RectangleControlKind, ShapeObject, TextWrap, VertAlign}, style::FillType,
 };
 use ::rhwp::renderer::render_tree::{ControlCode, EquationNode, RectangleNode, RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
@@ -10,7 +10,7 @@ use super::preservation::{
     character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
 use super::{body_paragraph, has_unmapped_annotations, intersect_rects, page_rect, replacement_source, EngineDocument};
-use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageBasicRectangle, PageEquation, PageLength, PageTextBox, Rect};
+use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageBasicRectangle, PageEquation, PageLength, PageTextBox, Rect, RectangleResizeAxis};
 
 const TABLE_CAPTION_CELL: usize = 65_534;
 
@@ -175,6 +175,63 @@ enum ObjectStory {
 }
 
 impl EngineDocument {
+    pub(crate) fn resize_body_rectangle_axis(
+        &mut self,
+        owner: BodyObjectAddress,
+        expected_size: (PageLength, PageLength),
+        axis: RectangleResizeAxis,
+        extent: PageLength,
+    ) -> Result<bool, EditDocumentError> {
+        let BodyParagraph { section, paragraph } = owner.anchor;
+        let document = self.core.document();
+        let source = document.sections.get(section).ok_or(EditDocumentError::ParagraphNotFound)?;
+        let area = ::rhwp::model::page::PageAreas::from_page_def(&source.section_def.page_def).body_area;
+        let horizontal = axis == RectangleResizeAxis::Width;
+        let max = if horizontal { area.width() } else { area.height() };
+        if extent.0 == 0 || extent.0 > u32::try_from(max).unwrap_or(0) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let mut expected = copy_section_model(source);
+        if !raw_section_can_rebuild(source, &expected) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let Some(Control::Shape(shape)) = expected.paragraphs.get_mut(paragraph)
+            .and_then(|parent| parent.controls.get_mut(owner.control))
+        else { return Err(EditDocumentError::UnsupportedContent) };
+        let ShapeObject::Rectangle(rectangle) = shape.as_mut()
+        else { return Err(EditDocumentError::UnsupportedContent) };
+        if rectangle.common.horz_align != HorzAlign::Left || rectangle.common.vert_align != VertAlign::Top {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if horizontal {
+            rectangle.common.width = extent.0;
+            rectangle.drawing.shape_attr.current_width = extent.0;
+        } else {
+            rectangle.common.height = extent.0;
+            rectangle.drawing.shape_attr.current_height = extent.0;
+        }
+        let resources = document_resource_state(document);
+        let neighbors = other_section_state(document, section);
+        self.atomic_edit(|core| {
+            let changed = core.resize_direct_rectangle_axis_native(
+                section, paragraph, owner.control, (expected_size.0.0, expected_size.1.0),
+                horizontal, extent.0,
+            ).map_err(|_| EditDocumentError::UnsupportedContent)?;
+            if !changed {
+                return Ok(false);
+            }
+            let actual = core.document();
+            if section_model_digest(&expected) != section_model_digest(&copy_section_model(&actual.sections[section]))
+                || document_resource_state(actual) != resources
+                || other_section_state(actual, section) != neighbors
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+
+
     pub(crate) fn body_text_box_text(
         &self, owner: BodyObjectAddress, paragraph: usize,
     ) -> Result<&str, EditDocumentError> {
@@ -374,6 +431,79 @@ mod tests {
         pub(super) static FAIL_AFTER_TEXT_CHANGE: std::cell::Cell<Option<String>> = const {
             std::cell::Cell::new(None)
         };
+    }
+
+    #[test]
+    fn direct_rectangle_axis_preserves_owner_and_checkpoint_in_both_formats() {
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let core = &mut seed.inner.core;
+        core.insert_text_native(0, 0, 0, "neighbor").unwrap();
+        core.create_shape_control_native(
+            0, 0, 0, 9_000, 6_000, 12_000, 18_000, false, "Square", "shape", false, false, &[],
+        ).unwrap();
+        let control = core.document().sections[0].paragraphs[0].controls.iter()
+            .position(|item| matches!(item, Control::Shape(_))).unwrap();
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let owner = BodyObjectAddress { anchor, control };
+        let Control::Shape(shape) = &mut core.document_mut().sections[0].paragraphs[0].controls[control]
+        else { unreachable!() };
+        let ShapeObject::Rectangle(rectangle) = shape.as_mut() else { unreachable!() };
+        rectangle.x_coords = [100, 8_900, 8_900, 100];
+        rectangle.y_coords = [200, 200, 5_800, 5_800];
+
+        let inspect = |document: &crate::Document| {
+            let Control::Shape(shape) = &document.inner.core.document().sections[0].paragraphs[0].controls[control]
+            else { unreachable!() };
+            let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { unreachable!() };
+            rectangle.clone()
+        };
+        let extent = (PageLength(9_000), PageLength(6_000));
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let source = seed.encode(format).unwrap();
+            let mut document = open_document(&source).unwrap();
+            for (rotation, group_level, duplicate) in [(5, 0, false), (0, 1, false), (0, 0, true)] {
+                let mut rejected = open_document(&source).unwrap();
+                let core = &mut rejected.inner.core;
+                let controls = &mut core.document_mut().sections[0].paragraphs[0].controls;
+                let Control::Shape(shape) = &mut controls[control] else { unreachable!() };
+                let drawing = shape.drawing_mut().unwrap();
+                drawing.shape_attr.rotation_angle = rotation;
+                drawing.shape_attr.group_level = group_level;
+                if duplicate {
+                    controls.push(controls[control].clone());
+                }
+                assert!(core.resize_direct_rectangle_axis_native(
+                    0, 0, control, (9_000, 6_000), true, 10_000,
+                ).is_err());
+                assert_eq!(inspect(&rejected).common.width, 9_000);
+            }
+            let before = document.encode(format).unwrap();
+            assert_eq!(
+                document.resize_body_rectangle_axis(owner, extent, RectangleResizeAxis::Width, PageLength(0)),
+                Err(EditDocumentError::InvalidRange)
+            );
+            assert!(document.resize_body_rectangle_axis(
+                owner, (PageLength(8_000), extent.1), RectangleResizeAxis::Width, PageLength(10_000),
+            ).is_err());
+            assert_eq!(
+                document.resize_body_rectangle_axis(owner, extent, RectangleResizeAxis::Width, extent.0),
+                Ok(false)
+            );
+            assert_eq!(document.encode(format).unwrap(), before);
+            let checkpoint = document.checkpoint().unwrap();
+            let mut expected = inspect(&document);
+            expected.common.width = 10_000;
+            expected.drawing.shape_attr.current_width = 10_000;
+            assert_eq!(
+                document.resize_body_rectangle_axis(owner, extent, RectangleResizeAxis::Width, PageLength(10_000)),
+                Ok(true), "{format:?}"
+            );
+            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(serde_json::to_value(inspect(&reopened)).unwrap(), serde_json::to_value(expected).unwrap());
+            assert_eq!(reopened.paragraph_text(anchor).unwrap(), "neighbor");
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
     }
 
     #[test]

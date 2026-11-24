@@ -6,6 +6,24 @@ use serde_json::{Value, json};
 #[test]
 #[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
 fn native_agent_candidate_menu_winhttp_roundtrip() {
+    candidate_menu_roundtrip::<false>();
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_agent_candidate_menu_delayed_document_identity() {
+    candidate_menu_roundtrip::<true>();
+}
+
+fn select_middle(state: &WindowState) {
+    use crate::selection::Direction::{Left, Right};
+    let mut preview = state.preview.borrow_mut();
+    for _ in 0..8 { preview.move_horizontal(Left, false); }
+    preview.move_horizontal(Right, false);
+    for _ in 0..4 { preview.move_horizontal(Right, true); }
+}
+
+fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
@@ -35,18 +53,17 @@ fn native_agent_candidate_menu_winhttp_roundtrip() {
             version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "zABCDq",
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let cases: &[&str] = match (IDENTITY_ONLY, format) {
+                (true, DocumentFormat::Hwp) => &["revision-race"],
+                (true, DocumentFormat::Hwpx) => &["tab-race"],
+                (false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
+            };
             let bytes = source.encode_document(original, format).unwrap();
-            for case in ["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"] {
+            for &case in cases {
                 let file = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&file, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(file.clone())));
-                {
-                    use crate::selection::Direction::{Left, Right};
-                    let mut preview = state.preview.borrow_mut();
-                    for _ in 0..6 { preview.move_horizontal(Left, false); }
-                    preview.move_horizontal(Right, false);
-                    for _ in 0..4 { preview.move_horizontal(Right, true); }
-                }
+                select_middle(state);
                 let run_menu = || menu(owner, MenuCommand::ModelBodyCandidates);
                 if matches!(case, "no-consent" | "policy-denied") {
                     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -87,12 +104,35 @@ fn native_agent_candidate_menu_winhttp_roundtrip() {
                 with_review_driver(owner, provider, Some(model), None, None, run_menu);
                 set_institutional_policy_fixture(None);
                 let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                let request_version = state.preview.borrow().text_snapshot().unwrap().version;
+                let request_tab = state.active_document_tab();
                 let prompt = payload["input"].as_str().unwrap();
                 assert!(prompt.starts_with("이 요청은 아래 선택 본문만 전송합니다."));
                 assert!(prompt.ends_with("\n\nABCD"));
                 assert!(payload.get("tools").is_none());
                 if case == "stale-wire" {
                     state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+                }
+                if case == "revision-race" {
+                    use crate::selection::Direction::Right;
+                    for _ in 0..3 { state.preview.borrow_mut().move_horizontal(Right, false); }
+                    unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))); }
+                    select_middle(state);
+                    assert!(!state.preview.borrow().is_current_version(request_version));
+                    assert_eq!(state.preview.borrow().capture_agent_tool_review(None).unwrap().selected_text(), "ABCD");
+                }
+                if case == "tab-race" {
+                    let captured = state.preview.borrow().capture_agent_tool_review(None).unwrap();
+                    let other = scratch.path().join("identical-other-tab.hwpx");
+                    std::fs::write(&other, &bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(other.clone())));
+                    select_middle(state);
+                    assert_ne!(state.active_document_tab(), request_tab);
+                    let preview = state.preview.borrow();
+                    assert!(preview.is_current_version(request_version));
+                    assert!(!preview.matches_agent_review_selection(&captured));
+                    assert_eq!(preview.capture_agent_tool_review(None).unwrap().selected_text(), "ABCD");
+                    assert_eq!(std::fs::read(other).unwrap(), bytes);
                 }
                 if case == "cancel-wire" { assert!(state.model_session.cancel_request()); }
                 release.send(()).unwrap();
@@ -123,13 +163,13 @@ fn native_agent_candidate_menu_winhttp_roundtrip() {
                     let message = match case {
                         "duplicate" => "같은 문구의 후보가 둘 이상 있습니다.",
                         "cancel-wire" => "AI 요청을 취소했습니다.",
-                        "stale-wire" => "검토 대상 문서 또는 선택 범위가 바뀌었습니다.",
+                        "stale-wire" | "revision-race" | "tab-race" => "검토 대상 문서 또는 선택 범위가 바뀌었습니다.",
                         _ => unreachable!(),
                     };
                     assert_eq!(state.preview.borrow().notice(), Some(message));
                 }
                 let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
-                assert_eq!(text(), "zABCDq");
+                assert_eq!(text(), if case == "revision-race" { "zABCDqX" } else { "zABCDq" });
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, case == "apply");
@@ -142,7 +182,7 @@ fn native_agent_candidate_menu_winhttp_roundtrip() {
                     let version = saved.open_file(output).unwrap();
                     assert_eq!(saved.paragraph(version, paragraph), Ok("z둘째 후보q"));
                 }
-                if queued { menu(owner, MenuCommand::Undo); }
+                if queued || case == "revision-race" { menu(owner, MenuCommand::Undo); }
                 assert_eq!(text(), "zABCDq");
                 let restored = state.preview.borrow().text_snapshot().unwrap().version;
                 menu(owner, MenuCommand::Undo);

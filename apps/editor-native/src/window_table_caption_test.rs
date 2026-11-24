@@ -15,6 +15,7 @@ enum Action {
     Apply,
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
+    Inspect { script: String, bounds: String },
 }
 
 struct Driver {
@@ -60,6 +61,227 @@ fn native_selected_picture_caption_modal_recovers_both_formats() {
 fn clear_quit() {
     let mut message = MSG::default();
     unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+}
+
+#[test]
+fn native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats() {
+    on_caption_desktop("native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats", || {
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            exercise_equation_inspector(format, ext);
+            println!("{format:?}: equation HWND selection pixels, read-only modal, nested rejection and reopen passed");
+            clear_quit();
+        }
+    });
+}
+
+fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let baseline = editor.open_document(&source).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("equation.{ext}"));
+    std::fs::write(&input, &source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let (version, primary, neighbor, table) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        assert_eq!(page.equations.len(), 2);
+        assert!(!page.equations.iter().any(|equation| equation.script == "9 over 7"));
+        let primary = page.equations.iter().find(|equation| equation.script == "1 over 2").unwrap().clone();
+        let neighbor = page.equations.iter().find(|equation| equation.script == "sqrt {3}").unwrap().clone();
+        (version, primary, neighbor, page.table_cells[0].table)
+    };
+    let point = point_for_bounds(&window, primary.bounds).0;
+    let other = point_for_bounds(&window, neighbor.bounds).0;
+    let extra = point_for_bounds(&window, jueony_editor_native::PageRect {
+        x: primary.bounds.x + primary.bounds.width * 0.75,
+        y: primary.bounds.y + primary.bounds.height * 0.25,
+        width: 0.0, height: 0.0,
+    }).0;
+    let pixels = [point, extra, other].map(|point| (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16)));
+    state.renderer.borrow_mut().sample_window_pixels(pixels.to_vec());
+    window.draw_initial_frame().unwrap();
+    let unselected = state.renderer.borrow().sampled_window_pixels().to_vec();
+    assert_eq!(unselected.len(), 3);
+    click(hwnd, point);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
+    window.draw_initial_frame().unwrap();
+    let selected = state.renderer.borrow().sampled_window_pixels().to_vec();
+    assert_ne!(&selected[..2], &unselected[..2]);
+    assert_eq!(selected[2], unselected[2]);
+
+    modal_input(&window, MenuCommand::InspectEquation, Action::Inspect {
+        script: primary.script.clone(),
+        bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
+    }, None);
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    click(hwnd, other);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
+    click(hwnd, point_for(&window, table).0);
+    assert!(state.preview.borrow().selected_equation().is_none());
+    command(hwnd, MenuCommand::InspectEquation);
+    assert_eq!(state.preview.borrow().notice(), Some("본문 직속 수식을 선택하세요."));
+    assert!(state.preview.borrow().is_current_version(version));
+    command(hwnd, MenuCommand::Undo);
+    assert!(state.preview.borrow().is_current_version(version));
+
+    let copy = scratch.path().join(format!("copy.{ext}"));
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let bytes = std::fs::read(copy).unwrap();
+    assert_eq!(bytes, editor.encode_document(baseline, format).unwrap());
+    let reopened = editor.open_document(&bytes).unwrap();
+    let reopened_layout = editor.page_layout(reopened, 0..1).unwrap();
+    assert!(reopened_layout.pages[0].equations.contains(&primary));
+    assert!(reopened_layout.pages[0].equations.contains(&neighbor));
+    assert_eq!(std::fs::read(input).unwrap(), source);
+}
+
+#[test]
+fn native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds() {
+    on_caption_desktop("native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds", || {
+        let hwp = fraction_pixels(DocumentFormat::Hwp, "hwp");
+        clear_quit();
+        let hwpx = fraction_pixels(DocumentFormat::Hwpx, "hwpx");
+        assert_eq!(hwp, hwpx);
+        clear_quit();
+    });
+}
+
+#[test]
+fn native_single_digit_radical_ink_matches_in_hwp_and_hwpx_hwnds() {
+    on_caption_desktop("native_single_digit_radical_ink_matches_in_hwp_and_hwpx_hwnds", || {
+        let hwp = radical_pixels(DocumentFormat::Hwp, "hwp");
+        clear_quit();
+        let hwpx = radical_pixels(DocumentFormat::Hwpx, "hwpx");
+        assert_eq!(hwp, hwpx);
+        clear_quit();
+    });
+}
+
+fn radical_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::PageRect, Vec<bool>) {
+    use jueony_editor_native::PageRect;
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("radical.{ext}"));
+    std::fs::write(&path, &source).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    let (version, radical) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        (version, page.equations.iter().find(|equation| equation.script == "sqrt {3}").unwrap().clone())
+    };
+    let bounds = radical.bounds;
+    let svg = format!("<equation>{}</equation>", radical.svg_content.as_deref().unwrap());
+    let document = roxmltree::Document::parse(&svg).unwrap();
+    let path_data = document.descendants().find(|node| node.has_tag_name("path")).unwrap().attribute("d").unwrap();
+    let points: Vec<_> = path_data.split_ascii_whitespace().map(|command| {
+        let (x, y) = command[1..].split_once(',').unwrap();
+        (x.parse::<f64>().unwrap(), y.parse::<f64>().unwrap())
+    }).collect();
+    let [_, _, bend, top, end] = points.as_slice() else { panic!("expected the engine radical path") };
+    let pixel = |x, y| {
+        let point = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+        (i32::from(point as u16), i32::from((point >> 16) as u16))
+    };
+    let (left, top_px) = pixel(bounds.x, bounds.y);
+    let (right, bottom) = pixel(bounds.x + bounds.width, bounds.y + bounds.height);
+    let sample_points: Vec<_> = (top_px..bottom).flat_map(|y| (left..right).map(move |x| (x, y))).collect();
+    state.renderer.borrow_mut().sample_window_pixels(sample_points.clone());
+    window.draw_initial_frame().unwrap();
+    let clean = state.renderer.borrow().sampled_window_pixels().to_vec();
+    let mask: Vec<_> = clean.iter().map(|color| {
+        [0, 8, 16].into_iter().all(|shift| ((color >> shift) & 255) < 150)
+    }).collect();
+    assert_eq!(mask.len(), sample_points.len());
+    let diagonal = pixel(bounds.x + (bend.0 + top.0) / 2.0, bounds.y + (bend.1 + top.1) / 2.0);
+    let bar = pixel(bounds.x + (top.0 + end.0) / 2.0, bounds.y + top.1);
+    let has_ink_near = |(px, py): (i32, i32)| sample_points.iter().zip(&mask).any(|(&(x, y), &ink)| {
+        ink && (x - px).abs() <= 2 && (y - py).abs() <= 2
+    });
+    assert!(has_ink_near(diagonal), "radical diagonal pixels");
+    assert!(has_ink_near(bar), "radical overbar pixels");
+    let digit_left = pixel(bounds.x + top.0, bounds.y).0;
+    assert!(sample_points.iter().zip(&mask).any(|(&(x, y), &ink)| {
+        ink && x > digit_left + 2 && y > top_px + 3 && y < bottom - 2
+    }), "radicand pixels");
+
+    click(hwnd, point_for_bounds(&window, bounds).0);
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&radical));
+    window.draw_initial_frame().unwrap();
+    assert_ne!(state.renderer.borrow().sampled_window_pixels(), clean);
+    assert!(state.preview.borrow().is_current_version(version));
+    let copy = scratch.path().join(format!("copy.{ext}"));
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let baseline = editor.open_document(&source).unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(path).unwrap(), source);
+    println!("{format:?}: radical diagonal, overbar and radicand pixels inside {bounds:?}");
+    (bounds, mask)
+}
+
+fn fraction_pixels(format: DocumentFormat, ext: &str) -> (jueony_editor_native::PageRect, Vec<bool>) {
+    use jueony_editor_native::PageRect;
+    let mut editor = jueony_editor_native::open();
+    let seed = editor.open_document(include_bytes!("../tests/fixtures/equation-inspector.hwpx")).unwrap();
+    let source = editor.encode_document(seed, format).unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join(format!("fraction.{ext}"));
+    std::fs::write(&path, &source).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    let (bounds, fraction_line) = {
+        let preview = state.preview.borrow();
+        let equation = preview.page().unwrap().equations.iter()
+            .find(|equation| equation.script == "1 over 2").unwrap();
+        let svg = format!("<equation>{}</equation>", equation.svg_content.as_deref().unwrap());
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let line = document.descendants().find(|node| node.has_tag_name("line")).unwrap();
+        (equation.bounds, line.attribute("y1").unwrap().parse::<f64>().unwrap())
+    };
+    let pixel = |x, y| {
+        let packed = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+        (i32::from(packed as u16), i32::from((packed >> 16) as u16))
+    };
+    let (left, top) = pixel(bounds.x, bounds.y);
+    let (right, bottom) = pixel(bounds.x + bounds.width, bounds.y + bounds.height);
+    let (_, line_y) = pixel(bounds.x, bounds.y + fraction_line);
+    let xs = left + 2..right - 1;
+    let ys = top + 2..bottom - 1;
+    assert!(xs.len() >= 4 && line_y - top >= 4 && bottom - line_y >= 4);
+    state.renderer.borrow_mut().sample_window_pixels(ys.clone().flat_map(|y| {
+        xs.clone().map(move |x| (x, y))
+    }).collect());
+    window.draw_initial_frame().unwrap();
+    let mask: Vec<_> = state.renderer.borrow().sampled_window_pixels().iter().map(|color| {
+        [0, 8, 16].into_iter().all(|shift| ((color >> shift) & 255) < 215)
+    }).collect();
+    assert_eq!(mask.len(), xs.len() * ys.len());
+    let rows: Vec<_> = mask.chunks_exact(xs.len()).map(|row| row.iter().filter(|&&ink| ink).count()).collect();
+    let near_line = |y: i32| (y - line_y).abs() <= 1;
+    assert!(ys.clone().zip(&rows).any(|(y, &ink)| y < line_y - 1 && ink > 0), "numerator pixels");
+    assert!(ys.clone().zip(&rows).any(|(y, &ink)| near_line(y) && ink >= xs.len() / 2), "fraction rule pixels");
+    assert!(ys.zip(&rows).any(|(y, &ink)| y > line_y + 1 && ink > 0), "denominator pixels");
+    assert_eq!(std::fs::read(path).unwrap(), source);
+    println!("{format:?}: numerator, fraction rule and denominator pixels inside {bounds:?}");
+    (bounds, mask)
 }
 
 #[test]
@@ -269,7 +491,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
-fn on_caption_desktop(test: &'static str, exercise: fn()) {
+pub(in crate::window) fn on_caption_desktop(test: &'static str, exercise: fn()) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([test, "--test-threads=1", "--nocapture"])
@@ -515,7 +737,11 @@ fn modal_input(window: &Window, menu: MenuCommand, action: Action, text: Option<
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
-    let control = if driver.text.is_some() { CAPTION_EDIT } else { IDOK.0 };
+    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. }) {
+        CAPTION_EDIT
+    } else {
+        IDOK.0
+    };
     let Some(dialog) = popup.filter(|&hwnd| unsafe { GetDlgItem(Some(hwnd), control) }.is_ok()) else {
         driver.attempts += 1;
         if driver.attempts < 120 {
@@ -539,6 +765,30 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
         match driver.action {
             Action::Cancel => return IDCANCEL,
             Action::Apply => {}
+            Action::Inspect { script, bounds } => {
+                use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowLongPtrW};
+                let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };
+                assert_ne!(unsafe { GetWindowLongPtrW(field, GWL_STYLE) } & ES_READONLY as isize, 0);
+                let mut units = vec![0; unsafe { GetWindowTextLengthW(field) } as usize + 1];
+                unsafe { SendMessageW(field, WM_CHAR, Some(WPARAM('x' as usize)), None) };
+                let count = unsafe { GetWindowTextW(field, &mut units) } as usize;
+                assert_eq!(String::from_utf16_lossy(&units[..count]), script);
+                let mut child = None;
+                let mut found = false;
+                while let Ok(label) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                    let length = unsafe { GetWindowTextLengthW(label) } as usize;
+                    let mut buffer = vec![0; length + 1];
+                    let count = unsafe { GetWindowTextW(label, &mut buffer) } as usize;
+                    let text = String::from_utf16_lossy(&buffer[..count]);
+                    if text.contains("조판 경계 (DIP)") && text.contains(&bounds) {
+                        found = true;
+                        break;
+                    }
+                    child = Some(label);
+                }
+                assert!(found, "read-only dialog did not show the selected equation and bounds");
+                return IDCANCEL;
+            }
             Action::SwitchSelection { point, page_x, page_y } => {
                 click(owner, point);
                 assert!(state.preview.borrow().selected_caption_for_edit().is_ok());

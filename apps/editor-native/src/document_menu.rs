@@ -102,6 +102,11 @@ pub(crate) enum MenuCommand {
     ResizePicture = 1516,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
+    EditFootnote = 1550,
+    EditEndnote = 1551,
+    PreviousEndnote = 1552,
+    NextEndnote = 1553,
+    InspectEquation = 1519,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -174,6 +179,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MergeBodySection, w!("이전 구역과 합치기")),
         (MenuCommand::InsertPng, w!("PNG 그림 넣기")),
         (MenuCommand::ResizePicture, w!("그림 크기 속성")),
+        (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
@@ -189,6 +195,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertRowBelow, w!("표 아래에 행 넣기")),
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
+        (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
+        (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
+        (MenuCommand::PreviousEndnote, w!("이전 미주로 이동")),
+        (MenuCommand::NextEndnote, w!("다음 미주로 이동")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),

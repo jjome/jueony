@@ -71,6 +71,10 @@ impl FileBinding {
         self.format
     }
 
+    pub(crate) fn verify_source(&self) -> Result<(), FileError> {
+        self.file.read_bound().map(|_| ()).map_err(|error| map_file_error(&error, FileError::ReadFailed))
+    }
+
     #[cfg(windows)]
     pub(crate) fn view_source(&self) -> Result<(PathBuf, crate::view_preferences::DocumentContentFingerprint), FileError> {
         use crate::view_preferences::DocumentContentFingerprint;

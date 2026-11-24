@@ -198,6 +198,18 @@ fn engine_cell(address: CellParagraph) -> rhwp_wrap::CellParagraph {
     }
 }
 
+fn table_row_dimensions(
+    result: Result<rhwp_wrap::AppliedTableRowInsertion, rhwp_wrap::TableStructureError>,
+) -> Result<TableDimensions, DocumentError> {
+    use rhwp_wrap::TableStructureError::*;
+    let inserted = result.map_err(|error| match error {
+        TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    })?;
+    Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
+}
+
 pub(crate) fn engine_table(table: TableAddress) -> rhwp_wrap::TableAddress {
     rhwp_wrap::TableAddress { anchor: body_paragraph(table.anchor), control: table.control }
 }
@@ -753,13 +765,11 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
-        use rhwp_wrap::TableStructureError::*;
-        let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {
-            TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
-            UnsupportedContent => DocumentError::Unsupported,
-            UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
-        })?;
-        Ok(TableDimensions { rows: inserted.rows, columns: inserted.columns })
+        table_row_dimensions(document.insert_table_row(engine_table(table), row))
+    }
+
+    fn insert_simple_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
+        table_row_dimensions(document.insert_simple_table_row(engine_table(table), row))
     }
 
     fn preview_table_formulas(

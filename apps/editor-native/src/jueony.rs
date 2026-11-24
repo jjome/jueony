@@ -1057,6 +1057,13 @@ impl Jueony {
         self.host.insert_table_row(version, table, row)
     }
 
+    /// Inserts an empty row in a simple one-page body table. The index may append a row.
+    pub fn insert_simple_table_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<TableRowReceipt, DocumentError> {
+        self.host.insert_simple_table_row(version, table, row)
+    }
+
     /// Preview the resolved expressions without writing any formula fields.
     pub fn preview_table_formulas(
         &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,

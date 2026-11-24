@@ -1779,6 +1779,13 @@ impl Document {
         self.inner.insert_table_row(table, index)
     }
 
+    /// Inserts an empty row in a flat, unprotected body table on one page.
+    pub fn insert_simple_table_row(
+        &mut self, table: TableAddress, index: u16,
+    ) -> Result<AppliedTableRowInsertion, TableStructureError> {
+        self.inner.insert_simple_table_row(table, index)
+    }
+
     /// Adds an empty column to the requested side of an existing column, preserving
     /// the original column widths. The table must still fit within its original body.
     pub fn insert_table_column(

@@ -517,6 +517,16 @@ pub struct Page {
     /// Visible direct body equation regions from the engine render tree.
     pub equations: Vec<PageEquation>,
     pub text_boxes: Vec<PageTextBox>,
+    /// Paint data for one verified, unobscured body rectangle on this page.
+    pub basic_rectangle: Option<PageBasicRectangle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageBasicRectangle {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    pub fill: Option<[u8; 3]>,
+    pub stroke: Option<([u8; 3], f64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

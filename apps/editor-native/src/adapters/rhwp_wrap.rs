@@ -1585,6 +1585,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            basic_rectangle: page.basic_rectangle.map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },

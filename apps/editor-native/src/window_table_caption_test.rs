@@ -185,6 +185,7 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
         let preview = state.preview.borrow();
         let (version, page) = preview.page_with_version().unwrap();
         assert!(page.text_boxes.is_empty());
+        assert!(page.basic_rectangle.is_none());
         let grouped = page.text.iter().find(|run| run.text.contains("그룹 표시")).unwrap();
         (version, grouped.bounds)
     };
@@ -203,6 +204,75 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
 fn clear_quit() {
     let mut message = MSG::default();
     unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+}
+
+#[test]
+fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
+    on_caption_desktop("native_basic_rectangle_paints_owner_bounds_in_both_formats", || {
+        use jueony_editor_native::PageRect;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let seed = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle.hwpx")).unwrap();
+            let source = editor.encode_document(seed, format).unwrap();
+            let original = rhwp_wrap::open_document(&source).unwrap();
+            let owner = original.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+                .into_iter().find(|item| item.kind == rhwp_wrap::BodyObjectKind::Shape).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join(format!("rectangle.{ext}"));
+            std::fs::write(&input, &source).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let (version, rectangle) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                assert_eq!(page.index, 0);
+                (version, page.basic_rectangle.expect("standalone rectangle must be projected"))
+            };
+            assert_eq!(rectangle.owner.anchor, Paragraph { section: 0, index: 0 });
+            assert_eq!(rectangle.owner.control, owner.address.control);
+            assert_eq!(rectangle.bounds, PageRect { x: 160.0, y: 240.0, width: 96.0, height: 48.0 });
+            let PageRect { x, y, width, height } = rectangle.bounds;
+            let sample = || {
+                let points = [(x + width / 2.0, y + height / 2.0), (x, y + height / 2.0), (x - 12.0, y + height / 2.0)]
+                    .map(|(x, y)| {
+                        let pixel = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+                        (i32::from(pixel as u16), i32::from((pixel >> 16) as u16))
+                    });
+                state.renderer.borrow_mut().sample_window_pixels(points.to_vec());
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.renderer.borrow().sampled_window_pixels(), [14688288, 255, 0xffffff]);
+                points
+            };
+            let original_points = sample();
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let mut view = state.view.get();
+            view.change_zoom(1.0, width, height, state.preview.borrow().sheet());
+            state.view.set(view);
+            assert_ne!(sample(), original_points);
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+            assert!(state.preview.borrow().page().unwrap().basic_rectangle.is_none());
+            window.draw_initial_frame().unwrap();
+            assert!(state.renderer.borrow().sampled_window_pixels().iter().all(|&pixel| pixel != 14688288 && pixel != 255));
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+            assert_eq!(state.preview.borrow().page().unwrap().basic_rectangle, Some(rectangle));
+            assert!(state.preview.borrow().is_current_version(version));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            let copy = scratch.path().join(format!("copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+            let encoded = std::fs::read(copy).unwrap();
+            let reopened = editor.open_document(&encoded).unwrap();
+            let baseline = editor.open_document(&source).unwrap();
+            assert_eq!(encoded, editor.encode_document(baseline, format).unwrap());
+            assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].basic_rectangle, Some(rectangle));
+            assert_eq!(std::fs::read(input).unwrap(), source);
+            println!("{format:?}: rectangle owner, fill/stroke/background pixels, zoom, page change and same-format reopen passed");
+            clear_quit();
+        }
+    });
 }
 
 #[test]

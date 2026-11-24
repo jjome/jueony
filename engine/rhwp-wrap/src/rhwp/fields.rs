@@ -14,8 +14,15 @@ use super::{
 };
 use crate::{BodyField, BodyFieldAddress, BodyFieldError, BodyParagraph, EditDocumentError, TextRange};
 
-fn has_unrepresentable_parameters(control: &Control) -> bool {
+fn has_unrepresentable_field_data(control: &Control) -> bool {
     let Control::Field(field) = control else { return false };
+    // The pinned HWP memo tail writer emits a default list header. The
+    // reader does not restore a non-default HWPX memo writing direction.
+    if field.field_type == FieldType::Memo
+        && field.memo_text_direction.as_deref().is_some_and(|direction| direction != "HORIZONTAL")
+    {
+        return true;
+    }
     field.parameters.items.iter().any(|item| {
         let name = match item {
             Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }
@@ -85,8 +92,8 @@ impl StoryCheck {
 }
 
 impl EngineDocument {
-    pub(super) fn has_unrepresentable_hwp_field_parameters(&self) -> bool {
-        StoryCheck { control: has_unrepresentable_parameters, shape: |_| false }.document(self)
+    pub(super) fn has_unrepresentable_hwp_field_data(&self) -> bool {
+        StoryCheck { control: has_unrepresentable_field_data, shape: |_| false }.document(self)
     }
 
     pub(super) fn has_reserved_textbox_alignment(&self) -> bool {
@@ -311,10 +318,55 @@ mod tests {
         field.parameters.items.push(Parameter::Integer { name: Some("Direction".into()), value: 1 });
         let xml = fixture.encode(DocumentFormat::Hwpx).unwrap();
         let parsed = open_document(&xml).unwrap();
-        assert!(parsed.inner.has_unrepresentable_hwp_field_parameters());
+        assert!(parsed.inner.has_unrepresentable_hwp_field_data());
         assert_eq!(parsed.encode(DocumentFormat::Hwp), Err(crate::EncodeDocumentError::ContentLoss));
         let reopened = open_document(&parsed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
-        assert!(reopened.inner.has_unrepresentable_hwp_field_parameters());
+        assert!(reopened.inner.has_unrepresentable_hwp_field_data());
+    }
+
+    #[test]
+    fn table_cell_memo_preserves_ownership_or_refuses_lossy_hwp_conversion() {
+        use ::rhwp::model::control::Field;
+        use crate::EncodeDocumentError;
+
+        fn memo_in_first_cell(document: &mut crate::Document) -> &mut Field {
+            let cell = document.inner.core.document_mut().sections[0].paragraphs.iter_mut()
+                .flat_map(|paragraph| &mut paragraph.controls)
+                .find_map(|control| match control {
+                    Control::Table(table) => table.cells.iter_mut()
+                        .find(|cell| cell.row == 0 && cell.col == 0),
+                    _ => None,
+                })
+                .unwrap();
+            let owner = &mut cell.paragraphs[0];
+            assert_eq!(owner.text, "구분");
+            let field = owner.controls.iter_mut().find_map(|control| match control {
+                Control::Field(field) if field.field_type == FieldType::Memo => Some(field),
+                _ => None,
+            }).unwrap();
+            assert_eq!(field.memo_index, 2);
+            assert_eq!(field.memo_paragraphs[0].text, "Cell memo");
+            field
+        }
+
+        let source = include_bytes!("../../tests/fixtures/n002-cell-memo-vertical.hwpx");
+        let mut document = open_document(source).unwrap();
+        assert_eq!(memo_in_first_cell(&mut document).memo_text_direction.as_deref(), Some("VERTICAL"));
+        let before = document.encode(DocumentFormat::Hwpx).unwrap();
+        assert!(matches!(document.encode(DocumentFormat::Hwp), Err(EncodeDocumentError::ContentLoss)));
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
+        let mut same_format = open_document(&before).unwrap();
+        assert_eq!(memo_in_first_cell(&mut same_format).memo_text_direction.as_deref(), Some("VERTICAL"));
+
+        // The same memo with default writing direction can roundtrip through HWP.
+        memo_in_first_cell(&mut document).memo_text_direction = None;
+        let horizontal = document.encode(DocumentFormat::Hwpx).unwrap();
+        let hwp = open_document(&horizontal).unwrap().encode(DocumentFormat::Hwp).unwrap();
+        let mut binary = open_document(&hwp).unwrap();
+        assert_eq!(memo_in_first_cell(&mut binary).memo_text_direction, None);
+        let hwpx = binary.encode(DocumentFormat::Hwpx).unwrap();
+        let mut reopened = open_document(&hwpx).unwrap();
+        assert_eq!(memo_in_first_cell(&mut reopened).memo_text_direction, None);
     }
 
     #[test]

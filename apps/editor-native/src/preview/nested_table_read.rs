@@ -15,11 +15,28 @@ pub(crate) struct NestedTableReadTarget {
     address: NestedCellAddress,
 }
 
+impl NestedTableReadTarget {
+    pub(crate) fn description(&self) -> String {
+        let [parent, cell] = self.address.path.as_slice() else { unreachable!("sealed single-level path") };
+        format!("{}쪽 · 구역 {} · 문단 {}의 중첩 표\n부모 셀 {}행 {}열 · 부모 문단 {}\n선택 셀 {}행 {}열 · 문단 {}\n\n선택한 셀 문단을 이 창에 읽기 전용으로 표시할까요?",
+            u64::from(self.page) + 1, self.address.anchor.section + 1, self.address.anchor.index + 1,
+            u32::from(parent.row) + 1, u32::from(parent.column) + 1, parent.paragraph + 1,
+            u32::from(cell.row) + 1, u32::from(cell.column) + 1, cell.paragraph + 1)
+    }
+}
+
 impl Preview {
+    pub(crate) fn has_nested_read_selection(&self) -> bool {
+        self.active_cell_view().is_some_and(|focus| !focus.path.owners().is_empty())
+    }
+
     fn selected_single_nested_read_address(&self) -> Result<(u32, NestedCellAddress), DocumentError> {
         let focus = self.active_cell_view().ok_or(DocumentError::InvalidRange)?;
         if focus.path.owners().len() != 1 || focus.text_anchor.is_some() {
             return Err(DocumentError::Unsupported);
+        }
+        if focus.caret.is_none_or(|caret| caret.page_index != focus.page) {
+            return Err(DocumentError::InvalidPageRange);
         }
         let (address, byte) = body_style_selection::nested_text_position(&focus.path, focus.location)
             .ok_or(DocumentError::InvalidRange)?;

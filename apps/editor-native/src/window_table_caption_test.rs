@@ -637,6 +637,15 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert!(!state.preview.borrow().has_unsaved_changes());
     click(hwnd, other);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
+    assert_ne!(primary.owner, neighbor.owner);
+    drive_object_modal(&window, Action::Inspect {
+        script: neighbor.script.clone(),
+        bounds: format!("너비 {:.2}  높이 {:.2}", neighbor.bounds.width, neighbor.bounds.height),
+    }, None, || {
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     click(hwnd, point_for(&window, table).0);
     assert!(state.preview.borrow().selected_equation().is_none());
     assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
@@ -654,6 +663,16 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     let reopened_layout = editor.page_layout(reopened, 0..1).unwrap();
     assert!(reopened_layout.pages[0].equations.contains(&primary));
     assert!(reopened_layout.pages[0].equations.contains(&neighbor));
+    let wrapper = rhwp_wrap::open_document(&bytes).unwrap();
+    let raw = wrapper.layout(rhwp_wrap::PageRange(0..1)).unwrap();
+    assert_eq!(raw.pages[0].equations.len(), 2);
+    for selected in [&primary, &neighbor] {
+        let projected = raw.pages[0].equations.iter().find(|equation| equation.script == selected.script).unwrap();
+        assert_eq!((projected.owner.anchor.section, projected.owner.anchor.paragraph, projected.owner.control),
+            (selected.owner.anchor.section, selected.owner.anchor.index, selected.owner.control));
+        assert_eq!((projected.bounds.width, projected.bounds.height), (selected.bounds.width, selected.bounds.height));
+        assert_eq!(projected.svg_content, selected.svg_content);
+    }
     assert_eq!(std::fs::read(input).unwrap(), source);
 
     // Ordinary body input resumes after the inspector closes and selection is cleared.

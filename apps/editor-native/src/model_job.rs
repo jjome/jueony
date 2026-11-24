@@ -29,6 +29,7 @@ pub(crate) enum ModelOutput {
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     OpenAiBodyCandidates(Vec<String>),
+    ConvergedBodyCandidate(String),
     StaleBodyCandidates,
     AnthropicRewrite(Vec<u8>),
     GeminiRewrite(Vec<u8>),
@@ -191,8 +192,7 @@ impl ModelJob {
         let mut job = Self::start(move |cancellation| {
             let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
             if let Some(rounds) = rounds {
-                return collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch)
-                    .map(|result| result.map_or(ModelOutput::StaleBodyCandidates, ModelOutput::OpenAiBodyCandidates));
+                return collect_body_candidates(&provider, request, &key, cancellation, rounds, dispatch);
             }
             let response = provider.generate(request, &key, cancellation, REQUEST_TIMEOUT)?;
             let candidates: Vec<String> = serde_json::from_str(&response.text)
@@ -357,7 +357,7 @@ pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
 fn collect_body_candidates(
     provider: &OpenAiResponses, request: GenerationRequest<'_>, key: &ApiKey,
     cancellation: &Cancellation, rounds: usize, dispatch: mpsc::Sender<SyncSender<Option<NextCandidateRequest>>>,
-) -> Result<Option<Vec<String>>, ModelFailure> {
+) -> ModelResult {
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
     }
@@ -367,7 +367,7 @@ fn collect_body_candidates(
     let mut candidates = Vec::with_capacity(rounds);
     for round in 0..rounds {
         let permit = if round == 0 { None } else {
-            let Some(permit) = wait_for_candidate_dispatch(&dispatch, cancellation, deadline)? else { return Ok(None) };
+            let Some(permit) = wait_for_candidate_dispatch(&dispatch, cancellation, deadline)? else { return Ok(ModelOutput::StaleBodyCandidates) };
             Some(permit)
         };
         if cancellation.is_cancelled() {
@@ -375,20 +375,27 @@ fn collect_body_candidates(
         }
         let remaining = remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
         if permit.is_some_and(|permit| !permit.consume(cancellation)) {
-            return Ok(None);
+            return Ok(ModelOutput::StaleBodyCandidates);
         }
         let response = provider.generate(
             GenerationRequest { selection: request.selection, prompt: request.prompt, consent: request.consent },
             key, cancellation, remaining.min(REQUEST_TIMEOUT),
         )?;
         let candidate: String = serde_json::from_str(&response.text).map_err(|_| ModelFailure::InvalidResponse)?;
-        if candidate.trim().is_empty() || candidates.contains(&candidate) {
+        if candidate.trim().is_empty() {
+            return Err(ModelFailure::InvalidResponse);
+        }
+        if round == 1 && candidates.first() == Some(&candidate) {
+            remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
+            return Ok(ModelOutput::ConvergedBodyCandidate(candidate));
+        }
+        if candidates.contains(&candidate) {
             return Err(ModelFailure::InvalidResponse);
         }
         candidates.push(candidate);
     }
     remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
-    Ok(Some(candidates))
+    Ok(ModelOutput::OpenAiBodyCandidates(candidates))
 }
 
 fn wait_for_candidate_dispatch(

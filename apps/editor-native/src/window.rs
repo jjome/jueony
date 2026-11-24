@@ -1391,6 +1391,12 @@ impl WindowState {
             Ok(Ok(ModelOutput::OpenAiReplacePrimary(target, replacement))) => {
                 self.review_agent_replace_primary(hwnd, target, &[crate::agent_review::ReplacePrimaryCall { slot: 0, replacement }]);
             }
+            Ok(Ok(ModelOutput::ConvergedBodyCandidate(replacement))) => match edit {
+                Some(edit) if self.body_candidate_target_is_current(&edit) => self.review_agent_tools(hwnd, edit, vec![AgentToolCall {
+                    id: "converged_candidate".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement,
+                }]),
+                _ => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
+            },
             Ok(Ok(ModelOutput::OpenAiBodyCandidates(candidates))) => {
                 if edit.is_some_and(|edit| self.body_candidate_target_is_current(&edit)) {
                     self.review_body_candidates(hwnd, &candidates);

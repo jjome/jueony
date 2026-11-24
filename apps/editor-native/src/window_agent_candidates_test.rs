@@ -30,7 +30,7 @@ unsafe extern "system" fn drive_candidates(owner: HWND, _: u32, _: usize, _: u32
         IDOK
     } else if title == "AI 본문 변경 확인" {
         STEPS.set(STEPS.get() + 10);
-        if case == "decline" { IDCANCEL } else { IDOK }
+        if matches!(case, "decline" | "converge-decline") { IDCANCEL } else { IDOK }
     } else {
         return;
     };

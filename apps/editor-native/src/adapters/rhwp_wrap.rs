@@ -757,10 +757,20 @@ impl DocumentEngine for RhwpWrap {
         document.section_line_numbers(section).map_err(page_setup_error)
     }
 
+    fn section_page_border_policy(&self, document: &Document, section: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+        document.section_page_border_policy(section).map_err(page_setup_error)
+    }
+
     fn set_section_line_numbers(
         &self, document: &mut Document, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<bool, DocumentError> {
         document.set_section_line_numbers(section, settings).map_err(page_setup_error)
+    }
+
+    fn set_section_page_border_policy(
+        &self, document: &mut Document, section: usize, settings: crate::SectionPageBorderPolicy,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_page_border_policy(section, settings).map_err(page_setup_error)
     }
 
     fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {

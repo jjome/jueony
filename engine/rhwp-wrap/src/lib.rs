@@ -15,6 +15,7 @@ pub struct ParagraphTabs {
 }
 
 pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
+pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 mod rhwp;
 
@@ -1759,12 +1760,20 @@ impl Document {
         self.inner.section_line_numbers(section)
     }
 
+    pub fn section_page_border_policy(&self, section: usize) -> Result<SectionPageBorderPolicy, PageSetupError> {
+        self.inner.section_page_border_policy(section)
+    }
+
     pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
         self.inner.section_default_tab_spacing(section)
     }
 
     pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
         self.inner.set_section_line_numbers(section, settings)
+    }
+
+    pub fn set_section_page_border_policy(&mut self, section: usize, settings: SectionPageBorderPolicy) -> Result<bool, PageSetupError> {
+        self.inner.set_section_page_border_policy(section, settings)
     }
 
     pub fn set_section_default_tab_spacing(

@@ -287,6 +287,14 @@ impl Preview {
         Ok((version, section, self.editor.section_line_numbers(version, section)?))
     }
 
+    pub(crate) fn current_section_page_border_policy(
+        &self,
+    ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionPageBorderPolicy), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let section = at.paragraph.section;
+        Ok((version, section, self.editor.section_page_border_policy(version, section)?))
+    }
+
     pub(crate) fn apply_section_line_numbers(
         &mut self,
         captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),
@@ -296,6 +304,22 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let version = self.editor.set_section_line_numbers(captured.0, captured.1, settings)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(version);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_section_page_border_policy(
+        &mut self,
+        captured: (DocumentVersion, usize, jueony_editor_native::SectionPageBorderPolicy),
+        settings: jueony_editor_native::SectionPageBorderPolicy,
+    ) -> Result<bool, DocumentError> {
+        if self.current_section_page_border_policy()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_page_border_policy(captured.0, captured.1, settings)?;
         if version == self.version {
             return Ok(false);
         }

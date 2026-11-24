@@ -1,0 +1,23 @@
+Window capture: hwp-1525-entry.png
+Window capture: hwp-1526-entry.png
+Window capture: hwp-1524-entry.png
+Window capture: hwp-1525-reopened.png
+PASS hwp 1525 홀수 쪽 단색 배경 reopened with #CFE5FA.
+Window capture: hwp-1526-reopened.png
+PASS hwp 1526 짝수 쪽 단색 배경 reopened with #EBCDB3.
+Window capture: hwp-1524-reopened.png
+PASS hwp 1524 문단 번호 설정 reopened with 1:1.
+Window capture: hwp-1557-reopened.png
+PASS hwp 1557 누름틀 reopened with 새🙂.
+Window capture: hwpx-1525-entry.png
+Window capture: hwpx-1526-entry.png
+Window capture: hwpx-1524-entry.png
+Window capture: hwpx-1525-reopened.png
+PASS hwpx 1525 홀수 쪽 단색 배경 reopened with #CFE5FA.
+Window capture: hwpx-1526-reopened.png
+PASS hwpx 1526 짝수 쪽 단색 배경 reopened with #EBCDB3.
+Window capture: hwpx-1524-reopened.png
+PASS hwpx 1524 문단 번호 설정 reopened with 1:1.
+Window capture: hwpx-1557-reopened.png
+PASS hwpx 1557 누름틀 reopened with 새🙂.
+PASS source and installed package hashes preserved.

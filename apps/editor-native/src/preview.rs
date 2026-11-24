@@ -1615,6 +1615,34 @@ impl Preview {
         }
     }
 
+    pub(crate) fn bullet_target(&self) -> Result<(DocumentVersion, Paragraph, Option<u16>), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((self.version, paragraph, self.editor.paragraph_bullet(self.version, paragraph)?))
+    }
+
+    pub(crate) fn bullet_choices(&self, version: DocumentVersion) -> Result<Vec<(u16, String)>, DocumentError> {
+        let mut choices = vec![(0, "글머리표 해제".to_owned())];
+        choices.extend(self.editor.paragraph_bullet_declarations(version)?.into_iter()
+            .map(|(id, mark)| (id, format!("{mark} 글머리표"))));
+        Ok(choices)
+    }
+
+    pub(crate) fn apply_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, id: Option<u16>,
+    ) -> Result<(), DocumentError> {
+        if self.bullet_target().map(|(current, at, _)| (current, at)) != Ok((version, paragraph)) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_bullet(version, paragraph, id)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_numbering(
         &self,
     ) -> Result<(DocumentVersion, Paragraph, Option<jueony_editor_native::ParagraphNumbering>, u16), DocumentError> {

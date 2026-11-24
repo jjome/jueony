@@ -177,6 +177,18 @@ pub(crate) trait DocumentEngine {
 
     fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
 
+    fn paragraph_bullet_declarations(&self, _: &Self::Document) -> Vec<(u16, char)> { Vec::new() }
+
+    fn paragraph_bullet(&self, _: &Self::Document, _: Paragraph) -> Result<Option<u16>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_bullet(
+        &self, _: &mut Self::Document, _: Paragraph, _: Option<u16>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_numbering(&self, _: &Self::Document, _: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

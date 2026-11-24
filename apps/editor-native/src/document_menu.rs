@@ -118,6 +118,7 @@ pub(crate) enum MenuCommand {
     DeleteBodyBookmark = 1555,
     AddBodyBookmark = 1556,
     ParagraphNumbering = 1524,
+    ParagraphBullet = 1527,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -185,6 +186,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
         (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
+        (MenuCommand::ParagraphBullet, w!("문단 글머리표")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
@@ -403,6 +405,7 @@ mod tests {
             (1522, MenuCommand::EditTextBox),
             (1523, MenuCommand::AuditCells),
             (1524, MenuCommand::ParagraphNumbering),
+            (1527, MenuCommand::ParagraphBullet),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

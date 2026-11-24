@@ -453,6 +453,21 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_numbering_definition_count()
     }
 
+    fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
+        document.paragraph_bullet_declarations()
+    }
+
+    fn paragraph_bullet(&self, document: &Document, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        document.body_paragraph_bullet(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_bullet(
+        &self, document: &mut Document, paragraph: Paragraph, definition: Option<u16>,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_bullet(body_paragraph(paragraph), definition)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_numbering(&self, document: &Document, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         let numbering = document.body_paragraph_numbering(body_paragraph(paragraph)).map_err(edit_error)?;
         Ok(numbering.map(|value| ParagraphNumbering {

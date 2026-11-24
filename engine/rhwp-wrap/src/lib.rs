@@ -1193,6 +1193,10 @@ impl Document {
         self.inner.body_paragraph_bullet(paragraph)
     }
 
+    pub fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {
+        self.inner.paragraph_bullet_declarations()
+    }
+
     /// Apply a stored character bullet to an unlisted or character-bulleted body paragraph.
     /// Pass `None` to clear the bullet.
     pub fn set_body_paragraph_bullet(

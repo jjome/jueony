@@ -124,6 +124,21 @@ impl Host {
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
     }
 
+    pub(crate) fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
+        Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
+    }
+
+    pub(crate) fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.editing.paragraph_bullet(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_bullet(doc, version, paragraph, definition)
+    }
+
     pub(crate) fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
         Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
     }

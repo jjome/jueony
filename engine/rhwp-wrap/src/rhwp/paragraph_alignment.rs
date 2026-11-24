@@ -126,6 +126,14 @@ impl EngineDocument {
         }
     }
 
+    pub(crate) fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {
+        self.core.document().doc_info.bullets.iter().take(usize::from(u16::MAX)).enumerate()
+            .filter_map(|(index, bullet)| {
+                let id = (index + 1) as u16;
+                self.validate_basic_bullet(id).ok().map(|()| (id, bullet.bullet_char))
+            }).collect()
+    }
+
     pub(crate) fn set_body_paragraph_bullet(
         &mut self, target: BodyParagraph, definition: Option<u16>,
     ) -> Result<AppliedEdit, EditDocumentError> {

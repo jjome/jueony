@@ -152,6 +152,26 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
+        self.engine.paragraph_bullet_declarations(&document.document)
+    }
+
+    pub(crate) fn paragraph_bullet(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.engine.paragraph_bullet(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_bullet(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_bullet(doc, paragraph, definition).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_numbering(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<Option<ParagraphNumbering>, DocumentError> {

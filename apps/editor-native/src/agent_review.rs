@@ -1607,3 +1607,6 @@ mod tests {
 #[cfg(test)]
 #[path = "agent_review/line_number_tests.rs"]
 mod line_number_tests;
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+pub(crate) use line_number_tests::exercise_line_number_wire_with;

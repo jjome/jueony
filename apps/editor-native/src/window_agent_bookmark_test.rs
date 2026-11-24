@@ -196,3 +196,7 @@ fn native_agent_point_bookmark_approval() {
         FIXTURE.take();
     });
 }
+
+#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_line_numbers_winhttp_test.rs"]
+mod line_numbers_winhttp_test;

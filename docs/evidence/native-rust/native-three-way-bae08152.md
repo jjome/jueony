@@ -45,3 +45,7 @@ cargo build --bins --release --locked --offline --jobs 3 --manifest-path apps/ed
 | `cross.log` | 12 | 문단 스타일 이름 변경, 질문 검색, 기관 정책, 참고 자료 승인 및 Agent 결과 기록·Undo/Redo 회귀. |
 
 총 29개 통과, 실패 0개다. 각 그룹 종료 코드 0은 `target-exits.log`에 기록했다. 실제 한컴 한글, 물리 입력과 앱 간 클립보드, 실사용자 프로필·키 및 외부 모델 전송은 미실행이다.
+
+## 새 후보의 기본 Cargo와 릴리스
+
+위 기본 기능의 오프라인 Cargo 명령은 최상위 실행 52개 합계로 통과 406, 실패 0, 무시 27이었다. 질문 검색 코퍼스 네 검사와 G073 바깥 여백 저장 회귀도 통과했다. 별도 일반 Windows 릴리스 명령으로 `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`를 빌드했다. `build/rhwp-wrap/three-bae0`의 `cargo.log`, `release.log`, `cargo-exits.log`는 이 새 후보의 결과이며 두 종료 코드는 0이다.

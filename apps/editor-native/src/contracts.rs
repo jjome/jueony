@@ -84,6 +84,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn body_field_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_body_field_value(
         &self, _document: &mut Self::Document, _address: BodyFieldAddress, _value: &str,
     ) -> Result<bool, DocumentError> {

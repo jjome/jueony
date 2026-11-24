@@ -1230,6 +1230,10 @@ impl Document {
         self.inner.body_fields()
     }
 
+    pub fn body_field_view_text(&self, address: BodyFieldAddress) -> Result<&str, BodyFieldError> {
+        self.inner.body_field_view_text(address)
+    }
+
     pub fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
         self.inner.replace_body_field_value(address, value)
     }

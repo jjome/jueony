@@ -79,7 +79,7 @@ pub(crate) fn edit_single_line(
     show_native_text(owner, title, label, original, false, None, false).map(|(text, _)| text)
 }
 
-pub(crate) fn edit_note_text(
+pub(crate) fn edit_tracked_single_line(
     owner: HWND, title: &str, label: &str, original: &str, view: Option<Option<(usize, usize)>>,
 ) -> Result<(Option<String>, Option<(usize, usize)>), StoryDialogError> {
     let (edited, units) = show_native_text(owner, title, label, original, false, view.flatten(), view.is_some())?;
@@ -277,11 +277,15 @@ fn remember_directed_selection(edit: HWND, state: &DialogState) {
         state.directed_selection.set(None);
         return;
     }
-    let start_active = position(start) == Some(caret.x);
-    let end_active = position(end) == Some(caret.x);
-    state.directed_selection.set(match (start_active, end_active) {
-        (true, false) => Some((end, start)),
-        (false, true) => Some((start, end)),
+    let start_x = position(start);
+    let end_x = position(end);
+    state.directed_selection.set(match (start_x, end_x) {
+        (Some(a), Some(b)) if a == caret.x && b != caret.x => Some((end, start)),
+        (Some(a), Some(b)) if a != caret.x && b == caret.x => Some((start, end)),
+        // The native single-line edit can omit the position just after the last UTF-16 unit.
+        (Some(a), None) if end + 1 == state.initial.len() => {
+            Some(if a == caret.x { (end, start) } else { (start, end) })
+        }
         _ => None,
     });
 }

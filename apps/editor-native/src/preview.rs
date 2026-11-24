@@ -1111,6 +1111,27 @@ impl Preview {
         Ok(target.map(|field| (version, field)))
     }
 
+    pub(crate) fn capture_input_field_view(
+        &self, fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField, range: (usize, usize),
+    ) -> Option<jueony_editor_native::view_preferences::input_field_view::InputFieldView> {
+        let (current, target) = self.input_field_at_caret().ok()??;
+        if current != version || &target != field {
+            return None;
+        }
+        jueony_editor_native::view_preferences::input_field_view::InputFieldView::capture(
+            fingerprint, &self.editor, version, field, range,
+        )
+    }
+
+    pub(crate) fn restore_input_field_view(
+        &self, stored: jueony_editor_native::view_preferences::input_field_view::InputFieldView,
+        fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, field: &jueony_editor_native::field_editing::BodyField,
+    ) -> Option<(usize, usize)> {
+        stored.restore(fingerprint, &self.editor, version, field)
+    }
+
     pub(crate) fn replace_input_field_value(
         &mut self, version: DocumentVersion, field: jueony_editor_native::field_editing::BodyField, value: &str,
     ) -> Result<bool, DocumentError> {

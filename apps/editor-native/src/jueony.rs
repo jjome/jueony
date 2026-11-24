@@ -466,6 +466,10 @@ impl Jueony {
         self.host.body_fields(version)
     }
 
+    pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
+        self.host.body_field_view_text(version, address)
+    }
+
     pub fn replace_body_field_value(
         &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
     ) -> Result<DocumentVersion, DocumentError> {

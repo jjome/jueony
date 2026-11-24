@@ -2430,7 +2430,7 @@ impl WindowState {
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
         let opened = self.open_body_note_view(version, address);
-        let edited = crate::story_dialog::edit_note_text(
+        let edited = crate::story_dialog::edit_tracked_single_line(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
         );
@@ -2460,11 +2460,19 @@ impl WindowState {
             return self.set_notice(hwnd, "편집할 하나의 본문 누름틀에 캐럿을 놓으세요.");
         };
         let label = field.name.as_deref().unwrap_or("현재 본문 누름틀");
-        let value = crate::story_dialog::edit_single_line(hwnd, "누름틀 값 편집", label, &field.value);
+        let opened = self.open_input_field_view(version, &field);
+        let value = crate::story_dialog::edit_tracked_single_line(
+            hwnd, "누름틀 값 편집", label, &field.value, opened.as_ref().map(|view| view.range),
+        );
         let _ = unsafe { SetFocus(Some(hwnd)) };
         let value = match value {
-            Ok(Some(value)) => value,
-            Ok(None) => return,
+            Ok((value, range)) => {
+                if let (Some(opened), Some(range)) = (opened, range) {
+                    self.persist_input_field_view(opened, version, &field, range);
+                }
+                let Some(value) = value else { return };
+                value
+            }
             Err(_) => return self.set_notice(hwnd, "누름틀 값 편집 창을 열 수 없습니다."),
         };
         let result = self.preview.borrow_mut().replace_input_field_value(version, field, &value);

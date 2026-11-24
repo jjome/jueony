@@ -120,7 +120,7 @@ fn native_provider_credential_child() {
             owner, ProviderId::HyperClovaChatCompletions, "HCX-005",
             || menu(owner, MenuCommand::ModelHyperClova),
         );
-        assert!(window.state.model_job.borrow().is_none());
+        assert!(!window.state.model_session.has_request());
     });
     assert_eq!(credential_files(), before);
     assert_eq!(WorkspaceStore::open(&folder).unwrap().state(), &before_workspaces);

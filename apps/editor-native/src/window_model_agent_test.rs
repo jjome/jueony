@@ -966,3 +966,7 @@ unsafe extern "system" fn drive_chat_switch(owner: HWND, _: u32, timer: usize, _
         }
     }
 }
+
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_provider_credential_test.rs"]
+mod provider_credential_test;

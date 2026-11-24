@@ -3186,6 +3186,95 @@ fn native_administrative_merged_and_single_cell_selection_is_read_only() {
 }
 
 const PICTURE_BOUNDARY_ROOT: &str = "JUEONY_N015_SYNTHETIC_ROOT";
+const RECTANGLE_BOUNDARY_ROOT: &str = "JUEONY_N015_RECTANGLE_ROOT";
+const RECTANGLE_BOUNDARY_PROBE: &str = "window::window_tabs_test::root_rectangle_boundary_restart_probe";
+const RECTANGLE_BOUNDARY_PREFIX: &str = "jueony-n015-rect-";
+
+#[test]
+fn root_rectangle_boundary_keeps_only_live_single_selection() {
+    on_worker_desktop("root_rectangle_boundary_keeps_only_live_single_selection", || {
+        let scratch = tempfile::Builder::new().prefix(RECTANGLE_BOUNDARY_PREFIX).tempdir().unwrap();
+        exercise_root_rectangle_boundary(scratch.path(), false);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", RECTANGLE_BOUNDARY_PROBE, "--nocapture"])
+            .env(RECTANGLE_BOUNDARY_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+        eprint!("{stderr}");
+    });
+}
+
+#[test]
+fn root_rectangle_boundary_restart_probe() {
+    if std::env::var_os(RECTANGLE_BOUNDARY_ROOT).is_none() { return; }
+    on_worker_desktop(RECTANGLE_BOUNDARY_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(RECTANGLE_BOUNDARY_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(RECTANGLE_BOUNDARY_PREFIX));
+        exercise_root_rectangle_boundary(&root, true);
+    });
+}
+
+fn exercise_root_rectangle_boundary(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{DocumentFormat, open};
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "루트 사각형 검사" }).unwrap();
+    }
+    let mut editor = open();
+    let original = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle-disjoint.hwpx")).unwrap();
+    let replacement = editor.open_document(include_bytes!("../tests/fixtures/basic-rectangle-overlap.hwpx")).unwrap();
+    for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let path = root.join(format!("root-rectangles.{extension}"));
+        let bytes = editor.encode_document(original, format).unwrap();
+        if !restarted { std::fs::write(&path, &bytes).unwrap(); }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile.clone());
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        state.open_document_path(hwnd, path.clone());
+        assert_eq!(state.preview.borrow().file_path(), Some(path.as_path()));
+        assert!(state.preview.borrow().selected_rectangle().is_none());
+        let shape = state.preview.borrow().page().unwrap().basic_rectangle.unwrap();
+        for control in [false, true] {
+            picture_boundary_click(&window, shape.bounds, control);
+            assert_eq!(state.preview.borrow().selected_rectangle().map(|(active, _)| active.owner), Some(shape.owner));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+        }
+        let tab = state.active_document_tab().unwrap();
+        command(hwnd, MenuCommand::NewTab);
+        assert_ne!(state.active_document_tab(), Some(tab));
+        assert!(state.preview.borrow().selected_rectangle().is_none());
+        command(hwnd, MenuCommand::CloseTab);
+        assert_eq!(state.active_document_tab(), Some(tab));
+        assert!(state.preview.borrow().selected_rectangle().is_none());
+        picture_boundary_click(&window, shape.bounds, false);
+        assert_eq!(state.preview.borrow().selected_rectangle().map(|(active, _)| active.owner), Some(shape.owner));
+        assert!(!state.preview.borrow().has_unsaved_changes());
+        if restarted {
+            let changed = editor.encode_document(replacement, format).unwrap();
+            assert_ne!(changed, bytes);
+            std::fs::write(&path, &changed).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert!(state.preview.borrow().selected_rectangle().is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), changed);
+            eprintln!("{format:?}: fresh process started without unsupported selection; click/Ctrl+click, owner, focus and tab order verified; external replacement cleared the last owner");
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        if !restarted { assert_eq!(std::fs::read(&path).unwrap(), bytes); }
+    }
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
 const PICTURE_BOUNDARY_PROBE: &str = "window::window_tabs_test::picture_boundary_restart_probe";
 const PICTURE_BOUNDARY_PREFIX: &str = "jueony-g030-";
 

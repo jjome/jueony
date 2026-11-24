@@ -151,7 +151,7 @@ impl ProviderPort for OpenAiResponses {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
-        self.generate_request(request, None, key, cancellation, timeout)
+        self.generate_with_usage(request, key, cancellation, timeout).map(|(outcome, _)| outcome)
     }
 
     fn generate_with_references(
@@ -162,11 +162,17 @@ impl ProviderPort for OpenAiResponses {
         cancellation: &Cancellation,
         timeout: Duration,
     ) -> Result<GenerationOutcome, ModelFailure> {
-        self.generate_request(request, Some(references), key, cancellation, timeout)
+        self.generate_request(request, Some(references), key, cancellation, timeout).map(|(outcome, _)| outcome)
     }
 }
 
 impl OpenAiResponses {
+    pub fn generate_with_usage(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
+        self.generate_request(request, None, key, cancellation, timeout)
+    }
+
     fn generate_request(
         &self,
         request: GenerationRequest<'_>,
@@ -174,7 +180,7 @@ impl OpenAiResponses {
         key: &ApiKey,
         cancellation: &Cancellation,
         timeout: Duration,
-    ) -> Result<GenerationOutcome, ModelFailure> {
+    ) -> Result<(GenerationOutcome, super::OpenAiUsage), ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
@@ -191,9 +197,11 @@ impl OpenAiResponses {
         };
         let payload = serde_json::to_vec(&request_payload(&request, input)).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_json(self.endpoint, request.selection, key, payload, &budget)?;
-        let text = decode_text(&response)?;
+        let json: Value = serde_json::from_slice(&response).map_err(|_| ModelFailure::InvalidResponse)?;
+        let text = decode_text(&json)?;
+        let usage = super::OpenAiUsage::from_response(&json);
         budget.remaining()?;
-        Ok(GenerationOutcome { selection: request.selection.clone(), text })
+        Ok((GenerationOutcome { selection: request.selection.clone(), text }, usage))
     }
 }
 
@@ -207,8 +215,7 @@ fn request_payload(request: &GenerationRequest<'_>, input: Value) -> Value {
     })
 }
 
-fn decode_text(bytes: &[u8]) -> Result<String, ModelFailure> {
-    let response: Value = serde_json::from_slice(bytes).map_err(|_| ModelFailure::InvalidResponse)?;
+fn decode_text(response: &Value) -> Result<String, ModelFailure> {
     match response["status"].as_str() {
         Some("completed") => {}
         Some("incomplete" | "in_progress" | "queued") => return Err(ModelFailure::Incomplete),
@@ -270,10 +277,10 @@ mod preflight_tests {
             "status": "completed",
             "output": [{"type": "message", "role": "assistant", "status": "completed",
                 "content": [{"type": "output_text", "text": "한글 응답"}]}]
-        }).to_string();
-        assert_eq!(decode_text(response.as_bytes()).unwrap(), "한글 응답");
-        assert_eq!(decode_text(br#"{"status":"incomplete"}"#), Err(ModelFailure::Incomplete));
-        assert_eq!(decode_text(br#"{"status":"completed","output":[{"type":"function_call"}]}"#),
+        });
+        assert_eq!(decode_text(&response).unwrap(), "한글 응답");
+        assert_eq!(decode_text(&json!({"status":"incomplete"})), Err(ModelFailure::Incomplete));
+        assert_eq!(decode_text(&json!({"status":"completed","output":[{"type":"function_call"}]})),
             Err(ModelFailure::InvalidResponse));
     }
 }

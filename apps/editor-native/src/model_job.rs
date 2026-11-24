@@ -343,10 +343,10 @@ impl ModelJob {
     }
 }
 
-pub(crate) const BODY_CANDIDATE_INPUT_CHARS: usize = 12_000;
+pub(crate) use jueony_editor_native::model_runtime::BODY_CANDIDATE_INPUT_CHARS;
 
 pub(crate) fn body_candidate_input_fits(rounds: usize, prompt: &str) -> bool {
-    (2..=3).contains(&rounds) && prompt.chars().count() <= BODY_CANDIDATE_INPUT_CHARS / rounds
+    jueony_editor_native::model_runtime::check_candidate_input(rounds, prompt).is_ok()
 }
 
 fn collect_body_candidates(
@@ -356,7 +356,9 @@ fn collect_body_candidates(
     if !body_candidate_input_fits(rounds, request.prompt) {
         return Err(ModelFailure::InvalidPrompt);
     }
-    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    use jueony_editor_native::model_runtime::{BODY_CANDIDATE_TIME_LIMIT, remaining_candidate_time};
+    let started = std::time::Instant::now();
+    let deadline = started + BODY_CANDIDATE_TIME_LIMIT;
     let mut candidates = Vec::with_capacity(rounds);
     for round in 0..rounds {
         let permit = if round == 0 { None } else {
@@ -366,8 +368,7 @@ fn collect_body_candidates(
         if cancellation.is_cancelled() {
             return Err(ModelFailure::Cancelled);
         }
-        let remaining = deadline.checked_duration_since(std::time::Instant::now())
-            .ok_or(ModelFailure::TimedOut)?;
+        let remaining = remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
         if permit.is_some_and(|permit| !permit.consume(cancellation)) {
             return Ok(None);
         }
@@ -381,9 +382,7 @@ fn collect_body_candidates(
         }
         candidates.push(candidate);
     }
-    if std::time::Instant::now() >= deadline {
-        return Err(ModelFailure::TimedOut);
-    }
+    remaining_candidate_time(started.elapsed()).map_err(|_| ModelFailure::TimedOut)?;
     Ok(Some(candidates))
 }
 

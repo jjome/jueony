@@ -848,3 +848,6 @@ fn decode(bytes: &[u8], document: bool) -> Result<Snapshot, ViewPreferencesError
 #[cfg(test)]
 #[path = "view_preferences_tests.rs"]
 mod tests;
+
+#[path = "view_preferences_recent_fonts.rs"]
+pub mod recent_fonts;

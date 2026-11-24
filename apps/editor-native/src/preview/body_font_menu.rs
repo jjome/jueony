@@ -5,7 +5,7 @@ use windows::{
     Win32::{
         Foundation::HWND,
         UI::WindowsAndMessaging::{
-            AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_STRING,
+            AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_SEPARATOR, MF_STRING,
             TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu,
         },
     },
@@ -13,6 +13,14 @@ use windows::{
 };
 
 use super::Preview;
+use jueony_editor_native::view_preferences::recent_fonts::{RecentFont, RecentFonts};
+
+const DISPLAY_OPTIONS: usize = (u16::MAX as usize) + 2;
+
+pub(crate) enum BodyFontChoice {
+    Declaration(u16),
+    DisplayOptions,
+}
 
 pub(crate) struct BodyFontMenu {
     owner: Arc<()>,
@@ -50,23 +58,25 @@ impl Preview {
         })
     }
 
-    pub(crate) fn apply_body_font_menu(&mut self, captured: BodyFontMenu, declaration: u16) -> Result<(), DocumentError> {
+    pub(crate) fn apply_body_font_menu(&mut self, captured: BodyFontMenu, declaration: u16) -> Result<Option<RecentFont>, DocumentError> {
         if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
             return Err(DocumentError::StaleVersion);
         }
         if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
             || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
-            || !captured.declarations.iter().any(|(id, _)| *id == declaration)
         {
             return Err(DocumentError::InvalidRange);
         }
+        let (_, name) = captured.declarations.into_iter().find(|(id, _)| *id == declaration)
+            .ok_or(DocumentError::InvalidRange)?;
         let mut ids = captured.source_ids;
         ids[captured.language] = declaration;
         let version = self.editor.set_body_font_ids(captured.version, captured.range, ids)?;
         if version != self.version {
             self.refresh_formatted_body(version);
+            return Ok(Some(RecentFont { language: captured.language, name }));
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -90,9 +100,42 @@ fn build_popup<Id: Copy + Into<u16>>(declarations: &[(Id, String)], current: Opt
 }
 
 impl BodyFontMenu {
+    pub(crate) fn displayed_declarations(&self, recent: &RecentFonts) -> Vec<(u16, String)> {
+        let mut declarations = Vec::with_capacity(self.declarations.len());
+        for name in recent.visible(self.language) {
+            // A name is reusable only when the current document resolves it unambiguously.
+            let mut matches = self.declarations.iter().filter(|(_, candidate)| candidate == name);
+            if let Some((id, _)) = matches.next() {
+                if matches.next().is_none() {
+                    declarations.push((*id, format!("최근 · {name}")));
+                }
+            }
+        }
+        for (id, name) in &self.declarations {
+            if !declarations.iter().any(|(displayed, _)| displayed == id) {
+                declarations.push((*id, name.clone()));
+            }
+        }
+        declarations
+    }
+
     /// Show the selector at screen coordinates without borrowing the Preview.
-    pub(crate) fn choose(&self, window: HWND, screen_x: i32, screen_y: i32) -> WinResult<Option<u16>> {
-        choose_declaration(window, screen_x, screen_y, &self.declarations, self.current)
+    pub(crate) fn choose(
+        &self, window: HWND, screen_x: i32, screen_y: i32, recent: &RecentFonts,
+    ) -> WinResult<Option<BodyFontChoice>> {
+        let popup = build_popup(&self.displayed_declarations(recent), self.current)?;
+        let title: Vec<_> = "최근 글꼴 표시 옵션…".encode_utf16().chain([0]).collect();
+        unsafe {
+            AppendMenuW(popup.0, MF_SEPARATOR, 0, PCWSTR::null())?;
+            AppendMenuW(popup.0, MF_STRING, DISPLAY_OPTIONS, PCWSTR(title.as_ptr()))?;
+        }
+        let choice = unsafe {
+            TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
+        }.0;
+        if choice as usize == DISPLAY_OPTIONS {
+            return Ok(Some(BodyFontChoice::DisplayOptions));
+        }
+        Ok(u16::try_from(choice - 1).ok().map(BodyFontChoice::Declaration))
     }
 }
 

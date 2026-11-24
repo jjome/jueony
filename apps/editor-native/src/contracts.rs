@@ -452,6 +452,8 @@ pub(crate) trait DocumentEngine {
     fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
 
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
+    fn can_edit_nested_table_span(&self, document: &Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool;
+    fn edit_nested_table_span(&self, document: &mut Self::Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> Result<(), DocumentError>;
 
     /// Apply one table-span transaction. Errors preserve the document.
     fn edit_table_span(

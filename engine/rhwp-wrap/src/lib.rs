@@ -1313,6 +1313,13 @@ impl Document {
         self.inner.nested_tables_in_cell(parent)
     }
 
+    /// Check whether the nested table model supports the requested span change.
+    pub fn can_edit_nested_table_span(
+        &self, table: NestedTableAddress, row: u16, column: u16, last_column: Option<u16>,
+    ) -> bool {
+        self.inner.can_edit_nested_table_span(table, row, column, last_column)
+    }
+
     /// Merge adjacent columns of a single row of a nested table.
     pub fn merge_nested_table_cells(
         &mut self, table: NestedTableAddress, row: u16, column: u16, last_column: u16,
@@ -1537,6 +1544,12 @@ impl Document {
     /// Tests for a cell origin in the exact table ownership path.
     pub fn contains_cell_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
         self.inner.view_cell(root, owners, row, column).is_some()
+    }
+
+    /// Identifies a canonical horizontal merge for structural selection.
+    pub fn has_horizontal_cell_span_at(&self, root: TableAddress, owners: &[NestedTableOwner], row: u16, column: u16) -> bool {
+        self.inner.view_cell(root, owners, row, column)
+            .is_some_and(|cell| cell.row_span == 1 && cell.col_span > 1)
     }
 
     /// Reads a plain cell paragraph for caret validation without editing the document.

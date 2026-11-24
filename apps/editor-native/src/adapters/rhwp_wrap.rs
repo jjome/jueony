@@ -404,13 +404,32 @@ pub(crate) fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPa
     }
 }
 
-fn table_pagination_error(error: rhwp_wrap::TableStructureError) -> DocumentError {
+fn table_structure_error(error: rhwp_wrap::TableStructureError) -> DocumentError {
     use rhwp_wrap::TableStructureError::*;
     match error {
         TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
         UnsupportedContent => DocumentError::Unsupported,
         UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
+}
+
+fn nested_span_request(
+    path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+) -> Option<(rhwp_wrap::NestedTableAddress, u16, u16, Option<u16>)> {
+    use crate::model::TableSpanEdit;
+    let [owner] = path.owners() else { return None };
+    let parent = engine_cell(CellParagraph {
+        table: path.root(), row: owner.cell.row, column: owner.cell.column, paragraph: owner.paragraph as usize,
+    });
+    let address = rhwp_wrap::NestedTableAddress { parent, control: owner.control as usize };
+    let (row, column, last_column) = match edit {
+        TableSpanEdit::Merge { start: (row, column), end: (last_row, last_column) } if row == last_row => {
+            (row, column, Some(last_column))
+        }
+        TableSpanEdit::Split { cell: (row, column) } => (row, column, None),
+        _ => return None,
+    };
+    Some((address, row, column, last_column))
 }
 
 impl DocumentEngine for RhwpWrap {
@@ -662,11 +681,11 @@ impl DocumentEngine for RhwpWrap {
     }
 
     fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
-        document.table_pagination(engine_table(table)).map_err(table_pagination_error)
+        document.table_pagination(engine_table(table)).map_err(table_structure_error)
     }
 
     fn set_table_pagination(&self, document: &mut Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError> {
-        document.set_table_pagination(engine_table(table), options).map_err(table_pagination_error)
+        document.set_table_pagination(engine_table(table), options).map_err(table_structure_error)
     }
 
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
@@ -677,6 +696,20 @@ impl DocumentEngine for RhwpWrap {
             TableSpanEdit::Split { cell } => (cell, None),
         };
         document.can_edit_table_span(engine_table(table), start, end)
+    }
+
+    fn can_edit_nested_table_span(&self, document: &Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> bool {
+        nested_span_request(path, edit).is_some_and(|(address, row, column, last)| {
+            document.can_edit_nested_table_span(address, row, column, last)
+        })
+    }
+
+    fn edit_nested_table_span(&self, document: &mut Document, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit) -> Result<(), DocumentError> {
+        let (address, row, column, last) = nested_span_request(path, edit).ok_or(DocumentError::InvalidRange)?;
+        match last {
+            Some(last) => document.merge_nested_table_cells(address, row, column, last),
+            None => document.split_nested_table_cell(address, row, column),
+        }.map_err(table_structure_error)
     }
 
     fn edit_table_span(

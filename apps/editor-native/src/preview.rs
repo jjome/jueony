@@ -1152,9 +1152,13 @@ impl Preview {
             self.set_cell_selection(caret, caret.byte)?;
             PointerPosition::Cell(caret)
         } else if let Some((path, location, caret)) = self.nested_cell_hit(x, y) {
-            self.publish_cell_view(CellViewFocus {
-                version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
-            })?;
+            if matches!(location, CellViewLocation::Block { .. }) {
+                self.set_cell_view(path, location)?;
+            } else {
+                self.publish_cell_view(CellViewFocus {
+                    version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+                })?;
+            }
             PointerPosition::CellView
         } else if let Some(region) = self.page.as_ref()?.merged_cell_at(x, y).copied() {
             let caret = TextPosition { paragraph: region.table.anchor, byte: 0 };
@@ -1525,10 +1529,28 @@ impl Preview {
     }
 
     pub(crate) fn can_edit_table_span(&self, split: bool) -> bool {
+        if let Some((path, edit)) = self.nested_table_span_request(split) {
+            return self.editor.can_edit_nested_table_span(self.version, path, edit);
+        }
         self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
     }
 
     pub(crate) fn edit_table_span(&mut self, split: bool) {
+        if let Some((path, edit)) = self.nested_table_span_request(split) {
+            let path = path.clone();
+            let Ok(version) = self.editor.edit_nested_table_span(self.version, &path, edit) else {
+                return self.show_notice("현재 중첩 표의 셀을 병합하거나 나눌 수 없습니다.");
+            };
+            let (row, column) = match edit {
+                TableSpanEdit::Merge { start, .. } => start,
+                TableSpanEdit::Split { cell } => cell,
+            };
+            let caret = TextPosition { paragraph: path.root().anchor, byte: 0 };
+            self.apply_edit(Ok(EditReceipt { version, caret }));
+            let cell = CellCoordinate { row, column };
+            self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell });
+            return;
+        }
         let Some((table, edit)) = self.table_span_request(split) else {
             return self.show_notice("편집할 셀 또는 병합 범위를 선택하세요.");
         };
@@ -1544,6 +1566,27 @@ impl Preview {
             )),
             TableSpanEdit::Split { .. } => None,
         };
+    }
+
+    fn nested_table_span_request(&self, split: bool) -> Option<(&CellTablePath, TableSpanEdit)> {
+        let focus = self.active_cell_view()?;
+        if focus.path.owners().len() != 1 {
+            return None;
+        }
+        let edit = match (split, focus.location) {
+            (true, CellViewLocation::Caret { cell, .. }) => TableSpanEdit::Split { cell: (cell.row, cell.column) },
+            (true, CellViewLocation::Block { anchor, focus }) if anchor == focus => {
+                TableSpanEdit::Split { cell: (anchor.row, anchor.column) }
+            }
+            (false, CellViewLocation::Block { anchor, focus }) if anchor.row == focus.row && anchor.column != focus.column => {
+                TableSpanEdit::Merge {
+                    start: (anchor.row, anchor.column.min(focus.column)),
+                    end: (anchor.row, anchor.column.max(focus.column)),
+                }
+            }
+            _ => return None,
+        };
+        Some((&focus.path, edit))
     }
 
     pub(crate) fn move_table_cell(&mut self, backwards: bool) {

@@ -574,6 +574,19 @@ impl Host {
         self.editing.edit_table_span(doc, version, table, edit)
     }
 
+    pub(crate) fn can_edit_nested_table_span(
+        &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_edit_nested_table_span(document, path, edit))
+    }
+
+    pub(crate) fn edit_nested_table_span(
+        &mut self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.edit_nested_table_span(doc, version, path, edit)
+    }
+
     pub(crate) fn insert_table_column(
         &mut self,
         version: DocumentVersion,

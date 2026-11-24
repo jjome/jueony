@@ -11,6 +11,7 @@ const EDITION_SCORE_BAND: u32 = 128;
 struct Edition {
     date: Option<(u16, u8, u8)>,
     superseded: bool,
+    revision: Option<u32>,
 }
 
 impl Edition {
@@ -20,9 +21,18 @@ impl Edition {
             let Some((key, value)) = field.split_once(':') else { continue };
             let value = value.trim();
             match key.trim().to_ascii_lowercase().as_str() {
-                "작성일" | "발행일" | "개정일" | "published" | "revised" => {
-                    found = true;
-                    self.date = self.date.max(date(value));
+                "작성일" | "발행일" | "개정일" | "수정일" | "published" | "revised" | "last modified" => {
+                    if let Some(value) = date(value) {
+                        found = true;
+                        self.date = self.date.max(Some(value));
+                    }
+                }
+                "버전" | "개정 번호" | "version" | "revision" => {
+                    let version = value.trim_start_matches(['v', 'V']).trim();
+                    if let Ok(number) = version.parse::<u32>() {
+                        found = true;
+                        self.revision = self.revision.max(Some(number));
+                    }
                 }
                 "상태" | "status" => {
                     found = true;
@@ -37,16 +47,22 @@ impl Edition {
 }
 
 fn date(value: &str) -> Option<(u16, u8, u8)> {
-    let bytes = value.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-'
-        || !bytes.iter().enumerate().all(|(i, byte)| i == 4 || i == 7 || byte.is_ascii_digit())
-    {
+    if !value.chars().all(|c| c.is_ascii_digit() || matches!(c, '-' | '.' | '/' | ' ' | '년' | '월' | '일')) {
         return None;
     }
-    let year = value[..4].parse().ok()?;
-    let month = value[5..7].parse().ok()?;
-    let day = value[8..].parse().ok()?;
-    (year > 0 && (1..=12).contains(&month) && (1..=31).contains(&day)).then_some((year, month, day))
+    let mut fields = value.split(|c: char| !c.is_ascii_digit()).filter(|field| !field.is_empty());
+    let year_text = fields.next()?;
+    if year_text.len() != 4 { return None }
+    let year: u16 = year_text.parse().ok()?;
+    let month: u8 = fields.next()?.parse().ok()?;
+    let day: u8 = fields.next()?.parse().ok()?;
+    let max_day = match month {
+        2 => if year.is_multiple_of(400) || (year.is_multiple_of(4) && !year.is_multiple_of(100)) { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return None,
+    };
+    (year > 0 && day > 0 && day <= max_day && fields.next().is_none()).then_some((year, month, day))
 }
 
 fn terms(text: &str) -> impl Iterator<Item = (&str, usize)> {
@@ -63,6 +79,9 @@ fn terms(text: &str) -> impl Iterator<Item = (&str, usize)> {
         let stem = stem.strip_suffix(['년', '월', '일'])
             .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
             .unwrap_or(stem);
+        let stem = stem.strip_suffix('일')
+            .filter(|base| base.chars().count() >= 2 && base.chars().all(|ch| ('가'..='힣').contains(&ch)))
+            .unwrap_or(stem);
         (stem.chars().take(2).count() == 2).then_some((stem, offset))
     })
 }
@@ -73,7 +92,7 @@ fn query_terms(query: &str) -> Vec<String> {
         .filter(|word| {
             !matches!(word.as_str(), "현재" | "최신" | "최신본" | "현행" | "이전" | "구본" | "초안" | "어떤" |
                 "어느" | "알려" | "주세" | "주세요" | "얼마" | "얼마인가요" | "언제" |
-                "언제인가요" | "언제였나요" | "무엇" | "가요" | "몇회" | "해당" | "올해" | "확정된" | "시행" | "항목" | "금액" | "총액" | "사용하" | "알려주")
+                "언제인가요" | "언제였나요" | "무엇" | "가요" | "몇회" | "해당" | "올해" | "확정된" | "시행" | "항목" | "금액" | "총액" | "절차" | "사용하" | "알려주")
                 && seen.insert(word.clone())
         }).take(MAX_TERMS).collect()
 }
@@ -152,6 +171,11 @@ impl ReferenceIndex {
         let weight = |bits: u32| frequency.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0)
             .map(|(_, n)| (1024 / (*n + 1).pow(2)).max(1)).sum::<u32>();
 
+        // Terms shared by a majority of the selected sources give weak evidence
+        // of the requested detail, even when several match a title.
+        let distinctive = frequency.iter().enumerate()
+            .filter(|(_, count)| **count <= (docs.len() as u32).div_ceil(2).max(2))
+            .fold(0, |bits, (i, _)| bits | 1 << i);
         let mut ranked = Vec::new();
         for (id, item, edition, coverage, blocks, rows) in docs {
             // Require two distinct terms and at least three quarters of the meaningful query terms.
@@ -161,6 +185,7 @@ impl ReferenceIndex {
                 continue;
             }
             let mut passages = Vec::new();
+            let mut strongest_context = 0;
             for (i, block) in item.blocks.iter().enumerate() {
                 let (metadata, direct) = blocks[i];
                 if metadata { continue }
@@ -172,9 +197,14 @@ impl ReferenceIndex {
                 let score = weight(direct) * 2 + weight(context)
                     + u32::from(row.is_some() && block.text.chars().any(|c| c.is_numeric())) * 64;
                 if score >= MIN_PASSAGE_SCORE {
+                    let local = direct | context;
+                    if local & distinctive != 0 && local.count_ones() >= 2 {
+                        strongest_context = strongest_context.max(weight(local));
+                    }
                     passages.push((Reverse(score), i));
                 }
             }
+
             passages.sort_unstable();
             let Some(&(Reverse(best), _)) = passages.first() else { continue };
             // Apply explicit edition requests only to documents that passed both evidence floors.
@@ -182,13 +212,23 @@ impl ReferenceIndex {
             let edition_penalty = (latest && edition.superseded) || (historical && !edition.superseded);
             let date = edition.date;
             let date_key = if historical { date.map(|(y, m, d)| (u16::MAX - y, 12 - m, 31 - d)) } else { date };
-            ranked.push((edition_penalty, Reverse((weight(coverage) + best) / EDITION_SCORE_BAND), Reverse(edition.superseded == historical),
-                Reverse(date_key), id, item, passages));
+            let revision = edition.revision.map(|number| if historical { u32::MAX - number } else { number });
+            let relevance = weight(coverage) + best + strongest_context;
+            let key = (edition_penalty, Reverse(relevance / EDITION_SCORE_BAND),
+                Reverse(edition.superseded == historical), Reverse(date_key), Reverse(revision), Reverse(relevance));
+            ranked.push((key, id, item, passages));
         }
-        ranked.sort_by_key(|entry| (entry.0, entry.1, entry.2, entry.3));
+        // If the requested qualification is absent from the selected corpus,
+        // a sole matching passage is insufficient to corroborate it.
+        if let [(_, _, _, passages)] = ranked.as_slice()
+            && passages.len() == 1 && query.len() >= 5 && frequency[query.len() - 2..].contains(&0)
+        {
+            return Ok(ReferenceMatches { citations: Vec::new(), has_more: false });
+        }
+        ranked.sort_by_key(|entry| entry.0);
         let mut citations = Vec::new();
         let mut has_more = false;
-        for (_, _, _, _, id, item, passages) in ranked {
+        for (_, id, item, passages) in ranked {
             has_more |= passages.len() > PER_DOCUMENT_LIMIT;
             for (_, block) in passages.into_iter().take(PER_DOCUMENT_LIMIT) {
                 if citations.len() == MAX_MATCHES {

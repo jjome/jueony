@@ -166,6 +166,61 @@ fn reopen_structure(path: &Path) -> Vec<PageStructure> {
     document_structure(&editor, version)
 }
 
+#[test]
+fn g071_hwp_following_table_keeps_occupied_flow_after_native_cell_edit() {
+    for (name, bytes, expected_hash) in [
+        ("two", include_bytes!("fixtures/g071-following-two.hwp").as_slice(),
+            "24a67d97f6d0a05fda6530afcba781d5114b19c76d30726d2637ffd1f3b25eb6"),
+        ("long", include_bytes!("fixtures/g071-following-long.hwp").as_slice(),
+            "afac22c9e279e66dbb1b398563b155b7d70077d93cadcea5389eb44da33a2c79"),
+    ] {
+        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected_hash);
+        let scratch = tempfile::tempdir().unwrap();
+        let original = scratch.path().join("legacy.hwp");
+        let working = scratch.path().join("work.hwp");
+        fs::write(&original, bytes).unwrap();
+        fs::write(&working, bytes).unwrap();
+        let mut editor = open();
+        let current = editor.open_file(working.clone()).unwrap();
+        let first = editor.tables(current, Paragraph { section: 0, index: 1 }).unwrap()[0];
+        let second = editor.tables(current, Paragraph { section: 0, index: 2 }).unwrap()[0];
+        let left = CellParagraph { table: first, row: 0, column: 0, paragraph: 0 };
+        let right = CellParagraph { table: second, row: 0, column: 0, paragraph: 0 };
+        let prior_left = editor.cell_paragraph(current, left).unwrap().to_owned();
+        let prior_right = editor.cell_paragraph(current, right).unwrap().to_owned();
+        let before = document_structure(&editor, current);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].tables.len(), 2);
+        let extra = "후속 흐름 확인 ".repeat(8);
+        let edited = editor.replace_cell_text(ReplaceCellText {
+            version: current,
+            range: CellTextRange { paragraph: left, bytes: prior_left.len()..prior_left.len() },
+            replacement: &extra,
+        }).unwrap().version;
+        assert_eq!(editor.cell_paragraph(edited, left).unwrap(), prior_left + &extra);
+        assert_eq!(editor.cell_paragraph(edited, right).unwrap(), prior_right);
+        let expected = document_structure(&editor, edited);
+        assert_eq!(expected.len(), 1);
+        assert_eq!(expected[0].tables.len(), 2);
+        let lead = expected[0].tables[0];
+        let follow = expected[0].tables[1];
+        assert!(lead[3] > before[0].tables[0][3], "{name}: edit must expand occupied space");
+        assert!(follow[1] > before[0].tables[1][1], "{name}: the following table must move");
+        assert!(follow[1] >= lead[1] + lead[3], "{name}: following table overlaps occupied flow");
+        assert_eq!(fs::read(&working).unwrap(), bytes);
+        editor.save_document(edited).unwrap();
+        assert_eq!(reopen_structure(&working), expected, "{name}: first disk readback");
+        let mut reopened = open();
+        let saved = reopened.open_file(working.clone()).unwrap();
+        reopened.save_document(saved).unwrap();
+        assert_eq!(reopen_structure(&working), expected, "{name}: repeated disk readback");
+        assert_eq!(fs::read(original).unwrap(), bytes);
+        eprintln!("{name}: fixture {expected_hash}, saved {:x}, structure {:x}, first {:?}, second {:?}",
+            Sha256::digest(fs::read(working).unwrap()),
+            Sha256::digest(serde_json::to_vec(&expected).unwrap()), lead, follow);
+    }
+}
+
 fn assert_nested_page(structure: &[PageStructure]) {
     assert_eq!(structure.len(), 2);
     assert_eq!(structure[0].tables.len(), 2);

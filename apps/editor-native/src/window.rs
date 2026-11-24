@@ -379,6 +379,7 @@ struct WindowState {
     document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
     paint_error: Cell<Option<HRESULT>>,
+    user_style_shortcuts: RefCell<Option<jueony_editor_native::user_style_shortcuts::UserStyleShortcuts>>,
     file_prompt: Cell<bool>,
     text_drag: Cell<Option<TextDrag>>,
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -499,6 +500,7 @@ impl Window {
             document_view: RefCell::new(None),
             first_frame: Cell::new(false),
             paint_error: Cell::new(None),
+            user_style_shortcuts: RefCell::new(None),
             file_prompt: Cell::new(false),
             text_drag: Cell::new(None),
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -814,6 +816,7 @@ impl WindowState {
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
             MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
+            MenuCommand::UserStyleShortcuts => self.configure_user_style_shortcut(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),

@@ -1390,6 +1390,15 @@ impl Document {
         self.inner.paragraph_style_basics(id)
     }
 
+    /// Verifies the requested fields against one existing paragraph style.
+    /// The seven font names use the document's language order. Success certifies
+    /// only these fields, and does not authorize importing a full definition.
+    pub fn match_paragraph_style_basics(
+        &self, expected: &ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), EditDocumentError> {
+        self.inner.match_paragraph_style_basics(expected, fonts)
+    }
+
     pub fn paragraph_style_declarations(&self) -> Vec<(u8, String)> {
         self.inner.paragraph_style_declarations()
     }

@@ -188,9 +188,14 @@ impl WindowState {
             if preview.workspace_revision != revision || !scope_matches() {
                 return Err(scope_changed);
             }
-            let current = self.preview.borrow().gallery_paragraph_style().ok();
+            let text = {
+                let document = self.preview.borrow();
+                let current = document.gallery_paragraph_style().ok();
+                style_gallery_text(&name, &preview, current.as_ref(),
+                    |style, fonts| document.gallery_fonts_match(style, fonts))
+            };
             crate::story_dialog::inspect_text(hwnd, GALLERY_TITLE,
-                "읽기 전용 · 번호는 프로필의 선언입니다.", &style_gallery_text(&name, &preview, current.as_ref()))
+                "읽기 전용 · 번호는 프로필의 선언입니다.", &text)
                 .map_err(|_| "기관 스타일 프로필 미리보기 창을 열 수 없습니다.")
         })();
         self.file_prompt.set(false);
@@ -517,6 +522,7 @@ fn style_gallery_text(
     workspace: &str,
     preview: &jueony_editor_native::workspaces::StyleGalleryPreview,
     current: Option<&rhwp_wrap::ParagraphStyleBasics>,
+    fonts_match: impl Fn(&rhwp_wrap::ParagraphStyleBasics, &[String; 7]) -> bool,
 ) -> String {
     let mut text = format!(
         "업무: {workspace} ({})\r\n프로필: {} ({})\r\n기관: {}\r\n원본 SHA-256: {}\r\n",
@@ -549,7 +555,11 @@ fn style_gallery_text(
                 (basic.alignment != current.alignment).then(|| format!("정렬 {}", basic.alignment)),
             ].into_iter().flatten().collect::<Vec<_>>();
             if differences.is_empty() {
-                text.push_str("비교한 기본 서식 일치 · 전체 정의는 확인하지 않음\r\n");
+                if fonts_match(current, &basic.fonts) {
+                    text.push_str("일곱 언어 글꼴과 비교한 기본 서식 일치 · 전체 정의는 확인하지 않음\r\n");
+                } else {
+                    text.push_str("비교한 기본 서식 일치 · 글꼴 일치를 확인할 수 없음\r\n");
+                }
             } else {
                 if same_name { text.push_str("같은 이름 · 다른 정의\r\n"); }
                 let _ = write!(text, "프로필의 다른 기본 서식: {}\r\n", differences.join(" · "));
@@ -763,6 +773,20 @@ mod tests {
             ).is_err());
             assert_eq!(scratch_editor.paragraph_style_declarations(scratch_version).unwrap(), scratch_catalog);
             assert_eq!(scratch_editor.paragraph_style(scratch_version, paragraph), Ok(custom));
+            let font_ids = scratch_editor.body_font_ids_at(scratch_version, TextPosition { paragraph, byte: 0 }).unwrap();
+            let fonts = std::array::from_fn::<_, 7, _>(|language| {
+                scratch_editor.font_declarations(scratch_version, language).unwrap().into_iter()
+                    .find(|(id, _)| *id == font_ids[language]).unwrap().1
+            });
+            let shape = &mut gallery["gallery"][0]["package"]["styles"][0];
+            shape["char"]["fontSize"] = serde_json::json!(declared.font_size);
+            shape["char"]["bold"] = serde_json::json!(declared.bold);
+            shape["char"]["fontFamilies"] = serde_json::json!(fonts);
+            let matching = root.path().join("matching.json");
+            std::fs::write(&matching, serde_json::to_vec(&gallery).unwrap()).unwrap();
+            gallery["gallery"][0]["package"]["styles"][0]["char"]["fontFamilies"][0] = serde_json::json!("Unverified Synthetic Font");
+            let unverified = root.path().join("unverified.json");
+            std::fs::write(&unverified, serde_json::to_vec(&gallery).unwrap()).unwrap();
             let file = root.path().join("document.hwpx");
             std::fs::write(&file, &bytes).unwrap();
             let view_dir = profile.ensure().unwrap();
@@ -805,6 +829,8 @@ mod tests {
                 assert!(shown.contains(value), "missing {value} in {shown}");
             }
             assert!(!shown.contains(&format!("{differences} · 정렬")));
+            assert!(pick(&matching, false).unwrap().0.contains("일곱 언어 글꼴과 비교한 기본 서식 일치"));
+            assert!(pick(&unverified, false).unwrap().0.contains("글꼴 일치를 확인할 수 없음"));
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
             assert!(state.preview.borrow().dirty_version().is_none());
             assert_eq!(std::fs::read(file).unwrap(), bytes);

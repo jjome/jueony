@@ -3,9 +3,11 @@ use ::rhwp::model::{
     document::{DocInfo, Section},
     paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
+    style::{Alignment, Font, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
-use ::rhwp::serializer::doc_info::serialize_para_shape;
+use ::rhwp::serializer::doc_info::{
+    serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_tab_def,
+};
 use ::rhwp::DocumentCore;
 
 use super::preservation::{
@@ -204,18 +206,33 @@ impl EngineDocument {
     ) -> Result<u8, EditDocumentError> {
         let from = &source.core.document().doc_info;
         let to = &self.core.document().doc_info;
+        let cross_format = source.opened_format.zip(self.opened_format)
+            .is_some_and(|(from, to)| from != to);
         let (para, chars) = style_shapes(from, style)?;
         let mut para = from.para_shapes[usize::from(para)].clone();
         let mut chars = from.char_shapes[usize::from(chars)].clone();
         if para.head_type != HeadType::None || para.numbering_id != 0
-            || !matching_border(from, to, para.border_fill_id)
-            || !matching_border(from, to, chars.border_fill_id)
+            || !matching_border(from, to, para.border_fill_id, cross_format)
+            || !matching_border(from, to, chars.border_fill_id, cross_format)
         {
             return Err(EditDocumentError::UnsupportedContent);
         }
         let source_tab = from.tab_defs.get(usize::from(para.tab_def_id))
             .ok_or(EditDocumentError::UnsupportedContent)?;
-        para.tab_def_id = existing_shape(&to.tab_defs, source_tab, |tab| tab.raw_data = None)?;
+        if cross_format {
+            if !raw_shape_can_rebuild(&para)
+                || chars.raw_data.as_ref().is_some_and(|raw| *raw != serialize_char_shape(&chars))
+            {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+            para.raw_data = None;
+            chars.raw_data = None;
+        }
+        para.tab_def_id = existing_shape(&to.tab_defs, source_tab, |tab| {
+            if !cross_format || tab.raw_data.as_ref().is_some_and(|raw| *raw == serialize_tab_def(tab)) {
+                tab.raw_data = None;
+            }
+        })?;
         for (slot, id) in chars.font_ids.iter_mut().enumerate() {
             let font = from.font_faces.get(slot).and_then(|fonts| fonts.get(usize::from(*id)))
                 .ok_or(EditDocumentError::UnsupportedContent)?;
@@ -228,10 +245,24 @@ impl EngineDocument {
                 return Err(EditDocumentError::UnsupportedContent);
             }
             let fonts = to.font_faces.get(slot).ok_or(EditDocumentError::UnsupportedContent)?;
-            *id = existing_shape(fonts, font, |_| {})?;
+            *id = existing_shape(fonts, font, |font| {
+                if cross_format { normalize_cross_format_font(font); }
+            })?;
         }
-        let para = existing_shape(&to.para_shapes, &para, |shape| shape.raw_data = None)?;
-        let chars = existing_shape(&to.char_shapes, &chars, |shape| shape.raw_data = None)?;
+        let para = existing_shape(&to.para_shapes, &para, |shape| {
+            if !cross_format || raw_shape_can_rebuild(shape) {
+                shape.raw_data = None;
+            }
+            // The HWP writer and HWPX serializer agree on this native default.
+            if cross_format && shape.attr1 & (3 << 5) == 0 && shape.break_latin_word.is_none() {
+                shape.break_latin_word = Some("KEEP_WORD".to_owned());
+            }
+        })?;
+        let chars = existing_shape(&to.char_shapes, &chars, |shape| {
+            if !cross_format || shape.raw_data.as_ref().is_some_and(|raw| *raw == serialize_char_shape(shape)) {
+                shape.raw_data = None;
+            }
+        })?;
         self.add_paragraph_style(name, para, chars)
     }
 
@@ -554,11 +585,43 @@ fn existing_shape<T: Clone + serde::Serialize>(
         .ok_or(EditDocumentError::UnsupportedContent)
 }
 
-fn matching_border(from: &DocInfo, to: &DocInfo, id: u16) -> bool {
+fn normalize_cross_format_font(font: &mut Font) {
+    if font.raw_data.as_ref().is_some_and(|raw| *raw == serialize_face_name(font)) {
+        font.raw_data = None;
+    }
+    if font.hwpx_type_origin.as_ref().and_then(|origin| origin.native_type()) == Some(font.alt_type) {
+        font.hwpx_type_origin = None;
+    }
+}
+
+fn matching_border(from: &DocInfo, to: &DocInfo, id: u16, cross_format: bool) -> bool {
+    use ::rhwp::model::style::{BorderFill, FillType};
+
+    let fingerprint = |original: &BorderFill| {
+        let mut border = original.clone();
+        if cross_format {
+            if border.raw_data.as_ref().is_some_and(|raw| *raw == serialize_border_fill(original)) {
+                border.raw_data = None;
+            }
+            let fill = &mut border.fill;
+            // HWP records a transparent, unpatterned color as solid; HWPX
+            // represents the same sentinel brush with no active fill.
+            if matches!(fill.fill_type, FillType::None | FillType::Solid)
+                && fill.alpha == 0 && fill.gradient.is_none()
+                && fill.image.is_none() && fill.solid.as_ref().is_some_and(|solid| {
+                    solid.background_color == u32::MAX && solid.pattern_type == -1
+                })
+            {
+                fill.fill_type = FillType::None;
+                fill.solid = None;
+            }
+        }
+        record_digest(&border)
+    };
     let Some(index) = id.checked_sub(1).map(usize::from) else { return true };
     from.border_fills.get(index).zip(to.border_fills.get(index)).is_some_and(|(from, to)| {
         from.fill.image.is_none() && from.fill.fill_type != ::rhwp::model::style::FillType::Image
-            && record_digest(from) == record_digest(to)
+            && fingerprint(from) == fingerprint(to)
     })
 }
 
@@ -639,6 +702,40 @@ mod tests {
         0, 2, 31, 63, 212, 17, 101, 144, 0, 0, 0, 0,
         73, 69, 78, 68, 174, 66, 96, 130,
     ];
+
+    #[test]
+    fn cross_format_style_reuses_target_resources_without_ignoring_mismatches() {
+        for (source_format, target_format) in [
+            (DocumentFormat::Hwp, DocumentFormat::Hwpx), (DocumentFormat::Hwpx, DocumentFormat::Hwp),
+        ] {
+            let blank = EngineDocument::create(NewDocument::default()).unwrap();
+            let mut source = EngineDocument::open(&blank.encode(source_format).unwrap()).unwrap();
+            let mut target = EngineDocument::open(&blank.encode(target_format).unwrap()).unwrap();
+            let (para, chars) = style_shapes(&source.core.document().doc_info, 0).unwrap();
+            let resources = &mut source.core.document_mut().doc_info;
+            let original_para = resources.para_shapes[usize::from(para)].clone();
+            resources.para_shapes[usize::from(para)].break_latin_word = Some("HYPHENATION".into());
+            let before = target.encode(target_format).unwrap();
+            assert_eq!(target.import_paragraph_style(&source, 0, "거절"), Err(EditDocumentError::UnsupportedContent));
+            assert!(target.encode(target_format).unwrap() == before);
+            let resources = &mut source.core.document_mut().doc_info;
+            resources.para_shapes[usize::from(para)] = original_para;
+            let font_id = resources.char_shapes[usize::from(chars)].font_ids[0];
+            let font = &mut resources.font_faces[0][usize::from(font_id)];
+            let original_font = font.clone();
+            font.hwpx_type_origin = Some(::rhwp::model::style::FontTypeOrigin::Unrecognized("UNKNOWN".into()));
+            assert_eq!(target.import_paragraph_style(&source, 0, "거절"), Err(EditDocumentError::UnsupportedContent));
+            source.core.document_mut().doc_info.font_faces[0][usize::from(font_id)] = original_font;
+            let expected = style_shapes(&target.core.document().doc_info, 0).unwrap();
+            let id = target.import_paragraph_style(&source, 0, "교차 이식").unwrap();
+            let mut reopened = EngineDocument::open(&target.encode(target_format).unwrap()).unwrap();
+            assert_eq!(style_shapes(&reopened.core.document().doc_info, id), Ok(expected));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(0));
+            assert!(reopened.set_body_paragraph_style(BODY, id).unwrap().changed);
+            let applied = EngineDocument::open(&reopened.encode(target_format).unwrap()).unwrap();
+            assert_eq!(applied.body_paragraph_style(BODY), Ok(id));
+        }
+    }
 
     #[test]
     fn imported_style_remaps_colliding_font_tab_and_shape_ids() {

@@ -203,6 +203,8 @@ enum FileCommand {
     EditBodyInputField,
     EditBodyMemo,
     DeleteBodyMemo,
+    FindBodyMemo,
+    MoveBodyMemo { forward: bool },
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     EditTextBox,
@@ -649,6 +651,9 @@ impl WindowState {
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
             MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
             MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
+            MenuCommand::FindBodyMemo => self.run_file_command(hwnd, FileCommand::FindBodyMemo),
+            MenuCommand::PreviousBodyMemo => self.run_file_command(hwnd, FileCommand::MoveBodyMemo { forward: false }),
+            MenuCommand::NextBodyMemo => self.run_file_command(hwnd, FileCommand::MoveBodyMemo { forward: true }),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -1869,6 +1874,8 @@ impl WindowState {
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
             FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
+            FileCommand::FindBodyMemo => self.find_body_memo(hwnd),
+            FileCommand::MoveBodyMemo { forward } => self.navigate_body_memo(hwnd, None, forward),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
@@ -2092,6 +2099,46 @@ impl WindowState {
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
+        }
+    }
+
+    fn find_body_memo(&self, hwnd: HWND) {
+        let source = self.preview.borrow().body_insertion();
+        let Ok(source) = source else {
+            return self.set_notice(hwnd, "본문에 캐럿을 놓고 메모를 찾으세요.");
+        };
+        let query = crate::story_dialog::edit_single_line(
+            hwnd, "본문 메모 찾기", "메모 내용 또는 작성자에 포함된 텍스트", "",
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        match query {
+            Ok(Some(query)) if !query.trim().is_empty() => {
+                if self.preview.borrow().body_insertion() != Ok(source) {
+                    return self.set_notice(hwnd, "본문 위치가 바뀌어 메모 찾기를 적용할 수 없습니다.");
+                }
+                self.navigate_body_memo(hwnd, Some(&query), true);
+            }
+            Ok(Some(_)) => self.set_notice(hwnd, "찾을 메모 내용이나 작성자를 입력하세요."),
+            Ok(None) => {}
+            Err(_) => self.set_notice(hwnd, "메모 찾기 창을 열 수 없습니다."),
+        }
+    }
+
+    fn navigate_body_memo(&self, hwnd: HWND, query: Option<&str>, forward: bool) {
+        let result = self.preview.borrow_mut().navigate_body_memo(query, forward);
+        match result {
+            Ok(Some(bounds)) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.reveal_search_match(hwnd, bounds.page_index, [bounds; 2]);
+                self.refresh_file_view(hwnd);
+            }
+            Ok(None) => self.set_notice(hwnd, match query {
+                Some(_) => "일치하는 본문 메모가 없습니다.",
+                None if forward => "다음 본문 메모가 없습니다.",
+                None => "이전 본문 메모가 없습니다.",
+            }),
+            Err(_) => self.set_notice(hwnd, "본문 메모의 위치를 하나로 확인할 수 없습니다."),
         }
     }
 
@@ -2374,19 +2421,48 @@ impl WindowState {
     }
 
     fn open_macro_library(&self, hwnd: HWND) {
+        self.open_macro_library_in(hwnd, ProfileDirectory::for_current_user(ProfileArea::Workspaces));
+    }
+
+    fn open_macro_library_in(&self, hwnd: HWND, profile: std::result::Result<ProfileDirectory, ProfileError>) {
         let result = (|| -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
-            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+            let profile = profile?;
             let directory = profile.existing()?.ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
             let mut workspaces = WorkspaceStore::open(&directory)?;
             let revision = workspaces.state().revision();
             let active = workspaces.state().active_workspace().and_then(|id| workspaces.state().workspace(id))
                 .ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
             let workspace = active.id();
-            let location = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions)?;
+            let location = profile.with_area(ProfileArea::MacroDefinitions);
             let store = location.existing()?.map(|path| MacroStore::open(&path)).transpose()?;
             let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions)? else { return Ok(None) };
             match action {
+                MacroLibraryAction::ImportDefinition => {
+                    use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
+                    let Some(source) = file_dialog::open_macro_export(hwnd).map_err(|error| error.to_string())?
+                        else { return Ok(None) };
+                    let preview = MacroStore::preview_definition_export(&source, workspace)?;
+                    let count = preview.names().count();
+                    let mut summary = format!("업무: {}\n가져올 정의: {count}개", active.name());
+                    for name in preview.names().take(8) {
+                        summary.push_str("\n");
+                        summary.extend(name.chars().take(60));
+                    }
+                    summary.push_str("\n\n기존 정의 파일이 없는 경우에만 가져옵니다.");
+                    let summary: Vec<_> = summary.encode_utf16().chain([0]).collect();
+                    let choice = unsafe { MessageBoxW(Some(hwnd), PCWSTR(summary.as_ptr()),
+                        w!("이전 반복 치환 정의 미리 보기"), MB_OKCANCEL | MB_DEFBUTTON2) };
+                    if choice.0 == 0 {
+                        return Err(Error::from_thread().into());
+                    }
+                    if choice != IDOK {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    MacroStore::open(&location.ensure()?)?.import_definition_export(&source, workspace, &preview)?;
+                    Ok(Some("이 업무의 이전 반복 치환 정의를 가져왔습니다."))
+                }
                 MacroLibraryAction::NewDefinition => {
                     let Some(definition) = read_macro_definition(hwnd)? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;

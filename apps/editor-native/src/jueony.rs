@@ -648,6 +648,14 @@ impl Jueony {
         self.host.set_body_font_ids(version, range, font_ids)
     }
 
+    /// Write the selected style as a declaration in a new, blank HWPX document.
+    /// The selected paragraph style must use resources equivalent to those in a blank document.
+    pub fn export_paragraph_style_copy(
+        &self, version: DocumentVersion, style: u8, name: &str, path: std::path::PathBuf,
+    ) -> Result<(SaveReceipt, u8), FileError> {
+        self.host.export_paragraph_style_copy(version, style, name, path)
+    }
+
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.host.encode(version, format)
     }

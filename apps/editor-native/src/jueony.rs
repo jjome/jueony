@@ -20,6 +20,10 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(windows)]
+#[path = "user_style_shortcuts.rs"]
+pub mod user_style_shortcuts;
+
 pub struct Jueony {
     host: Host,
     identity: Arc<()>,

@@ -23,8 +23,10 @@ $env:LOCALAPPDATA = (New-Item -ItemType Directory -Force "$dir/profile").FullNam
 
 공개 편집 포트의 양형식 원자적 적용과 다단 구역 거절 시험 `whole_document_setup_is_one_edit_and_rejects_changes_to_multicolumn_sections`도 통과했다. 로그는 `build/rhwp-wrap/native-six/page-setup-host.log`다.
 
-격리 Cargo 홈과 타깃 디렉터리에서 다음 명령을 실행했다. 로그는 `build/rhwp-wrap/native-six/cargo-full.log`다.
+격리 Cargo 홈, 타깃, 임시 프로필 및 임시 파일 경로에서 전체 편집기 릴리스 시험을 실행했다. 첫 기본 병렬 실행은 기존 다단·구역 합치기 시험의 창 클래스 충돌 `0x80070582`로 멈췄다. 단일 시험 스레드의 샌드박스 실행에서는 해당 시험이 통과했으나 합성 NTFS ACL 거절이 오류 5를 돌려주지 않았다. 실제 Windows ACL을 적용할 수 있는 권한으로 임시 경로를 분리해 같은 단일 스레드 명령을 실행했고, 모든 기본 시험 대상과 문서 시험이 성공했다. 자체적으로 무시된 시험은 기본 항목에 산입하지 않았다.
+
+원본 로그는 `build/rhwp-wrap/native-six/cargo-full.log`, 직렬 샌드박스 로그는 `cargo-full-serial.log`, 최종 직렬 로그는 `cargo-full-native.log`다.
 
 ```powershell
-cargo test --release --locked --offline --jobs 3 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/native-six/cargo-target
+cargo test --release --locked --offline --jobs 3 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/native-six/cargo-target -- --test-threads=1
 ```

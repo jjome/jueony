@@ -1637,7 +1637,14 @@ impl<E: DocumentEngine> Editing<E> {
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
         let previous = self.engine.checkpoint(&mut document.document)?;
-        if !edit(&self.engine, &mut document.document)? {
+        let changed = match edit(&self.engine, &mut document.document) {
+            Ok(changed) => changed,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
+        if !changed {
             return Ok(Ok(version));
         }
         if let Err(error) = publish() {
@@ -2373,5 +2380,59 @@ impl Editing<crate::adapters::RhwpWrap> {
                 byte: caret.byte,
             },
         })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn recorded_edit_rolls_back_post_paste_validation_error() {
+    let editing = Editing::new(crate::adapters::RhwpWrap);
+    let mut editor = crate::open();
+    let blank = editor.create_document().unwrap();
+    let paragraph = Paragraph { section: 0, index: 0 };
+    let start = TextPosition { paragraph, byte: 0 };
+    let seeded = editor.paste_body(blank, start, start, "기존🙂").unwrap().version;
+    let end = TextPosition { paragraph, byte: "기존🙂".len() };
+    let next = Paragraph { index: 1, ..paragraph };
+
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(seeded, format).unwrap();
+        let mut doc = editing.open(DocumentId(42), &bytes).unwrap();
+        let base = doc.version();
+        let edited = editing.paste_body(&mut doc, base, end, end, "R").unwrap().version;
+        let current = editing.restore(&mut doc, edited, Direction::Undo).unwrap();
+        let before_bytes = editing.encode(&doc, format).unwrap();
+        let before_layout = editing.layout(&doc, 0..1).unwrap();
+        let publish_called = std::cell::Cell::new(false);
+        let result = editing.publish_recorded_edit(&mut doc, current, |engine, document| {
+            engine.paste_body(document, end, end, &["첫🚀", "둘째"])?;
+            Err(DocumentError::InvalidRange)
+        }, || {
+            publish_called.set(true);
+            Ok::<(), ()>(())
+        });
+        assert_eq!(result, Err(DocumentError::InvalidRange));
+        assert!(!publish_called.get());
+        assert_eq!(doc.version(), current);
+        assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂"));
+        assert!(editing.paragraph(&doc, next).is_err());
+        assert_eq!(editing.encode(&doc, format).unwrap(), before_bytes);
+        assert_eq!(editing.layout(&doc, 0..1).unwrap(), before_layout);
+        assert_eq!(editing.restore(&mut doc, current, Direction::Undo), Err(DocumentError::HistoryUnavailable));
+        let redone = editing.restore(&mut doc, current, Direction::Redo).unwrap();
+        assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂R"));
+        let base = editing.restore(&mut doc, redone, Direction::Undo).unwrap();
+        let applied = editing.publish_recorded_edit(&mut doc, base, |engine, document| {
+            engine.paste_body(document, end, end, &["첫🚀", "둘째"]).map(|(_, changed)| changed)
+        }, || Ok::<(), ()>(())).unwrap().unwrap();
+        assert_eq!(applied.revision, base.revision + 1);
+        assert_eq!(editing.paragraph(&doc, paragraph), Ok("기존🙂첫🚀"));
+        assert_eq!(editing.paragraph(&doc, next), Ok("둘째"));
+        let undone = editing.restore(&mut doc, applied, Direction::Undo).unwrap();
+        assert_eq!(editing.encode(&doc, format).unwrap(), before_bytes);
+        assert_eq!(editing.restore(&mut doc, undone, Direction::Undo), Err(DocumentError::HistoryUnavailable));
+        editing.restore(&mut doc, undone, Direction::Redo).unwrap();
+        assert_eq!(editing.paragraph(&doc, next), Ok("둘째"));
+
     }
 }

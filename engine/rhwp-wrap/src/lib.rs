@@ -1176,6 +1176,10 @@ impl Document {
         self.inner.body_note_text(address)
     }
 
+    pub fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.footnote_view_text(address)
+    }
+
     pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
         self.inner.body_note_return_position(address)
     }
@@ -1234,6 +1238,11 @@ impl Document {
     /// Center one supported plain header or footer paragraph at its stored definition.
     pub fn center_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
         self.inner.center_header_footer(address)
+    }
+
+    /// Make the exact single-line, single-run declaration bold.
+    pub fn bold_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        self.inner.bold_header_footer(address)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.

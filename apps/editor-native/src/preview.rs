@@ -599,7 +599,7 @@ impl Preview {
         self.header_footer_selection(kind, true)
     }
 
-    pub(crate) fn header_footer_for_alignment(
+    pub(crate) fn header_footer_for_format(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
         self.header_footer_selection(kind, false)
@@ -643,6 +643,16 @@ impl Preview {
     pub(crate) fn center_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
         self.verify_header_footer_selection(&target, false)?;
         let updated = self.editor.center_header_footer(target.version, target.address)?;
+        if updated == target.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn bold_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
+        self.verify_header_footer_selection(&target, false)?;
+        let updated = self.editor.bold_header_footer(target.version, target.address)?;
         if updated == target.version {
             return Ok(false);
         }
@@ -883,6 +893,32 @@ impl Preview {
             self.picture_focus = Some((updated, page, owner));
         }
         Ok(true)
+    }
+
+    pub(crate) fn footnote_view_owner(&self) -> Arc<()> {
+        self.formatting_owner.clone()
+    }
+
+    pub(crate) fn capture_footnote_view(
+        &self, fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+        range: (usize, usize),
+    ) -> Option<jueony_editor_native::view_preferences::footnote_view::FootnoteView> {
+        let (current, current_address, _) = self.body_note_for_edit(address.kind).ok()??;
+        if current != version || current_address != address {
+            return None;
+        }
+        jueony_editor_native::view_preferences::footnote_view::FootnoteView::capture(
+            fingerprint, &self.editor, version, address, range,
+        )
+    }
+
+    pub(crate) fn restore_footnote_view(
+        &self, stored: jueony_editor_native::view_preferences::footnote_view::FootnoteView,
+        fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
+        version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
+    ) -> Option<(usize, usize)> {
+        stored.restore(fingerprint, &self.editor, version, address)
     }
 
     pub(crate) fn body_note_for_edit(
@@ -2343,6 +2379,13 @@ impl Preview {
             return Err(ReplayError::MissingMatch);
         }
         CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
+    }
+
+    pub(crate) fn preview_recorded_cell(
+        &self, recording: &DocumentMacro,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        recording.preview_recorded_cell(&self.editor, self.version, target)
     }
 
     pub(crate) fn apply_cell_macro(
@@ -4079,6 +4122,99 @@ mod tests {
         assert_eq!(preview.file_path(), Some(source.as_path()));
         assert!(preview.has_unsaved_changes());
         assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
+    #[test]
+    fn g068_recovery_render_cannot_authorize_a_new_document_or_revision() {
+        use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+        use jueony_editor_native::DraftRecovery;
+        use sha2::{Digest, Sha256};
+        use std::fs;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let original = scratch.path().join(format!("original.{extension}"));
+            let copy = scratch.path().join(format!("recovered.{extension}"));
+            let recovery = scratch.path().join("drafts");
+            fs::create_dir(&recovery).unwrap();
+            let store = DraftRecovery::open(&recovery).unwrap();
+            let mut preview = Preview::new().unwrap();
+            for unit in "목표 원문".encode_utf16() {
+                preview.committed_unit(unit);
+            }
+            preview.save_new_file(original.clone()).unwrap();
+            let source_bytes = fs::read(&original).unwrap();
+            let snapshot = preview.recovery_snapshot(preview.version).unwrap();
+            let id = store.publish(None, &snapshot).unwrap();
+            let draft = fs::read_dir(&recovery).unwrap().map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let draft_bytes = fs::read(&draft).unwrap();
+            let approve = |preview: &mut Preview, id: &str| {
+                assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+                let mut review = preview.capture_agent_tool_review(None).unwrap();
+                review.receive(vec![AgentToolCall {
+                    id: id.into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "승인".into(),
+                }]).unwrap();
+                review.confirm().unwrap();
+                review
+            };
+            let from_original = approve(&mut preview, "original");
+            let original_version = preview.version;
+            drop(store);
+            let store = DraftRecovery::open(&recovery).unwrap();
+            preview.restore_untitled(&store.read(&id).unwrap().unwrap()).unwrap();
+            let restored_version = preview.version;
+            assert_ne!(restored_version.document, original_version.document);
+            assert_eq!(preview.preferred_format(), format);
+            assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
+            let from_recovery = approve(&mut preview, "restored");
+            let restored_page = preview.page().unwrap().clone();
+            let restored_caret = preview.caret;
+            assert_eq!(preview.apply_agent_tool_review(from_original),
+                Err(AgentToolPortError::Edit(AgentEditError::StaleDocument)));
+            assert_eq!(preview.page_with_version(), Some((restored_version, &restored_page)));
+            assert_eq!(preview.caret, restored_caret);
+            assert_eq!(preview.editor.undo(restored_version), Err(DocumentError::HistoryUnavailable));
+
+            preview.selection.clear();
+            preview.caret = TextPosition { byte: "목표 원문".len(), ..START };
+            assert!(preview.insert_character('!'));
+            let current_review = approve(&mut preview, "current");
+            let current = preview.version;
+            let current_page = preview.page().unwrap().clone();
+            let current_selection = preview.selected_bytes().unwrap();
+            let current_caret = preview.caret;
+            assert_eq!(preview.apply_agent_tool_review(from_recovery),
+                Err(AgentToolPortError::Edit(AgentEditError::StaleRevision)));
+            assert_eq!(preview.page_with_version(), Some((current, &current_page)));
+            assert_eq!(preview.selected_bytes().unwrap(), current_selection);
+            assert_eq!(preview.caret, current_caret);
+            assert!(!copy.exists());
+
+            assert!(preview.apply_agent_tool_review(current_review).unwrap());
+            assert_eq!(preview.version.revision, current.revision + 1);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "승인 원문!");
+            let approved_page = preview.page().unwrap().clone();
+            assert_ne!(approved_page, current_page);
+            preview.restore_history(false);
+            assert_eq!(preview.page(), Some(&current_page));
+            preview.restore_history(false);
+            assert_eq!(preview.page(), Some(&restored_page));
+            preview.restore_history(true);
+            assert_eq!(preview.page(), Some(&current_page));
+            preview.restore_history(true);
+            assert_eq!(preview.page(), Some(&approved_page));
+
+            preview.save_new_file(copy.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(copy.clone()).unwrap();
+            assert_eq!(reopened.page(), Some(&approved_page));
+            assert_eq!(reopened.preferred_format(), format);
+            assert_eq!(fs::read(original).unwrap(), source_bytes);
+            assert_eq!(fs::read(draft).unwrap(), draft_bytes);
+            eprintln!("{format:?} G068 original {:x}, draft {:x}, approved copy {:x}",
+                Sha256::digest(source_bytes), Sha256::digest(draft_bytes), Sha256::digest(fs::read(copy).unwrap()));
+        }
     }
 
     #[test]

@@ -116,16 +116,17 @@ impl Renderer {
 
     #[cfg(test)]
     pub fn draw(&mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>) -> Result<Vec<DrawnCaret>> {
-        self.draw_with_content_top(hwnd, size, dpi, frame, 0)
+        self.draw_in_viewport(hwnd, size, dpi, frame, 0, size.width)
     }
 
-    pub fn draw_with_content_top(
+    pub fn draw_in_viewport(
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
+        content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
-        match self.draw_once(hwnd, size, dpi, frame, top_pixels) {
+        match self.draw_once(hwnd, size, dpi, frame, top_pixels, content_width) {
             Err(error) if error.code() == D2DERR_RECREATE_TARGET => {
                 self.surface = None;
-                self.draw_once(hwnd, size, dpi, frame, top_pixels)
+                self.draw_once(hwnd, size, dpi, frame, top_pixels, content_width)
             }
             result => result,
         }
@@ -133,6 +134,7 @@ impl Renderer {
 
     fn draw_once(
         &mut self, hwnd: HWND, size: D2D_SIZE_U, dpi: u32, frame: &Frame<'_>, top_pixels: u32,
+        content_width: u32,
     ) -> Result<Vec<DrawnCaret>> {
         if self.surface.is_none() {
             self.surface = Some(Surface::new(
@@ -144,7 +146,7 @@ impl Renderer {
         let surface = self.surface.as_mut().expect("surface initialized");
         surface.resize(size, dpi)?;
         let carets = surface.paint(
-            &mut self.text_formats, &self.status_format, frame, top_pixels,
+            &mut self.text_formats, &self.status_format, frame, top_pixels, content_width,
             #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
             self.target_probe.as_mut(),
         )?;
@@ -231,6 +233,7 @@ impl Surface {
         status_format: &IDWriteTextFormat,
         frame: &Frame<'_>,
         top_pixels: u32,
+        content_width: u32,
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
         target_probe: Option<&mut target_loss_test::TargetProbe>,
     ) -> Result<Vec<DrawnCaret>> {
@@ -248,18 +251,23 @@ impl Surface {
             } else {
                 (self.size.height - reserved) as f32 * dip_per_pixel
             };
-            let mut page = frame.view.page(size.width, view_height, frame.sheet);
+            let view_width = if content_width == self.size.width {
+                size.width
+            } else {
+                (content_width as f32 * dip_per_pixel).min(size.width)
+            };
+            let mut page = frame.view.page(view_width, view_height, frame.sheet);
             page.top += top;
             page.bottom += top;
             let paper = page_rect(&page);
             let status = D2D_RECT_F {
                 left: 0.0,
                 top: (size.height - STATUS_HEIGHT).max(0.0),
-                right: size.width,
+                right: view_width,
                 bottom: size.height,
             };
             let viewport = D2D_RECT_F { top, bottom: status.top, ..status };
-            let clipped_viewport = (top_pixels != 0).then_some(viewport);
+            let clipped_viewport = (top_pixels != 0 || content_width != self.size.width).then_some(viewport);
             let draw_body = clipped_viewport.is_none_or(|clip| clip.bottom > clip.top && clip.right > clip.left);
             let document_page = frame.document_page.filter(|_| draw_body);
             let preedit = frame.preedit.filter(|_| draw_body);

@@ -415,6 +415,10 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
+    pub(crate) fn footnote_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
+        self.editing.footnote_view_text(self.current_document(version)?, address)
+    }
+
     pub(crate) fn add_body_note(
         &mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
     ) -> Result<BodyNoteCreationReceipt, DocumentError> {
@@ -549,6 +553,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.center_header_footer(document, version, address)
+    }
+
+    pub(crate) fn bold_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.bold_header_footer(document, version, address)
     }
 
     pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {

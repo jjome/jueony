@@ -365,6 +365,25 @@ impl ApprovedBodySelection {
 }
 
 impl DocumentMacro {
+    pub fn preview_recorded_cell(
+        &self, editor: &Jueony, version: DocumentVersion, target: CellParagraph,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let [Command::ReplaceCellParagraph(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedCellText);
+        };
+        if !self.variables.is_empty() || change.target != target {
+            return Err(ReplayError::ChangedCellText);
+        }
+        let geometry = change.geometry.ok_or(ReplayError::MissingCellGeometry)?;
+        let proposal = CellParagraphProposal::preview(editor, version, target, &change.after)?;
+        if proposal.change.before != change.before || proposal.change.anchor_text != change.anchor_text {
+            return Err(ReplayError::ChangedCellText);
+        }
+        if proposal.change.geometry != Some(geometry) {
+            return Err(ReplayError::ChangedCellGeometry);
+        }
+        Ok(proposal)
+    }
     pub fn blank_table(
         editor: &Jueony, version: DocumentVersion, at: crate::TextPosition,
         dimensions: crate::TableDimensions, width: Option<crate::PageLength>,

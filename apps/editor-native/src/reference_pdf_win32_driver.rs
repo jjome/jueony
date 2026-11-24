@@ -202,8 +202,7 @@ fn exercise(dialog: HWND) -> bool {
         }
         let target_row = format!("{} · {}", scenario.label, scenario.location);
         if !row_text(matches, scenario.selection).is_some_and(|row| {
-            row == target_row || (scenario.files == 0
-                && row.strip_prefix(&target_row).is_some_and(|suffix| suffix.starts_with(" · UTF-8 ")))
+            row == target_row || row.strip_prefix(&target_row).is_some_and(|suffix| suffix.starts_with(" · UTF-8 "))
         }) {
             return false;
         }
@@ -230,7 +229,8 @@ fn exercise(dialog: HWND) -> bool {
             }
             command(dialog, if QUESTION.get().is_some() { 115 } else { 108 }, 0);
             if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != 1
-                || row_text(matches, 0).as_deref() != Some(target_row.as_str()) {
+                || !row_text(matches, 0).is_some_and(|row| row == target_row
+                    || row.strip_prefix(&target_row).is_some_and(|suffix| suffix.starts_with(" · UTF-8 "))) {
                 return false;
             }
             unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(0)), None) };

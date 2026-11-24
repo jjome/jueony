@@ -618,6 +618,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
+    pub(crate) fn footnote_view_text<'a>(
+        &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<&'a str, DocumentError> {
+        self.engine.footnote_view_text(&document.document, address)
+    }
+
     pub(crate) fn add_body_note(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
     ) -> Result<BodyNoteCreationReceipt, DocumentError> {
@@ -777,6 +783,17 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             engine.center_header_footer(document, address).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn bold_header_footer(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.bold_header_footer(document, address).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

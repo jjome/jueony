@@ -373,6 +373,12 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
+    pub(crate) fn footnote_view_text(
+        &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
+    ) -> Result<&str, DocumentError> {
+        self.host.footnote_view_text(version, address)
+    }
+
     pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {
         self.host.add_body_note(version, at, kind)
     }
@@ -498,6 +504,12 @@ impl Jueony {
         &mut self, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.center_header_footer(version, address)
+    }
+
+    pub fn bold_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.bold_header_footer(version, address)
     }
 
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {

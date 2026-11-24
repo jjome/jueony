@@ -48,6 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_tabs.rs"]
 mod window_tabs;
+#[path = "window_chat_pane.rs"]
+mod window_chat_pane;
 use window_tabs::WindowTabs;
 #[path = "document_tab_session.rs"]
 mod document_tab_session;
@@ -231,8 +233,14 @@ enum FileCommand {
     InspectEquation,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
-    CenterStory(HeaderFooterKind),
+    FormatStory(HeaderFooterKind, StoryFormat),
     Close,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StoryFormat {
+    Center,
+    Bold,
 }
 
 fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
@@ -331,6 +339,7 @@ struct WindowState {
     startup_view: Cell<View>,
     tabs: RefCell<Option<WindowTabs>>,
     tab_height: Cell<u32>,
+    chat_pane: window_chat_pane::ChatPane,
     view_profile: RefCell<Option<ProfileDirectory>>,
     document_view: RefCell<Option<DocumentViewBinding>>,
     first_frame: Cell<bool>,
@@ -445,6 +454,7 @@ impl Window {
             startup_view: Cell::new(View::fit()),
             tabs: RefCell::new(None),
             tab_height: Cell::new(0),
+            chat_pane: window_chat_pane::ChatPane::default(),
             view_profile: RefCell::new(None),
             document_view: RefCell::new(None),
             first_frame: Cell::new(false),
@@ -558,8 +568,7 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_PAINT => state.paint(hwnd),
         WM_SIZE => {
-            state.resize_document_tabs(hwnd);
-            invalidate(hwnd);
+            state.layout_chat_pane(hwnd);
         }
         WM_MOVE | WM_SETFOCUS => invalidate(hwnd),
         WM_KILLFOCUS => {
@@ -591,8 +600,7 @@ unsafe extern "system" fn window_proc(
                     SWP_NOACTIVATE | SWP_NOZORDER,
                 )
             };
-            state.resize_document_tabs(hwnd);
-            invalidate(hwnd);
+            state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
@@ -715,8 +723,10 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
             MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
-            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Header)),
-            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Footer)),
+            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Center)),
+            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Center)),
+            MenuCommand::BoldHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Bold)),
+            MenuCommand::BoldFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Bold)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -776,6 +786,7 @@ impl WindowState {
             MenuCommand::ImportStartupView => self.transfer_startup_view(hwnd, false),
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
+            MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
@@ -795,6 +806,7 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
+            self.close_chat_pane(hwnd);
             let result = WorkspaceSession::for_management(workspace_session_fixture())
                 .and_then(|session| session.manage(|store| show_workspace_dialog(hwnd, store)));
             match result {
@@ -1414,7 +1426,7 @@ impl WindowState {
     fn paint(&self, hwnd: HWND) {
         let mut paint = PAINTSTRUCT::default();
         unsafe { BeginPaint(hwnd, &mut paint) };
-        if let Some(size) = client_size(hwnd) {
+        if let (Some(surface), Some(size)) = (client_size(hwnd), self.document_client_size(hwnd)) {
             let dpi = dpi(hwnd);
             let focused = unsafe { GetFocus() } == hwnd;
             if let (Ok(mut renderer), Ok(preview)) = (self.renderer.try_borrow_mut(), self.preview.try_borrow()) {
@@ -1467,7 +1479,7 @@ impl WindowState {
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
                 };
-                match renderer.draw_with_content_top(hwnd, size, dpi, &frame, self.tab_height.get()) {
+                match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
                     Ok(carets) => {
                         self.first_frame.set(true);
                         self.paint_error.set(None);
@@ -1560,7 +1572,7 @@ impl WindowState {
         {
             return None;
         }
-        let size = client_size(hwnd)?;
+        let size = self.document_client_size(hwnd)?;
         let mut preview = self.preview.try_borrow_mut().ok()?;
         let (x, y) = ClientPoint::from_mouse_parameter(lparam.0)
             .on_page_below((size.width, size.height), dpi(hwnd), self.view.get(), preview.sheet(), self.tab_height.get())?;
@@ -1595,6 +1607,11 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
+            && self.focus_chat_splitter(hwnd)
+        {
+            return true;
+        }
         if key == VK_F3.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, Preview::expand_block_selection);
@@ -2018,7 +2035,7 @@ impl WindowState {
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
-            FileCommand::CenterStory(kind) => self.center_header_footer(hwnd, kind),
+            FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2316,15 +2333,20 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        let edited = crate::story_dialog::edit_single_line(
+        let opened = self.open_footnote_view(version, address);
+        let edited = crate::story_dialog::edit_note_text(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
+            opened.as_ref().map(|view| view.range),
         );
         let _ = unsafe { SetFocus(Some(hwnd)) };
-        let edited = match edited {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
+        let (edited, range) = match edited {
+            Ok(result) => result,
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
+        if let (Some(opened), Some(range)) = (opened, range) {
+            self.persist_footnote_view(opened, version, address, range);
+        }
+        let Some(edited) = edited else { return };
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);
         match result {
             Ok(true) => {
@@ -2577,10 +2599,14 @@ impl WindowState {
         }
     }
 
-    fn center_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
-        let target = self.preview.borrow().header_footer_for_alignment(kind);
+    fn format_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, format: StoryFormat) {
+        let (action, already) = match format {
+            StoryFormat::Center => ("가운데 정렬할까요?", "이미 가운데 정렬되어 있습니다."),
+            StoryFormat::Bold => ("굵게 표시할까요?", "이미 굵게 표시되어 있습니다."),
+        };
+        let target = self.preview.borrow().header_footer_for_format(kind);
         let Ok(Some(target)) = target else {
-            return self.set_notice(hwnd, "현재 쪽에는 정렬할 단순 머리말 또는 꼬리말이 없습니다.");
+            return self.set_notice(hwnd, "현재 쪽에는 서식을 적용할 단순 머리말 또는 꼬리말이 없습니다.");
         };
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
         let pages = match target.address.pages {
@@ -2589,24 +2615,27 @@ impl WindowState {
             HeaderFooterPages::Even => "짝수 쪽",
         };
         let section = target.address.anchor.section + 1;
-        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 가운데 정렬할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 {action} 이 정의를 이어받는 쪽에도 반영됩니다.")
             .encode_utf16().chain([0]).collect();
         let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 정렬"),
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 서식"),
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         } == IDYES;
         let _ = unsafe { SetFocus(Some(hwnd)) };
         if !confirmed {
             return;
         }
-        let result = self.preview.borrow_mut().center_header_footer(target);
+        let result = match format {
+            StoryFormat::Center => self.preview.borrow_mut().center_header_footer(target),
+            StoryFormat::Bold => self.preview.borrow_mut().bold_header_footer(target),
+        };
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => self.set_notice(hwnd, "이미 가운데 정렬되어 있습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 문단을 정렬할 수 없습니다."),
+            Ok(false) => self.set_notice(hwnd, already),
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 서식을 적용할 수 없습니다."),
         }
     }
 
@@ -2784,6 +2813,24 @@ impl WindowState {
                         return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
+                }
+                MacroLibraryAction::RunRecordedCell(index) => {
+                    let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let recording = store.load_recording(workspace, definition.name())?
+                        .ok_or("이 정의에 저장된 셀 기록이 없습니다.")?;
+                    let proposal = self.preview.borrow().preview_recorded_cell(&recording)
+                        .map_err(|_| "기록과 같은 표 셀 문단, 원문 및 표 배치를 확인하세요.")?;
+                    let review = proposal.review();
+                    if !confirm_cell_macro_edit(hwnd, &review.before, &review.after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.preview.borrow_mut().apply_cell_macro(proposal.approve())
+                        .map_err(|_| "승인한 셀 변경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("저장된 셀 기록을 실행했습니다."))
                 }
                 MacroLibraryAction::SaveBlankTable(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

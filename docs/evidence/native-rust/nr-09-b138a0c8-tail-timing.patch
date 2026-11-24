@@ -1,0 +1,14 @@
+diff --git a/apps/editor-native/src/window_large_document_performance_test.rs b/apps/editor-native/src/window_large_document_performance_test.rs
+index daa43933..0070c5bc 100644
+--- a/apps/editor-native/src/window_large_document_performance_test.rs
++++ b/apps/editor-native/src/window_large_document_performance_test.rs
+@@ -153,0 +154,2 @@ fn native_large_document_trial_process() {
++    report("search_tail_model_and_page", trials.iter().map(|trial| trial.rear_model));
++    report("search_tail_view_and_paint", trials.iter().map(|trial| trial.rear - trial.rear_model));
+@@ -169,0 +172 @@ struct LargeTrial {
++    rear_model: Duration,
+@@ -215,0 +219 @@ fn run_window_trial(path: &Path, measure_memory: bool) -> LargeTrial {
++    let rear_model = started.elapsed();
+@@ -243 +247 @@ fn run_window_trial(path: &Path, measure_memory: bool) -> LargeTrial {
+-    LargeTrial { blank, first, first_scroll, first_edit, first_f3, rear, rear_scroll, rear_edit, rear_f3, destroy }
++    LargeTrial { blank, first, first_scroll, first_edit, first_f3, rear, rear_model, rear_scroll, rear_edit, rear_f3, destroy }

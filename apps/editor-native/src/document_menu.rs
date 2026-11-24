@@ -153,6 +153,9 @@ pub(crate) enum MenuCommand {
     TableDefaultPadding = 1583,
     CenterHeader = 1584,
     CenterFooter = 1585,
+    WorkspaceChatPane = 1586,
+    BoldFooter = 1587,
+    BoldHeader = 1588,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -297,6 +300,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DeleteFooter, w!("현재 구역 꼬리말 삭제...")),
         (MenuCommand::CenterHeader, w!("표시된 머리말 가운데 정렬...")),
         (MenuCommand::CenterFooter, w!("표시된 꼬리말 가운데 정렬...")),
+        (MenuCommand::BoldHeader, w!("표시된 머리말 굵게...")),
+        (MenuCommand::BoldFooter, w!("표시된 꼬리말 굵게...")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),
@@ -310,6 +315,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
         (MenuCommand::WorkspaceChat, w!("현재 채팅 기록")),
+        (MenuCommand::WorkspaceChatPane, w!("문서 옆 채팅 기록")),
         (MenuCommand::MacroReplace, w!("본문 반복 치환")),
         (MenuCommand::MacroLibrary, w!("업무 반복 치환 정의")),
     ]),
@@ -505,6 +511,9 @@ mod tests {
             (1583, MenuCommand::TableDefaultPadding),
             (1584, MenuCommand::CenterHeader),
             (1585, MenuCommand::CenterFooter),
+            (1586, MenuCommand::WorkspaceChatPane),
+            (1587, MenuCommand::BoldFooter),
+            (1588, MenuCommand::BoldHeader),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

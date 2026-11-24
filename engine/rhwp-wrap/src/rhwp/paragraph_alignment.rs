@@ -950,6 +950,32 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn match_paragraph_style_basics(
+        &self, expected: &crate::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if self.opened_format.is_none() || expected.font_size <= 0
+            || self.paragraph_style_basics(expected.id)? != *expected
+        {
+            return Err(unsupported);
+        }
+        let resources = &self.core.document().doc_info;
+        let (_, chars) = style_shapes(resources, expected.id)?;
+        let shape = &resources.char_shapes[usize::from(chars)];
+        for (language, (id, name)) in shape.font_ids.iter().zip(fonts).enumerate() {
+            let faces = resources.font_faces.get(language).ok_or(unsupported)?;
+            let mut matches = faces.iter().enumerate().filter(|(_, face)| face.name == name);
+            let (index, face) = matches.next().ok_or(unsupported)?;
+            if index != usize::from(*id) || matches.next().is_some() || face.name.trim().is_empty()
+                || face.is_embedded || face.resolved_bin_data_id.is_some()
+                || !face.bin_item_id_ref.is_empty() || face.subst_font.is_some()
+            {
+                return Err(unsupported);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_body_paragraph_style(
         &mut self, target: BodyParagraph, style_id: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {
@@ -1506,6 +1532,46 @@ mod tests {
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];
+
+    #[test]
+    fn n013_basic_style_match_preserves_resources_and_references_on_reopen() {
+        for format in FORMATS {
+            let mut source = crate::new_document(NewDocument::default()).unwrap();
+            let id = source.create_paragraph_style(0, "합성 기관 정의").unwrap();
+            source.set_body_paragraph_style(BODY, id).unwrap();
+            let resources = &mut source.inner.core.document_mut().doc_info;
+            let (_, chars) = style_shapes(resources, id).unwrap();
+            let shape = &mut resources.char_shapes[usize::from(chars)];
+            shape.base_size = 1300;
+            shape.bold = true;
+            shape.italic = true;
+            shape.raw_data = None;
+            let fonts = std::array::from_fn::<_, 7, _>(|language| format!("Synthetic Language {language}"));
+            for (language, font_id) in shape.font_ids.iter().enumerate() {
+                let face = &mut resources.font_faces[language][usize::from(*font_id)];
+                face.name = fonts[language].clone();
+                face.raw_data = None;
+            }
+            let expected = source.paragraph_style_basics(id).unwrap();
+            let original = source.encode(format).unwrap();
+            let copy = crate::open_document(&original).unwrap();
+            let names = fonts.each_ref().map(String::as_str);
+            let before = copy.encode(format).unwrap();
+            assert_eq!(copy.match_paragraph_style_basics(&expected, names), Ok(()));
+            let mut changed = expected.clone();
+            changed.bold = false;
+            assert_eq!(copy.match_paragraph_style_basics(&changed, names), Err(EditDocumentError::UnsupportedContent));
+            let mut wrong_fonts = names;
+            wrong_fonts.swap(0, 1);
+            assert_eq!(copy.match_paragraph_style_basics(&expected, wrong_fonts), Err(EditDocumentError::UnsupportedContent));
+            assert!(copy.encode(format).unwrap() == before);
+            let reopened = crate::open_document(&before).unwrap();
+            assert_eq!(reopened.match_paragraph_style_basics(&expected, names), Ok(()));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(id));
+            assert_eq!(reopened.next_paragraph_style(id), copy.next_paragraph_style(id));
+            assert_eq!(reopened.paragraph_style_declarations(), copy.paragraph_style_declarations());
+        }
+    }
     const PNG: &[u8] = &[
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13,
         73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1,

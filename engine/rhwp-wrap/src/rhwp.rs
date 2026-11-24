@@ -596,7 +596,10 @@ impl EngineDocument {
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
-        if has_unmapped_annotations(paragraph) || !notes::supports_body_caret(paragraph) {
+        if has_unmapped_paragraph_metadata(paragraph)
+            || !(paragraph.field_ranges.is_empty() && notes::supports_body_caret(paragraph)
+                || fields::supports_body_caret(paragraph))
+        {
             return Err(CaretRectError::UnsupportedContent);
         }
         let scalar_offset = paragraph

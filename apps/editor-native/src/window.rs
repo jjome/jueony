@@ -81,6 +81,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_input_field_test.rs"]
+mod window_input_field_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_inherited_story_test.rs"]
 mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -187,6 +190,7 @@ enum FileCommand {
     EditBodyNote(BodyNoteKind),
     MoveEndnote { forward: bool },
     EditStory(HeaderFooterKind),
+    EditBodyInputField,
     EditObjectCaption,
     EditTextBox,
     ResizePicture,
@@ -623,6 +627,7 @@ impl WindowState {
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
+            MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
             MenuCommand::EditTextBox => self.run_file_command(hwnd, FileCommand::EditTextBox),
@@ -1831,6 +1836,7 @@ impl WindowState {
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
@@ -2097,6 +2103,30 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+
+    fn edit_body_input_field(&self, hwnd: HWND) {
+        let target = self.preview.borrow().input_field_at_caret();
+        let Ok(Some((version, field))) = target else {
+            return self.set_notice(hwnd, "편집할 하나의 본문 누름틀에 캐럿을 놓으세요.");
+        };
+        let label = field.name.as_deref().unwrap_or("현재 본문 누름틀");
+        let value = crate::story_dialog::edit_single_line(hwnd, "누름틀 값 편집", label, &field.value);
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let value = match value {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "누름틀 값 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().replace_input_field_value(version, field, &value);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
         }
     }
 

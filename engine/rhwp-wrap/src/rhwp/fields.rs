@@ -132,6 +132,17 @@ impl EngineDocument {
     }
 }
 
+pub(super) fn supports_body_caret(paragraph: &::rhwp::model::paragraph::Paragraph) -> bool {
+    let [range] = paragraph.field_ranges.as_slice() else { return false };
+    range.inner_slot_count == 0 && paragraph.controls.iter().enumerate().all(|(index, control)| {
+        match control {
+            Control::SectionDef(_) | Control::ColumnDef(_) => index < range.control_idx,
+            Control::Field(field) => index == range.control_idx && field.field_type == FieldType::ClickHere,
+            _ => false,
+        }
+    }) && matches!(paragraph.controls.get(range.control_idx), Some(Control::Field(_)))
+}
+
 fn range_bytes(text: &str, field: &FieldRange) -> Option<Range<usize>> {
     let indices = || text.char_indices().map(|(byte, _)| byte).chain(std::iter::once(text.len()));
     let start = indices().nth(field.start_char_idx)?;

@@ -3,6 +3,10 @@ use crate::agent_review::{ReplacePrimaryCall, split_primary_fixture};
 use crate::window::window_tabs_test::click_table_cell;
 use jueony_editor_native::CellParagraph;
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_replace_primary_wire_test.rs"]
+mod wire_test;
+
 #[test]
 fn native_agent_replace_primary_roundtrip() {
     window_tabs_test::on_worker_desktop("native_agent_replace_primary_roundtrip", || {

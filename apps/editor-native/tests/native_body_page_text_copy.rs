@@ -401,3 +401,59 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
         assert_eq!(editor.encode_document(fresh, format).unwrap(), target_before);
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn two_paragraph_png_page_composition_probe() {
+    use jueony_editor_native::PageLength;
+    let mut png_bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut png_bytes, 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+        writer.finish().unwrap();
+    }
+    let mut editor = open();
+    let pos = |index, text: &str| TextPosition { paragraph: Paragraph { section: 0, index }, byte: text.len() };
+    let assembled = fixture("앞쪽첫문단둘째문단뒤쪽", &["앞쪽".len(), "첫문단둘째문단".len()]);
+    for (wire, format) in [(rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx)]
+    {
+        let opened = editor.open_document(&assembled.encode(wire).unwrap()).unwrap();
+        let opened = editor.split_paragraph(opened, pos(1, "첫문단")).unwrap().version;
+        let opened = editor.insert_inline_png(opened, pos(1, "첫문단"), PageLength(1800), PageLength(2400), &png_bytes).unwrap();
+        let source = editor.open_document(&editor.encode_document(opened, format).unwrap()).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let old = editor.page_layout(source, 0..3).unwrap();
+        assert_eq!(old.total_pages, 3);
+        let picture = &old.pages[1].pictures[0];
+        let owner = picture.owner.unwrap();
+        assert!(matches!(editor.preview_png_body_page_append(source, 1, owner, pos(3, "뒤쪽")), Err(DocumentError::Unsupported)));
+        assert_eq!(editor.encode_document(source, format).unwrap(), before);
+        assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
+
+        // Disposable sequence probes composition only; the product still refuses this transfer.
+        let copy = editor.open_document(&before).unwrap();
+        let copy = editor.insert_page_break(copy, pos(3, "뒤쪽")).unwrap().version;
+        let at = pos(4, "");
+        let copy = editor.paste_body(copy, at, at, "첫문단\n둘째문단").unwrap().version;
+        let copy = editor.insert_inline_png(copy, pos(4, "첫문단"), PageLength(1800), PageLength(2400), &png_bytes).unwrap();
+        let reopened = editor.open_document(&editor.encode_document(copy, format).unwrap()).unwrap();
+        let composed = editor.page_layout(reopened, 0..4).unwrap();
+        assert_eq!(composed.total_pages, 4);
+        let appended = &composed.pages[3];
+        assert_eq!(appended.text.iter().map(|run| run.text.as_str()).collect::<Vec<_>>(), ["첫문단", "둘째문단"]);
+        assert_eq!(appended.pictures[0].png, picture.png);
+        let mut expected = old.pages[1].clone();
+        expected.index = 3;
+        expected.pictures[0].owner = appended.pictures[0].owner;
+        assert_eq!(expected == *appended, format == DocumentFormat::Hwp, "{format:?}");
+        if format == DocumentFormat::Hwpx {
+            assert!(appended.text[1].bounds.y > expected.text[1].bounds.y);
+        }
+        println!("{format:?}: same_projection={}, source_lines={:?}, appended_lines={:?}", expected == *appended,
+            expected.text.iter().map(|run| (run.bounds.y, run.bounds.height, run.baseline_y)).collect::<Vec<_>>(),
+            appended.text.iter().map(|run| (run.bounds.y, run.bounds.height, run.baseline_y)).collect::<Vec<_>>());
+    }
+}

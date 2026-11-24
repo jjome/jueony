@@ -3717,3 +3717,102 @@ fn g097_hwp_overlap_save_failures_preserve_files_and_live_history() {
         assert_eq!(entries().len(), conflicting_entries.len() + 1);
     });
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_local_read_loop_uses_the_approved_active_document() {
+    use jueony_editor_native::{
+        DocumentError, DocumentFormat, Paragraph, TextPosition,
+        document_context::ContextError,
+        document_read_loop::{Observation, PlannerFailure, Progress, ReadAction, ReadLoopError},
+    };
+    use std::sync::atomic::AtomicBool;
+
+    on_test_desktop("LocalReadLoop", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut author = jueony_editor_native::open();
+        let blank = author.create_document().unwrap();
+        let first = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph: first, byte: 0 };
+        let label = "승인🧩";
+        let paragraphs = format!("{label}{}{}", "x".repeat(4000), "\n숨김".repeat(40));
+        let version = author.paste_body(blank, at, at, &paragraphs).unwrap().version;
+        let list = ReadAction::List { section: 0, offset: 0 };
+        let read = |start, count| ReadAction::Read { paragraph: first, start, count };
+        let cancelled = AtomicBool::new(false);
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let file = scratch.path().join(format!("approved.{ext}"));
+            let original = author.encode_document(version, format).unwrap();
+            std::fs::write(&file, &original).unwrap();
+            state.open_document_path(hwnd, file.clone());
+            window.draw_initial_frame().unwrap();
+            let before = state.preview.borrow().text_snapshot().unwrap().version;
+            assert!(state.preview.borrow().approved_test_read_loop(|_| false).is_none());
+            let approve = || state.preview.borrow().approved_test_read_loop(|version| version == before).unwrap();
+
+            let mut run = approve();
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |obs| {
+                assert_eq!(*obs, Observation::Start);
+                Ok(list)
+            }), Ok(Progress::AwaitingAction));
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |obs| {
+                let Observation::Listed(page) = obs else { panic!("expected address list") };
+                assert_eq!(page.paragraphs.len(), 40);
+                assert_eq!(page.paragraphs[0], first);
+                assert_eq!(page.next_offset, Some(40));
+                Err(PlannerFailure::TemporarilyUnavailable)
+            }), Ok(Progress::RetryPending));
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |obs| {
+                assert!(matches!(obs, Observation::Listed(_)));
+                Ok(read(0, 3))
+            }), Ok(Progress::AwaitingAction));
+            let mut shown = String::new();
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |obs| {
+                let Observation::Read { paragraph, text, characters, .. } = obs else { panic!("expected read") };
+                assert_eq!((*paragraph, characters.clone()), (first, 0..3));
+                assert_eq!(text, label);
+                shown.clone_from(text);
+                Ok(ReadAction::Confirm)
+            }), Ok(Progress::Confirmed));
+            state.set_notice(hwnd, format!("문단 주소 40개 · 읽기 결과 {shown}"));
+            window.draw_initial_frame().unwrap();
+
+            let mut run = approve();
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Err(PlannerFailure::TemporarilyUnavailable)), Ok(Progress::RetryPending));
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Err(PlannerFailure::TemporarilyUnavailable)), Err(ReadLoopError::RetryLimit));
+
+            let mut run = approve();
+            state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(list)).unwrap();
+            state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(0, 4000))).unwrap();
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(3999, 2))),
+                Err(ReadLoopError::Context(ContextError::BudgetExceeded)));
+
+            let mut run = approve();
+            state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(list)).unwrap();
+            for offset in 0..7 {
+                state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(offset, 1))).unwrap();
+            }
+            assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(7, 1))),
+                Err(ReadLoopError::CallLimit));
+
+            let mut run = approve();
+            command(hwnd, MenuCommand::NewTab);
+            assert!(matches!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| panic!("wrong tab delivered an observation")),
+                Err(ReadLoopError::Context(ContextError::WrongEditor))));
+            command(hwnd, MenuCommand::CloseTab);
+            let mut view = state.preview.borrow_mut();
+            assert_eq!(view.text_snapshot().unwrap().version, before);
+            assert!(!view.has_unsaved_changes());
+            assert_eq!(view.test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(file).unwrap(), original);
+            println!("{ext}: Win32 approved address list, exact Unicode result, retry/budget/call limits, wrong tab and unchanged source/history");
+        }
+    });
+}

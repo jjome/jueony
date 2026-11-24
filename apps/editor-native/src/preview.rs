@@ -5101,3 +5101,30 @@ mod tests {
         assert_eq!(std::fs::read(&original).unwrap(), original_bytes);
     }
 }
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+impl Preview {
+    pub(crate) fn approved_test_read_loop(
+        &self, confirm: impl FnOnce(DocumentVersion) -> bool,
+    ) -> Option<jueony_editor_native::document_read_loop::DocumentReadLoop> {
+        use jueony_editor_native::{document_context::ApprovedDocumentContext, document_read_loop::DocumentReadLoop};
+        if !confirm(self.version) {
+            return None;
+        }
+        let context = ApprovedDocumentContext::from_user_approval(&self.editor, self.version, vec![]).unwrap();
+        Some(DocumentReadLoop::new(context))
+    }
+
+    pub(crate) fn step_test_read_loop(
+        &self, run: &mut jueony_editor_native::document_read_loop::DocumentReadLoop,
+        cancelled: &std::sync::atomic::AtomicBool,
+        observe: impl FnOnce(&jueony_editor_native::document_read_loop::Observation)
+            -> Result<jueony_editor_native::document_read_loop::ReadAction, jueony_editor_native::document_read_loop::PlannerFailure>,
+    ) -> Result<jueony_editor_native::document_read_loop::Progress, jueony_editor_native::document_read_loop::ReadLoopError> {
+        run.step_with_planner(&self.editor, cancelled, observe)
+    }
+
+    pub(crate) fn test_read_loop_undo(&mut self) -> Result<DocumentVersion, DocumentError> {
+        self.editor.undo(self.version)
+    }
+}

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use jueony_editor_native::model_runtime::{ChatModelApproval, ChatModelSettings, ModelSelection, NetworkConsent, ProviderId};
 use jueony_editor_native::workspaces::{ThreadId, WorkspaceId, WorkspaceStore, WorkspaceStoreError};
@@ -12,15 +12,20 @@ pub(crate) struct ChatModelContext {
 }
 
 impl ChatModelContext {
-    pub(crate) fn open(directory: &Path) -> Result<Option<Self>, WorkspaceStoreError> {
+    #[cfg(test)]
+    pub(crate) fn open(directory: &std::path::Path) -> Result<Option<Self>, WorkspaceStoreError> {
         let store = WorkspaceStore::open(directory)?;
+        Self::from_store(directory.to_owned(), store)
+    }
+
+    pub(crate) fn from_store(directory: PathBuf, store: WorkspaceStore) -> Result<Option<Self>, WorkspaceStoreError> {
         let state = store.state();
         let Some(workspace) = state.active_workspace().and_then(|id| state.workspace(id)) else { return Ok(None) };
         let thread = workspace.active_thread();
         let chat = state.thread(workspace.id(), thread)
             .ok_or(WorkspaceStoreError::CorruptSnapshot)?;
         Ok(Some(Self {
-            directory: directory.to_owned(), workspace: workspace.id(), thread,
+            directory, workspace: workspace.id(), thread,
             destination: format!("{} / {}", workspace.name(), chat.title()), store,
         }))
     }

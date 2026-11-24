@@ -2693,13 +2693,21 @@ impl Preview {
     }
 
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
+        self.apply_agent_tool_review_with(review, validate_page)
+    }
+
+    fn apply_agent_tool_review_with(
+        &mut self, review: WindowAgentReview,
+        validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<DocumentPage, DocumentError>,
+    ) -> Result<bool, AgentToolPortError> {
         let selection = self.agent_selection().ok().flatten();
         let format = self.preferred_format();
-        let receipt = review.apply(&mut self.editor, self.version, selection, format)?;
-        if receipt.version == self.version {
+        let displayed = self.page().map_or(0, |page| page.index);
+        let (receipt, page) = review.apply(&mut self.editor, self.version, selection, format, displayed, validate)?;
+        let Some(page) = page else {
             return Ok(false);
-        }
-        self.apply_edit(Ok(receipt));
+        };
+        self.publish_body_edit(receipt, Ok(page));
         Ok(true)
     }
 
@@ -3165,15 +3173,19 @@ impl Preview {
                 let page = self.editor.page_after_caret(version, caret, displayed)
                     .and_then(|(rect, layout)| validate_page(layout, rect.map_or(displayed, |rect| rect.page_index)))
                     .or_else(|_| first_page(&self.editor, version));
-                self.version = version;
-                self.caret = caret;
-                self.selection.clear();
-                self.cell_focus = None;
-                self.page = page.ok();
-                self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
+                self.publish_body_edit(EditReceipt { version, caret }, page);
             }
             Err(_) => self.show_notice("입력 변경을 적용할 수 없습니다."),
         }
+    }
+
+    fn publish_body_edit(&mut self, receipt: EditReceipt, page: Result<DocumentPage, DocumentError>) {
+        self.version = receipt.version;
+        self.caret = receipt.caret;
+        self.selection.clear();
+        self.cell_focus = None;
+        self.page = page.ok();
+        self.notice = self.page.is_none().then(|| "쪽 표시를 갱신하지 못했습니다.".to_owned());
     }
 }
 
@@ -3199,7 +3211,7 @@ fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Resul
     validate_page(editor.page_layout(version, index..end)?, index)
 }
 
-fn validate_page(layout: jueony_editor_native::PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
+pub(crate) fn validate_page(layout: jueony_editor_native::PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
     let page = layout.pages.into_iter().next()
         .ok_or(DocumentError::EngineFailure)?;
     let width = page.size.width as f32;
@@ -4285,6 +4297,82 @@ mod tests {
         assert_eq!(preview.file_path(), Some(source.as_path()));
         assert!(preview.has_unsaved_changes());
         assert_eq!(std::fs::read(source).unwrap(), original);
+    }
+
+    #[test]
+    fn g067_agent_render_failure_keeps_dirty_view_and_both_history_stacks() {
+        use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+        use std::{cell::Cell, fs};
+
+        for extension in ["hwp", "hwpx"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let mut preview = Preview::new().unwrap();
+            for unit in "목표 원문".encode_utf16() {
+                preview.committed_unit(unit);
+            }
+            preview.save_new_file(source.clone()).unwrap();
+            preview.open_file(source.clone()).unwrap();
+            let original = fs::read(&source).unwrap();
+            preview.caret = TextPosition { byte: "목표 원문".len(), ..START };
+            assert!(preview.insert_character('!'));
+            assert!(preview.insert_character('?'));
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문!");
+
+            let approve = |preview: &mut Preview, id: &str| {
+                assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+                let mut review = preview.capture_agent_tool_review(None).unwrap();
+                review.receive(vec![AgentToolCall {
+                    id: id.into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "승인".into(),
+                }]).unwrap();
+                review.confirm().unwrap();
+                review
+            };
+            let review = approve(&mut preview, "fail");
+            let version = preview.version;
+            let dirty = preview.dirty_version();
+            let caret = preview.caret;
+            let selection = preview.selected_bytes().unwrap();
+            let page = preview.page().unwrap().clone();
+            let rendered = Cell::new(0);
+            assert_eq!(preview.apply_agent_tool_review_with(review, |layout, index| {
+                let candidate = validate_page(layout, index)?;
+                assert!(candidate.text.iter().map(|run| run.text.as_str()).collect::<String>().contains("승인"));
+                rendered.set(rendered.get() + 1);
+                Err(DocumentError::EngineFailure)
+            }), Err(AgentToolPortError::Edit(AgentEditError::Engine(DocumentError::EngineFailure))));
+            assert_eq!(rendered.get(), 2, "caret page and first-page fallback both failed");
+            assert_eq!(preview.page_with_version(), Some((version, &page)));
+            assert_eq!(preview.caret, caret);
+            assert_eq!(preview.selected_bytes().unwrap(), selection);
+            assert_eq!(preview.dirty_version(), dirty);
+            assert_eq!(preview.file_path(), Some(source.as_path()));
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문!");
+            assert_eq!(fs::read(&source).unwrap(), original);
+
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문");
+            preview.restore_history(true);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문!");
+            preview.restore_history(true);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문!?");
+            preview.restore_history(false);
+            let retry = approve(&mut preview, "retry");
+            assert!(preview.apply_agent_tool_review(retry).unwrap());
+            let approved = preview.page().unwrap().clone();
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "승인 원문!");
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "목표 원문!");
+            preview.restore_history(true);
+            assert_eq!(preview.page(), Some(&approved));
+            let copy = scratch.path().join(format!("approved.{extension}"));
+            preview.save_new_file(copy.clone()).unwrap();
+            let mut reopened = Preview::new().unwrap();
+            reopened.open_file(copy).unwrap();
+            assert_eq!(reopened.page(), Some(&approved));
+            assert_eq!(fs::read(source).unwrap(), original);
+        }
     }
 
     #[test]

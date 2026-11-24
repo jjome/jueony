@@ -271,6 +271,14 @@ impl Jueony {
         self.host.replace_batch(version, requests)
     }
 
+    /// Commits a body edit only after the updated document can produce a validated preview page.
+    pub fn replace_text_batch_for_preview(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        self.host.replace_batch_for_preview(version, requests, caret, displayed, validate)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }

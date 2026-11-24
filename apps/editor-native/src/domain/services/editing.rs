@@ -421,8 +421,19 @@ impl<E: DocumentEngine> Editing<E> {
         &self,
         document: &mut EngineDocument<E>,
         version: DocumentVersion,
-        mut requests: Vec<ReplaceText<'_>>,
+        requests: Vec<ReplaceText<'_>>,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.replace_batch_projected(document, version, requests, |_| Ok(()))
+            .map(|(version, _)| version)
+    }
+
+    pub(crate) fn replace_batch_projected<T>(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        mut requests: Vec<ReplaceText<'_>>,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
         if version != document.version() || requests.iter().any(|request| request.version != version) {
             return Err(DocumentError::StaleVersion);
         }
@@ -447,7 +458,7 @@ impl<E: DocumentEngine> Editing<E> {
             }
         }
         if changes.is_empty() {
-            return Ok(version);
+            return Ok((version, None));
         }
 
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
@@ -459,9 +470,16 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(error);
             }
         }
+        let projection = match project(&document.document) {
+            Ok(value) => value,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
         document.history.record_edit(previous);
         document.version = next;
-        Ok(next)
+        Ok((next, Some(projection)))
     }
 
     pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {

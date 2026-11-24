@@ -57,3 +57,18 @@ main `57ebe781`을 병합한 결합 커밋은 `3ba74c98583051d3a9e23f8eb7da05810
 | --- | --- |
 | `build/rhwp-wrap/n045-app/policy-win32.log` | `b6d66c807e4cd2eaa85cdd2626dde0830a38dfa366b3d6dd2dbf3216535ca174` |
 | `build/rhwp-wrap/n045-app/macro-win32.log` | `ff55ac5dad365934151e9e26a4c30c4c664fd86dc3330591cea746b4a85890cb` |
+
+## 14:09 문서 탭 Session 결합 및 release 빌드
+
+문서 탭 Session `07fc0d5e`와 기존 구형 매크로를 포함하는 기준 `4c376492`를 병합했다. 합류 커밋은 `566a06fd835e4aab71654ea24a277767d39c5b30`이다. 정책 검사는 기존 전송 모달의 명시 승인 이후, 자격 증명 저장·참고 자료 승인·업무 상태 확정·워커 시작 전에 유지된다.
+
+앞선 `build-window-policy.ps1`과 `run-window-policy.ps1`을 재실행했고, 동일 바이너리에서 `native_document_tabs_isolate_document_state`를 별도 비활성 데스크톱에서 실행했다. 허용·미설정·거절과 거절 시 worker 및 루프백 무연결, 양형식 구형 매크로, 문서 탭 Session의 문서 상태 분리가 모두 통과했다. 실제 외부망은 사용하지 않았다.
+
+`pwsh -File build/rhwp-wrap/n045-app/build-release.ps1`로 테스트 기능 없이 Windows GNU 일반 앱을 `opt-level=3`으로 링크했다. `llvm-objdump -p`에서 x86-64 Windows GUI와 WinHTTP 의존성을 확인했다. 준비 래퍼·의존성 아티팩트를 재사용한 로컬 release 빌드다. 일반 release 실행 파일의 대화형 실행·설치 및 실제 기관 환경은 미실행이다. 동작 검증은 위 비활성 Win32 바이너리가 담당했다.
+
+| `build/rhwp-wrap/n045-app` 산출물 | SHA-256 |
+| --- | --- |
+| `policy-win32.log` | `440c5ce04cfb41a31087d1d6cd5d0e30c8a50d67993fb7d70871e2a135e64aff` |
+| `macro-win32.log` | `373f714373f6c1bcc927f7b06f781b9396ec4a746a611c2b65bf333cefa26ba9` |
+| `tabs-4c-win32.log` | `cd1af35de33922ebfd89e35a28c8e3149e6562362e8aee694d43b04f69141d4d` |
+| `jueony-editor-release.exe` | `e9f2fa4734fb31cddab34d4c598811d425c1054b1d41f2327dbc64f12b688150` |

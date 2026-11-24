@@ -155,6 +155,18 @@ impl OpenAiResponses {
         )
     }
 
+    pub const CELL_WIDTH_PROMPT: &'static str = "로컬에서 지정한 열 너비 변경을 제안하세요.";
+
+    pub fn generate_cell_width(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::CELL_WIDTH_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_table_column_width",
+            "Propose the locally specified column width at slot 0.")
+    }
+
     pub fn generate_subdivision(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

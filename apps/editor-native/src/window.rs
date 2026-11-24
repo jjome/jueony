@@ -313,6 +313,7 @@ enum ModelCommand {
     BookmarkDelete,
     SplitPrimary,
     JoinTables,
+    CellWidth,
     LineNumbers,
     SolidBackground,
     MasterLine,
@@ -898,6 +899,7 @@ impl WindowState {
             MenuCommand::ModelSolidBackground => self.run_model_command(hwnd, ModelCommand::SolidBackground, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelLineNumbers => self.run_model_command(hwnd, ModelCommand::LineNumbers, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
+            MenuCommand::ModelCellWidth => self.run_model_command(hwnd, ModelCommand::CellWidth, None),
             MenuCommand::ModelJoinTables => self.run_model_command(hwnd, ModelCommand::JoinTables, None),
             MenuCommand::ModelBodyCandidates => self.run_model_command(hwnd, ModelCommand::BodyCandidates, Some(ProviderId::OpenAiResponses)),
             MenuCommand::ModelSubdivideWide => self.run_model_command(hwnd, ModelCommand::Subdivision { rows: 1, columns: 2 }, None),
@@ -982,7 +984,7 @@ impl WindowState {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
-                | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. } => None,
+                | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. } => None,
             ModelCommand::Rewrite | ModelCommand::BodyCandidates => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -1014,11 +1016,12 @@ impl WindowState {
         let line_numbers = command == ModelCommand::LineNumbers;
         let master_line = command == ModelCommand::MasterLine;
         let solid_background = command == ModelCommand::SolidBackground;
+        let cell_width = command == ModelCommand::CellWidth;
         let join_tables = command == ModelCommand::JoinTables;
         let subdivision = matches!(command, ModelCommand::Subdivision { .. });
         let replace_primary = command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::Subdivision { .. })
+            | ModelCommand::MasterLine | ModelCommand::SolidBackground | ModelCommand::LineNumbers | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary | ModelCommand::JoinTables | ModelCommand::CellWidth | ModelCommand::Subdivision { .. })
         {
             if provider != ProviderId::OpenAiResponses {
                 let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
@@ -1026,6 +1029,7 @@ impl WindowState {
                     else if solid_background { "단색 배경 제안에는 OpenAI 모델을 선택하세요." }
                     else if line_numbers { "줄 번호 제안에는 OpenAI 모델을 선택하세요." }
                     else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
+                    else if cell_width { "열 너비 제안에는 OpenAI 모델을 선택하세요." }
                     else if join_tables { "다음 표 붙이기 제안에는 OpenAI 모델을 선택하세요." }
                     else if subdivision { "비병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else { "점 책갈피 제안에는 OpenAI 모델을 선택하세요." };
@@ -1046,6 +1050,12 @@ impl WindowState {
             } else if solid_background {
                 match self.capture_agent_solid_background_request(hwnd) {
                     Ok(Some(target)) => Ok(target),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else if cell_width {
+                match self.capture_agent_cell_width_request(hwnd) {
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::CellWidth(target)),
                     Ok(None) => return,
                     Err(error) => return self.set_notice(hwnd, error),
                 }
@@ -1081,6 +1091,7 @@ impl WindowState {
             else if solid_background { "단색 배경 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if line_numbers { "줄 번호 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if cell_width { "열 너비 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if join_tables { "다음 표 붙이기 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else if subdivision { "비병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else { "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." };
@@ -1160,7 +1171,12 @@ impl WindowState {
                 return self.set_notice(hwnd, "확인한 바탕쪽 구역이나 문서가 바뀌어 전송하지 않았습니다.");
             }
         }
-        if (master_line || solid_background || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
+        if let Some(OpenAiEditRequest::CellWidth((target, _, _))) = &openai_edit {
+            if self.preview.borrow().verify_table_cell_target(target).is_err() {
+                return self.set_notice(hwnd, "확인한 셀이나 문서가 바뀌어 전송하지 않았습니다.");
+            }
+        }
+        if (master_line || solid_background || cell_width || line_numbers || subdivision || join_tables) && prompt != openai_edit.as_ref().unwrap().prompt() {
             return self.set_notice(hwnd, "이 제안은 고정 전송 문구를 사용합니다.");
         }
         if replace_primary && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
@@ -1299,6 +1315,10 @@ impl WindowState {
                 self.confirm_staged_agent_review(hwnd, staged);
             }
             Ok(Ok(ModelOutput::OpenAiLineNumbers(target))) => self.review_agent_line_numbers(hwnd, target),
+            Ok(Ok(ModelOutput::OpenAiCellWidth(target))) => {
+                self.file_prompt.set(false);
+                self.confirm_prepared_cell_width(hwnd, target);
+            }
             Ok(Ok(ModelOutput::OpenAiSubdivision(target))) => {
                 self.review_agent_subdivision(hwnd, target, Some(&[crate::agent_review::SubdivisionCall { slot: 0 }]));
             }

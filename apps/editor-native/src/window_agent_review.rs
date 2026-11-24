@@ -24,12 +24,30 @@ impl WindowState {
         let Some(width) = crate::page_setup_dialog::parse_mm(millimeters) else {
             return self.set_notice(hwnd, "유효한 열 너비(mm)를 입력하세요.");
         };
-        let tab = self.active_document_tab();
         let prepared = self.preview.borrow().prepare_agent_cell_width(width);
-        let (target, review, comparison) = match prepared {
-            Ok(prepared) => prepared,
-            Err(error) => return self.set_notice(hwnd, error.to_string()),
-        };
+        match prepared {
+            Ok(prepared) => self.confirm_prepared_cell_width(hwnd, prepared),
+            Err(error) => self.set_notice(hwnd, error.to_string()),
+        }
+    }
+
+    pub(super) fn capture_agent_cell_width_request(&self, hwnd: HWND) -> Result<Option<crate::preview::table_cell_size::PreparedCellWidth>, String> {
+        let (target, _) = self.preview.borrow().table_cell_size_target().ok_or("본문 표 셀 하나를 선택하세요.")?;
+        let value = crate::story_dialog::edit_single_line(hwnd, "OpenAI 열 너비 제안", "새 열 너비(mm)를 입력하세요.", "");
+        let Some(value) = value.map_err(|error| error.to_string())? else { return Ok(None) };
+        let width = crate::page_setup_dialog::parse_mm(&value).ok_or("유효한 열 너비(mm)를 입력하세요.")?;
+        let preview = self.preview.borrow();
+        preview.verify_table_cell_target(&target).map_err(|_| "검토하던 셀 또는 문서가 바뀌었습니다.")?;
+        preview.prepare_agent_cell_width(width).map(Some).map_err(|error| error.to_string())
+    }
+
+    pub(super) fn confirm_prepared_cell_width(&self, hwnd: HWND, (target, review, comparison): crate::preview::table_cell_size::PreparedCellWidth) {
+        if self.file_prompt.get() || self.tsf_is_composing()
+            || self.preview.borrow().verify_table_cell_target(&target).is_err()
+        {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let tab = self.active_document_tab();
         let focus = unsafe { GetFocus() };
         self.file_prompt.set(true);
         let accepted = crate::model_dialog::confirm_agent_cell_width(hwnd, &comparison.before, &comparison.after);

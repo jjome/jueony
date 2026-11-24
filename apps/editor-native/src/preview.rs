@@ -66,7 +66,7 @@ mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
 #[path = "preview_table_cell_size.rs"]
-mod table_cell_size;
+pub(crate) mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;
 
 

@@ -20,7 +20,7 @@ fn native_agent_replace_primary_roundtrip() {
         let (source, merged, primary) = split_primary_fixture();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = source.encode_document(merged, format).unwrap();
-            for case in ["wrong-slot", "batch", "control", "same", "unconfirmed", "decline", "stale", "apply"] {
+            for case in ["wrong-slot", "batch", "control", "same", "unconfirmed", "decline", "stale", "stale-tab", "apply"] {
                 let path = scratch.path().join(format!("{case}.{ext}"));
                 std::fs::write(&path, &bytes).unwrap();
                 assert!(state.create_document_tab(owner, Some(path.clone())));
@@ -48,7 +48,7 @@ fn native_agent_replace_primary_roundtrip() {
                     assert_eq!(std::fs::read(&path).unwrap(), bytes);
                     continue;
                 }
-                let visible = matches!(case, "decline" | "stale" | "apply");
+                let visible = matches!(case, "decline" | "stale" | "stale-tab" | "apply");
                 REVIEW_ACTION.set(Some((case != "decline", Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
                 assert_ne!(timer, 0);
@@ -64,8 +64,27 @@ fn native_agent_replace_primary_roundtrip() {
                 assert_eq!(stamp(), original);
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
-                assert_eq!(queued, matches!(case, "stale" | "apply"));
+                assert_eq!(queued, matches!(case, "stale" | "stale-tab" | "apply"));
                 if case == "stale" { click_table_cell(&window, 1, 0, false); }
+                if case == "stale-tab" {
+                    let original_tab = state.active_document_tab();
+                    let other = scratch.path().join(format!("other-tab.{ext}"));
+                    std::fs::write(&other, &bytes).unwrap();
+                    assert!(state.create_document_tab(owner, Some(other.clone())));
+                    assert_ne!(state.active_document_tab(), original_tab);
+                    // Recreate the same visible merged-cell selection in the new document.
+                    click_table_cell(&window, 0, 0, true);
+                    let other_version = stamp();
+                    unsafe { DispatchMessageW(&msg); }
+                    assert!(!state.model_session.has_review());
+                    assert_eq!(stamp(), other_version);
+                    menu(owner, MenuCommand::Undo);
+                    assert_eq!(stamp(), other_version);
+                    assert_eq!(std::fs::read(&other).unwrap(), bytes);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                    println!("{ext}/{case}: verified");
+                    continue;
+                }
                 if queued { unsafe { DispatchMessageW(&msg); } }
                 assert!(!state.model_session.has_review());
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);

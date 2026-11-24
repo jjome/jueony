@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string]$ScratchDirectory,
-    [ValidateSet('Table','Png','Style')][string]$Probe = 'Table',
+    [ValidateSet('Table','Png','Style','CrossTab')][string]$Probe = 'Table',
     [switch]$Hwp,
     [string]$CliSha256
 )
@@ -125,7 +125,9 @@ function Use-Document([string]$Path,[scriptblock]$Action) {
         $window = Wait-EditorWindow $editor "$([IO.Path]::GetFileName($Path)) — Jueony"
         & $Action $editor $window
         $editor.Refresh()
-        if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode) { throw 'Editor did not close normally.' }
+        if ((!$editor.HasExited -and (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000))) -or $editor.ExitCode) {
+            throw 'Editor did not close normally.'
+        }
     } finally { Stop-TestProcess $editor; $editor.Dispose() }
 }
 function Find-EditTarget([IntPtr]$Window,[uint32]$Command) {
@@ -227,12 +229,25 @@ if ($Probe -eq 'Table') {
     if ((Get-FileHash $pair).Hash -ne $pairHash -or (Get-FileHash $inputCopy).Hash -ne $source.Hash -or
         (Get-FileHash $source.Path).Hash -ne $source.Hash) { throw 'A protected synthetic input changed.' }
 }
-if ($Probe -eq 'Png') {
+if ($Probe -in 'Png','CrossTab') {
+    $crossTab = $Probe -eq 'CrossTab'
+    if ($crossTab) {
+        $workspaceDirectory = (New-Item -ItemType Directory (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
+        $workspaceSnapshot = Join-Path $workspaceDirectory 'workspaces.json'
+        '{"schema":1,"state":{"revision":1,"next_id":3,"active_workspace":1,"workspaces":[{"id":1,"name":"합성 업무","active_thread":2,"threads":[{"id":2,"title":"합성 채팅","messages":[]}]}]}}' |
+            Set-Content -LiteralPath $workspaceSnapshot -Encoding utf8NoBOM
+        $crossTabProfileHash = (Get-FileHash -LiteralPath $workspaceSnapshot).Hash
+    }
     $inputCopy = Join-Path $scratch "body-source.$extension"
     $blankOutput = if ($Hwp) { Join-Path $scratch 'two-paragraph-seed.hwpx' } else { $inputCopy }
     $blank = Start-TestProcess $exe @() $scratch
     try {
         $window = Wait-EditorWindow $blank 'Jueony'
+        if ($crossTab) {
+            [ProbeEditMenu]::Text($window,'합성 표지')
+            [JueonyPortableQa.Menu]::Invoke($window,'쪽 나누기')
+            Start-Sleep -Milliseconds 200
+        }
         [ProbeEditMenu]::Text($window,'앞쪽 합성')
         [JueonyPortableQa.Menu]::Invoke($window,'쪽 나누기')
         Start-Sleep -Milliseconds 200
@@ -246,8 +261,9 @@ if ($Probe -eq 'Png') {
         if ($LASTEXITCODE -or !(Test-Path -LiteralPath $inputCopy)) { throw 'Could not construct the synthetic HWP seed.' }
     }
     $inputHash = (Get-FileHash $inputCopy).Hash
-    if ((Get-Section $inputCopy).SelectNodes('//*[local-name()="sec"]/*[local-name()="p"]').Count -ne 2) {
-        throw 'Expected exactly two synthetic body paragraphs.'
+    $seedCount = if ($crossTab) { 3 } else { 2 }
+    if ((Get-Section $inputCopy).SelectNodes('//*[local-name()="sec"]/*[local-name()="p"]').Count -ne $seedCount) {
+        throw "Expected $seedCount synthetic body paragraphs."
     }
     Add-Type -AssemblyName System.Drawing
     $imageFile = Join-Path $scratch 'synthetic.png'
@@ -284,8 +300,15 @@ if ($Probe -eq 'Png') {
     if ($origin.Count -ne 1) { throw 'PNG seed did not save as an inline paragraph picture.' }
     'PASS inserted one synthetic inline PNG through the regular file picker.'
     $baselineHash = (Get-FileHash $baseline).Hash
+    $destination = Join-Path $scratch "target.$extension"
+    if ($crossTab) { [IO.File]::Copy($inputCopy,$destination) }
     Use-Document $baseline {
         param($editor,$window)
+        if ($crossTab) {
+            [JueonyPortableQa.Menu]::Invoke($window,'다음 쪽')
+            Start-Sleep -Milliseconds 300
+            Save-ProbeWindow $window 'transfer-source-page.png'
+        }
         $picture = $false
         foreach ($y in @(136,140,144,132,128,148,152,156,160,164,168,172,176,124,120,116,112,108,104,100,96)) {
             foreach ($x in 156,162,168,174,180,186,192,198,204) {
@@ -304,6 +327,34 @@ if ($Probe -eq 'Png') {
         }
         if (!$picture) { throw 'Could not select the inserted picture.' }
         [PictureHit]::Select($window,$picture[0],$picture[1])
+        if ($crossTab) {
+            [JueonyPortableQa.Menu]::Command($window,1627)
+            [JueonyPortableQa.Menu]::Command($window,1057)
+            $picker = Wait-EditorWindow $editor '문서 열기'
+            if ([JueonyPortableQa.Menu]::Owner($picker) -ne $window -or ![JueonyPortableQa.Menu]::SetFilename($picker,$destination)) {
+                throw 'Could not open the synthetic target in the same window.'
+            }
+            [JueonyPortableQa.Menu]::Command($picker,1)
+            if ((Wait-EditorWindow $editor "target.$extension — Jueony") -ne $window -or [JueonyPortableQa.Menu]::TabCount($window) -ne 2) {
+                throw 'The synthetic source and target did not share a two-tab editor.'
+            }
+            Select-BodyText $editor $window '총사업비 뒤쪽 합성'
+            [ProbeEditMenu]::Key($window,39)
+            foreach ($action in 7,6) {
+                [JueonyPortableQa.Menu]::Command($window,1628)
+                $review = Wait-EditorWindow $editor '다른 문서 끝에 본문과 PNG 붙이기'
+                $description = [JueonyPortableQa.Menu]::DialogText($review,65535)
+                if ([JueonyPortableQa.Menu]::Owner($review) -ne $window -or
+                    !$description.Contains("원본 탭: inline.$extension") -or !$description.Contains("대상 탭: target.$extension")) {
+                    throw 'The cross-tab review did not bind the exact source and target labels.'
+                }
+                End-Dialog $review $action
+            }
+            Save-TestDocument $window $editor $after
+            [JueonyPortableQa.Menu]::Invoke($window,'실행 취소')
+            Save-TestDocument $window $editor $undone
+            return
+        }
         [JueonyPortableQa.Menu]::Command($window,1625)
         Start-Sleep -Milliseconds 250
         Save-ProbeWindow $window 'capture-status.png'
@@ -329,6 +380,44 @@ if ($Probe -eq 'Png') {
         }
     }
     $xml = Get-Section $after
+    if ($crossTab) {
+        $paragraphs = $xml.SelectNodes('//*[local-name()="sec"]/*[local-name()="p"]')
+        $inserted = $paragraphs[$paragraphs.Count-1]
+        $picture = $inserted.SelectSingleNode('./*[local-name()="run"]/*[local-name()="pic"]')
+        $originalPicture = $before.SelectSingleNode('//*[local-name()="pic"]')
+        $ref = $picture.SelectSingleNode('.//*[@binaryItemIDRef]').binaryItemIDRef
+        if ($paragraphs.Count -ne 4 -or $inserted.pageBreak -ne '1' -or $inserted.InnerText -cne '앞쪽 합성' -or
+            $picture.SelectSingleNode('./*[local-name()="sz"]').OuterXml -cne $originalPicture.SelectSingleNode('./*[local-name()="sz"]').OuterXml) {
+            throw 'Transfer result has unexpected text, page break, or PNG dimensions.'
+        }
+        $zip = [IO.Compression.ZipFile]::OpenRead((Get-InspectionCopy $after))
+        try {
+            $item = @($zip.Entries | Where-Object FullName -like "BinData/$ref.*")
+            if ($item.Count -ne 1) { throw 'Transferred PNG payload was missing.' }
+            $stream = $item[0].Open()
+            try {
+                if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash -LiteralPath $imageFile).Hash) { throw 'Transferred PNG bytes differ.' }
+            } finally { $stream.Dispose() }
+        } finally { $zip.Dispose() }
+        $undoneXml = Get-Section $undone
+        if ($undoneXml.SelectNodes('//*[local-name()="p"]').Count -ne 3 -or
+            $undoneXml.SelectNodes('//*[local-name()="pic"]').Count -ne 0 -or
+            $undoneXml.DocumentElement.InnerText -cne (Get-Section $inputCopy).DocumentElement.InnerText) {
+            throw 'One Undo did not restore the original target text and page structure.'
+        }
+        foreach ($copy in $after,$undone) {
+            $hash = (Get-FileHash -LiteralPath $copy).Hash
+            Use-Document $copy {}
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne $hash) { throw 'Reopening changed a transfer save copy.' }
+            "PASS reopened $([IO.Path]::GetFileName($copy)) SHA-256 $hash."
+        }
+        if ((Get-FileHash -LiteralPath $baseline).Hash -ne $baselineHash -or
+            (Get-FileHash -LiteralPath $inputCopy).Hash -ne $inputHash -or
+            (Get-FileHash -LiteralPath $destination).Hash -ne $inputHash -or
+            (Get-FileHash -LiteralPath $workspaceSnapshot).Hash -ne $crossTabProfileHash) { throw 'Protected transfer input or workspace changed.' }
+        'PASS G063 approved only one cross-tab append after cancel, then one Undo restored the target. Both input files and workspace stayed byte-identical.'
+        return
+    }
     $paragraphs = $xml.SelectNodes('//*[local-name()="p"][*[local-name()="run"]/*[local-name()="pic"]]')
     if ($paragraphs.Count -ne 2 -or !$paragraphs[1].InnerText.Contains('총사업비')) { throw 'The copy was not in the other body paragraph.' }
     $pictures = $xml.SelectNodes('//*[local-name()="pic"]')

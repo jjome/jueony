@@ -14,6 +14,8 @@ mod master_page;
 mod page_background;
 mod page_break;
 mod notes;
+pub(super) mod line_numbers;
+
 mod page_setup;
 mod section_tabs;
 mod section_merge;
@@ -741,6 +743,12 @@ impl EngineDocument {
     }
 
     pub(super) fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
+        if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| {
+            section.section_def.line_numbers != Default::default()
+        }) {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
+
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),
             DocumentFormat::Hwpx => self.core.export_hwpx_native_with_report(),

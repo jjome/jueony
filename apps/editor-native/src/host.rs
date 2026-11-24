@@ -758,10 +758,23 @@ impl Host {
         self.editing.layout(doc, pages)
     }
 
+    pub(crate) fn section_line_numbers(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.editing.section_line_numbers(self.current_document(version)?, section)
+    }
+
     pub(crate) fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<crate::PageLength, DocumentError> {
         self.editing.section_default_tab_spacing(self.current_document(version)?, section)
+    }
+
+    pub(crate) fn set_section_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_line_numbers(document, version, section, settings)
     }
 
     pub(crate) fn set_section_default_tab_spacing(

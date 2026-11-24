@@ -719,6 +719,13 @@ impl Jueony {
         self.host.layout(version, pages)
     }
 
+    /// Reads supported HWPX body line numbering.
+    pub fn section_line_numbers(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.host.section_line_numbers(version, section)
+    }
+
     /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
     pub fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
@@ -726,7 +733,14 @@ impl Jueony {
         self.host.section_default_tab_spacing(version, section)
     }
 
-    /// Changes a section's default tab interval in one undoable edit.
+    /// Changes HWPX line numbering in one undoable edit.
+    pub fn set_section_line_numbers(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_line_numbers(version, section, settings)
+    }
+
+    /// Changes the default tab interval in one undoable edit.
     pub fn set_section_default_tab_spacing(
         &mut self, version: DocumentVersion, section: usize, spacing: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -267,6 +267,30 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_section_line_numbers(
+        &self,
+    ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionLineNumbers), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let section = at.paragraph.section;
+        Ok((version, section, self.editor.section_line_numbers(version, section)?))
+    }
+
+    pub(crate) fn apply_section_line_numbers(
+        &mut self,
+        captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),
+        settings: jueony_editor_native::SectionLineNumbers,
+    ) -> Result<bool, DocumentError> {
+        if self.current_section_line_numbers()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_line_numbers(captured.0, captured.1, settings)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(version);
+        Ok(true)
+    }
+
     pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(DocumentError::Unsupported);

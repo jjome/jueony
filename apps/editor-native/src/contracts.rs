@@ -517,7 +517,13 @@ pub(crate) trait DocumentEngine {
 
     fn pdf(&self, document: &Self::Document, pages: Range<u32>) -> Result<Vec<u8>, DocumentError>;
 
+    fn section_line_numbers(&self, document: &Self::Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError>;
+
     fn section_default_tab_spacing(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
+    fn set_section_line_numbers(
+        &self, document: &mut Self::Document, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<bool, DocumentError>;
 
     fn set_section_default_tab_spacing(
         &self, document: &mut Self::Document, section: usize, spacing: crate::PageLength,

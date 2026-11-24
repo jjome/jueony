@@ -14,6 +14,8 @@ pub struct ParagraphTabs {
     pub auto_right: bool,
 }
 
+pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
+
 mod rhwp;
 
 pub use rhwp::table_projection::{
@@ -1753,8 +1755,16 @@ impl Document {
         self.inner.section_page_setup(section)
     }
 
+    pub fn section_line_numbers(&self, section: usize) -> Result<SectionLineNumbers, PageSetupError> {
+        self.inner.section_line_numbers(section)
+    }
+
     pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
         self.inner.section_default_tab_spacing(section)
+    }
+
+    pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
+        self.inner.set_section_line_numbers(section, settings)
     }
 
     pub fn set_section_default_tab_spacing(

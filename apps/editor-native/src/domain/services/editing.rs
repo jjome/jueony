@@ -1003,6 +1003,24 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.layout(&document.document, pages)
     }
 
+    pub(crate) fn section_line_numbers(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::SectionLineNumbers, DocumentError> {
+        self.engine.section_line_numbers(&document.document, section)
+    }
+
+    pub(crate) fn set_section_line_numbers(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_line_numbers(document, section, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_default_tab_spacing(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<crate::PageLength, DocumentError> {
@@ -1255,6 +1273,14 @@ mod tests {
         }
 
         fn hit_test_cell(&self, _: &String, _: u32, _: f64, _: f64) -> Result<Option<CellTextPosition>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_line_numbers(&self, _: &String, _: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_line_numbers(&self, _: &mut String, _: usize, _: crate::SectionLineNumbers) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

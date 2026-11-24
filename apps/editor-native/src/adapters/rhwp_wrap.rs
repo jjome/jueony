@@ -753,6 +753,16 @@ impl DocumentEngine for RhwpWrap {
         Ok((inserted.inserted_column, dimensions))
     }
 
+    fn section_line_numbers(&self, document: &Document, section: usize) -> Result<crate::SectionLineNumbers, DocumentError> {
+        document.section_line_numbers(section).map_err(page_setup_error)
+    }
+
+    fn set_section_line_numbers(
+        &self, document: &mut Document, section: usize, settings: crate::SectionLineNumbers,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_line_numbers(section, settings).map_err(page_setup_error)
+    }
+
     fn section_default_tab_spacing(&self, document: &Document, section: usize) -> Result<crate::PageLength, DocumentError> {
         document.section_default_tab_spacing(section).map(|spacing| crate::PageLength(spacing.0)).map_err(page_setup_error)
     }

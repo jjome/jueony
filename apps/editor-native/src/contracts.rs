@@ -152,6 +152,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn next_paragraph_style(&self, _: &Self::Document, _: u8) -> Result<Option<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_next_paragraph_style(
+        &self, _: &mut Self::Document, _: u8, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

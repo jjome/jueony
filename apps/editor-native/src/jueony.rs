@@ -84,6 +84,16 @@ impl Jueony {
     }
 
     /// Lists stored paragraph-style IDs and display names for this revision.
+    pub fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.host.next_paragraph_style(version, style)
+    }
+
+    pub fn set_next_paragraph_style(
+        &mut self, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_next_paragraph_style(version, style, next)
+    }
+
     pub fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.host.paragraph_style_declarations(version)
     }

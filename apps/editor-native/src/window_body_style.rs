@@ -226,6 +226,110 @@ mod tests {
     };
     use crate::selection::Direction;
 
+    #[test]
+    fn native_next_paragraph_style_enter_and_history_roundtrip() {
+        use jueony_editor_native::DocumentError;
+
+        on_test_desktop("NextParagraphStyle", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let first = Paragraph { section: 0, index: 0 };
+            let second = Paragraph { section: 0, index: 1 };
+            let third = Paragraph { section: 0, index: 2 };
+            let text = "한🙂글";
+            let blank = editor.create_document().unwrap();
+            let catalog = editor.paragraph_style_declarations(blank).unwrap();
+            let style = |name| catalog.iter().find(|(_, label)| label == name).unwrap().0;
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: text,
+            }).unwrap();
+            let version = editor.split_paragraph(version, TextPosition { paragraph: first, byte: text.len() }).unwrap().version;
+            let version = editor.replace_text(ReplaceText {
+                version, range: TextRange { paragraph: second, bytes: 0..0 }, replacement: "옆 원문",
+            }).unwrap();
+            let (version, title) = editor.create_paragraph_style(version, style("본문"), "앞 문단").unwrap();
+            let (version, body) = editor.create_paragraph_style(version, style("머리말"), "뒤 문단").unwrap();
+            let version = editor.set_paragraph_style(version, first, title).unwrap();
+            let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
+            let version = editor.set_body_underline(version, TextRange { paragraph: first, bytes: 3..7 }, true).unwrap();
+            for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let starting = editor.encode_document(version, format).unwrap();
+                let opened = editor.open_document(&starting).unwrap();
+                assert_eq!(editor.next_paragraph_style(opened, title), Ok(Some(title)));
+                assert_eq!(editor.set_next_paragraph_style(opened, title, u8::MAX), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.set_next_paragraph_style(opened, 0, body), Err(DocumentError::Unsupported));
+                let linked = editor.set_next_paragraph_style(opened, title, body).unwrap();
+                assert_eq!(linked.revision, opened.revision + 1);
+                assert_eq!(editor.set_next_paragraph_style(linked, title, body), Ok(linked));
+                assert_eq!(editor.set_next_paragraph_style(opened, title, title), Err(DocumentError::StaleVersion));
+                let undone = editor.undo(linked).unwrap();
+                assert_eq!(editor.next_paragraph_style(undone, title), Ok(Some(title)));
+                assert_eq!(editor.paragraph(undone, first), Ok(text));
+                let redone = editor.redo(undone).unwrap();
+                let normal = editor.set_next_paragraph_style(redone, body, 0).unwrap();
+                assert_eq!(editor.next_paragraph_style(normal, body), Ok(Some(0)));
+                let cycle = editor.set_next_paragraph_style(normal, body, title).unwrap();
+                let bytes = editor.encode_document(cycle, format).unwrap();
+                let next_geometry = {
+                    let probe = editor.open_document(&bytes).unwrap();
+                    assert_eq!(editor.next_paragraph_style(probe, title), Ok(Some(body)));
+                    assert_eq!(editor.next_paragraph_style(probe, body), Ok(Some(title)));
+                    let applied = editor.set_paragraph_style(probe, second, body).unwrap();
+                    editor.paragraph_geometry(applied, second).unwrap()
+                };
+                for (label, moves, expected_prefix, expected_suffix, expected_style) in [
+                    ("end", 3, text, "", body),
+                    ("middle", 2, "한🙂", "글", title),
+                ] {
+                    let input = scratch.path().join(format!("source-{label}.{ext}"));
+                    std::fs::write(&input, &bytes).unwrap();
+                    state.open_document_path(hwnd, input.clone());
+                    for _ in 0..moves {
+                        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                    }
+                    let revision = || state.preview.borrow().page_with_version().unwrap().0;
+                    let before = revision();
+                    unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM(13)), Some(LPARAM(1))) };
+                    assert_eq!(revision().revision, before.revision + 1);
+                    {
+                        let preview = state.preview.borrow();
+                        let caret = preview.paragraph_snapshot().unwrap();
+                        assert_eq!((caret.paragraph, caret.caret), (second, 0));
+                    }
+                    let verify = |editor: &mut jueony_editor_native::Jueony, step, split| {
+                        let output = scratch.path().join(format!("{label}-{step}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let saved = editor.open_file(output).unwrap();
+                        assert_eq!(editor.paragraph_style(saved, first), Ok(title));
+                        assert_eq!(editor.paragraph_alignment(saved, first), Ok(ParagraphAlignment::Center));
+                        assert_eq!(editor.body_underline_at(saved, TextPosition { paragraph: first, byte: 3 }), Ok(BodyUnderline::Single));
+                        assert_eq!(editor.paragraph(saved, first), Ok(if split { expected_prefix } else { text }));
+                        if split {
+                            assert_eq!(editor.paragraph(saved, second), Ok(expected_suffix));
+                            assert_eq!(editor.paragraph_style(saved, second), Ok(expected_style));
+                            if expected_style == body {
+                                assert_eq!(editor.paragraph_geometry(saved, second), Ok(next_geometry));
+                            }
+                        }
+                        assert_eq!(editor.paragraph(saved, if split { third } else { second }), Ok("옆 원문"));
+                        assert_eq!(editor.next_paragraph_style(saved, title), Ok(Some(body)));
+                    };
+                    verify(&mut editor, "applied", true);
+                    send_command(hwnd, MenuCommand::Undo);
+                    verify(&mut editor, "undo", false);
+                    send_command(hwnd, MenuCommand::Redo);
+                    verify(&mut editor, "redo", true);
+                    assert!(std::fs::read(input).unwrap() == bytes);
+                }
+            }
+        });
+    }
+
     struct StyleDialogAnswers {
         path: Option<String>,
         name: Option<&'static str>,

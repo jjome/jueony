@@ -442,6 +442,16 @@ impl DocumentEngine for RhwpWrap {
         document.body_paragraph_style(body_paragraph(paragraph)).map_err(edit_error)
     }
 
+    fn next_paragraph_style(&self, document: &Document, style: u8) -> Result<Option<u8>, DocumentError> {
+        document.next_paragraph_style(style).map_err(edit_error)
+    }
+
+    fn set_next_paragraph_style(
+        &self, document: &mut Document, style: u8, next: u8,
+    ) -> Result<bool, DocumentError> {
+        document.set_next_paragraph_style(style, next).map_err(edit_error)
+    }
+
     fn paragraph_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
         Ok(document.paragraph_style_declarations())
     }

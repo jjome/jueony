@@ -13,6 +13,7 @@ param(
     [switch]$NotesEquations,
     [switch]$StyleBackgroundStory,
     [switch]$PageTextboxAudit,
+    [switch]$ReleaseDesktop,
     [string]$AuditFixtures,
     [switch]$MacroStyle,
     [string]$PdfToText,
@@ -21,7 +22,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -59,6 +60,13 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
+    if ($ReleaseDesktop) {
+        $start.Environment['LOCALAPPDATA'] = $scratch
+        $start.Environment['APPDATA'] = $scratch
+        foreach ($key in @($start.Environment.Keys)) {
+            if ($key.StartsWith('JUEONY_RECOVERY_PROCESS_TEST_')) { $null = $start.Environment.Remove($key) }
+        }
+    }
     if ($PageTextboxAudit) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
@@ -86,7 +94,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit) { 75000 } else { 30000 }
+        $timeout = if ($ReleaseDesktop) { 180000 } elseif ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -110,10 +118,16 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($PageTextboxAudit) {
+if ($ReleaseDesktop) {
+    $results += Invoke-Scenario 'cross-page-selection' 'window::body_span_paste_test::native_shift_selection_across_a_paginated_body_and_undo' -Unignored -Marker 'pages.hwpx: keyboard selection crossed'
+    foreach ($action in 'add', 'rename', 'delete') {
+        $results += Invoke-Scenario "bookmark-$action" "window::window_bookmark_test::native_point_bookmark_${action}_roundtrips_both_formats" -Unignored
+    }
+    $results += Invoke-Scenario 'forced-recovery' 'window::recovery_process_test::forced_editor_exit_restores_both_native_formats'
+} elseif ($PageTextboxAudit) {
     $results += Invoke-Scenario 'cross-page-selection' 'window::body_span_paste_test::native_shift_selection_across_a_paginated_body_and_undo' -Unignored -Marker 'pages.hwpx: keyboard selection crossed'
     $results += Invoke-Scenario 'textbox' 'window::window_tabs_test::window_table_caption_test::native_selected_textbox_modal_recovers_both_formats' -Unignored
     $results += Invoke-Scenario 'audit-navigation' 'window::window_tabs_test::audit_menu_selects_second_actual_warning_in_both_formats' -Marker 'hwpx: warning cancel, second-row navigation, stale binding and original preserved'

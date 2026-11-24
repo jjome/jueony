@@ -3,6 +3,7 @@ use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 
@@ -30,6 +31,30 @@ pub struct FolderId(pub(super) u64);
 pub struct LinkedFolder {
     pub(super) id: FolderId,
     pub(super) directory: PathBuf,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct LinkedFileIdentity {
+    volume: u64,
+    file: [u8; 16],
+}
+
+impl LinkedFileIdentity {
+    fn read(file: &File) -> io::Result<Self> {
+        const FILE_ID_INFO_CLASS: i32 = 18;
+        windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
+            file: RawHandle, class: i32, info: *mut LinkedFileIdentity, size: u32,
+        ) -> windows::core::BOOL);
+        let mut identity = Self::default();
+        if unsafe { GetFileInformationByHandleEx(
+            file.as_raw_handle(), FILE_ID_INFO_CLASS, &mut identity, size_of::<Self>() as u32,
+        ) }.as_bool() {
+            Ok(identity)
+        } else {
+            Err(io::Error::last_os_error())
+        }
+    }
 }
 
 impl LinkedFolder {
@@ -92,6 +117,12 @@ impl LinkedFolder {
     }
 
     pub(super) fn read_document(&self, relative: &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError> {
+        self.read_document_snapshot(relative, false).map(|(bytes, _)| bytes)
+    }
+
+    pub(super) fn read_document_snapshot(
+        &self, relative: &FolderRelativePath, identify: bool,
+    ) -> Result<(Vec<u8>, Option<LinkedFileIdentity>), LinkedFolderError> {
         let path = relative.as_path();
         let supported = path.extension().and_then(OsStr::to_str)
             .is_some_and(|ext| ["hwp", "hwpx", "pdf", "docx", "xlsx"].iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
@@ -118,12 +149,13 @@ impl LinkedFolder {
         if metadata.len() > MAX_LINKED_DOCUMENT_BYTES {
             return Err(LinkedFolderError::DocumentTooLarge);
         }
+        let identity = identify.then(|| LinkedFileIdentity::read(&file)).transpose()?;
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
         file.take(MAX_LINKED_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != metadata.len() {
             return Err(LinkedFolderError::Io(io::Error::new(io::ErrorKind::InvalidData, "document length changed")));
         }
-        Ok(bytes)
+        Ok((bytes, identity))
     }
 }
 

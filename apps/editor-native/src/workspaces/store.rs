@@ -257,6 +257,15 @@ impl WorkspaceStore {
         self.state.linked_folder(workspace, folder).ok_or(LinkedFolderError::NotAttached)?.read_document(relative)
     }
 
+    pub(super) fn read_linked_original_snapshot(
+        &self, workspace: WorkspaceId, folder: FolderId, path: &FolderRelativePath,
+    ) -> Result<(Vec<u8>, super::linked_folders::LinkedFileIdentity), LinkedFolderError> {
+        let linked = self.state().linked_folder(workspace, folder).ok_or(LinkedFolderError::NotAttached)?;
+        let (bytes, identity) = linked.read_document_snapshot(path, true)?;
+        let identity = identity.ok_or_else(|| io::Error::other("linked file identity unavailable"))?;
+        Ok((bytes, identity))
+    }
+
     fn update<T>(
         &mut self, edit: impl FnOnce(&mut WorkspaceState) -> Result<(T, bool), WorkspaceStoreError>,
     ) -> Result<T, WorkspaceStoreError> {

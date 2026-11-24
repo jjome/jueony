@@ -13,3 +13,6 @@ pub use model::{
     WorkspaceError, WorkspaceId, WorkspaceState,
 };
 pub use store::{ImportedWorkspaceSummary, LegacyProfilePreview, WorkspaceStore, WorkspaceStoreError};
+
+mod linked_original;
+pub use linked_original::{LinkedOriginal, OpenedLinkedOriginal};

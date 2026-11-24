@@ -2067,6 +2067,40 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    pub(crate) fn preview_body_recording(
+        &self, input: Option<(&BodyReplacementRecipe, &BTreeMap<String, String>)>,
+        recording: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::BodySelectionProposal, ReplayError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(ReplayError::ChangedText);
+        }
+        let range = self.agent_selection().ok().flatten().ok_or(ReplayError::ChangedText)?;
+        if let Some(recording) = recording {
+            return recording.preview_recorded_body(&self.editor, self.version, range);
+        }
+        let (recipe, variables) = input.ok_or(ReplayError::ChangedText)?;
+        let (before, after) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        jueony_editor_native::macro_replay::BodySelectionProposal::preview(
+            &self.editor, self.version, range, &before, &after,
+        )
+    }
+
+    pub(crate) fn apply_body_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if self.cell_focus.is_some() || self.cell_view_active()
+            || self.agent_selection().ok().flatten().as_ref() != Some(approved.range())
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let mut recording = DocumentMacro::default();
+        let version = recording.record_approved_body(&mut self.editor, self.version, approved)?;
+        let caret = self.adjusted_caret(version);
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(recording)
+    }
+
     pub(crate) fn preview_cell_macro(
         &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
     ) -> Result<CellParagraphProposal, ReplayError> {
@@ -3137,6 +3171,49 @@ mod tests {
                 range: TextRange { paragraph: START.paragraph, bytes: 0..0 },
                 replacement: "보고 건수: COUNT",
             }).unwrap();
+            let mut body = Preview::new().unwrap();
+            let encoded = template.encode_document(filled, format).unwrap();
+            body.version = body.editor.open_document(&encoded).unwrap();
+            body.page = Some(first_page(&body.editor, body.version).unwrap());
+            let end = TextPosition { paragraph: START.paragraph, byte: "보고".len() };
+            body.set_body_selection(end, START, false).unwrap();
+            let recipe = BodyReplacementRecipe::new("보고", "확인").unwrap();
+            let vars = BTreeMap::new();
+            let version = body.version;
+            let preview = body.preview_body_recording(Some((&recipe, &vars)), None).unwrap();
+            let (before, after) = preview.review();
+            assert!(!modal(owner.0, "본문 선택 치환 확인", IDCANCEL.0 as usize, ||
+                crate::model_dialog::confirm_body_selection_macro(owner.0, before, after)).unwrap());
+            assert_eq!(body.version, version);
+            let stale = body.preview_body_recording(Some((&recipe, &vars)), None).unwrap().approve();
+            assert!(modal(owner.0, "본문 선택 치환 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_body_selection_macro(owner.0, before, after)).unwrap());
+            let recording = body.apply_body_recording(preview.approve()).unwrap();
+            let name = format!("본문 기록 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            body.set_body_selection(TextPosition { byte: "확인".len(), ..end }, START, false).unwrap();
+            let changed = body.version;
+            assert!(matches!(body.apply_body_recording(stale), Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(body.version, changed);
+            body.restore_history(false);
+            assert_eq!(body.paragraph_snapshot().unwrap().text, "보고 건수: COUNT");
+            assert_eq!(body.editor.undo(body.version), Err(DocumentError::HistoryUnavailable));
+            let loaded = store.load_recording(workspace, &name).unwrap().unwrap();
+            body.set_body_selection(TextPosition { byte: "보고 ".len(), ..end }, START, false).unwrap();
+            let before_replay = body.version;
+            assert!(matches!(body.preview_body_recording(None, Some(&loaded)), Err(ReplayError::ChangedText)));
+            assert_eq!(body.version, before_replay);
+            body.set_body_selection(end, START, false).unwrap();
+            let replay = body.preview_body_recording(None, Some(&loaded)).unwrap();
+            body.apply_body_recording(replay.approve()).unwrap();
+            let output = scratch.path().join(format!("body-replayed.{ext}"));
+            body.save_new_file(output.clone()).unwrap();
+            let reopened = template.open_file(output).unwrap();
+            assert_eq!(template.paragraph(reopened, START.paragraph).unwrap(), "확인 건수: COUNT");
+            body.restore_history(false);
+            assert_eq!(body.paragraph_snapshot().unwrap().text, "보고 건수: COUNT");
+            assert_eq!(template.encode_document(filled, format).unwrap(), encoded);
+
             let source_path = scratch.path().join(format!("template.{ext}"));
             template.save_new_file(filled, source_path.clone()).unwrap();
             let source_hash = Sha256::digest(std::fs::read(&source_path).unwrap());

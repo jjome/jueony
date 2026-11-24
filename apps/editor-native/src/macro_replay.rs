@@ -207,7 +207,70 @@ impl ApprovedSectionPageSetup {
     }
 }
 
+pub struct BodySelectionProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    range: TextRange,
+    before: String,
+    after: String,
+}
+
+impl BodySelectionProposal {
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, range: TextRange, expected: &str, after: &str,
+    ) -> Result<Self, ReplayError> {
+        let paragraph = editor.paragraph(version, range.paragraph)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        if expected.is_empty() || expected == after || paragraph.get(range.bytes.clone()) != Some(expected) {
+            return Err(ReplayError::ChangedText);
+        }
+        Ok(Self { owner: editor.host_identity(), version, range, before: expected.into(), after: after.into() })
+    }
+
+    pub fn review(&self) -> (&str, &str) {
+        (&self.before, &self.after)
+    }
+
+    pub fn approve(self) -> ApprovedBodySelection {
+        ApprovedBodySelection(self)
+    }
+}
+
+pub struct ApprovedBodySelection(BodySelectionProposal);
+
+impl ApprovedBodySelection {
+    pub fn range(&self) -> &TextRange {
+        &self.0.range
+    }
+}
+
 impl DocumentMacro {
+    pub fn preview_recorded_body(
+        &self, editor: &Jueony, version: DocumentVersion, selected: TextRange,
+    ) -> Result<BodySelectionProposal, ReplayError> {
+        let [Command::Replace { section, paragraph, start, end, paragraph_before, replacement }] =
+            self.commands.as_slice() else { return Err(ReplayError::ChangedText) };
+        let expected_range = TextRange {
+            paragraph: Paragraph { section: *section, index: *paragraph },
+            bytes: *start..*end,
+        };
+        if !self.variables.is_empty() || selected != expected_range
+            || editor.paragraph(version, selected.paragraph)
+                .map_err(|error| ReplayError::Recipe(document_error(error)))? != paragraph_before
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let expected = paragraph_before.get(selected.bytes.clone()).ok_or(ReplayError::ChangedText)?;
+        BodySelectionProposal::preview(editor, version, selected, expected, replacement)
+    }
+
+    pub fn record_approved_body(
+        &mut self, editor: &mut Jueony, version: DocumentVersion, approved: ApprovedBodySelection,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let proposal = approved.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        self.record_replace(editor, ReplaceText { version, range: proposal.range, replacement: &proposal.after })
+    }
     /// Prepares a fresh approval for a stored, single-section command.
     pub fn preview_recorded_section(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,

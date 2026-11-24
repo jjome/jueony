@@ -2605,6 +2605,33 @@ impl WindowState {
                     self.apply_reviewed_macro(hwnd, input);
                     Ok(None)
                 }
+                MacroLibraryAction::RecordBody(index) | MacroLibraryAction::RunBody(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordBody(_));
+                    let proposal = if record {
+                        let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
+                            else { return Ok(None) };
+                        self.preview.borrow().preview_body_recording(Some((&input.recipe, &input.variables)), None)
+                    } else {
+                        let recording = store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 본문 선택 기록이 없습니다.")?;
+                        self.preview.borrow().preview_body_recording(None, Some(&recording))
+                    }.map_err(|_| "기록과 일치하는 한 문단의 본문 범위를 선택하세요.")?;
+                    let (before, after) = proposal.review();
+                    if !crate::model_dialog::confirm_body_selection_macro(hwnd, before, after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let recording = self.preview.borrow_mut().apply_body_recording(proposal.approve())
+                        .map_err(|_| "선택 또는 문서가 바뀌었거나 편집할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("본문을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "본문을 바꾸고 업무에 기록했습니다." } else { "본문 선택 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RunCell(index) => {
                     let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
                     let input = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?;

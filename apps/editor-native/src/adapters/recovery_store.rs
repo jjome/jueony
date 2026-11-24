@@ -802,6 +802,92 @@ mod tests {
     }
 
     #[test]
+    fn optional_v4_companion_never_replaces_v3_document_in_both_formats() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let store = RecoveryStore::open(scratch.path()).unwrap();
+            let mut editor = crate::open();
+            let version = editor.create_document().unwrap();
+            let mut document = snapshot(17, 43, format, "");
+            document.bytes = editor.encode_document(version, format).unwrap();
+            document.metadata = Some(DraftRecoveryMetadata {
+                workspace_id: Some(73), display_name: "합성".into(), dirty: true, captured_at_ms: 1,
+            });
+            let id = store.create(&document).unwrap();
+            let body_path = store.entry_path(&id);
+            let body = fs::read(&body_path).unwrap();
+            assert_eq!(&body[8..10], &3_u16.to_le_bytes());
+            let companion = body_path.with_extension("selection-v4");
+            let owner = crate::BodyObjectAddress { anchor: crate::Paragraph { section: 0, index: 2 }, control: 1 };
+            let selection = DraftTextBoxSelection::capture(owner, "글상자", (0, 3)).unwrap();
+            let mut candidate = document.clone();
+            candidate.text_box = Some(selection);
+            let encode = |candidate: &RecoverySnapshot| {
+                encode_captured_page_candidate(&id, candidate, 2, 3, owner, "글상자").unwrap()
+            };
+            let valid = encode(&candidate);
+            let attach = |store: &RecoveryStore| -> Option<(u32, DraftTextBoxSelection)> {
+                let (primary, evidence) = store.read_with_integrity(&id).ok()??;
+                let metadata = primary.metadata.as_ref()?;
+                if !evidence.integrity_envelope || metadata.workspace_id.is_none() {
+                    return None;
+                }
+                let mut file = open_entry(&companion).ok()??;
+                let mut payload = Vec::new();
+                let auxiliary = read_verified(&mut file, &companion, &id, &mut payload).ok()?;
+                if auxiliary.version != primary.version || auxiliary.format != primary.format
+                    || auxiliary.metadata.as_ref() != Some(metadata)
+                    || Sha256::digest(payload) != Sha256::digest(primary.bytes)
+                {
+                    return None;
+                }
+                auxiliary.captured_page.zip(auxiliary.text_box)
+            };
+
+            fs::create_dir(&companion).unwrap();
+            let mut stage = store.new_stage().unwrap();
+            stage.write_all(&valid).unwrap();
+            assert!(stage.persist(&companion).is_err());
+            assert_eq!(attach(&store), None);
+            assert_eq!(store.read(&id).unwrap(), Some(document.clone()));
+            fs::remove_dir(&companion).unwrap();
+            let mut stage = store.new_stage().unwrap();
+            stage.write_all(&valid).unwrap();
+            stage.as_file().sync_all().unwrap();
+            stage.persist(&companion).unwrap();
+            drop(store);
+
+            let store = RecoveryStore::open(scratch.path()).unwrap();
+            assert_eq!(store.entries().unwrap(), [id.clone()]);
+            assert_eq!(store.read(&id).unwrap(), Some(document.clone()));
+            assert_eq!(attach(&store), Some((2, selection)));
+
+            let mut damaged = valid.clone();
+            damaged[HEADER_LENGTH] ^= 1;
+            fs::write(&companion, damaged).unwrap();
+            assert_eq!(attach(&store), None);
+            for unrelated in [
+                RecoverySnapshot { metadata: Some(DraftRecoveryMetadata {
+                    workspace_id: Some(74), ..candidate.metadata.clone().unwrap()
+                }), ..candidate.clone() },
+                RecoverySnapshot { version: DocumentVersion { document: DocumentId(18), revision: 43 }, ..candidate.clone() },
+                RecoverySnapshot { version: DocumentVersion { document: DocumentId(17), revision: 44 }, ..candidate.clone() },
+                RecoverySnapshot { bytes: [candidate.bytes.as_slice(), &[0]].concat(), ..candidate.clone() },
+            ] {
+                fs::write(&companion, encode(&unrelated)).unwrap();
+                assert_eq!(attach(&store), None);
+                assert_eq!(store.read(&id).unwrap(), Some(document.clone()));
+            }
+            assert_eq!(fs::read(body_path).unwrap(), body);
+            fs::write(&companion, valid).unwrap();
+            assert!(store.discard(&id).unwrap());
+            assert!(companion.is_file());
+            assert!(store.entries().unwrap().is_empty());
+            assert_eq!(attach(&store), None);
+        }
+    }
+
+    #[test]
     fn draft_text_box_metadata_is_bound_to_the_verified_draft_envelope() {
         let scratch = tempfile::tempdir().unwrap();
         let store = RecoveryStore::open(scratch.path()).unwrap();

@@ -285,6 +285,12 @@ fn evaluate(method: Method) {
     query_times.sort_unstable();
     assert_eq!(totals.answerable, 18);
     assert_eq!(totals.unanswerable_empty + totals.unanswerable_returned, 4);
+    if method == Method::Ranked {
+        assert!(totals.top1_expected_doc >= 13);
+        assert!(totals.latest_top1 >= 3);
+        assert_eq!(totals.historical_top1, 3);
+        assert_eq!(totals.unanswerable_returned, 0);
+    }
     println!("{}", json!({
         "method": format!("{method:?}"), "query_median_us":query_times[query_times.len()/2],
         "query_total_us":query_times.iter().sum::<u128>(),
@@ -429,4 +435,56 @@ fn question_search_independent_variants() {
     assert_eq!(references.read_citation(&mut store, &result.citations[0]).unwrap().0, "v3.md");
     let exact = references.find(&mut store, &revisions, "전동기 윤활 점검").unwrap();
     assert_eq!(references.read_citation(&mut store, &exact.citations[0]).unwrap(), ("v2.md", "전동기 윤활 점검"));
+}
+
+
+#[test]
+fn question_search_completion_date_generalization() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 일정 평가" }).unwrap();
+    let mut references = TemporaryReferences::new(&mut store).unwrap();
+    let fixtures = [
+        ("collection-a.md", "개정일: 2027-01-11\n전시관 환기 공사 완료 예정일은 공지할 예정이다.\n문의 접수는 2027-01-20부터 받는다."),
+        ("collection-b.txt", "발행일: 2026-11-03 | 상태: superseded\n전시관 환기 공사 완료 예정일은 2027-02-08이다."),
+        ("collection-c.md", "개정일: 2027-01-12\n전시관 환기 공사의 완료 예정일은 2027-03-22이다."),
+        ("collection-d.txt", "개정일: 2027-02-01\n전시관 조명 교체 완료 예정일은 2027-02-18이다."),
+    ];
+    let ids: Vec<_> = fixtures.into_iter().map(|(name, contents)| {
+        let path = scratch.path().join(name);
+        fs::write(&path, contents).unwrap();
+        references.attach(&mut store, &path).unwrap()
+    }).collect();
+    let cases = [
+        ("전시관 환기 공사 최신 완료 예정일", &[0, 1, 2, 3][..], Some(("collection-c.md", "2027-03-22"))),
+        ("전시관 환기 공사 이전 완료 예정일", &[0, 1, 2, 3][..], Some(("collection-b.txt", "2027-02-08"))),
+        ("전시관 조명 교체 완료 예정일은 언제인가요?", &[0, 1, 2, 3][..], Some(("collection-d.txt", "2027-02-18"))),
+        ("전시관 환기 공사 최신 완료 예정일", &[0, 3][..], None),
+        ("전시관 환기 공사 완료 예정일", &[0][..], None),
+    ];
+    let mut top1 = 0;
+    let mut complete = 0;
+    let mut false_positives = 0;
+    for (query, chosen, expected) in cases {
+        let selected: Vec<_> = chosen.iter().map(|&i| ids[i]).collect();
+        let result = references.find_question(&mut store, &selected, query).unwrap();
+        let rows: Vec<_> = result.citations.iter().map(|citation|
+            references.read_citation(&mut store, citation).unwrap()).collect();
+        let first = rows.first().copied();
+        if let Some((name, date)) = expected {
+            top1 += usize::from(first.is_some_and(|(label, excerpt)| label == name && excerpt.contains(date)));
+            complete += usize::from(rows.iter().any(|(label, excerpt)| *label == name && excerpt.contains(date)));
+        } else {
+            false_positives += usize::from(first.is_some());
+        }
+        println!("{}", json!({"completion_case":query, "selection":chosen, "first":first, "hits":rows.len()}));
+    }
+    println!("{}", json!({"completion_top1":top1, "completion_evidence":complete,
+        "completion_false_positives":false_positives, "answerable":3, "unanswerable":2}));
+    assert_eq!((top1, complete, false_positives), (3, 3, 0));
+    let literal = references.find(&mut store, &[ids[0], ids[1], ids[2]], "완료 예정일").unwrap();
+    let rows: Vec<_> = literal.citations.iter().map(|citation|
+        references.read_citation(&mut store, citation).unwrap()).collect();
+    assert_eq!(rows, [("collection-a.md","완료 예정일"), ("collection-b.txt","완료 예정일"),
+        ("collection-c.md","완료 예정일")]);
 }

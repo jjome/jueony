@@ -6,6 +6,17 @@ const TITLE: &str = "표·셀 크기";
 const MERGED_NUMBER: &str = "병합 셀 문단 선택";
 const MERGED_REPLACE: &str = "병합 셀 문단 교체";
 const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
+const MANUAL_SUBDIVISION_CHOICES: &str = "행×열을 입력하세요. 1x2, 1x3, 2x1, 2x2 중 하나를 선택할 수 있습니다.";
+
+fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
+    match choice.trim() {
+        "1x2" => Some((1, 2)),
+        "1x3" => Some((1, 3)),
+        "2x1" => Some((2, 1)),
+        "2x2" => Some((2, 2)),
+        _ => None,
+    }
+}
 
 impl WindowState {
     pub(super) fn run_split_table_at_row(&self, hwnd: HWND) {
@@ -49,7 +60,7 @@ impl WindowState {
         };
         self.file_prompt.set(true);
         let choice = crate::story_dialog::edit_single_line(hwnd, "셀 행·열 분할",
-            "행×열을 확인하세요. 1x2, 2x1, 2x2 중 하나를 입력하세요.", "");
+            MANUAL_SUBDIVISION_CHOICES, "");
         self.file_prompt.set(false);
         unsafe { let _ = SetFocus(Some(hwnd)); }
         let choice = match choice {
@@ -57,11 +68,8 @@ impl WindowState {
             Ok(None) => return,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        let (rows, columns) = match choice.trim() {
-            "1x2" => (1, 2),
-            "2x1" => (2, 1),
-            "2x2" => (2, 2),
-            _ => return self.set_notice(hwnd, "1x2, 2x1, 2x2 중 하나를 입력하세요."),
+        let Some((rows, columns)) = parse_manual_subdivision(&choice) else {
+            return self.set_notice(hwnd, MANUAL_SUBDIVISION_CHOICES);
         };
         if tab != self.active_document_tab() {
             return self.set_notice(hwnd, "선택한 셀이 변경되었습니다.");
@@ -213,7 +221,14 @@ fn native_a051_subdivision_menu() {
         let Ok(edit) = (unsafe { GetDlgItem(Some(dialog), 610) }) else { return };
         unsafe {
             let _ = KillTimer(Some(owner), timer);
-            for unit in "2x2".encode_utf16() {
+            let choice = match timer {
+                0x513 => "1x2",
+                0x514 => "2x1",
+                0x515 | 0x511 => "1x3",
+                0x516 => "3x1",
+                _ => "2x2",
+            };
+            for unit in choice.encode_utf16() {
                 SendMessageW(edit, WM_CHAR, Some(WPARAM(unit.into())), None);
             }
             let button = if timer == 0x511 { IDCANCEL } else { IDOK };
@@ -227,41 +242,71 @@ fn native_a051_subdivision_menu() {
         unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
         let dir = tempfile::tempdir().unwrap();
         let source = subdivision_fixture::fixture(3500, false);
-        let file = dir.path().join("split.hwpx");
-        std::fs::write(&file, &source).unwrap();
         let menu = |command: MenuCommand| unsafe {
             SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
         };
         let state = &window.state;
-        state.open_document_path(hwnd, file.clone());
-        window_tabs_test::click_table_cell(&window, 0, 0, false);
-        let target = state.preview.borrow().body_cell_subdivision_target().unwrap();
-        window_tabs_test::click_table_cell(&window, 0, 1, false);
-        assert_eq!(state.preview.borrow_mut().subdivide_selected_body_cell(target, 2, 2), Err(DocumentError::StaleVersion));
-        window_tabs_test::click_table_cell(&window, 0, 0, false);
-        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x511, 25, Some(choose)) }, 0);
-        menu(MenuCommand::SubdivideBodyCell);
-        assert!(state.preview.borrow().is_current_version(target.0));
-        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x512, 25, Some(choose)) }, 0);
-        menu(MenuCommand::SubdivideBodyCell);
-        assert_eq!(state.preview.borrow().notice(), Some("선택한 셀을 나눴습니다."));
-        assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, target.0.revision + 1);
-        assert_eq!(unsafe { GetFocus() }, hwnd);
-        assert!(std::fs::read(&file).unwrap() == source);
-        menu(MenuCommand::Save);
         let mut editor = jueony_editor_native::open();
-        let saved = editor.open_file(file.clone()).unwrap();
-        assert_eq!(editor.cell_paragraph(saved, target.1.paragraph).unwrap(), "한😀");
-        let page = &editor.page_layout(saved, 0..1).unwrap().pages[0];
-        assert_eq!(page.table_cells.len() + page.merged_cells.len(), 7);
-        menu(MenuCommand::Undo);
-        let restored = state.preview.borrow().page_with_version().unwrap().0;
-        assert_eq!(state.preview.borrow_mut().subdivide_selected_body_cell(target, 2, 2), Err(DocumentError::StaleVersion));
-        menu(MenuCommand::Undo);
-        assert!(state.preview.borrow().is_current_version(restored));
-        menu(MenuCommand::Save);
-        let restored = editor.open_file(file).unwrap();
-        assert_eq!(editor.page_layout(restored, 0..1).unwrap().pages[0].table_cells.len(), 4);
+        for (timer, rows, columns) in [(0x513, 1u16, 2u16), (0x514, 2, 1), (0x512, 2, 2), (0x515, 1, 3)] {
+            let file = dir.path().join(format!("split-{rows}-{columns}.hwpx"));
+            std::fs::write(&file, &source).unwrap();
+            state.open_document_path(hwnd, file.clone());
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            let target = state.preview.borrow().body_cell_subdivision_target().unwrap();
+            window_tabs_test::click_table_cell(&window, 0, 1, false);
+            assert_eq!(state.preview.borrow_mut().subdivide_selected_body_cell(target, rows, columns), Err(DocumentError::StaleVersion));
+            window_tabs_test::click_table_cell(&window, 0, 0, false);
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x511, 25, Some(choose)) }, 0);
+            menu(MenuCommand::SubdivideBodyCell);
+            assert!(state.preview.borrow().is_current_version(target.0));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x516, 25, Some(choose)) }, 0);
+            menu(MenuCommand::SubdivideBodyCell);
+            assert_eq!(state.preview.borrow().notice(), Some(MANUAL_SUBDIVISION_CHOICES));
+            assert!(state.preview.borrow().is_current_version(target.0));
+            let initial = editor.open_document(&source).unwrap();
+            let original_layout = editor.page_layout(initial, 0..1).unwrap();
+            assert_ne!(unsafe { SetTimer(Some(hwnd), timer, 25, Some(choose)) }, 0);
+            menu(MenuCommand::SubdivideBodyCell);
+            assert_eq!(state.preview.borrow().notice(), Some("선택한 셀을 나눴습니다."));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, target.0.revision + 1);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert!(std::fs::read(&file).unwrap() == source);
+            menu(MenuCommand::Save);
+            let saved = editor.open_file(file.clone()).unwrap();
+            assert_eq!(editor.cell_paragraph(saved, target.1.paragraph).unwrap(), "한😀");
+            let page = &editor.page_layout(saved, 0..1).unwrap().pages[0];
+            assert_eq!(page.table_cells.len() + page.merged_cells.len(), usize::from(rows * columns) + 3);
+            assert_eq!(page.tables, original_layout.pages[0].tables);
+            if columns == 3 {
+                let units = |width: f64| (width * 75.0).round() as i64;
+                let widths: Vec<_> = page.table_cells.iter()
+                    .filter(|cell| cell.row == 0 && cell.column < 3).map(|cell| units(cell.bounds.width)).collect();
+                assert_eq!(widths.len(), 3);
+                let original = original_layout.pages[0].table_cells.iter().find(|cell| cell.row == 0 && cell.column == 0).unwrap();
+                assert_eq!(widths.iter().sum::<i64>(), units(original.bounds.width));
+            }
+            menu(MenuCommand::Undo);
+            let restored = state.preview.borrow().page_with_version().unwrap().0;
+            assert_eq!(state.preview.borrow_mut().subdivide_selected_body_cell(target, rows, columns), Err(DocumentError::StaleVersion));
+            menu(MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(restored));
+            menu(MenuCommand::Save);
+            let restored = editor.open_file(file).unwrap();
+            assert_eq!(editor.page_layout(restored, 0..1).unwrap().pages[0].table_cells.len(), 4);
+        }
+
+        let zone = dir.path().join("zone.hwpx");
+        let zone_bytes = subdivision_fixture::fixture(3500, true);
+        std::fs::write(&zone, &zone_bytes).unwrap();
+        state.open_document_path(hwnd, zone.clone());
+        window_tabs_test::click_table_cell(&window, 0, 0, false);
+        assert!(state.preview.borrow().body_cell_subdivision_target().is_some());
+        let version = state.preview.borrow().page_with_version().unwrap().0;
+        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x515, 25, Some(choose)) }, 0);
+        menu(MenuCommand::SubdivideBodyCell);
+        assert!(state.preview.borrow().is_current_version(version));
+        assert_eq!(state.preview.borrow().notice(), Some("선택한 표 또는 셀은 이 분할을 지원하지 않습니다."));
+        assert!(std::fs::read(zone).unwrap() == zone_bytes);
 
         let original = editor.open_document(&source).unwrap();
         let hwp = dir.path().join("protected.hwp");

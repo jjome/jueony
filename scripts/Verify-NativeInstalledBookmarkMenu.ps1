@@ -8,13 +8,16 @@ param(
     [switch]$DocumentApprovalMenus,
     [switch]$BookmarkDeleteMenu,
     [switch]$PrimarySplitMenu,
-    [switch]$TableConversionMenus
+    [switch]$TableConversionMenus,
+    [switch]$PageCopyAndCellSubdivision,
+    [switch]$SaveAndReopenCopies
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $ast = [scriptblock]::Create((Get-Content -LiteralPath $PortableTestHelper -Raw)).Ast
-foreach ($name in 'Start-TestProcess', 'Stop-TestProcess', 'Assert-InstalledGui', 'Get-EffectiveLocalAppData', 'Initialize-TestMenu') {
+foreach ($name in 'Start-TestProcess', 'Stop-TestProcess', 'Assert-InstalledGui', 'Get-EffectiveLocalAppData', 'Initialize-TestMenu',
+    'Wait-EditorWindow', 'Save-TestDocument', 'Assert-InstalledCli') {
     $node = $ast.Find({
         param($candidate)
         $candidate -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $candidate.Name -ceq $name
@@ -30,6 +33,34 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
+if ($PageCopyAndCellSubdivision) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class InstalledMenuGroup {
+    [DllImport("user32")] static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32")] static extern IntPtr GetSubMenu(IntPtr menu, int position);
+    [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32")] static extern uint GetMenuItemID(IntPtr menu, int position);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetMenuString(IntPtr menu, uint position, StringBuilder text, int size, uint flags);
+    public static string Find(IntPtr window, uint command) {
+        IntPtr menu = GetMenu(window);
+        for (int i = 0; i < GetMenuItemCount(menu); i++) {
+            IntPtr group = GetSubMenu(menu, i);
+            for (int j = 0; j < GetMenuItemCount(group); j++) {
+                if (GetMenuItemID(group, j) != command) continue;
+                var label = new StringBuilder(128);
+                GetMenuString(menu, (uint)i, label, label.Capacity, 0x400);
+                return label.ToString();
+            }
+        }
+        return string.Empty;
+    }
+}
+'@
+}
 $expected = [ordered]@{'OpenAI 점 책갈피 제안…'=1599; '선택한 행 삭제'=1751; '선택한 열 삭제'=1752}
 if ($DocumentApprovalMenus) {
     $expected.Add('OpenAI 점 책갈피 이름 변경 제안…', 1610)
@@ -50,16 +81,30 @@ if ($TableConversionMenus) {
     $expected.Add('표를 쉼표 구분 문자열로', 1758)
     $expected.Add('표를 세미콜론 구분 문자열로', 1759)
 }
+if ($PageCopyAndCellSubdivision) {
+    $expected.Add('현재 쪽 본문 텍스트 복사 (앱 전용)', 1621)
+    $expected.Add('셀을 지정한 행·열로 나누기…', 1780)
+    $expected.Add('OpenAI 가로 병합 셀 문구 교체 제안…', 1615)
+}
+$install = @{EditorExecutable=$exe; CommandLineExecutable=(Join-Path $InstallDirectory 'jueony-doc.exe'); Version='portable'}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
     $copy = Join-Path $scratch ([IO.Path]::GetFileName($source.Path))
     [IO.File]::Copy($source.Path, $copy)
-    Assert-InstalledGui @{EditorExecutable=$exe} $copy $scratch {
+    Assert-InstalledGui $install $copy $scratch {
         param([IntPtr]$Window)
         foreach ($item in $expected.GetEnumerator()) {
             $actual = [JueonyPortableQa.Menu]::CommandId($Window, $item.Key)
             if ($actual -ne $item.Value) { throw "Installed menu ID differs for $($item.Key): $actual" }
             "PASS installed menu $actual $($item.Key)"
+        }
+        if ($PageCopyAndCellSubdivision) {
+            foreach ($command in 1621,1780,1615) {
+                $group = [InstalledMenuGroup]::Find($Window,$command)
+                $required = if ($command -eq 1615) { 'AI(&A)' } else { '편집(&E)' }
+                if ($group -cne $required) { throw "Installed menu group differs for ${command}: $group" }
+                "PASS installed command $command belongs to $group."
+            }
         }
         if ($DocumentApprovalMenus -and !$BookmarkDeleteMenu) {
             foreach ($suffix in '…', '...', '') {
@@ -69,6 +114,27 @@ foreach ($document in $Documents) {
             }
             'PASS no OpenAI point bookmark deletion proposal menu.'
         }
+    }
+    if ($SaveAndReopenCopies) {
+        $saved = Join-Path $scratch ('saved-' + [IO.Path]::GetFileName($copy))
+        $editor = Start-TestProcess $exe @($copy) $scratch
+        try {
+            $owner = Wait-EditorWindow $editor "$([IO.Path]::GetFileName($copy)) — Jueony"
+            Save-TestDocument $owner $editor $saved
+            $editor.Refresh()
+            if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode) {
+                throw 'Installed editor did not close after saving the copy.'
+            }
+        } finally { Stop-TestProcess $editor; $editor.Dispose() }
+        $before = Assert-InstalledCli $install @($copy) $scratch -Report
+        $after = Assert-InstalledCli $install @($saved) $scratch -Report
+        if (($before | ConvertTo-Json -Compress) -cne ($after | ConvertTo-Json -Compress)) {
+            throw 'Saved document inspection differs from the input.'
+        }
+        $savedHash = (Get-FileHash -LiteralPath $saved).Hash
+        Assert-InstalledGui $install $saved $scratch
+        if ((Get-FileHash -LiteralPath $saved).Hash -ne $savedHash) { throw 'Reopening changed the saved copy.' }
+        "PASS installed Save As, CLI inspection and GUI reopen preserved $([IO.Path]::GetExtension($saved)) copy SHA-256 $savedHash."
     }
     if ((Get-FileHash -LiteralPath $source.Path).Hash -ne $source.Hash -or
         (Get-FileHash -LiteralPath $copy).Hash -ne $source.Hash) { throw 'Synthetic document bytes changed.' }

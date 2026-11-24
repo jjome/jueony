@@ -919,6 +919,18 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_master_text(section, Some(&master)).map_err(page_setup_error)
     }
 
+    fn set_section_png_background(
+        &self, document: &mut Document, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError> {
+        document.set_section_png_background(section, bytes, sha256).map_err(page_setup_error)
+    }
+
+    fn section_png_background_sha256(
+        &self, document: &Document, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        document.section_png_background_sha256(section).map_err(page_setup_error)
+    }
+
     fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
         doc.section_solid_background(section).map_err(page_setup_error)
     }

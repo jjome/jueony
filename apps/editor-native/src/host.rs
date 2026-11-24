@@ -948,6 +948,19 @@ impl Host {
         self.editing.set_section_master_position(document, version, section, position)
     }
 
+    pub(crate) fn set_section_png_background(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_png_background(document, version, section, bytes, sha256)
+    }
+
+    pub(crate) fn section_png_background_sha256(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.editing.section_png_background_sha256(self.current_document(version)?, section)
+    }
+
     pub(crate) fn section_solid_background(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<Option<[u8; 3]>, DocumentError> {

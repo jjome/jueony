@@ -13,6 +13,7 @@ mod columns;
 mod header_footer;
 mod master_page;
 mod page_background;
+mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
 mod notes;

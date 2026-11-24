@@ -635,6 +635,14 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    fn set_section_png_background(
+        &self, document: &mut Self::Document, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError>;
+
+    fn section_png_background_sha256(
+        &self, document: &Self::Document, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError>;
+
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
 
     fn set_section_solid_background(

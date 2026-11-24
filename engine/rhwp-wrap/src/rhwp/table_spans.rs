@@ -20,22 +20,30 @@ impl EngineDocument {
     pub(crate) fn edit_table_span(
         &mut self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
     ) -> Result<(), TableStructureError> {
+        let (row, col) = start;
+        let TableAddress { anchor, control } = address;
+        self.edit_table_span_checked(address, start, end, |core| {
+            match end {
+                Some((last_row, last_col)) => core.merge_table_cells_native(
+                    anchor.section, anchor.paragraph, control, row, col, last_row, last_col,
+                ),
+                None => core.split_table_cell_native(anchor.section, anchor.paragraph, control, row, col),
+            }.map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
+    fn edit_table_span_checked(
+        &mut self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
+        update: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<(), TableStructureError> {
         let (mut expected_table, reflow_end, expected_section) = self.table_span_plan(address, start, end)?;
         let expected_section = section_model_digest(&expected_section);
         let document = self.core.document();
         let section_index = address.anchor.section;
         let neighbors = other_section_state(document, section_index);
         let resources = document_resource_state(document);
-        let (row, col) = start;
         self.atomic_edit(|core| {
-            let paragraph = address.anchor.paragraph;
-            let control = address.control;
-            match end {
-                Some((last_row, last_col)) => core.merge_table_cells_native(
-                    section_index, paragraph, control, row, col, last_row, last_col,
-                ),
-                None => core.split_table_cell_native(section_index, paragraph, control, row, col),
-            }.map_err(|_| EditDocumentError::EditFailed)?;
+            update(core)?;
 
             let document = core.document();
             let mut section = copy_section_model(&document.sections[section_index]);
@@ -139,4 +147,46 @@ pub(super) fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (las
 fn complete_grid(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<bool, EditDocumentError> {
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
     complete_grid_on_one_page(core, address, table.row_count, table.col_count, &coordinates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BodyParagraph, CellParagraph, CellTextRange, DocumentFormat, NewDocument, PageLength, TextPosition};
+    use ::rhwp::model::control::Control;
+
+    #[test]
+    fn rectangle_merge_rolls_back_same_length_text_corruption_in_another_table() {
+        let mut fixture = crate::new_document(NewDocument::default()).unwrap();
+        let at = |paragraph| TextPosition { paragraph: BodyParagraph { section: 0, paragraph }, byte: 0 };
+        fixture.paste_body(at(0), at(0), &["", "between", ""]).unwrap();
+        let target = fixture.insert_table_with_width(at(0), 3, 3, PageLength(27000)).unwrap().table;
+        let separator = (1..=3).find(|&index| fixture.paragraph_text(at(index).paragraph) == Ok("between")).unwrap();
+        let neighbor = fixture.insert_table_with_width(at(separator + 1), 1, 1, PageLength(18000)).unwrap().table;
+        let cell = |table| CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        for (table, text) in [(target, "AA"), (neighbor, "XY")] {
+            fixture.replace_cell_text(CellTextRange { paragraph: cell(table), bytes: 0..0 }, text).unwrap();
+        }
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = crate::open_document(&fixture.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let start = (0, 0);
+            let end = Some((1, 1));
+            assert!(document.inner.can_edit_table_span(target, start, end));
+            let mutation = document.inner.edit_table_span_checked(target, start, end, |core| {
+                core.merge_table_cells_native(0, target.anchor.paragraph, target.control, 0, 0, 1, 1)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+                let Control::Table(other) = &mut core.document_mut().sections[0]
+                    .paragraphs[neighbor.anchor.paragraph].controls[neighbor.control] else { panic!("neighbor table") };
+                let text = &mut other.cells[0].paragraphs[0].text;
+                assert_eq!(text.as_str(), "XY");
+                text.replace_range(.., "XZ");
+                Ok(())
+            });
+            assert_eq!(mutation, Err(TableStructureError::UpdateFailed));
+            assert_eq!(document.encode(format).unwrap(), before);
+            document.inner.edit_table_span(target, start, end).unwrap();
+            assert_eq!(document.inner.cell_paragraph_text(cell(neighbor)), Ok("XY"));
+        }
+    }
 }

@@ -32,3 +32,12 @@ $env:CARGO_TARGET_DIR = Join-Path $PWD 'build/rhwp-wrap/g086-wire-target'
 `Test-NativePreparedEngine.ps1`을 격리 준비 엔진과 기존 정식 준비 소스 `source-14adbbf83c779371`에 실행했다. ID `14adbbf83c779371`, 패치 255개, 소스 파일 2,117개를 확인했다. 출력은 `build/rhwp-wrap/n045-app/g086-wire-engine.log`에 보관했다.
 
 기존 독립 비교창 하니스 `native_agent_local_candidate_review`는 이전 고정 바이너리에서 1건 통과했다. 당시 출력 `build/rhwp-wrap/n045-app/g086-final-app.log`는 합성 WinHTTP 추가 시험의 결과와 별개다.
+
+## Win32 실행 결과
+
+Rust 1.93.1 Windows GNU에서 정식 준비 입력의 기존 Cargo release `librhwp.rlib`를 복사해 사용했다. 원본과 복사본 SHA-256은 `134756000c1ad029202bda237416abede0025e98d150a9f7b3892f48ee07fd8f`였다. 에디터와 래퍼는 이 후보 소스에서 다시 빌드했고, 검수용 메뉴 보정만 임시 적용했다. 재현 스크립트와 링크 로그는 이 작업트리의 `build/rhwp-wrap/n045-app/g086-wire-cached/build-harness.ps1` 및 `build-cargo-cache.log`에 있다. 캐시 없이 시작한 Cargo 빌드는 동일 입력의 링크·실행 확인 뒤 종료했다.
+
+- `harness.exe --ignored native_agent_candidate_winhttp_roundtrip --nocapture --test-threads=1` 통과. HWP/HWPX 각각 미승인·중복·전송 중 취소·대기 중 문서 변경·최종 승인 거절·적용을 확인했다. 선택한 두 번째 후보만 적용됐고, 같은 형식의 새 사본을 재열어 결과를 확인했다. Undo 한 번으로 원문이 복원됐고 추가 Undo는 버전을 바꾸지 않았다. `g086-wire-cached/app.log` SHA-256 `e044bf58e0a1569f5f36b658174a3166e294055ec12f71766989ebc67b1771ce`.
+- 같은 바이너리의 `native_agent_local_candidate_review`도 별도 프로세스와 프로필에서 통과했다. `g086-wire-cached/independent.log` SHA-256 `0f9e890433f2be535f3a421e87059fcecfa11ed9545995316fd913a5ed4be704`.
+
+정규 메뉴와 실공급자 통신은 이번 검증 범위 밖이다.

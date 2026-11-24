@@ -249,6 +249,67 @@ impl RecoveryStore {
         companion.captured_page.zip(companion.text_box)
     }
 
+    /// Explicit candidate only. The caller supplies a guard that pins the captured activation.
+    #[cfg(test)]
+    fn publish_companion_candidate<G>(
+        &self, id: &RecoveryId, candidate: &RecoverySnapshot, page: u32, encoded: &[u8],
+        activation_guard: impl FnOnce() -> Option<G>,
+        commit: impl FnOnce(NamedTempFile, &Path) -> io::Result<()>,
+    ) -> Result<(), RecoveryError> {
+        let primary_path = self.entry_path(id);
+        let destination = primary_path.with_extension("selection-v4");
+        let invalid = || failure(RecoveryErrorKind::InvalidSnapshot, &destination);
+        let metadata = candidate.metadata.as_ref().ok_or_else(invalid)?;
+        let workspace = metadata.workspace_id.ok_or_else(invalid)?;
+        let workspace_directory = format!("workspace-{workspace}");
+        if self.directory.file_name().and_then(|name| name.to_str()) != Some(workspace_directory.as_str()) {
+            return Err(invalid());
+        }
+        let metadata_bytes = encode_metadata(metadata).ok_or_else(invalid)?;
+        let mut expected = Sha256::new();
+        expected.update(record_header(id, candidate, INTEGRITY_SCHEMA, HAS_METADATA));
+        expected.update(&candidate.bytes);
+        expected.update(metadata_bytes);
+        let expected = expected.finalize();
+
+        let mut stage = self.new_stage()?;
+        stage.write_all(encoded).and_then(|()| stage.as_file().sync_all())
+            .and_then(|()| stage.as_file_mut().rewind())
+            .map_err(|error| file_failure(stage.path(), error))?;
+        let mut payload = Sha256::new();
+        let stage_path = stage.path().to_owned();
+        let verified = read_verified(stage.as_file_mut(), &stage_path, id, &mut payload)?;
+        if verified.schema != CAPTURED_PAGE_SCHEMA || verified.captured_page != Some(page)
+            || verified.text_box != candidate.text_box
+            || verified.version != candidate.version || verified.format != candidate.format
+            || verified.metadata.as_ref() != Some(metadata)
+            || payload.finalize() != Sha256::digest(&candidate.bytes)
+        {
+            return Err(invalid());
+        }
+
+        let _writes = self.lock_writers()?;
+        let _activation = activation_guard().ok_or_else(invalid)?;
+        let mut primary = open_entry(&primary_path)?
+            .ok_or_else(|| failure(RecoveryErrorKind::MissingEntry, &primary_path))?;
+        let head = read_verified(&mut primary, &primary_path, id, &mut io::sink())?;
+        if head.digest.as_slice() != expected.as_slice() {
+            return Err(failure(RecoveryErrorKind::VersionConflict, &primary_path));
+        }
+        if let Ok(Some(mut existing)) = open_entry(&destination)
+            && read_verified(&mut existing, &destination, id, &mut io::sink())
+                .is_ok_and(|record| record.digest == verified.digest)
+        {
+            return Ok(());
+        }
+        match fs::remove_file(&destination) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(file_failure(&destination, error)),
+        }
+        commit(stage, &destination).map_err(|error| file_failure(&destination, error))
+    }
+
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
     pub(crate) fn discard(&self, id: &RecoveryId) -> Result<bool, RecoveryError> {
         let _gate = self.lock_writers()?;
@@ -897,6 +958,62 @@ mod tests {
             assert!(companion.is_file());
             assert!(store.entries().unwrap().is_empty());
             assert_eq!(attach(&store), None);
+        }
+    }
+
+    #[test]
+    fn companion_candidate_checks_exact_head_and_activation_under_lock() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let scratch = tempfile::tempdir().unwrap();
+            let workspace = scratch.path().join("workspace-73");
+            fs::create_dir(&workspace).unwrap();
+            let store = RecoveryStore::open(&workspace).unwrap();
+            let mut primary = snapshot(17, 43, format, "synthetic body");
+            primary.metadata = Some(DraftRecoveryMetadata {
+                workspace_id: Some(73), display_name: "합성".into(), dirty: true, captured_at_ms: 1,
+            });
+            let id = store.create(&primary).unwrap();
+            let path = store.entry_path(&id);
+            let companion = path.with_extension("selection-v4");
+            let original = fs::read(&path).unwrap();
+            let owner = crate::BodyObjectAddress { anchor: crate::Paragraph { section: 0, index: 2 }, control: 1 };
+            let mut candidate = primary.clone();
+            candidate.text_box = DraftTextBoxSelection::capture(owner, "글상자", (0, 3));
+            let encode = |page| encode_captured_page_candidate(&id, &candidate, page, 4, owner, "글상자").unwrap();
+            let persist = |file: NamedTempFile, path: &Path| file.persist(path)
+                .map(|_| ()).map_err(|error| error.error);
+            let generation = std::sync::Mutex::new(4);
+            let guard = || {
+                let guard = generation.lock().unwrap();
+                (*guard == 4).then_some(guard)
+            };
+            let valid = encode(2);
+            store.publish_companion_candidate(&id, &candidate, 2, &valid, guard, |stage, path| {
+                assert!(generation.try_lock().is_err());
+                persist(stage, path)
+            }).unwrap();
+            store.publish_companion_candidate(&id, &candidate, 2, &valid, guard, |_, _| panic!("identical retry")).unwrap();
+            let corrupt = &valid[..valid.len() - 1];
+            assert!(store.publish_companion_candidate(&id, &candidate, 2, corrupt, guard, persist).is_err());
+            assert!(store.publish_companion_candidate(&id, &candidate, 3, &valid, guard, persist).is_err());
+            assert_eq!(fs::read(&companion).unwrap(), valid);
+            *generation.lock().unwrap() = 6;
+            assert!(store.publish_companion_candidate(&id, &candidate, 3, &encode(3), guard, persist).is_err());
+            assert_eq!(fs::read(&companion).unwrap(), valid);
+            *generation.lock().unwrap() = 4;
+            assert!(store.publish_companion_candidate(&id, &candidate, 3, &encode(3), guard, |_, _| {
+                assert!(generation.try_lock().is_err());
+                Err(io::Error::other("injected atomic move failure"))
+            }).is_err());
+            assert!(!companion.exists());
+            assert_eq!(fs::read(&path).unwrap(), original);
+            let mut newer = primary.clone();
+            newer.version.revision += 1;
+            store.publish(&id, &newer).unwrap();
+            assert_eq!(store.publish_companion_candidate(&id, &candidate, 2, &valid, guard, persist).unwrap_err().kind(),
+                RecoveryErrorKind::VersionConflict);
+            assert_eq!(store.read(&id).unwrap(), Some(newer));
+            assert!(!companion.exists());
         }
     }
 

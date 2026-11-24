@@ -598,6 +598,7 @@ fn endnote_view_win32_preserves_and_isolates_note_selection_after_restart() {
         drop(workspace);
         let window = Window::create().unwrap();
         window.state.load_view_profile(profile);
+        window.state.enable_document_tabs(window.hwnd).unwrap();
         unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
         let mut editor = jueony_editor_native::open();
         let blank = editor.create_document().unwrap();
@@ -606,6 +607,10 @@ fn endnote_view_win32_preserves_and_isolates_note_selection_after_restart() {
             replacement: "가😀나다라😀마바",
         }).unwrap();
         let split = editor.split_paragraph(body, TextPosition { paragraph: ENDNOTE_FIRST.paragraph, byte: "가😀나다".len() }).unwrap();
+        let neighbor = Paragraph { section: 0, index: 2 };
+        let split = editor.split_paragraph(split.version, TextPosition {
+            paragraph: FOOTNOTE_SECOND.paragraph, byte: "라😀마".len(),
+        }).unwrap();
         let mut version = split.version;
         for (at, kind, text) in [(ENDNOTE_FIRST, BodyNoteKind::Endnote, "미😀끝"), (FOOTNOTE_SECOND, BodyNoteKind::Footnote, "각😀끝")] {
             let note = editor.add_body_note(version, at, kind).unwrap();
@@ -624,6 +629,44 @@ fn endnote_view_win32_preserves_and_isolates_note_selection_after_restart() {
             assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, Some((3, 3))), (3, 3));
             assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, Some(range)), range);
             assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
+            originals.push((path, bytes));
+        }
+        let neighbors = [ENDNOTE_FIRST.paragraph, FOOTNOTE_SECOND.paragraph]
+            .map(|paragraph| editor.paragraph(version, paragraph).unwrap().to_owned());
+        let changed = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: neighbor, bytes: 0.."바".len() },
+            replacement: "새🧪",
+        }).unwrap();
+        let split = editor.split_paragraph(changed, TextPosition { paragraph: neighbor, byte: "새🧪".len() }).unwrap();
+        let table_anchor = split.caret;
+        let changed = editor.insert_table(split.version, table_anchor, 2, 2).unwrap();
+        for (extension, format, range) in [("hwp", DocumentFormat::Hwp, (5, 2)), ("hwpx", DocumentFormat::Hwpx, (5, 5))] {
+            let path = root.path().join(format!("changed.{extension}"));
+            std::fs::copy(root.path().join(format!("notes.{extension}")), &path).unwrap();
+            window.state.open_document_path(window.hwnd, path.clone());
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, Some(range)), range);
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, Some((3, 3))), (3, 3));
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
+            let bytes = editor.encode_document(changed, format).unwrap();
+            let mut reopened = jueony_editor_native::open();
+            let parsed = reopened.open_document(&bytes).unwrap();
+            assert_eq!(reopened.paragraph(parsed, neighbor).unwrap(), "새🧪");
+            assert_eq!(reopened.tables(parsed, table_anchor.paragraph).unwrap().len(), 1);
+            for (paragraph, expected) in [ENDNOTE_FIRST.paragraph, FOOTNOTE_SECOND.paragraph].into_iter().zip(&neighbors) {
+                assert_eq!(reopened.paragraph(parsed, paragraph).unwrap(), expected);
+            }
+            std::fs::write(&path, &bytes).unwrap();
+            for (position, kind, original) in [
+                (ENDNOTE_FIRST, BodyNoteKind::Endnote, "미😀끝"),
+                (FOOTNOTE_SECOND, BodyNoteKind::Footnote, "각😀끝"),
+            ] {
+                let state = &window.state;
+                state.preview.borrow_mut().return_from_story(position);
+                let (version, owner, text) = state.preview.borrow().body_note_for_edit(kind).unwrap().unwrap();
+                assert!(text.ends_with(original));
+                assert!(state.open_body_note_view(version, owner).is_none());
+            }
             originals.push((path, bytes));
         }
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
@@ -681,6 +724,12 @@ fn endnote_view_restart_probe() {
             window.state.open_document_path(window.hwnd, root.join(format!("notes.{extension}")));
             assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
             assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
+            let changed = root.join(format!("changed.{extension}"));
+            let bytes = std::fs::read(&changed).unwrap();
+            window.state.open_document_path(window.hwnd, changed.clone());
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, None), (0, 0));
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (0, 0));
+            assert_eq!(std::fs::read(changed).unwrap(), bytes);
             window.state.open_document_path(window.hwnd, root.join(format!("copy.{extension}")));
             assert_ne!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
         }
@@ -692,6 +741,7 @@ fn endnote_view_restart_probe() {
         ] {
             window.state.open_document_path(window.hwnd, root.join(format!("notes.{extension}")));
             assert_ne!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
+            assert_ne!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
             let path = root.join(format!("field.{extension}"));
             std::fs::write(&path, field).unwrap();
             window.state.open_document_path(window.hwnd, path.clone());

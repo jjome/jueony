@@ -2176,6 +2176,22 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn basic_numbering_target(&self) -> Option<Paragraph> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        self.editor.basic_numbering_is_supported(self.version, paragraph).ok()?.then_some(paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, paragraph: Paragraph, numbering: jueony_editor_native::BasicNumbering,
+    ) -> Result<(), DocumentError> {
+        let (updated, _) = self.editor.create_basic_numbering(self.version, paragraph, numbering)?;
+        self.refresh_formatted_body(updated);
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_outline(
         &self,
     ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {

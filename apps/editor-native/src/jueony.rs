@@ -181,6 +181,19 @@ impl Jueony {
         self.host.paragraph_numbering_definition_count(version)
     }
 
+    pub fn basic_numbering_is_supported(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<bool, DocumentError> {
+        self.host.basic_numbering_is_supported(version, paragraph)
+    }
+
+    /// Appends a decimal numbering definition and applies it in a single edit.
+    pub fn create_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        self.host.create_basic_numbering(version, paragraph, numbering)
+    }
+
     pub fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.host.paragraph_numbering(version, paragraph)
     }

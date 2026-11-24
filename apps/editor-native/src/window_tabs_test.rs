@@ -369,6 +369,91 @@ fn bullet_fixture(
 }
 
 #[test]
+fn native_basic_numbering_creates_one_definition_and_applies_it_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
+
+    fn change_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("BasicNumbering", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let style = editor.paragraph_style_declarations(blank).unwrap().into_iter()
+            .find(|(_, name)| name == "본문").unwrap().0;
+        let text = editor.paste_body(blank, at, at, "한🙂글\n기존 목록").unwrap().version;
+        let text = editor.set_paragraph_style(text, neighbor, style).unwrap();
+        let text = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
+        let old_number = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let fixture = editor.set_paragraph_numbering(text, neighbor, old_number).unwrap();
+        let submit = |value| answer_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", value);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("basic-number-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let count = editor.paragraph_numbering_definition_count(source).unwrap();
+            let current_style = editor.paragraph_style(source, paragraph).unwrap();
+            let new_number = Some(ParagraphNumbering { definition_id: count + 1, level: 0 });
+            assert_eq!(editor.basic_numbering_is_supported(source, neighbor), Ok(false));
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None);
+            submit(Some("2:1:0"));
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            drive_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", Some("2:1:23"), Some(change_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some("2:1:23"));
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            command(hwnd, MenuCommand::CreateBasicNumbering);
+            assert_eq!(version(), applied);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected, definition_count| {
+                let output = scratch.path().join(format!("basic-number-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph_numbering_definition_count(saved), Ok(definition_count));
+                assert_eq!(editor.paragraph_numbering(saved, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(old_number));
+                assert_eq!(editor.paragraph_style(saved, paragraph), Ok(current_style));
+                assert_eq!(editor.paragraph_style(saved, neighbor), Ok(style));
+                assert_eq!(editor.paragraph_alignment(saved, paragraph), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
+                assert_eq!(editor.paragraph(saved, neighbor), Ok("기존 목록"));
+            };
+            verify(&mut editor, "applied", new_number, count + 1);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None, count);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo", new_number, count + 1);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
 

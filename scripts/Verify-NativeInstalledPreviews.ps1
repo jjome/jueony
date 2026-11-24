@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf')][string]$Probe,
     [string]$WorkspaceCliSha256,
+    [switch]$Hwp,
+    [string]$DocumentCliSha256,
     [string]$PdfInfo,
     [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
     [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
@@ -65,11 +67,12 @@ function Select-File($Editor,[IntPtr]$Owner,[string]$Title,[string]$Path) {
     [JueonyPortableQa.Menu]::Command($dialog,1)
 }
 $fixtureRoot = "$SourceRoot/apps/editor-native/tests/fixtures"
-$fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.hwpx" } else {
-    "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.hwpx"
+$format = if ($Hwp) { 'hwp' } else { 'hwpx' }
+$fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.$format" } else {
+    "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$format"
 }
 $original = Get-FileHash -LiteralPath $fixture
-$document = Join-Path $scratch 'verified.hwpx'
+$document = Join-Path $scratch "verified.$format"
 [IO.File]::Copy($original.Path,$document)
 $protected = @($original,(Get-FileHash -LiteralPath $document))
 if ($Probe -ne 'Pdf') {
@@ -99,21 +102,57 @@ if ($Probe -eq 'Candidate') {
             [JueonyPortableQa.Menu]::DialogText($review,107) -cne 'https://api.openai.com/v1/responses' -or
             [JueonyPortableQa.Menu]::DialogText($review,106) -notmatch '총사업비\s*$') { throw 'External review did not show the exact selected text and destination.' }
         End-Dialog $review 2
+        if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
+            throw 'External consent cancellation unexpectedly showed a response.'
+        }
         'PASS G086 installed request and external consent opened; canceled at consent with synthetic key.'
     }
     if (Test-Path -LiteralPath (Join-Path $profile 'Jueony/ModelCredentials')) { throw 'Cancellation created a credential directory.' }
 }
 if ($Probe -eq 'Gallery') {
-    $cli = Join-Path $InstallDirectory 'jueony-workspace.exe'
-    if ((Get-FileHash -LiteralPath $cli).Hash -ne $WorkspaceCliSha256) { throw 'Installed workspace CLI hash differs.' }
-    $target = (Get-Section $document).SelectSingleNode('//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]')
-    $zip = [IO.Compression.ZipFile]::OpenRead($document)
-    try {
-        $reader = [IO.StreamReader]::new($zip.GetEntry('Contents/header.xml').Open())
-        try { $header = [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
-    } finally { $zip.Dispose() }
+    $workspaceCli = Join-Path $InstallDirectory 'jueony-workspace.exe'
+    if ((Get-FileHash -LiteralPath $workspaceCli).Hash -ne $WorkspaceCliSha256) { throw 'Installed workspace CLI hash differs.' }
+    if ($Hwp) {
+        $cli = Join-Path $InstallDirectory 'jueony-doc.exe'
+        if (!$DocumentCliSha256 -or (Get-FileHash -LiteralPath $cli).Hash -ne $DocumentCliSha256) { throw 'Installed document CLI hash differs.' }
+    }
+    function Get-Header([string]$Path) {
+        $zip = [IO.Compression.ZipFile]::OpenRead((Get-InspectionCopy $Path))
+        try {
+            $reader = [IO.StreamReader]::new($zip.GetEntry('Contents/header.xml').Open())
+            try { [xml]$reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $zip.Dispose() }
+    }
+    function Get-ParagraphAlignment([xml]$Header,[string]$ShapeId) {
+        $shape = $Header.SelectSingleNode("//*[local-name()='paraPr' and @id='$ShapeId']")
+        $shape.SelectSingleNode("./*[local-name()='align']").horizontal.ToLowerInvariant()
+    }
+    $needlePath = '//*[local-name()="sec"]/*[local-name()="p"][contains(.,"총사업비")]'
+    $target = (Get-Section $document).SelectSingleNode($needlePath)
+    $header = Get-Header $document
     $style = $header.SelectSingleNode("//*[local-name()='style' and @id='$($target.styleIDRef)']")
     if (!$style) { throw 'Fixture paragraph declaration was unavailable.' }
+    $alignment = if ($Hwp) { Get-ParagraphAlignment $header $style.paraPrIDRef } else { 'justify' }
+    if ($Hwp) {
+        $direct = if ($alignment -eq 'right') { 'left' } else { 'right' }
+        $alignCommand = if ($direct -eq 'right') { '오른쪽 정렬' } else { '왼쪽 정렬' }
+        $directCopy = Join-Path $scratch 'direct-format.hwp'
+        Use-Document $document {
+            param($editor,$window)
+            Select-BodyText $editor $window '총사업비'
+            [JueonyPortableQa.Menu]::Invoke($window,$alignCommand)
+            Save-TestDocument $window $editor $directCopy
+        }
+        $directParagraph = (Get-Section $directCopy).SelectSingleNode($needlePath)
+        $directHeader = Get-Header $directCopy
+        if (!$directParagraph -or $directParagraph.styleIDRef -cne $style.id -or $directParagraph.InnerText -cne $target.InnerText -or
+            (Get-ParagraphAlignment $directHeader $directParagraph.paraPrIDRef) -cne $direct) {
+            throw 'HWP direct alignment was not saved separately from the original stored style.'
+        }
+        $document = $directCopy
+        $protected += Get-FileHash -LiteralPath $document
+        "PASS HWP saved direct alignment $direct and retained stored style $($style.id) alignment $alignment."
+    }
     $gallery = Join-Path $scratch 'gallery.json'
     @{
         format='jueony-style-gallery-profile'; version=1; id='test.institution'; name='합성 기관 보고서'; organization='합성 기관'
@@ -127,7 +166,7 @@ if ($Probe -eq 'Gallery') {
                 shadowOffsetX=0; shadowOffsetY=0; ratios=@(100)*7; spacings=@(0)*7; relativeSizes=@(100)*7; charOffsets=@(0)*7
             }
             para=@{
-                alignment='justify'; lineSpacingType='Percent'; lineSpacing=160; marginLeft=0; marginRight=0; indent=0
+                alignment=$alignment; lineSpacingType='Percent'; lineSpacing=160; marginLeft=0; marginRight=0; indent=0
                 spacingBefore=0; spacingAfter=0; widowOrphan=$false; keepWithNext=$false; keepLines=$false; pageBreakBefore=$false
                 fontLineHeight=$false; singleLine=$false; autoSpaceKrEn=$false; autoSpaceKrNum=$false; verticalAlign=0
                 englishBreakUnit=0; koreanBreakUnit=0
@@ -136,7 +175,7 @@ if ($Probe -eq 'Gallery') {
         shortcuts=@(@{slot=2; styleName=[string]$style.name})
     } | ConvertTo-Json -Depth 14 | Set-Content -LiteralPath $gallery -Encoding utf8NoBOM
     $protected += Get-FileHash -LiteralPath $gallery
-    $verified = & $cli preview-style-gallery $gallery $workspaces 1 | ConvertFrom-Json
+    $verified = & $workspaceCli preview-style-gallery $gallery $workspaces 1 | ConvertFrom-Json
     if ($LASTEXITCODE -or $verified.workspace_id -ne 1 -or $verified.declared_shortcuts[0].slot -ne 2) {
         throw 'Installed workspace CLI could not verify the synthetic profile.'
     }
@@ -155,6 +194,10 @@ if ($Probe -eq 'Gallery') {
             !$shown.Contains('같은 이름 · 다른 정의') -or !$shown.Contains('글자 크기 37pt') -or
             !$shown.Contains($verified.source_sha256) -or !$shown.Contains($verified.entries[0].styles[0].definition_sha256)) {
             throw "Read-only gallery did not show the stored paragraph and profile comparison: $shown"
+        }
+        if ($Hwp -and (!$shown.Contains("정렬 $alignment") -or ($shown -split "\r?\n" |
+            Where-Object { $_ -like '프로필의 다른 기본 서식:*' -and $_.Contains('정렬') }))) {
+            throw "Gallery comparison used direct alignment $direct in place of stored style alignment $alignment."
         }
         End-Dialog $review 2
         'PASS N013 canceled picker, CLI digest matched, GUI read-only stored style comparison showed the same-name size difference.'

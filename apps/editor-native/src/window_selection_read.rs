@@ -178,6 +178,11 @@ mod tests {
                         .and_then(|path| WorkspaceStore::open(path).ok())
                         .is_some_and(|mut store| store.apply(WorkspaceCommand::CreateWorkspace { name: "바뀐 합성 업무" }).is_ok())));
                 }
+                if timer == 6014 {
+                    let state = unsafe { (GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState).as_ref() };
+                    CHANGED.set(state.and_then(|state| state.preview.borrow().file_path().map(PathBuf::from))
+                        .is_some_and(|path| replace_bound_source_with_copy(&path).is_ok()));
+                }
                 if timer == 6011 { IDCANCEL } else { IDOK }
             }
             "중첩 셀 읽기 확인" => {
@@ -211,6 +216,15 @@ mod tests {
             unsafe { let _ = KillTimer(Some(owner), timer); }
         }
         unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+    }
+
+    fn replace_bound_source_with_copy(path: &std::path::Path) -> std::io::Result<()> {
+        let suffix = path.extension().unwrap().to_string_lossy();
+        let replacement = path.with_extension(format!("{suffix}.replacement"));
+        let displaced = path.with_extension(format!("{suffix}.displaced"));
+        std::fs::copy(path, &replacement)?;
+        std::fs::rename(path, displaced)?;
+        std::fs::rename(replacement, path)
     }
 
     #[test]
@@ -317,6 +331,26 @@ mod tests {
                     assert_eq!(CHANGED.get(), timer >= 6003);
                     assert_eq!(stamp() == original, timer != 6004);
                 }
+                window.state.open_document_path(window.hwnd, file.clone());
+                unsafe {
+                    SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                let before_replacement = stamp();
+                LOCATION.set(false);
+                CHANGED.set(false);
+                unsafe {
+                    assert_ne!(SetTimer(Some(window.hwnd), 6014, 15, Some(drive)), 0);
+                    SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(1797)), None);
+                    let _ = KillTimer(Some(window.hwnd), 6014);
+                }
+                assert!(LOCATION.get() && CHANGED.get(), "{ext} confirmation-time replacement");
+                assert_eq!(stamp(), before_replacement);
+                assert_eq!(window.state.preview.borrow().view_source(), Err(jueony_editor_native::FileError::ExternalChange));
+                assert_eq!(window.state.preview.borrow_mut().save_file(), Err(jueony_editor_native::FileError::ExternalChange));
+                assert_eq!(std::fs::read(file.with_extension(format!("{ext}.displaced"))).unwrap(), bytes);
+                let version = reader.open_file(file.clone()).unwrap();
+                assert_eq!(reader.nested_cell_text(version, address), Ok("왼쪽"));
                 assert_eq!(std::fs::read(file).unwrap(), bytes);
             }
             drop(window);

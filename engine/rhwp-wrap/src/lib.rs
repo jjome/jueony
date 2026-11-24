@@ -1203,7 +1203,14 @@ impl Document {
     }
 
     pub fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
-        self.inner.footnote_view_text(address)
+        if address.kind != BodyNoteKind::Footnote {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        self.body_note_view_text(address)
+    }
+
+    pub fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.body_note_view_text(address)
     }
 
     pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {

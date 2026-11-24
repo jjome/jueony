@@ -2403,7 +2403,7 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        let opened = self.open_footnote_view(version, address);
+        let opened = self.open_body_note_view(version, address);
         let edited = crate::story_dialog::edit_note_text(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
@@ -2414,7 +2414,7 @@ impl WindowState {
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
         if let (Some(opened), Some(range)) = (opened, range) {
-            self.persist_footnote_view(opened, version, address, range);
+            self.persist_body_note_view(opened, version, address, range);
         }
         let Some(edited) = edited else { return };
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);

@@ -170,6 +170,7 @@ impl TableFillKind {
 
 pub(crate) struct TableFillPreview {
     kind: TableFillKind,
+    editor: Arc<()>,
     selection: TableFillSelection,
     pub(crate) values: Vec<String>,
 }
@@ -1503,11 +1504,13 @@ impl Preview {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
         }?;
-        Ok(TableFillPreview { kind, selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
-        if self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection) {
+        if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity())
+            || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
+        {
             return Err(DocumentError::StaleVersion);
         }
         let TableFillSelection { version, first, through, .. } = proposal.selection;

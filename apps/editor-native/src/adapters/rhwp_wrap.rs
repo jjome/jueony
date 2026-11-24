@@ -740,6 +740,10 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn can_join_table_with_next(&self, document: &Document, front: TableAddress, rear: TableAddress) -> bool {
+        document.can_join_table_with_next(engine_table(front), engine_table(rear))
+    }
+
     fn join_table_with_next(&self, document: &mut Document, front: TableAddress, rear: TableAddress) -> Result<(), DocumentError> {
         document.join_table_with_next(engine_table(front), engine_table(rear)).map_err(edit_error)
     }

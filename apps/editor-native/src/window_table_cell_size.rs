@@ -19,6 +19,38 @@ fn parse_manual_subdivision(choice: &str) -> Option<(u16, u16)> {
 }
 
 impl WindowState {
+    pub(super) fn run_join_table_with_next(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let proposed = self.preview.borrow().next_table_join_target();
+        let Some((target, rear)) = proposed else {
+            return self.set_notice(hwnd, "붙일 수 있는 다음 표가 있는 HWPX 본문 표의 셀을 선택하세요.");
+        };
+        let end = rear.anchor.index + 1;
+        let prompt: Vec<u16> = format!("본문 문단 {}의 표에 문단 {end}의 다음 표를 붙일까요?\n사이의 빈 구분 문단 {}이 제거됩니다.", end - 2, end - 1)
+            .encode_utf16().chain([0]).collect();
+        self.file_prompt.set(true);
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("다음 표 붙이기"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        };
+        self.file_prompt.set(false);
+        if answer != IDYES {
+            return;
+        }
+        if tab != self.active_document_tab() || self.tsf_is_composing() {
+            return self.set_notice(hwnd, "표를 선택했을 때의 대상이 변경되었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.join_selected_with_next(target, rear) {
+            Ok(()) => (),
+            Err(DocumentError::StaleVersion) => preview.show_notice("표를 선택했을 때의 대상이 변경되었습니다."),
+            Err(_) => preview.show_notice("다음 표의 구조나 위치가 달라 붙일 수 없습니다."),
+        });
+    }
+
     pub(super) fn run_split_table_at_row(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -451,6 +483,81 @@ mod tests {
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn native_a049_menu_confirms_cancels_and_reopens() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, GW_OWNER, IDNO, IDYES, KillTimer, SetTimer};
+        unsafe extern "system" fn confirmation(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(owner) {
+                return;
+            }
+            let button = if timer == 4901 { IDNO } else { IDYES };
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+            }
+        }
+
+        on_test_desktop("A049TableJoin", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join("pair.hwpx");
+            let mut editor = jueony_editor_native::open();
+            let original = editor.open_document(include_bytes!("../tests/fixtures/a048-exact-split.hwpx")).unwrap();
+            let front = editor.tables(original, Paragraph { section: 0, index: 0 }).unwrap()[0];
+            let (split, rear) = editor.split_table_at_row(original, front, 1).unwrap();
+            let bytes = editor.encode_document(split, DocumentFormat::Hwpx).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            let menu = MenuCommand::JoinTableWithNext;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let original = version();
+            let point = |column| {
+                let region = state.preview.borrow().page().unwrap().table_cells.iter()
+                    .find(|region| region.table == front && region.column == column).unwrap().bounds;
+                state.preview.borrow_mut().begin_text_drag(region.x + region.width / 2.0, region.y + region.height / 2.0);
+            };
+            point(0);
+            let (target, next) = state.preview.borrow().next_table_join_target().unwrap();
+            assert_eq!(next, rear);
+            point(1);
+            assert_eq!(state.preview.borrow_mut().join_selected_with_next(target, next), Err(DocumentError::StaleVersion));
+            assert!(edit_menu_enabled(hwnd, menu));
+            unsafe { assert_ne!(SetTimer(Some(hwnd), 4901, 15, Some(confirmation)), 0); }
+            command(hwnd, menu);
+            assert_eq!(version(), original);
+            unsafe { assert_ne!(SetTimer(Some(hwnd), 4902, 15, Some(confirmation)), 0); }
+            command(hwnd, menu);
+            assert_eq!(version().revision, original.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 1);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            let output = scratch.path().join("joined.hwpx");
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.cell_paragraph(saved, CellParagraph { table: front, row: 1, column: 0, paragraph: 0 }), Ok("뒤🦀"));
+            shortcut(state, hwnd, VK_Z.0, true, false);
+            assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+
+            let cell = CellParagraph { table: rear, row: 0, column: 0, paragraph: 0 };
+            let (width, height) = editor.table_cell_size(split, cell).unwrap();
+            let changed = editor.set_table_cell_size(split, cell, (PageLength(width.0 - 500), height)).unwrap();
+            let incompatible = scratch.path().join("incompatible.hwpx");
+            std::fs::write(&incompatible, editor.encode_document(changed, DocumentFormat::Hwpx).unwrap()).unwrap();
+            state.open_document_path(hwnd, incompatible);
+            point(0);
+            let unchanged = version();
+            assert!(!edit_menu_enabled(hwnd, menu));
+            command(hwnd, menu);
+            assert_eq!(version(), unchanged);
+        });
     }
 
     #[test]

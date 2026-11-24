@@ -773,6 +773,10 @@ impl Host {
         self.editing.delete_table_strip(doc, version, cell, by_row)
     }
 
+    pub(crate) fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
+        self.current_document(version).is_ok_and(|doc| self.editing.can_join_table_with_next(doc, front, rear))
+    }
+
     pub(crate) fn join_table_with_next(
         &mut self, version: DocumentVersion, front: TableAddress, rear: TableAddress,
     ) -> Result<DocumentVersion, DocumentError> {

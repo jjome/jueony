@@ -913,6 +913,10 @@ impl Jueony {
         self.host.delete_table_strip(version, cell, by_row)
     }
 
+    pub fn can_join_table_with_next(&self, version: DocumentVersion, front: TableAddress, rear: TableAddress) -> bool {
+        self.host.can_join_table_with_next(version, front, rear)
+    }
+
     /// Joins explicitly addressed adjacent HWPX tables in one history entry.
     pub fn join_table_with_next(
         &mut self, version: DocumentVersion, front: TableAddress, rear: TableAddress,

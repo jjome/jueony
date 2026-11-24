@@ -1725,6 +1725,10 @@ impl Document {
         self.inner.delete_table_strip(table, index, by_row)
     }
 
+    pub fn can_join_table_with_next(&self, front: TableAddress, rear: TableAddress) -> bool {
+        self.inner.check_table_join(front, rear).is_ok()
+    }
+
     /// Joins the two explicitly addressed compatible HWPX tables across one empty paragraph.
     pub fn join_table_with_next(&mut self, front: TableAddress, rear: TableAddress) -> Result<(), EditDocumentError> {
         self.inner.join_table_with_next(front, rear)

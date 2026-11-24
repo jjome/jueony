@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string[]]$Documents,
     [Parameter(Mandatory)][string]$ScratchDirectory,
-    [switch]$DocumentApprovalMenus
+    [switch]$DocumentApprovalMenus,
+    [switch]$BookmarkDeleteMenu
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +34,9 @@ if ($DocumentApprovalMenus) {
     $expected.Add('현재 본문 쪽 삭제...', 1620)
     $expected.Add('문단 실선 테두리…', 1613)
 }
+if ($BookmarkDeleteMenu) {
+    $expected.Add('OpenAI 점 책갈피 삭제 제안…', 1611)
+}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
     $copy = Join-Path $scratch ([IO.Path]::GetFileName($source.Path))
@@ -44,7 +48,7 @@ foreach ($document in $Documents) {
             if ($actual -ne $item.Value) { throw "Installed menu ID differs for $($item.Key): $actual" }
             "PASS installed menu $actual $($item.Key)"
         }
-        if ($DocumentApprovalMenus) {
+        if ($DocumentApprovalMenus -and !$BookmarkDeleteMenu) {
             foreach ($suffix in '…', '...', '') {
                 if ([JueonyPortableQa.Menu]::CommandId($Window, "OpenAI 점 책갈피 삭제 제안$suffix") -ne [uint32]::MaxValue) {
                     throw 'The internal A020 proposal unexpectedly appeared in the installed menu.'

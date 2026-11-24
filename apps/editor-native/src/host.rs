@@ -289,6 +289,18 @@ impl Host {
         self.editing.replace_batch(doc, version, requests)
     }
 
+    pub(crate) fn replace_batch_for_preview(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_batch_projected(doc, version, requests, |candidate| {
+            RhwpWrap::page_after_caret(candidate, caret, displayed)
+                .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                .or_else(|_| validate(RhwpWrap.layout(candidate, 0..1)?, 0))
+        })
+    }
+
     pub(crate) fn restore(
         &mut self,
         version: DocumentVersion,

@@ -71,7 +71,9 @@ impl EngineDocument {
         let section = &self.core.document().sections[address.anchor.section];
         if !simple_table_anchor(&self.core, address)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !(if supports_simple_table(table) {
+            || !(if supports_simple_table(table) || (by_row
+                && index + 1 < table.row_count && self.is_repeated_first_body_row(address, index, table))
+            {
                 complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
             } else {
                 by_row && self.exact_vertical_delete(address, index, table)?
@@ -394,9 +396,7 @@ impl EngineDocument {
         if !simple_table_anchor(&self.core, address) {
             return Err(TableStructureError::UnsupportedContent);
         }
-        let repeated_boundary = table.repeat_header && self.table_pagination(address)
-            .is_ok_and(|options| options.header_rows == index && index > 0 && index < table.row_count)
-            && supports_repeated_row_insertion_grid(table);
+        let repeated_boundary = self.is_repeated_first_body_row(address, index, table);
         if !supports_simple_table(table) && !repeated_boundary {
             let table = table.clone();
             return self.insert_exact_vertical_row(address, index, &table);
@@ -441,6 +441,12 @@ impl EngineDocument {
             _ => TableStructureError::UpdateFailed,
         })?;
         Ok(AppliedTableRowInsertion { table: address, inserted_row: index, rows, columns })
+    }
+
+    fn is_repeated_first_body_row(&self, address: TableAddress, index: u16, table: &Table) -> bool {
+        table.repeat_header && index > 0 && index < table.row_count
+            && self.table_pagination(address).is_ok_and(|options| options.header_rows == index)
+            && supports_repeated_flat_grid(table)
     }
 }
 
@@ -523,7 +529,7 @@ pub(super) fn take_table(section: &mut Section, address: TableAddress) -> Option
     None
 }
 
-fn supports_repeated_row_insertion_grid(table: &Table) -> bool {
+fn supports_repeated_flat_grid(table: &Table) -> bool {
     if table.page_break != TablePageBreak::RowBreak || !table.repeat_header {
         return false;
     }
@@ -538,7 +544,7 @@ fn supports_repeated_row_insertion_grid(table: &Table) -> bool {
 
 fn matches_inserted_row(before: &Table, after: &Table, index: u16, template: u16) -> bool {
     let supported = if before.repeat_header {
-        supports_repeated_row_insertion_grid(after)
+        supports_repeated_flat_grid(after)
     } else {
         supports_simple_table(after)
     };
@@ -1022,24 +1028,31 @@ mod tests {
     }
 
     #[test]
-    fn repeated_heading_insertion_rejects_a_span_crossing_the_boundary() {
-        let mut sample = vertical_fixture();
-        let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
-        let Control::Table(table) = &mut sample.core.document_mut().sections[0].paragraphs[0].controls[address.control]
-        else { panic!("fixture must contain the direct table") };
-        table.repeat_header = true;
-        table.page_break = TablePageBreak::RowBreak;
-        for cell in &mut table.cells {
-            cell.set_header(cell.row == 0);
-        }
-        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
-            let before = document.encode(format).unwrap();
-            assert_eq!(document.table_pagination(address).unwrap().header_rows, 1);
-            let table = body_table(&document.core, address).unwrap();
-            assert!(table.cells.iter().any(|cell| cell.row == 0 && cell.row_span == 2));
-            assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
-            assert!(document.encode(format).unwrap() == before, "{format:?}");
+    fn repeated_heading_row_edits_reject_merged_grids() {
+        for (start, end, span) in [((0, 0), (1, 0), (2, 1)), ((1, 0), (1, 1), (1, 2))] {
+            let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+            sample.core.create_table_native(0, 0, 0, 3, 2).unwrap();
+            let address = sample.tables_in_paragraph(FIRST).unwrap()[0];
+            sample.core.merge_table_cells_native(0, 0, address.control, start.0, start.1, end.0, end.1).unwrap();
+            let Control::Table(table) = &mut sample.core.document_mut().sections[0].paragraphs[0].controls[address.control]
+            else { panic!("fixture must contain the direct table") };
+            table.repeat_header = true;
+            table.page_break = TablePageBreak::RowBreak;
+            for cell in &mut table.cells {
+                cell.set_header(cell.row == 0);
+            }
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
+                let before = document.encode(format).unwrap();
+                assert_eq!(document.table_pagination(address).unwrap().header_rows, 1);
+                let table = body_table(&document.core, address).unwrap();
+                assert_eq!(table.row_count, 3);
+                assert!(table.cells.iter().any(|cell| (cell.row, cell.col) == start
+                    && (cell.row_span, cell.col_span) == span));
+                assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+                assert_eq!(document.delete_table_strip(address, 1, true), Err(EditDocumentError::UnsupportedContent));
+                assert!(document.encode(format).unwrap() == before, "{format:?}");
+            }
         }
     }
 

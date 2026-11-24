@@ -225,6 +225,28 @@ pub(crate) enum GradientChange {
     Replace(Option<[u8; 3]>),
 }
 
+pub(crate) struct MasterPositionReview {
+    target: (DocumentVersion, TextPosition),
+    format: DocumentFormat,
+    proposal: jueony_editor_native::macro_replay::MasterPositionProposal,
+}
+
+pub(crate) struct MasterPositionApproval {
+    target: (DocumentVersion, TextPosition),
+    format: DocumentFormat,
+    approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
+}
+
+impl MasterPositionReview {
+    pub(crate) fn review(&self) -> jueony_editor_native::macro_replay::MasterPositionChange {
+        self.proposal.review()
+    }
+
+    pub(crate) fn approve(self) -> MasterPositionApproval {
+        MasterPositionApproval { target: self.target, format: self.format, approved: self.proposal.approve() }
+    }
+}
+
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
         Self::new_with_defaults(Default::default())
@@ -329,41 +351,43 @@ impl Preview {
 
     pub(crate) fn preview_master_position_macro(
         &self, captured: (DocumentVersion, TextPosition), position: PageLength,
-    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+    ) -> Result<MasterPositionReview, ReplayError> {
         if self.body_insertion().ok() != Some(captured) {
             return Err(ReplayError::ChangedMasterPosition);
         }
-        jueony_editor_native::macro_replay::MasterPositionProposal::preview(
+        let proposal = jueony_editor_native::macro_replay::MasterPositionProposal::preview(
             &self.editor, captured.0, captured.1.paragraph.section, position,
-        )
+        )?;
+        Ok(MasterPositionReview { target: captured, format: self.preferred_format(), proposal })
     }
 
     pub(crate) fn preview_recorded_master_position(
         &self, recording: &DocumentMacro, captured: (DocumentVersion, TextPosition),
-    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+    ) -> Result<MasterPositionReview, ReplayError> {
         if self.body_insertion().ok() != Some(captured) {
             return Err(ReplayError::ChangedMasterPosition);
         }
-        recording.preview_recorded_master_position(&self.editor, captured.0, captured.1.paragraph.section)
+        let proposal = recording.preview_recorded_master_position(&self.editor, captured.0, captured.1.paragraph.section)?;
+        Ok(MasterPositionReview { target: captured, format: self.preferred_format(), proposal })
     }
 
     pub(crate) fn apply_master_position_macro(
-        &mut self, captured: (DocumentVersion, TextPosition),
-        approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
+        &mut self, approval: MasterPositionApproval,
         save: Option<(&jueony_editor_native::macro_store::MacroStore, jueony_editor_native::workspaces::WorkspaceId, &str)>,
     ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
-        if self.body_insertion().ok() != Some(captured) {
+        let MasterPositionApproval { target, format, approved } = approval;
+        if self.body_insertion().ok() != Some(target) || self.preferred_format() != format {
             return Err(ReplayError::ChangedMasterPosition);
         }
         let updated = if let Some((store, workspace, name)) = save {
-            match approved.apply_with_recording(&mut self.editor, captured.0, |recipe| {
+            match approved.apply_with_recording(&mut self.editor, target.0, |recipe| {
                 store.insert_recording(workspace, name, recipe)
             })? {
                 Ok(version) => version,
                 Err(error) => return Ok(Err(error)),
             }
         } else {
-            approved.apply(&mut self.editor, captured.0)?
+            approved.apply(&mut self.editor, target.0)?
         };
         self.cancel_pending_input();
         self.refresh_formatted_body(updated);
@@ -3800,6 +3824,53 @@ pub(crate) fn validate_page(layout: jueony_editor_native::PageLayout, index: u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn master_position_approval_rejects_format_switch_and_other_document() {
+        for (format, other_format) in [
+            (DocumentFormat::Hwp, DocumentFormat::Hwpx),
+            (DocumentFormat::Hwpx, DocumentFormat::Hwp),
+        ] {
+            let mut preview = Preview::new().unwrap();
+            let blank = preview.version;
+            let seeded = preview.editor.set_section_master_line(blank, 0, Some("같은 바탕쪽")).unwrap();
+            let original = preview.editor.encode_document(seeded, format).unwrap();
+            let alternate = preview.editor.encode_document(seeded, other_format).unwrap();
+            let mut recipe = DocumentMacro::default();
+            let record = jueony_editor_native::macro_replay::MasterPositionProposal::preview(
+                &preview.editor, seeded, 0, PageLength(2600),
+            ).unwrap().approve();
+            recipe.record_master_position(&mut preview.editor, seeded, record).unwrap();
+
+            preview.version = preview.editor.open_document(&original).unwrap();
+            preview.recovered_format = Some(format);
+            let (target, _) = preview.current_master_position().unwrap();
+            let stale_format = preview.preview_recorded_master_position(&recipe, target).unwrap().approve();
+            preview.recovered_format = Some(other_format);
+            assert_eq!(preview.body_insertion().unwrap(), target);
+            assert!(matches!(preview.apply_master_position_macro(stale_format, None), Err(ReplayError::ChangedMasterPosition)));
+            assert_eq!(preview.editor.section_master_position(target.0, 0), Ok(PageLength(1200)));
+            assert_eq!(preview.editor.undo(target.0), Err(DocumentError::HistoryUnavailable));
+
+            preview.recovered_format = Some(format);
+            let displaced = preview.preview_recorded_master_position(&recipe, target).unwrap().approve();
+            preview.version = preview.editor.open_document(&original).unwrap();
+            let (other, _) = preview.current_master_position().unwrap();
+            assert_ne!(other.0.document, target.0.document);
+            assert!(matches!(preview.apply_master_position_macro(displaced, None), Err(ReplayError::ChangedMasterPosition)));
+            assert_eq!(preview.editor.section_master_position(other.0, 0), Ok(PageLength(1200)));
+            assert_eq!(preview.editor.undo(other.0), Err(DocumentError::HistoryUnavailable));
+
+            preview.version = preview.editor.open_document(&alternate).unwrap();
+            preview.recovered_format = Some(other_format);
+            let (fresh, _) = preview.current_master_position().unwrap();
+            let approved = preview.preview_recorded_master_position(&recipe, fresh).unwrap().approve();
+            preview.apply_master_position_macro(approved, None).unwrap().unwrap();
+            assert_eq!(preview.current_master_position().unwrap().1, PageLength(2600));
+            preview.restore_history(false);
+            assert_eq!(preview.current_master_position().unwrap().1, PageLength(1200));
+        }
+    }
 
     #[test]
     fn selected_table_caption_rejects_approval_after_owner_switch_in_both_formats() {

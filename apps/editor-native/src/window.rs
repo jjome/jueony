@@ -3206,12 +3206,16 @@ impl WindowState {
                     }
                     let (target, before) = self.preview.borrow().current_master_position()
                         .map_err(|_| "현재 구역에 편집 가능한 한 줄 바탕쪽이 필요합니다.")?;
+                    let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
                         let Some(input) = crate::story_dialog::edit_single_line(
                             hwnd, "바탕쪽 위치 기록", "가로 위치 (HWPUNIT 정수)", &before.0.to_string(),
                         )? else { return Ok(None) };
                         let position = input.trim().parse::<u32>()
                             .map_err(|_| "가로 위치를 0 이상의 정수로 입력하세요.")?;
+                        if self.preview.borrow().preferred_format() != format {
+                            return Ok(Some("문서 형식이 변경되었습니다. 다시 검토하세요."));
+                        }
                         self.preview.borrow().preview_master_position_macro(target, jueony_editor_native::PageLength(position))
                     } else {
                         let recording = saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 위치 기록이 없습니다.")?;
@@ -3225,7 +3229,7 @@ impl WindowState {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
                     let save = record.then(|| (&store, workspace, definition.name()));
-                    let result = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve(), save)
+                    let result = self.preview.borrow_mut().apply_master_position_macro(proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
                     if result.is_err() {
                         return Ok(Some("업무 기록을 저장하지 못해 위치 변경을 취소했습니다."));

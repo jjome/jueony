@@ -2938,6 +2938,32 @@ impl Preview {
         target.propose(&self.editor, version, at, calls)
     }
 
+    pub(crate) fn capture_agent_bookmark_delete(&self) -> Result<crate::agent_review::DeleteBookmarkTarget, AgentEditError> {
+        let (version, _) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let (_, bookmark) = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?
+            .ok_or(AgentEditError::InvalidRange)?;
+        crate::agent_review::DeleteBookmarkTarget::capture(&self.editor, version, bookmark)
+    }
+
+    pub(crate) fn propose_agent_bookmark_delete(
+        &self, target: crate::agent_review::DeleteBookmarkTarget, calls: Vec<crate::agent_review::DeleteBookmarkCall>,
+    ) -> Result<(crate::agent_review::DeleteBookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        let bookmark = self.body_bookmark_at_caret().map_err(|error| AgentEditError::Engine(error).to_string())?;
+        target.propose(&self.editor, version, at, bookmark.as_ref().map(|(_, bookmark)| bookmark), calls)
+    }
+
+    pub(crate) fn apply_agent_bookmark_delete(
+        &mut self, review: crate::agent_review::ApprovedDeleteBookmarkReview,
+    ) -> Result<(), AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let bookmark = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?;
+        let format = self.preferred_format();
+        let updated = review.apply(&mut self.editor, version, at, bookmark.as_ref().map(|(_, bookmark)| bookmark), format)?;
+        self.refresh_story_page(updated);
+        Ok(())
+    }
+
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         self.apply_agent_tool_review_with(review, validate_page)
     }

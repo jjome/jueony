@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use jueony_editor_native::model_runtime::{Cancellation, ModelFailure};
 
-use crate::agent_review::{AgentToolPortError, BookmarkReview, WindowAgentReview};
+use crate::agent_review::{AgentToolPortError, BookmarkReview, DeleteBookmarkReview, WindowAgentReview};
 use crate::chat_record::ChatRecording;
 use crate::model_job::{ModelJob, ModelOutput};
 
@@ -32,6 +32,7 @@ struct PendingReview {
 pub(crate) enum PendingDocumentEdit {
     ReplaceBody(WindowAgentReview),
     Bookmark(BookmarkReview),
+    DeleteBookmark(DeleteBookmarkReview),
 }
 
 pub(crate) struct ModelCompletion {
@@ -110,7 +111,7 @@ impl ModelSession {
         let pending = slot.as_mut().filter(|pending| pending.id == id)?;
         let result = match &mut pending.review {
             PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
-            PendingDocumentEdit::Bookmark(_) => Ok(()),
+            PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

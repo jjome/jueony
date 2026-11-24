@@ -6,6 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
 
 #[path = "window_agent_bookmark_rename_test.rs"]
 mod rename_test;
+#[path = "window_agent_bookmark_delete_test.rs"]
+mod delete_test;
 
 const BODY: Paragraph = Paragraph { section: 0, index: 0 };
 const AT: TextPosition = TextPosition { paragraph: BODY, byte: 3 };

@@ -302,6 +302,90 @@ mod tests {
     }
 
 
+#[test]
+    fn linked_manual_refresh_withdraws_locked_sources_and_cancels_approval_on_workspace_switch() {
+        use std::{io, os::windows::fs::OpenOptionsExt};
+        use jueony_editor_native::model_runtime::ModelSelection;
+
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let mut create = |name| match store.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap() {
+            WorkspaceChange::WorkspaceCreated(id) => id,
+            _ => panic!("workspace"),
+        };
+        let other = create("합성 업무 B");
+        let workspace = create("합성 업무 A");
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let first = linked.join("first.hwp");
+        let second = linked.join("second.hwpx");
+        write(&first, "합성 근거 이전 10");
+        write(&second, "합성 근거 정상 20");
+        let selected = ["first.hwp", "second.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let reads = Cell::new(0);
+        let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            assert_eq!((owner, root), (workspace, folder));
+            assert!(selected.contains(path));
+            reads.set(reads.get() + 1);
+            store.read_linked_document(owner, root, path)
+        };
+        let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, selected.to_vec()).unwrap();
+        let original = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(original.len(), 2);
+
+        write(&first, "합성 근거 수정 30");
+        let updated = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_ne!(updated[0], original[0]);
+        assert_eq!(updated[1], original[1]);
+        assert!(sources.preview(&mut store, &reader, &original[0]).is_err());
+        assert!(sources.search(&mut store, &reader, "이전", false).unwrap().citations.is_empty());
+
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&first).unwrap();
+        assert!(matches!(store.read_linked_document(workspace, folder, &selected[0]),
+            Err(LinkedFolderError::Io(error)) if error.raw_os_error() == Some(32)));
+        assert!(sources.preview(&mut store, &reader, &updated[0]).is_err());
+        let locked = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(locked, [original[1].clone()]);
+        assert!(sources.read(&updated[0]).is_err());
+        drop(lock);
+
+        let unlocked = sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations;
+        assert_eq!(unlocked.len(), 2);
+        assert_ne!(unlocked[0], updated[0]);
+        assert_eq!(unlocked[1], original[1]);
+        assert_eq!(sources.preview(&mut store, &reader, &unlocked[0]).unwrap(), "합성 근거");
+        std::fs::remove_file(&first).unwrap();
+        assert!(sources.preview(&mut store, &reader, &unlocked[0]).is_err());
+        assert_eq!(sources.search(&mut store, &reader, "합성 근거", false).unwrap().citations, locked);
+        assert!(sources.into_selection(unlocked[0].clone()).is_err());
+
+        let mut approval_sources =
+            NativeSources::new(&store, workspace, store.state().revision(), folder, vec![selected[1].clone()]).unwrap();
+        let hit = approval_sources.search(&mut store, &reader, "정상 20", false).unwrap().citations.remove(0);
+        let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
+        let model = ModelSelection::openai("synthetic-refresh".into()).unwrap();
+        let approved_source = approval_sources.into_selection(hit).unwrap();
+        let switched = Cell::new(false);
+        let returned = crate::reference_approval::review_native::<io::Error>(&mut store, &approved_source, &model, |review| {
+            competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            switched.set(true);
+            Ok(Some(review.approve()))
+        });
+        assert!(switched.get());
+        assert!(returned.is_err());
+        assert_eq!(store.state().active_workspace(), Some(other));
+        assert!(crate::reference_approval::review_native::<io::Error>(
+            &mut store, &approved_source, &model, |_| panic!("obsolete workspace reached confirmation")).is_err());
+        let before = reads.get();
+        let mut obsolete = NativeSources::new(
+            &store, workspace, approved_source.workspace_revision, folder, selected.to_vec(),
+        ).unwrap();
+        assert!(obsolete.search(&mut store, &reader, "합성 근거", false).is_err());
+        assert_eq!(reads.get(), before);
+    }
+
+
     #[test]
     fn linked_restart_rechecks_selected_local_copies_and_profile_before_approval() {
         use std::time::Instant;

@@ -216,13 +216,37 @@ impl RecoveryStore {
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
+        let captured_text_box = if record.schema == INTEGRITY_SCHEMA && record.text_box.is_none() {
+            self.read_companion(id, &record, &bytes)
+        } else {
+            record.captured_page.zip(record.text_box)
+        };
         let evidence = RecoveryReadEvidence {
             integrity_envelope: matches!(record.schema, INTEGRITY_SCHEMA | CAPTURED_PAGE_SCHEMA),
-            captured_text_box: record.captured_page.zip(record.text_box),
+            captured_text_box,
         };
         let text_box = record.text_box.filter(|_| record.captured_page.is_none());
         Ok(Some((RecoverySnapshot { version: record.version, format: record.format,
             bytes, text_box, metadata: record.metadata }, evidence)))
+    }
+
+    fn read_companion(
+        &self, id: &RecoveryId, primary: &VerifiedRecord, bytes: &[u8],
+    ) -> Option<(u32, DraftTextBoxSelection)> {
+        let workspace = primary.metadata.as_ref()?.workspace_id?;
+        if self.directory.file_name()?.to_str()? != format!("workspace-{workspace}") {
+            return None;
+        }
+        let path = self.entry_path(id).with_extension("selection-v4");
+        let mut file = open_entry(&path).ok()??;
+        let mut payload_hash = Sha256::new();
+        let companion = read_verified(&mut file, &path, id, &mut payload_hash).ok()?;
+        if companion.version != primary.version || companion.format != primary.format
+            || companion.metadata != primary.metadata || payload_hash.finalize() != Sha256::digest(bytes)
+        {
+            return None;
+        }
+        companion.captured_page.zip(companion.text_box)
     }
 
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
@@ -805,7 +829,9 @@ mod tests {
     fn optional_v4_companion_never_replaces_v3_document_in_both_formats() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let scratch = tempfile::tempdir().unwrap();
-            let store = RecoveryStore::open(scratch.path()).unwrap();
+            let workspace = scratch.path().join("workspace-73");
+            fs::create_dir(&workspace).unwrap();
+            let store = RecoveryStore::open(&workspace).unwrap();
             let mut editor = crate::open();
             let version = editor.create_document().unwrap();
             let mut document = snapshot(17, 43, format, "");
@@ -826,22 +852,9 @@ mod tests {
                 encode_captured_page_candidate(&id, candidate, 2, 3, owner, "글상자").unwrap()
             };
             let valid = encode(&candidate);
-            let attach = |store: &RecoveryStore| -> Option<(u32, DraftTextBoxSelection)> {
-                let (primary, evidence) = store.read_with_integrity(&id).ok()??;
-                let metadata = primary.metadata.as_ref()?;
-                if !evidence.integrity_envelope || metadata.workspace_id.is_none() {
-                    return None;
-                }
-                let mut file = open_entry(&companion).ok()??;
-                let mut payload = Vec::new();
-                let auxiliary = read_verified(&mut file, &companion, &id, &mut payload).ok()?;
-                if auxiliary.version != primary.version || auxiliary.format != primary.format
-                    || auxiliary.metadata.as_ref() != Some(metadata)
-                    || Sha256::digest(payload) != Sha256::digest(primary.bytes)
-                {
-                    return None;
-                }
-                auxiliary.captured_page.zip(auxiliary.text_box)
+            let attach = |store: &RecoveryStore| {
+                store.read_with_integrity(&id).ok().flatten()
+                    .and_then(|(_, evidence)| evidence.captured_text_box)
             };
 
             fs::create_dir(&companion).unwrap();
@@ -857,7 +870,7 @@ mod tests {
             stage.persist(&companion).unwrap();
             drop(store);
 
-            let store = RecoveryStore::open(scratch.path()).unwrap();
+            let store = RecoveryStore::open(&workspace).unwrap();
             assert_eq!(store.entries().unwrap(), [id.clone()]);
             assert_eq!(store.read(&id).unwrap(), Some(document.clone()));
             assert_eq!(attach(&store), Some((2, selection)));

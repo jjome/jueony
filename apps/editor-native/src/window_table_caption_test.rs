@@ -1973,13 +1973,22 @@ fn draft_text_box_crash_writer() {
             drop(preview);
             let dir = location.ensure().unwrap();
             let store = DraftRecovery::open(&dir).unwrap();
-            let id = store.publish(None, &draft.with_text_box_selection(Some(evidence))).unwrap();
-            let entry = std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path())
+            let mut metadata = snapshot.metadata().unwrap().clone();
+            metadata.workspace_id = Some(workspaces.state().active_workspace().unwrap().get());
+            let id = store.publish(None, &snapshot.with_metadata(metadata.clone())).unwrap();
+            let entry = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
                 .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
-            let mut record = std::fs::read(&entry).unwrap();
-            assert_eq!(&record[8..10], &3_u16.to_le_bytes());
+            let primary = std::fs::read(&entry).unwrap();
+            assert_eq!(&primary[8..10], &3_u16.to_le_bytes());
+            let auxiliary = store.publish(None, &draft.with_metadata(metadata).with_text_box_selection(Some(evidence))).unwrap();
+            let auxiliary_path = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
+                .find(|path| *path != entry && path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+            let mut record = std::fs::read(auxiliary_path).unwrap();
+            record[12..36].copy_from_slice(&primary[12..36]);
             add_test_v4_page(&mut record, captured_page);
-            std::fs::write(entry, record).unwrap();
+            assert!(store.discard(&auxiliary).unwrap());
+            std::fs::write(entry.with_extension("selection-v4"), record).unwrap();
+            assert_eq!(std::fs::read(entry).unwrap(), primary);
             assert_eq!(store.read(&id).unwrap().unwrap().captured_text_box_selection(), Some((page, evidence)));
             assert_eq!(std::fs::read(&source).unwrap(), bytes);
             std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();

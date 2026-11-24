@@ -2168,9 +2168,10 @@ fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let mut editor = jueony_editor_native::open();
             let mut capture = None;
-            let dir = tempfile::tempdir_in(root.path()).unwrap();
-            let store = DraftRecovery::open(dir.path()).unwrap();
             for (fixture, page) in [(&original, 1), (&moved, 2)] {
+                use sha2::{Digest, Sha256};
+                let dir = tempfile::tempdir_in(root.path()).unwrap();
+                let store = DraftRecovery::open(dir.path()).unwrap();
                 let version = editor.open_document(fixture).unwrap();
                 let bytes = editor.encode_document(version, format).unwrap();
                 let version = editor.open_document(&bytes).unwrap();
@@ -2193,6 +2194,9 @@ fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
                 let snapshot = DraftSnapshot::capture(&editor, version, format).unwrap()
                     .with_text_box_selection(capture);
                 let id = store.publish(None, &snapshot).unwrap();
+                let record = std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path())
+                    .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+                let mut v4 = std::fs::read(&record).unwrap();
                 let checked = store.read(&id).unwrap().unwrap();
                 assert!(checked.has_verified_integrity_envelope());
                 assert_eq!(checked.text_box_selection(), capture);
@@ -2231,6 +2235,38 @@ fn draft_text_box_rejects_repaginated_third_page_with_same_owner() {
                     drop(preview);
                     assert_eq!(textbox_p_range(&window, None, false), (0, 0));
                 }
+                let input = dir.path().join("original");
+                std::fs::write(&input, &bytes).unwrap();
+                let payload_len = u64::from_le_bytes(v4[52..60].try_into().unwrap()) as usize;
+                let selection_offset = 92 + payload_len;
+                let page_offset = selection_offset + 52;
+                v4[8..10].copy_from_slice(&4_u16.to_le_bytes());
+                v4.splice(page_offset..page_offset, 2_u32.to_le_bytes());
+                let rehash = |record: &mut [u8]| {
+                    let hash = Sha256::digest([&record[..60], &record[92..]].concat());
+                    record[60..92].copy_from_slice(&hash);
+                };
+                rehash(&mut v4);
+                std::fs::write(&record, &v4).unwrap();
+                let checked = store.read(&id).unwrap().unwrap();
+                window.state.preview.borrow_mut().restore_untitled(&checked).unwrap();
+                assert_eq!(window.state.preview.borrow().page().unwrap().index, if page == 2 { 2 } else { 0 });
+                if page == 2 {
+                    assert_eq!(window.state.preview.borrow().selected_text_box_for_edit().unwrap().owner(), target.owner);
+                    assert_eq!(textbox_p_range(&window, None, false), (0, 3));
+                } else {
+                    assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+                }
+                v4[selection_offset + 4..selection_offset + 8].copy_from_slice(&0_u32.to_le_bytes());
+                rehash(&mut v4);
+                std::fs::write(&record, &v4).unwrap();
+                window.state.preview.borrow_mut().restore_untitled(&store.read(&id).unwrap().unwrap()).unwrap();
+                assert_eq!(window.state.preview.borrow().page().unwrap().index, 0);
+                assert!(window.state.preview.borrow().selected_text_box_for_edit().is_err());
+                v4[page_offset] ^= 1;
+                std::fs::write(&record, &v4).unwrap();
+                assert!(store.read(&id).is_err());
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
                 drop(window);
                 clear_quit();
             }

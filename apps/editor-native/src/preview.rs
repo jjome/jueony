@@ -530,6 +530,35 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn body_bookmark_for_rename(
+        &self,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::bookmark_editing::BodyBookmark)>, DocumentError> {
+        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+            return Ok(None);
+        }
+        let mut matches = self.editor.body_bookmarks(self.version)?.into_iter()
+            .filter(|bookmark| bookmark.position == self.caret);
+        let target = matches.next();
+        if matches.next().is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(target.map(|bookmark| (self.version, bookmark)))
+    }
+
+    pub(crate) fn rename_body_bookmark(
+        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
+    ) -> Result<bool, DocumentError> {
+        if self.body_bookmark_for_rename()? != Some((version, bookmark.clone())) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.rename_body_bookmark(version, bookmark.address, name)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        Ok(true)
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

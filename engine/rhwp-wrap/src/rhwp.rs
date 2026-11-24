@@ -583,11 +583,10 @@ impl EngineDocument {
 
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
-        let paragraph = editable_paragraph(&self.core, target).map_err(|error| match error {
-            EditDocumentError::ParagraphNotFound => CaretRectError::ParagraphNotFound,
-            _ => CaretRectError::UnsupportedContent,
-        })?;
-        if has_unmapped_annotations(paragraph) {
+        let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
+        if has_unmapped_annotations(paragraph) || !paragraph.controls.iter().all(|control| {
+            matches!(control, Control::SectionDef(_) | Control::ColumnDef(_) | Control::Bookmark(_))
+        }) {
             return Err(CaretRectError::UnsupportedContent);
         }
         let scalar_offset = paragraph

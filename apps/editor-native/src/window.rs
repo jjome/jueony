@@ -78,6 +78,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_bookmark_test.rs"]
+mod window_bookmark_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_inherited_story_test.rs"]
 mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -178,6 +181,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditStory(HeaderFooterKind),
+    RenameBodyBookmark,
     EditObjectCaption,
     ResizePicture,
     CreateStory(HeaderFooterKind),
@@ -607,6 +611,7 @@ impl WindowState {
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
+            MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
@@ -1795,6 +1800,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
+            FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
@@ -1946,6 +1952,31 @@ impl WindowState {
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 개체가 바뀌어 캡션 편집을 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."),
+        }
+    }
+
+    fn rename_body_bookmark(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_bookmark_for_rename();
+        let Ok(Some((version, bookmark))) = target else {
+            return self.set_notice(hwnd, "이름을 바꿀 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
+        };
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "책갈피 이름 바꾸기", "캐럿 위치의 본문 책갈피 이름에 적용", &bookmark.name,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let name = match name {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "책갈피 이름 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().rename_body_bookmark(version, bookmark, &name);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 책갈피에 이 이름을 적용할 수 없습니다."),
         }
     }
 

@@ -102,6 +102,7 @@ pub(crate) enum MenuCommand {
     ResizePicture = 1516,
     SectionColumnsDialog = 1517,
     SectionMasterLine = 1518,
+    RenameBodyBookmark = 1554,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -190,6 +191,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertColumnLeft, w!("표 왼쪽에 열 넣기")),
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
+        (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),
         (MenuCommand::CreateFooter, w!("꼬리말 만들기")),

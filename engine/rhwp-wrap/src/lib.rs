@@ -1203,7 +1203,14 @@ impl Document {
     }
 
     pub fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
-        self.inner.footnote_view_text(address)
+        if address.kind != BodyNoteKind::Footnote {
+            return Err(BodyNoteError::UnsupportedContent);
+        }
+        self.body_note_view_text(address)
+    }
+
+    pub fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        self.inner.body_note_view_text(address)
     }
 
     pub fn body_note_return_position(&self, address: BodyNoteAddress) -> Result<TextPosition, BodyNoteError> {
@@ -1606,6 +1613,16 @@ impl Document {
         self.inner.can_edit_table_span(table, start, end)
     }
 
+    /// Checks whether one strip of a direct simple body table can be deleted.
+    pub fn can_delete_table_strip(&self, table: TableAddress, index: u16, by_row: bool) -> bool {
+        self.inner.can_delete_table_strip(table, index, by_row)
+    }
+
+    /// Deletes one row or column and returns the surviving row and column counts.
+    pub fn delete_table_strip(&mut self, table: TableAddress, index: u16, by_row: bool) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.delete_table_strip(table, index, by_row)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.
@@ -1683,6 +1700,14 @@ impl Document {
     /// Read a direct embedded static PNG and its stored physical dimensions.
     pub fn body_png_picture(&self, address: PictureAddress) -> Result<BodyPngPicture, PictureError> {
         self.inner.body_png_picture(address)
+    }
+
+    pub fn inline_png_for_cut(&self, address: PictureAddress) -> Result<Vec<u8>, PictureError> {
+        self.inner.inline_png_for_cut(address)
+    }
+
+    pub fn remove_cut_inline_png(&mut self, address: PictureAddress, png: &[u8]) -> Result<TextPosition, PictureError> {
+        self.inner.remove_cut_inline_png(address, png)
     }
 
     /// Return the UTF-8 body byte position of a direct picture's text anchor.

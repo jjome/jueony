@@ -60,8 +60,8 @@ impl EngineDocument {
         Ok(&note_paragraph(&self.core, address)?.text)
     }
 
-    pub(crate) fn footnote_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
-        if address.kind != BodyNoteKind::Footnote || self.body_notes(address.anchor)?.as_slice() != [address] {
+    pub(crate) fn body_note_view_text(&self, address: BodyNoteAddress) -> Result<&str, BodyNoteError> {
+        if self.body_notes(address.anchor)?.as_slice() != [address] {
             return Err(BodyNoteError::UnsupportedContent);
         }
         let paragraph = note_paragraph(&self.core, address)?;

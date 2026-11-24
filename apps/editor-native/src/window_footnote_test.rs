@@ -571,3 +571,132 @@ fn footnote_view_restart_probe() {
         }
     });
 }
+
+const ENDNOTE_RESTART_ROOT: &str = "JUEONY_N016_SYNTHETIC_ROOT";
+const ENDNOTE_RESTART_TEST: &str = "window::window_footnote_test::endnote_view_restart_probe";
+const ENDNOTE_FIRST: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 7 };
+const FOOTNOTE_SECOND: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };
+
+#[test]
+fn endnote_view_win32_preserves_and_isolates_note_selection_after_restart() {
+    window_tabs_test::on_worker_desktop("endnote_view_win32_preserves_and_isolates_note_selection_after_restart", || {
+        use jueony_editor_native::{DocumentFormat, ReplaceText, TextRange};
+        use jueony_editor_native::note_editing::ReplaceBodyNoteText;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let mut workspace = WorkspaceStore::open(&workspaces).unwrap();
+        workspace.apply(WorkspaceCommand::CreateWorkspace { name: "미주 검사 업무" }).unwrap();
+        drop(workspace);
+        let window = Window::create().unwrap();
+        window.state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: ENDNOTE_FIRST.paragraph, bytes: 0..0 },
+            replacement: "가😀나다라😀마바",
+        }).unwrap();
+        let split = editor.split_paragraph(body, TextPosition { paragraph: ENDNOTE_FIRST.paragraph, byte: "가😀나다".len() }).unwrap();
+        let mut version = split.version;
+        for (at, kind, text) in [(ENDNOTE_FIRST, BodyNoteKind::Endnote, "미😀끝"), (FOOTNOTE_SECOND, BodyNoteKind::Footnote, "각😀끝")] {
+            let note = editor.add_body_note(version, at, kind).unwrap();
+            let end = editor.body_note_text(note.version, note.address).unwrap().len();
+            version = editor.replace_body_note_text(ReplaceBodyNoteText {
+                version: note.version, address: note.address, bytes: end..end, replacement: text,
+            }).unwrap().version;
+        }
+        let mut originals = Vec::new();
+        for (extension, format, range) in [("hwp", DocumentFormat::Hwp, (5, 2)), ("hwpx", DocumentFormat::Hwpx, (5, 5))] {
+            let path = root.path().join(format!("notes.{extension}"));
+            let bytes = editor.encode_document(version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::write(root.path().join(format!("copy.{extension}")), &bytes).unwrap();
+            window.state.open_document_path(window.hwnd, path.clone());
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, Some((3, 3))), (3, 3));
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, Some(range)), range);
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
+            originals.push((path, bytes));
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", ENDNOTE_RESTART_TEST, "--nocapture"])
+            .env(ENDNOTE_RESTART_ROOT, root.path())
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        for (path, bytes) in originals {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    });
+}
+
+fn visit_saved_note(window: &Window, kind: BodyNoteKind, range: Option<(usize, usize)>) -> (usize, usize) {
+    let (at, menu, other) = match kind {
+        BodyNoteKind::Endnote => (ENDNOTE_FIRST, MenuCommand::EditEndnote, BodyNoteKind::Footnote),
+        BodyNoteKind::Footnote => (FOOTNOTE_SECOND, MenuCommand::EditFootnote, BodyNoteKind::Endnote),
+    };
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    state.preview.borrow_mut().return_from_story(at);
+    let before = state.preview.borrow().body_insertion().unwrap();
+    assert_eq!(before.1, at);
+    let (_, address, _) = state.preview.borrow().body_note_for_edit(kind).unwrap().unwrap();
+    assert_eq!((address.anchor, address.kind, address.paragraph), (at.paragraph, kind, 0));
+    assert!(state.preview.borrow().body_note_for_edit(other).unwrap().is_none());
+    let observed = exercise_story_modal_selection(window, menu, range, false);
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(state.preview.borrow().body_insertion().unwrap(), before);
+    assert_eq!(state.preview.borrow().body_note_for_edit(kind).unwrap().unwrap().1, address);
+    observed
+}
+
+#[test]
+fn endnote_view_restart_probe() {
+    if std::env::var_os(ENDNOTE_RESTART_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(ENDNOTE_RESTART_TEST, || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = PathBuf::from(std::env::var_os(ENDNOTE_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let workspaces = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+        let window = Window::create().unwrap();
+        window.state.load_view_profile(profile);
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOW); }
+        for (extension, range) in [("hwp", (5, 2)), ("hwpx", (5, 5))] {
+            window.state.open_document_path(window.hwnd, root.join(format!("notes.{extension}")));
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
+            assert_eq!(visit_saved_note(&window, BodyNoteKind::Footnote, None), (3, 3));
+            window.state.open_document_path(window.hwnd, root.join(format!("copy.{extension}")));
+            assert_ne!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
+        }
+        WorkspaceStore::open(&workspaces).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        for (extension, range, field) in [
+            ("hwp", (5, 2), include_bytes!("../tests/fixtures/win32-input-field.hwp").as_slice()),
+            ("hwpx", (5, 5), include_bytes!("../tests/fixtures/win32-input-field.hwpx").as_slice()),
+        ] {
+            window.state.open_document_path(window.hwnd, root.join(format!("notes.{extension}")));
+            assert_ne!(visit_saved_note(&window, BodyNoteKind::Endnote, None), range);
+            let path = root.join(format!("field.{extension}"));
+            std::fs::write(&path, field).unwrap();
+            window.state.open_document_path(window.hwnd, path.clone());
+            window.state.preview.borrow_mut().return_from_story(ENDNOTE_FIRST);
+            let (before, input) = window.state.preview.borrow().input_field_at_caret().unwrap().unwrap();
+            let range = exercise_story_modal_selection(&window, MenuCommand::EditBodyInputField, None, false);
+            assert!(range.0 <= 2 && range.1 <= 2);
+            assert_eq!(window.state.preview.borrow().input_field_at_caret().unwrap(), Some((before, input)));
+            assert_eq!(std::fs::read(path).unwrap(), field);
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+    });
+}

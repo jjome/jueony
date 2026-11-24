@@ -27,6 +27,8 @@ use crate::page::{Page, STATUS_HEIGHT, Sheet, View};
 use crate::text_store::LocatedPreedit;
 
 mod picture;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use self::picture::tests::sample_page_background;
 use self::picture::PictureCache;
 mod equation;
 mod page_gradient;
@@ -316,12 +318,8 @@ impl Surface {
                 viewport,
                 document_page.map_or(&[], |document| document.pictures.as_slice()),
             )?;
-            let background = document_page.and_then(|document| document.png_background.as_ref());
-            let to_rect = |rect: rhwp_wrap::Rect| PageRect {
-                x: rect.x, y: rect.y, width: rect.width, height: rect.height,
-            };
-            let background_draw = self.page_background.prepare_sources(&self.target, &page, viewport,
-                background.map(|image| (to_rect(image.bounds), image.png.as_slice())))?;
+            let background = self.page_background.prepare_background(&self.target, &page, viewport,
+                document_page.and_then(|document| document.png_background.as_ref()))?;
             let mode = if page.fit { "쪽 맞춤 " } else { "" };
             let label: Vec<_> = match frame.notice {
                 Some(notice) => notice.encode_utf16().collect(),
@@ -359,12 +357,8 @@ impl Surface {
                     None::<&ID2D1StrokeStyle>,
                 );
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                if let Some(image) = background.filter(|_| !background_draw.is_empty()) {
-                    self.target.PushAxisAlignedClip(&document_rect(to_rect(image.clip), &page), D2D1_ANTIALIAS_MODE_ALIASED);
-                    for picture in background_draw {
-                        picture.draw(&self.target);
-                    }
-                    self.target.PopAxisAlignedClip();
+                if let Some(background) = background {
+                    background.draw(&self.target);
                 }
                 if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {
                     let bounds = document_rect(rectangle.bounds, &page);

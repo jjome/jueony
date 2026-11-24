@@ -44,6 +44,10 @@ pub trait TextClipboard {
     fn read(&mut self) -> Result<Option<String>, ClipboardError>;
     fn write(&mut self, text: &str) -> Result<(), ClipboardError>;
 
+    fn write_png(&mut self, _png: &[u8]) -> Result<(), ClipboardError> {
+        Err(ClipboardError::UnsupportedFormat)
+    }
+
     fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
         self.read().map(PasteInput::Text)
     }
@@ -52,6 +56,30 @@ pub trait TextClipboard {
 pub struct WindowsClipboard(pub HWND);
 
 impl TextClipboard for WindowsClipboard {
+    fn write_png(&mut self, png: &[u8]) -> Result<(), ClipboardError> {
+        #[cfg(test)]
+        if let Some(result) = SYNTHETIC_PNG_WRITE.take() {
+            return result;
+        }
+        if png.is_empty() {
+            return Err(ClipboardError::InvalidText);
+        }
+        let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+        if format == 0 {
+            return Err(ClipboardError::TransferFailed);
+        }
+        let memory = OwnedMemory::from_bytes(png)?;
+        let _access = ClipboardAccess::open(self.0)?;
+        let handle = HANDLE(memory.0.0);
+        unsafe {
+            EmptyClipboard().map_err(|_| ClipboardError::TransferFailed)?;
+            SetClipboardData(format, Some(handle)).map_err(|_| ClipboardError::TransferFailed)?;
+        }
+        std::mem::forget(memory);
+        let readback = unsafe { GetClipboardData(format) }.map_err(|_| ClipboardError::TransferFailed)?;
+        confirm_png_publication(HGLOBAL(handle.0), HGLOBAL(readback.0), png)
+    }
+
     fn read_paste(&mut self) -> Result<PasteInput, ClipboardError> {
         #[cfg(test)]
         if let Some(bytes) = SYNTHETIC_HTML.take() {
@@ -139,6 +167,7 @@ pub fn read_paragraph(input: Option<String>) -> Result<Option<String>, Clipboard
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static SYNTHETIC_PNG_WRITE: std::cell::Cell<Option<Result<(), ClipboardError>>> = const { std::cell::Cell::new(None) };
     pub(crate) static SYNTHETIC_FILE_CLIPBOARD: std::cell::Cell<Option<HDROP>> = const { std::cell::Cell::new(None) };
     pub(crate) static SYNTHETIC_HTML: std::cell::Cell<Option<Vec<u8>>> = const { std::cell::Cell::new(None) };
 }
@@ -181,6 +210,16 @@ impl Drop for ClipboardAccess {
 struct OwnedMemory(HGLOBAL);
 
 impl OwnedMemory {
+    fn from_bytes(bytes: &[u8]) -> Result<Self, ClipboardError> {
+        let memory = Self(unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }
+            .map_err(|_| ClipboardError::TransferFailed)?);
+        {
+            let locked = LockedMemory::new(memory.0)?;
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), locked.address.as_ptr().cast(), bytes.len()) };
+        }
+        Ok(memory)
+    }
+
     fn from_text(text: &str) -> Result<Self, ClipboardError> {
         let units = encode(text)?;
         let size = units.len().checked_mul(size_of::<u16>()).ok_or(ClipboardError::InvalidText)?;
@@ -234,6 +273,18 @@ fn read_memory(memory: HGLOBAL) -> Result<String, ClipboardError> {
     decode(units)
 }
 
+fn confirm_png_publication(expected: HGLOBAL, published: HGLOBAL, png: &[u8]) -> Result<(), ClipboardError> {
+    if published != expected || unsafe { GlobalSize(published) } < png.len() {
+        return Err(ClipboardError::TransferFailed);
+    }
+    let locked = LockedMemory::new(published)?;
+    let bytes = unsafe { std::slice::from_raw_parts(locked.address.as_ptr().cast::<u8>(), png.len()) };
+    if bytes != png {
+        return Err(ClipboardError::TransferFailed);
+    }
+    Ok(())
+}
+
 fn encode(text: &str) -> Result<Vec<u16>, ClipboardError> {
     if text.contains('\0') {
         return Err(ClipboardError::InvalidText);
@@ -263,6 +314,18 @@ fn decode(units: &[u16]) -> Result<String, ClipboardError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn png_publication_requires_the_same_handle_and_bytes() {
+        let bytes = b"synthetic PNG bytes";
+        let staged = OwnedMemory::from_bytes(bytes).unwrap();
+        let other = OwnedMemory::from_bytes(bytes).unwrap();
+        assert_eq!(confirm_png_publication(staged.0, staged.0, bytes), Ok(()));
+        assert_eq!(confirm_png_publication(staged.0, other.0, bytes), Err(ClipboardError::TransferFailed));
+        assert_eq!(confirm_png_publication(staged.0, staged.0, b"different PNG bytes"), Err(ClipboardError::TransferFailed));
+        let oversized = vec![0; unsafe { GlobalSize(staged.0) } + 1];
+        assert_eq!(confirm_png_publication(staged.0, staged.0, &oversized), Err(ClipboardError::TransferFailed));
+    }
 
     struct TestClipboard {
         input: Option<String>,

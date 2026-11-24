@@ -290,10 +290,19 @@ impl ApprovedAgentTools {
         self.apply_checked(editor, current, current_scope, |_, _, _| Ok(()))
     }
 
+    #[cfg(test)]
     fn apply_checked(
         self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
         check: impl FnOnce(&Jueony, DocumentVersion, &[ReplaceText<'_>]) -> Result<(), AgentEditError>,
     ) -> Result<DocumentVersion, AgentEditError> {
+        self.apply_checked_with(editor, current, current_scope, check, Jueony::replace_text_batch)
+    }
+
+    fn apply_checked_with<T>(
+        self, editor: &mut Jueony, current: DocumentVersion, current_scope: &[TextRange],
+        check: impl FnOnce(&Jueony, DocumentVersion, &[ReplaceText<'_>]) -> Result<(), AgentEditError>,
+        commit: impl FnOnce(&mut Jueony, DocumentVersion, Vec<ReplaceText<'_>>) -> Result<T, DocumentError>,
+    ) -> Result<T, AgentEditError> {
         let AgentToolReview { scope, edits } = self.0;
         if !Arc::ptr_eq(&scope.editor, &editor.review_identity()) || current.document != scope.version.document {
             return Err(AgentEditError::StaleDocument);
@@ -312,11 +321,10 @@ impl ApprovedAgentTools {
             range: edit.capture.range.clone(),
             replacement: &edit.replacement,
         }).collect();
-        if requests.is_empty() {
-            return Ok(current);
+        if !requests.is_empty() {
+            check(editor, current, &requests)?;
         }
-        check(editor, current, &requests)?;
-        editor.replace_text_batch(current, requests).map_err(document_error)
+        commit(editor, current, requests).map_err(document_error)
     }
 }
 
@@ -564,17 +572,20 @@ impl WindowAgentReview {
 
     pub(crate) fn apply(
         mut self, editor: &mut Jueony, version: DocumentVersion, selection: Option<TextRange>,
-        format: DocumentFormat,
-    ) -> Result<EditReceipt, AgentToolPortError> {
+        format: DocumentFormat, displayed: u32,
+        validate: impl Fn(jueony_editor_native::PageLayout, u32) -> Result<jueony_editor_native::DocumentPage, DocumentError>,
+    ) -> Result<(EditReceipt, Option<jueony_editor_native::DocumentPage>), AgentToolPortError> {
         let scope = if selection.as_ref() == Some(&self.selection) { self.slots.as_slice() } else { &[] };
         let approval = self.port.take_confirmation(&self.round)?;
-        let version = approval.apply_checked(editor, version, scope, |editor, version, requests| {
+        let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
+        let (version, page) = approval.apply_checked_with(editor, version, scope, |editor, version, requests| {
             preflight_copy(editor, version, requests, format, |copy, edited, path| {
                 copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
             })
+        }, |editor, version, requests| {
+            editor.replace_text_batch_for_preview(version, requests, caret, displayed, validate)
         }).map_err(AgentToolPortError::Edit)?;
-        let caret = TextPosition { paragraph: self.selection.paragraph, byte: self.caret_byte };
-        Ok(EditReceipt { version, caret })
+        Ok((EditReceipt { version, caret }, page))
     }
 }
 
@@ -1216,7 +1227,7 @@ mod tests {
             let mut review = WindowAgentReview::capture(&editor, version, selected.clone(), None).unwrap();
             review.receive(vec![tool_call("approved_copy", 0, "첫 편집")]).unwrap();
             review.confirm().unwrap();
-            let updated = review.apply(&mut editor, version, Some(selected), format).unwrap().version;
+            let updated = review.apply(&mut editor, version, Some(selected), format, 0, crate::preview::validate_page).unwrap().0.version;
             assert_eq!(updated.revision, version.revision + 1);
             assert_eq!(editor.paragraph(updated, BODY).unwrap(), BODY_TEXT.replace(SELECTED, "첫 편집"));
             let undone = editor.undo(updated).unwrap();

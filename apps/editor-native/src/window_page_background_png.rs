@@ -59,7 +59,7 @@ mod tests {
     use jueony_editor_native::{DocumentFormat, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SendMessageW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SW_SHOWNOACTIVATE, SendMessageW};
 
     #[test]
     fn native_first_page_png_background_approval_repaints_and_reopens() {
@@ -91,6 +91,10 @@ mod tests {
 
     fn exercise() {
         let window = Window::create().unwrap();
+        let file_menu = unsafe { GetSubMenu(GetMenu(window.hwnd), 0) };
+        assert!((0..unsafe { GetMenuItemCount(Some(file_menu)) }).any(|index|
+            (unsafe { GetMenuItemID(file_menu, index) }) == MenuCommand::SectionPngBackground as u32
+        ));
         let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("synthetic.png");
@@ -109,9 +113,9 @@ mod tests {
         let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
         let first = BodyParagraph { section: 0, paragraph: 0 };
         fixture.apply(DocumentEdit::ReplaceText {
-            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "첫쪽다음",
+            range: TextRange { paragraph: first, bytes: 0..0 }, replacement: "FIRST PAGE TEXTSECOND PAGE TEXT",
         }).unwrap();
-        fixture.insert_page_break(rhwp_wrap::TextPosition { paragraph: first, byte: "첫쪽".len() }).unwrap();
+        fixture.insert_page_break(rhwp_wrap::TextPosition { paragraph: first, byte: "FIRST PAGE TEXT".len() }).unwrap();
         for (wire, format, ext) in [
             (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp, "hwp"),
             (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx, "hwpx"),
@@ -156,6 +160,16 @@ mod tests {
             let expected: [u8; 32] = Sha256::digest(&image).into();
             assert_eq!(editor.section_png_background_sha256(saved, 0), Ok(Some(expected)));
             assert!(editor.encode_document(saved, format).is_ok());
+            assert_eq!(crate::render::sample_page_background(&pages[0]).unwrap(), [[227, 61, 123], [255; 3]]);
+            assert_eq!(crate::render::sample_page_background(&pages[1]).unwrap(), [[255; 3]; 2]);
+            assert_eq!(pages[0].text[0].text, "FIRST PAGE TEXT");
+            assert_eq!(pages[1].text[0].text, "SECOND PAGE TEXT");
+            let base = editor.open_document(&original).unwrap();
+            let baseline_pdf = editor.pdf_bytes(base, 0..2).unwrap();
+            let solid = editor.set_section_solid_background(base, 0, Some([240, 224, 193])).unwrap();
+            assert!(editor.set_section_png_background(solid, 0, &image, expected).is_err());
+            let solid_pdf = editor.pdf_bytes(solid, 0..2).unwrap();
+            let edited_pdf = editor.pdf_bytes(saved, 0..2).unwrap();
             let pdf = editor.pdf_bytes(saved, 0..1).unwrap();
             assert!(pdf.starts_with(b"%PDF-"));
             let contains_image = |bytes: &[u8]| bytes.windows(15).any(|span| span == b"/Subtype /Image");
@@ -163,6 +177,23 @@ mod tests {
             assert!(!contains_image(&editor.pdf_bytes(saved, 1..2).unwrap()));
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
             assert!(state.preview.borrow().page().unwrap().png_background.is_none());
+            let snapshot = {
+                let preview = state.preview.borrow();
+                let (version, _) = preview.body_insertion().unwrap();
+                preview.recovery_snapshot(version).unwrap()
+            };
+            let undone = snapshot.restore(&mut editor).unwrap();
+            let undone_pages = editor.page_layout(undone, 0..2).unwrap().pages;
+            for page in &undone_pages {
+                assert_eq!(crate::render::sample_page_background(page).unwrap(), [[255; 3]; 2]);
+            }
+            let undo_pdf = editor.pdf_bytes(undone, 0..2).unwrap();
+            if let Some(directory) = std::env::var_os("JUEONY_G055_VISUAL_OUTPUT") {
+                let directory = std::path::PathBuf::from(directory);
+                for (stage, bytes) in [("source", baseline_pdf), ("edited", edited_pdf), ("undo", undo_pdf), ("solid", solid_pdf)] {
+                    std::fs::write(directory.join(format!("{ext}-{stage}.pdf")), bytes).unwrap();
+                }
+            }
             assert_eq!(std::fs::read(source).unwrap(), original);
             let mut complex = rhwp_wrap::open_document(&original).unwrap();
             complex.set_section_columns(0, 2, rhwp_wrap::PageLength(1200)).unwrap();
@@ -178,5 +209,55 @@ mod tests {
             assert_eq!(state.preview.borrow().body_insertion().unwrap(), target);
             assert!(state.preview.borrow().page().unwrap().png_background.is_none());
         }
+    }
+
+    #[test]
+    #[ignore = "requires G055 synthetic PDF artifacts from the isolated Windows menu test"]
+    fn native_png_windows_print_raster() {
+        let directory = std::path::PathBuf::from(std::env::var_os("JUEONY_G055_VISUAL_OUTPUT").unwrap());
+        for format in ["hwp", "hwpx"] {
+            let [baseline, edited, undo, solid] = ["source", "edited", "undo", "solid"]
+                .map(|stage| std::fs::read(directory.join(format!("{format}-{stage}.pdf"))).unwrap());
+            verify_windows_print_raster(&baseline, &edited, &undo, &solid);
+        }
+    }
+
+    fn verify_windows_print_raster(baseline: &[u8], edited: &[u8], undo: &[u8], solid: &[u8]) {
+        use std::ops::ControlFlow;
+        let render = |pdf| {
+            let mut pages = Vec::new();
+            crate::print_raster::render_pages(pdf, 0..2, 300, |page| {
+                pages.push(page);
+                ControlFlow::Continue(())
+            }).unwrap();
+            pages
+        };
+        let reference = render(baseline);
+        let changed = render(edited);
+        let restored = render(undo);
+        for page in render(solid) {
+            let center = (page.height as usize / 2) * page.stride + (page.width as usize / 2) * 4;
+            assert!(page.bgrx[center..center + 3].iter().zip([193, 224, 240])
+                .all(|(&actual, expected)| actual.abs_diff(expected) <= 1));
+        }
+        for (reference, restored) in reference.iter().zip(&restored) {
+            assert_eq!((reference.width, reference.height), (restored.width, restored.height));
+            assert!(reference.bgrx == restored.bgrx, "print raster changed after Undo");
+        }
+        assert!(reference[1].bgrx == changed[1].bgrx, "second print raster changed");
+        let (before, after) = (&reference[0], &changed[0]);
+        assert_eq!((before.width, before.height), (after.width, after.height));
+        let (cx, cy) = (after.width as usize / 2, after.height as usize / 2);
+        let offset = cy * after.stride + cx * 4;
+        assert_eq!(&after.bgrx[offset..offset + 3], &[227, 61, 123]);
+        let mut count = 0;
+        for (index, (old, new)) in before.bgrx.chunks_exact(4).zip(after.bgrx.chunks_exact(4)).enumerate() {
+            if old[..3] != new[..3] {
+                let (x, y) = (index % after.width as usize, index / after.width as usize);
+                assert!(x.abs_diff(cx) <= 21 && y.abs_diff(cy) <= 21, "print pixel changed outside the centered PNG");
+                count += 1;
+            }
+        }
+        assert!((1300..=1764).contains(&count), "unexpected changed pixel count: {count}");
     }
 }

@@ -271,6 +271,14 @@ impl Jueony {
         self.host.replace_batch(version, requests)
     }
 
+    /// Commits a body edit only after the updated document can produce a validated preview page.
+    pub fn replace_text_batch_for_preview(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        self.host.replace_batch_for_preview(version, requests, caret, displayed, validate)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }
@@ -379,6 +387,16 @@ impl Jueony {
         self.host.inline_png_size(version, owner)
     }
 
+    pub fn inline_png_for_cut(&self, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        self.host.inline_png_for_cut(version, owner)
+    }
+
+    pub fn remove_cut_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_cut_inline_png(version, owner, png)
+    }
+
     /// Resize one inline PNG. A size change creates one history entry.
     pub fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
@@ -404,10 +422,10 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
-    pub(crate) fn footnote_view_text(
+    pub(crate) fn body_note_view_text(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {
-        self.host.footnote_view_text(version, address)
+        self.host.body_note_view_text(version, address)
     }
 
     pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {
@@ -548,6 +566,16 @@ impl Jueony {
     }
 
     /// Inserts a blank row before the given index, or appends it at the old row count.
+    pub fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
+        self.host.can_delete_table_strip(version, cell, by_row)
+    }
+
+    pub fn delete_table_strip(
+        &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.delete_table_strip(version, cell, by_row)
+    }
+
     pub fn insert_table_row(
         &mut self,
         version: DocumentVersion,

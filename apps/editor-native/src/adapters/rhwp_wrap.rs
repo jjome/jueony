@@ -677,6 +677,15 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
     }
 
+    fn can_delete_table_strip(&self, document: &Document, cell: CellParagraph, by_row: bool) -> bool {
+        document.can_delete_table_strip(engine_table(cell.table), if by_row { cell.row } else { cell.column }, by_row)
+    }
+
+    fn delete_table_strip(&self, document: &mut Document, cell: CellParagraph, by_row: bool) -> Result<TableDimensions, DocumentError> {
+        document.delete_table_strip(engine_table(cell.table), if by_row { cell.row } else { cell.column }, by_row)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;
         let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {
@@ -1268,6 +1277,17 @@ impl DocumentEngine for RhwpWrap {
         Ok(true)
     }
 
+    fn inline_png_for_cut(&self, document: &Document, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        document.inline_png_for_cut(picture_address(owner)).map_err(picture_error)
+    }
+
+    fn remove_cut_inline_png(
+        &self, document: &mut Document, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<TextPosition, DocumentError> {
+        let at = document.remove_cut_inline_png(picture_address(owner), png).map_err(picture_error)?;
+        Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
+    }
+
     fn insert_inline_png(
         &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError> {
@@ -1294,8 +1314,8 @@ impl DocumentEngine for RhwpWrap {
         document.body_note_text(engine_note(address)).map_err(note_error)
     }
 
-    fn footnote_view_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
-        document.footnote_view_text(engine_note(address)).map_err(note_error)
+    fn body_note_view_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        document.body_note_view_text(engine_note(address)).map_err(note_error)
     }
 
     fn add_body_note(&self, document: &mut Document, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {

@@ -421,8 +421,19 @@ impl<E: DocumentEngine> Editing<E> {
         &self,
         document: &mut EngineDocument<E>,
         version: DocumentVersion,
-        mut requests: Vec<ReplaceText<'_>>,
+        requests: Vec<ReplaceText<'_>>,
     ) -> Result<DocumentVersion, DocumentError> {
+        self.replace_batch_projected(document, version, requests, |_| Ok(()))
+            .map(|(version, _)| version)
+    }
+
+    pub(crate) fn replace_batch_projected<T>(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        mut requests: Vec<ReplaceText<'_>>,
+        project: impl FnOnce(&E::Document) -> Result<T, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<T>), DocumentError> {
         if version != document.version() || requests.iter().any(|request| request.version != version) {
             return Err(DocumentError::StaleVersion);
         }
@@ -447,7 +458,7 @@ impl<E: DocumentEngine> Editing<E> {
             }
         }
         if changes.is_empty() {
-            return Ok(version);
+            return Ok((version, None));
         }
 
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
@@ -459,9 +470,16 @@ impl<E: DocumentEngine> Editing<E> {
                 return Err(error);
             }
         }
+        let projection = match project(&document.document) {
+            Ok(value) => value,
+            Err(error) => {
+                self.engine.restore(&mut document.document, &previous)?;
+                return Err(error);
+            }
+        };
         document.history.record_edit(previous);
         document.version = next;
-        Ok(next)
+        Ok((next, Some(projection)))
     }
 
     pub(crate) fn can_insert_page_break(&self, document: &EngineDocument<E>, at: TextPosition) -> bool {
@@ -626,6 +644,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn inline_png_for_cut(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.engine.inline_png_for_cut(&document.document, owner)
+    }
+
+    pub(crate) fn remove_cut_inline_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.remove_cut_inline_png(document, owner, png)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],
@@ -649,10 +686,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
-    pub(crate) fn footnote_view_text<'a>(
+    pub(crate) fn body_note_view_text<'a>(
         &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&'a str, DocumentError> {
-        self.engine.footnote_view_text(&document.document, address)
+        self.engine.body_note_view_text(&document.document, address)
     }
 
     pub(crate) fn add_body_note(
@@ -867,6 +904,19 @@ impl<E: DocumentEngine> Editing<E> {
             engine.replace_header_footer_text(document, request.address, request.bytes, request.replacement)
                 .map(|changed| ((), changed))
         }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn can_delete_table_strip(&self, document: &EngineDocument<E>, cell: CellParagraph, by_row: bool) -> bool {
+        self.engine.can_delete_table_strip(&document.document, cell, by_row)
+    }
+
+    pub(crate) fn delete_table_strip(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_table_strip(document, cell, by_row))
     }
 
     pub(crate) fn insert_table_row(

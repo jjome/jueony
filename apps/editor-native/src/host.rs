@@ -300,6 +300,18 @@ impl Host {
         self.editing.replace_batch(doc, version, requests)
     }
 
+    pub(crate) fn replace_batch_for_preview(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_batch_projected(doc, version, requests, |candidate| {
+            RhwpWrap::page_after_caret(candidate, caret, displayed)
+                .and_then(|(rect, layout)| validate(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                .or_else(|_| validate(RhwpWrap.layout(candidate, 0..1)?, 0))
+        })
+    }
+
     pub(crate) fn restore(
         &mut self,
         version: DocumentVersion,
@@ -423,6 +435,19 @@ impl Host {
         self.editing.inline_png_size(self.current_document(version)?, owner)
     }
 
+    pub(crate) fn inline_png_for_cut(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.editing.inline_png_for_cut(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn remove_cut_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_cut_inline_png(document, version, owner, png)
+    }
+
     pub(crate) fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
     ) -> Result<DocumentVersion, DocumentError> {
@@ -446,8 +471,8 @@ impl Host {
         self.editing.body_note_text(self.current_document(version)?, address)
     }
 
-    pub(crate) fn footnote_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
-        self.editing.footnote_view_text(self.current_document(version)?, address)
+    pub(crate) fn body_note_view_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
+        self.editing.body_note_view_text(self.current_document(version)?, address)
     }
 
     pub(crate) fn add_body_note(
@@ -596,6 +621,17 @@ impl Host {
     pub(crate) fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_header_footer_text(doc, request)
+    }
+
+    pub(crate) fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_delete_table_strip(document, cell, by_row))
+    }
+
+    pub(crate) fn delete_table_strip(
+        &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_table_strip(doc, version, cell, by_row)
     }
 
     pub(crate) fn insert_table_row(

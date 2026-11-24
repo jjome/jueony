@@ -12,6 +12,53 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rect
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
 impl EngineDocument {
+    fn deletable_table_strip(
+        &self, address: TableAddress, index: u16, by_row: bool,
+    ) -> Result<&Table, EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        let count = if by_row { table.row_count } else { table.col_count };
+        if count <= 1 || index >= count {
+            return Err(InvalidRange);
+        }
+        let section = &self.core.document().sections[address.anchor.section];
+        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table)
+            || !raw_section_can_rebuild(section, &copy_section_model(section))
+            || !complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
+        {
+            return Err(UnsupportedContent);
+        }
+        Ok(table)
+    }
+
+    pub(crate) fn can_delete_table_strip(&self, address: TableAddress, index: u16, by_row: bool) -> bool {
+        self.deletable_table_strip(address, index, by_row).is_ok()
+    }
+
+    pub(crate) fn delete_table_strip(
+        &mut self, address: TableAddress, index: u16, by_row: bool,
+    ) -> Result<(u16, u16), EditDocumentError> {
+        use EditDocumentError::EditFailed;
+        let table = self.deletable_table_strip(address, index, by_row)?;
+        let mut expected = table.clone();
+        if by_row { expected.delete_row(index) } else { expected.delete_column(index) }
+            .map_err(|_| EditFailed)?;
+        let (rows, columns) = (expected.row_count, expected.col_count);
+        self.apply_table_geometry(address, expected, |_| false, |core| {
+            let (section, paragraph) = (address.anchor.section, address.anchor.paragraph);
+            if by_row {
+                core.delete_table_row_native(section, paragraph, address.control, index)
+            } else {
+                core.delete_table_column_native(section, paragraph, address.control, index)
+            }.map_err(|_| EditFailed)?;
+            if !complete_table_on_one_page(core, address, rows, columns)? {
+                return Err(EditFailed);
+            }
+            Ok(())
+        })?;
+        Ok((rows, columns))
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         address: TableAddress,

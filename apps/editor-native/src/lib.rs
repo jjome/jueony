@@ -1,6 +1,7 @@
 pub use model::{ParagraphTabStop, ParagraphTabs};
 #[path = "adapters/rhwp_wrap.rs"]
 mod adapters;
+pub mod bookmark_editing;
 mod contracts;
 pub mod document_compare;
 #[path = "domain/services/editing.rs"]

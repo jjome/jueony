@@ -780,6 +780,11 @@ impl EngineDocument {
         {
             return Err(EncodeDocumentError::ContentLoss);
         }
+        if format == DocumentFormat::Hwpx && self.opened_format == Some(DocumentFormat::Hwp)
+            && self.has_reserved_textbox_alignment()
+        {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
 
         let document = match format {
             DocumentFormat::Hwp => self.core.export_hwp_with_adapter_snapshot_with_report(),

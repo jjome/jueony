@@ -5,6 +5,77 @@ use super::table_fill::resolve_fill_cell;
 use super::{body_table, EngineDocument};
 use crate::{CellParagraph, EditDocumentError, TableAddress, TableCalculationError, TableNumberFormat, TablePrecision};
 
+#[cfg(test)]
+mod stored_sum_probe {
+    use super::*;
+    use crate::{BodyParagraph, CellTextRange, DocumentFormat, NewDocument, PageRange};
+    use ::rhwp::model::raw_provenance::record_digest;
+
+    #[test]
+    fn n009_refresh_stored_sum_witness() {
+        let anchor = BodyParagraph { section: 0, paragraph: 0 };
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.create_table_native(0, 0, 0, 2, 3).unwrap();
+        let table = seed.tables_in_paragraph(anchor).unwrap()[0];
+        let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+        for (row, column, value) in [(0, 0, "1"), (1, 0, "2"), (0, 2, "이웃🙂")] {
+            seed.replace_cell_text(CellTextRange { paragraph: cell(row, column), bytes: 0..0 }, value).unwrap();
+        }
+        let sum = "=SUM(A1:A2)";
+        seed.fill_table_formulas(cell(0, 1), (0, 1), sum,
+            TableNumberFormat { precision: TablePrecision::Integer, group_thousands: false }).unwrap();
+        let read = |document: &EngineDocument| {
+            let model = body_table(&document.core, table).unwrap();
+            let index = model.cell_index_at(0, 1).unwrap();
+            let paragraph = &model.cells[index].paragraphs[0];
+            let [Control::Field(field)] = paragraph.controls.as_slice() else { panic!("formula field missing") };
+            let others = model.cells.iter().enumerate().filter(|(i, _)| *i != index)
+                .map(|(_, cell)| record_digest(cell)).collect::<Vec<_>>();
+            (index, field.field_id, field.field_type, field.command.clone(), paragraph.text.clone(), others)
+        };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            assert_eq!(document.stored_table_formula(cell(0, 1)), Some(sum));
+            document.replace_cell_text(CellTextRange { paragraph: cell(1, 0), bytes: 0..1 }, "20").unwrap();
+            let before = read(&document);
+            assert_eq!(before.4, "3");
+            assert_eq!(document.core.page_count(), 1);
+            let grid = document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells;
+            let checkpoint = document.checkpoint().unwrap();
+            let preview = document.core.preview_table_formula_field(0, 0, table.control, before.0, before.1,
+                &before.3, sum, "%.0f").unwrap();
+            let preview: serde_json::Value = serde_json::from_str(&preview).unwrap();
+            assert_eq!(preview["value"], "21");
+            assert_eq!(preview["dependentChanges"], serde_json::json!([]));
+            assert_eq!(read(&document), before);
+            assert!(document.core.update_table_formula_field(0, 0, table.control, before.0, before.1,
+                "stale", sum, "%.0f").is_err());
+            assert_eq!(read(&document), before);
+            document.atomic_edit(|core| {
+                core.update_table_formula_field(0, 0, table.control, before.0, before.1,
+                    &before.3, sum, "%.0f").map_err(|_| EditDocumentError::EditFailed)?;
+                if core.page_count() != 1 { return Err(EditDocumentError::UnsupportedContent); }
+                Ok(())
+            }).unwrap();
+            let after = read(&document);
+            assert_eq!((after.0, after.1, after.2), (before.0, before.1, before.2));
+            assert_eq!(after.3, "=SUM(A1:A2)??%.0f;;21");
+            assert_eq!(after.4, "21");
+            assert_eq!(after.5, before.5);
+            assert_eq!(document.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
+            let reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let saved = read(&reopened);
+            assert_eq!((&saved.2, &saved.3, &saved.4), (&after.2, &after.3, &after.4));
+            assert_eq!(reopened.stored_table_formula(cell(0, 1)), Some(sum));
+            assert_eq!(reopened.core.page_count(), 1);
+            assert_eq!(reopened.layout(PageRange(0..1)).unwrap().pages.remove(0).table_cells, grid);
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(read(&document), before);
+            println!("{format:?}: seed-generated field, stored 3 -> 21, stale command, other cells, reopen, checkpoint");
+        }
+    }
+}
+
 impl EngineDocument {
     pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
         use ::rhwp::model::control::FieldType;

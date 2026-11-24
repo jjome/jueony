@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory)
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[string]$LayoutFixture,[switch]$StyleOnly,[switch]$RecordCell,[switch]$RecordSection)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -25,11 +25,16 @@ Initialize-TestMenu
 foreach ($helper in 'Test-InstalledPdfReference.ps1','Test-InstalledStoriesAndPicture.ps1') {
     $source = Get-Content "$PSScriptRoot/$helper" -Raw
     $definition = [regex]::Match($source,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value
+    if ($StyleOnly -and $helper -eq 'Test-InstalledStoriesAndPicture.ps1') {
+        $definition = $definition.Replace('double x,double y)', 'double x,double y,double drag)')
+        $definition = $definition.Replace('Send(w,0x202,UIntPtr.Zero,point,', 'Send(w,0x200,(UIntPtr)1,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),2,1500,out _)==IntPtr.Zero || Send(w,0x202,UIntPtr.Zero,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),')
+    }
     Add-Type -TypeDefinition $definition
 }
 $scratch = (New-Item -Path $ScratchDirectory -ItemType Directory).FullName
 $install = & "$run/kit/Install-NativeEditorPortable.ps1" -PackageDirectory "$run/kit/package" -ExpectedManifestSha256 $receipt.ManifestSha256 -InstallRoot $scratch
-$layoutFixture = "$run/import-retry/docx.hwpx"
+if (!$LayoutFixture) { $LayoutFixture = "$run/import-retry/docx.hwpx" }
+$layoutFixture = (Resolve-Path -LiteralPath $LayoutFixture).Path
 $cellFixture = "$root/apps/editor-native/tests/fixtures/narrow-table.hwpx"
 $orig = Get-FileHash -LiteralPath $layoutFixture,$cellFixture
 $layout = "$scratch/layout.hwpx"
@@ -47,6 +52,29 @@ function Assert-ColumnCount([int]$Count) {
     $section = Read-ZipXml $layout 'Contents/section0.xml'
     $cols = @($section.SelectNodes("//*[local-name()='colPr']") | ForEach-Object { $_.GetAttribute('colCount') })
     if ($cols -notcontains [string]$Count) { throw "Expected stored column count $Count, observed $($cols -join ',')." }
+}
+if ($StyleOnly) {
+    Use-Editor $layout {
+        param($editor,$window)
+        $dialog = [IntPtr]::Zero
+        foreach ($y in 84..125) {
+            [PictureHit]::Select($window,125,$y,55)
+            [JueonyPortableQa.Menu]::Invoke($window,'새 문단 스타일')
+            Start-Sleep -Milliseconds 130
+            $dialog = [JueonyPortableQa.Menu]::FindWindow($editor.Id,'새 문단 스타일')
+            if ($dialog -ne [IntPtr]::Zero) { break }
+        }
+        if ($dialog -eq [IntPtr]::Zero) { throw 'Could not select body text for the style dialog.' }
+        Set-DialogValue $dialog '합성 검수 스타일'
+        Save-TestCopy $window $layout
+    }
+    $styles = Read-ZipXml $layout 'Contents/header.xml'
+    if (!$styles.SelectSingleNode("//*[local-name()='style' and (@name='합성 검수 스타일' or @engName='합성 검수 스타일')]")) {
+        throw 'New paragraph style did not persist.'
+    }
+    if (Compare-Object $orig (Get-FileHash -LiteralPath $orig.Path) -Property Path,Hash) { throw 'An original changed.' }
+    'PASS installed paragraph style created and saved.'
+    return
 }
 Use-Editor $layout {
     param($editor,$window)
@@ -78,18 +106,44 @@ function Test-MacroEntry($Editor,$Window,[int]$Button,[string]$Title) {
     [PdfReferenceList]::Select($library,611,$false)
     [PdfReferenceList]::Click($library,$Button)
     $modal = Wait-EditorWindow $Editor $Title
+    if ($RecordCell -and $Button -eq 619) {
+        End-Dialog $modal 1
+        $review = Wait-EditorWindow $Editor '표 셀 반복 치환 확인'
+        End-Dialog $review 1
+        return
+    }
+    if ($RecordSection -and $Button -eq 620) {
+        if (![JueonyPortableQa.Menu]::SetDialogText($modal,564,'9000')) { throw 'Page margin input unavailable.' }
+        End-Dialog $modal 1
+        $review = Wait-EditorWindow $Editor '구역 용지 기록 확인'
+        End-Dialog $review 1
+        return
+    }
     End-Dialog $modal 2
 }
 Use-Editor $cell {
     param($editor,$window)
     [PictureHit]::Select($window,145,105)
     Test-MacroEntry $editor $window 619 '본문 반복 치환'
+    if ($RecordCell) {
+        $recording = Join-Path $macros 'macro-definitions-1.recordings.json'
+        if (!(Test-Path -LiteralPath $recording -PathType Leaf)) { throw 'Approved cell macro did not publish a recording.' }
+        Save-TestCopy $window $cell
+        return
+    }
 }
+if ($RecordCell) { 'PASS installed cell macro approval and recording publication.'; return }
 'PASS installed cell macro opened its input dialog and was canceled.'
 Use-Editor $layout {
     param($editor,$window)
     Test-MacroEntry $editor $window 620 '용지 설정'
+    if ($RecordSection) {
+        $recording = Join-Path $macros 'macro-definitions-1.recordings.json'
+        if (!(Test-Path -LiteralPath $recording -PathType Leaf)) { throw 'Approved section macro did not publish a recording.' }
+        Save-TestCopy $window $layout
+    }
 }
+if ($RecordSection) { 'PASS installed section macro approval and recording publication.'; return }
 'PASS installed section macro opened page setup and was canceled.'
 if ((Compare-Object $orig (Get-FileHash -LiteralPath $orig.Path) -Property Path,Hash) -or
     (Compare-Object $seeds (Get-FileHash -LiteralPath $seeds.Path) -Property Path,Hash)) { throw 'An original or canceled macro fixture changed.' }

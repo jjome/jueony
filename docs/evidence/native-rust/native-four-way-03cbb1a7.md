@@ -42,3 +42,5 @@ $common = '--release','--offline','--locked','--target','x86_64-pc-windows-gnu',
 ```
 
 로그는 각각 `release.log`, `cargo-all.log`이며 종료 코드는 `cargo-status.log`에 기록한다.
+
+정규 릴리스 빌드는 종료 0이었다. 일반 제품 바이너리 세 개(`jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`)가 생성됐다. `release.log` SHA-256은 `0170f7293d89759116b2cb65c110fcf6bc742f66cadcce368e00c518d5ea8062`다.

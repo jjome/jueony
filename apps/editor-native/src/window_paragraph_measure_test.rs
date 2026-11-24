@@ -1,0 +1,179 @@
+use super::*;
+use super::super::{MenuCommand, Window, on_test_desktop, window_body_font::tests::send_command, window_tabs_test::shortcut};
+use jueony_editor_native::{BodyUnderline, DocumentFormat, Paragraph, ReplaceText, TextPosition, TextRange, open};
+use windows::Win32::{
+    Foundation::LPARAM,
+    UI::{
+        Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState, VK_E, VK_LEFT, VK_O, VK_RIGHT},
+        WindowsAndMessaging::{DispatchMessageW, MSG, SW_SHOWNOACTIVATE, ShowWindow},
+    },
+};
+
+const BODY: Paragraph = Paragraph { section: 0, index: 0 };
+const NEXT: Paragraph = Paragraph { section: 0, index: 1 };
+const TEXT: &str = "한🙂글";
+
+fn chord(hwnd: HWND, key: u16, alt: bool, shift: bool, repeat: bool, dispatch: bool) -> bool {
+    let mut saved = [0; 256];
+    unsafe { GetKeyboardState(&mut saved).unwrap() };
+    let mut keys = saved;
+    for (key, pressed) in [(VK_CONTROL, true), (VK_MENU, alt), (VK_SHIFT, shift)] {
+        keys[usize::from(key.0)] = if pressed { 0x80 } else { 0 };
+    }
+    let message = MSG {
+        hwnd,
+        message: if alt { WM_SYSKEYDOWN } else { WM_KEYDOWN },
+        wParam: WPARAM(key.into()),
+        lParam: LPARAM(1 | (isize::from(alt) << 29) | (isize::from(repeat) << 30)),
+        ..Default::default()
+    };
+    unsafe { SetKeyboardState(&keys).unwrap() };
+    let recognized = measure_shortcut(message.message, message.wParam).is_some();
+    if dispatch {
+        unsafe { DispatchMessageW(&message) };
+    }
+    unsafe { SetKeyboardState(&saved).unwrap() };
+    recognized
+}
+
+#[test]
+fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
+    on_test_desktop("G021ParagraphMeasure", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        assert!(!chord(hwnd, VK_E.0, false, true, false, false));
+        assert!(!chord(hwnd, VK_O.0, false, true, false, false));
+        assert!(!chord(hwnd, VK_F6.0, false, true, false, false));
+        assert!(!chord(hwnd, VK_F5.0, true, true, false, false));
+
+        let scratch = tempfile::tempdir().unwrap();
+        let mut seed = open();
+        let blank = seed.create_document().unwrap();
+        let text = seed.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let split = seed.split_paragraph(text, TextPosition { paragraph: BODY, byte: TEXT.len() }).unwrap();
+        let source = seed.replace_text(ReplaceText {
+            version: split.version, range: TextRange { paragraph: NEXT, bytes: 0..0 }, replacement: "옆 원문",
+        }).unwrap();
+        let source = seed.set_body_underline(source, TextRange { paragraph: BODY, bytes: 3..7 }, true).unwrap();
+        let mut initial = seed.paragraph_geometry(source, BODY).unwrap();
+        initial.margin_left = 0;
+        initial.margin_right = 0;
+        initial.indent = 0;
+        initial.spacing_after = 800;
+        let source = seed.set_paragraph_geometry(source, BODY, initial).unwrap();
+        let neighbor = seed.paragraph_geometry(source, NEXT).unwrap();
+        let version = || state.preview.borrow().text_snapshot().unwrap().version;
+        let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode_document(source, format).unwrap();
+            let input = scratch.path().join(format!("input.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..2 {
+                shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let before = version();
+            assert!(chord(hwnd, VK_F7.0, false, false, false, true)); // Both already zero.
+            assert_eq!(version(), before);
+
+            state.file_prompt.set(true);
+            let recognized = chord(hwnd, VK_F8.0, false, false, false, true);
+            state.file_prompt.set(false);
+            assert!(recognized);
+            assert_eq!(version(), before);
+
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            service.set_text(1, 3, "가").unwrap();
+            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert_eq!(version(), before);
+            assert!(state.tsf_is_composing());
+            service.set_text(1, 2, "🙂").unwrap();
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+
+            // Only the intended paragraph is in scope when the selection is reversed.
+            for (key, alt, shift, repeat) in [
+                (VK_F6.0, true, false, false),  // Left +1
+                (VK_G.0, false, true, false),  // Left +1
+                (VK_F5.0, true, false, false), // Left -1
+                (VK_F7.0, true, false, false), // Right +1
+                (VK_D.0, false, true, false),  // Right +1
+                (VK_F.0, false, true, false),  // Right -1
+                (VK_F8.0, true, false, false), // Right -1
+                (VK_F5.0, false, false, false), // First line -1
+                (VK_I.0, false, true, false),  // First line +1
+                (VK_F6.0, false, false, false), // First line +1
+                (VK_F8.0, false, false, false), // Both +1
+                (VK_F8.0, false, false, true),  // Both +1 (autorepeat)
+                (VK_F7.0, false, false, false), // Both -1
+            ] {
+                let previous = version();
+                assert!(chord(hwnd, key, alt, shift, repeat, true));
+                assert_eq!(version().revision, previous.revision + 1, "key {key}, alt {alt}, shift {shift}");
+                assert_eq!(selection(), selected);
+            }
+
+            let assert_saved = |name, left, right, indent| {
+                let path = scratch.path().join(format!("{name}.{ext}"));
+                state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let mut readback = open();
+                let saved = readback.open_file(path).unwrap();
+                let mut expected = initial;
+                expected.margin_left = left;
+                expected.margin_right = right;
+                expected.indent = indent;
+                assert_eq!(readback.paragraph_geometry(saved, BODY), Ok(expected));
+                assert_eq!(readback.paragraph_geometry(saved, NEXT), Ok(neighbor));
+                assert_eq!(readback.paragraph(saved, BODY), Ok(TEXT));
+                assert_eq!(readback.paragraph(saved, NEXT), Ok("옆 원문"));
+                assert_eq!(readback.body_underline_at(saved, TextPosition { paragraph: BODY, byte: 3 }),
+                    Ok(BodyUnderline::Single));
+            };
+            assert_saved("applied", 400, 200, 200);
+            send_command(hwnd, MenuCommand::Undo);
+            assert_saved("undo", 600, 400, 200);
+            send_command(hwnd, MenuCommand::Redo);
+            assert_saved("redo", 400, 200, 200);
+            assert_eq!(std::fs::read(&input).unwrap(), bytes);
+
+            state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, false);
+            for _ in 0..3 {
+                state.preview.borrow_mut().move_horizontal(super::super::Direction::Right, true);
+            }
+            assert!(state.preview.borrow().has_body_span());
+            let spanned = version();
+            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert_eq!(version(), spanned);
+
+            state.open_document_path(hwnd, input);
+            let before_commit = version();
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            service.set_text(0, 1, "가").unwrap();
+            service.end().unwrap();
+            assert_eq!(version(), before_commit);
+            // The key drains the pending input, then drops its own stale formatting target.
+            assert!(chord(hwnd, VK_F8.0, false, false, false, true));
+            assert_eq!(version().revision, before_commit.revision + 1);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "가🙂글");
+            let path = scratch.path().join(format!("ime-only.{ext}"));
+            state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+            let mut readback = open();
+            let saved = readback.open_file(path).unwrap();
+            assert_eq!(readback.paragraph_geometry(saved, BODY), Ok(initial));
+            assert_eq!(readback.paragraph_geometry(saved, NEXT), Ok(neighbor));
+        }
+    });
+}

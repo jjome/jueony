@@ -72,6 +72,8 @@ mod window_table_cell_padding;
 mod window_body_style;
 #[path = "window_special_input.rs"]
 mod window_special_input;
+#[path = "window_paragraph_measure.rs"]
+mod window_paragraph_measure;
 #[path = "window_format_copy.rs"]
 mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -403,7 +405,8 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                         continue;
                     }
                     if message.hwnd == window.hwnd
-                        && window_special_input::special_character(message.message, message.wParam).is_some()
+                        && (window_special_input::special_character(message.message, message.wParam).is_some()
+                            || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
                     {
                         DispatchMessageW(&message);
                         continue;
@@ -617,6 +620,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
+        message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),

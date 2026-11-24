@@ -6,7 +6,10 @@ param(
     [Parameter(Mandatory)][string]$ScratchDirectory,
     [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf')][string]$Probe,
     [string]$WorkspaceCliSha256,
-    [string]$PdfInfo
+    [string]$PdfInfo,
+    [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
+    [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
+    [ValidateRange(15,120)][int]$ObserveSeconds = 45
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -161,13 +164,119 @@ if ($Probe -eq 'Gallery') {
     }
 }
 if ($Probe -eq 'Pdf') {
+    Add-Type @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+public sealed class EditorShutdown : IDisposable {
+    delegate void EventProc(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time);
+    delegate bool EnumProc(IntPtr window, IntPtr data);
+    [StructLayout(LayoutKind.Sequential)] struct Message {
+        public IntPtr window; public uint message; public UIntPtr wParam; public IntPtr lParam;
+        public uint time; public int x, y; public uint extra;
+    }
+    [DllImport("user32")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, EventProc callback, uint pid, uint thread, uint flags);
+    [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr hook);
+    [DllImport("user32")] static extern bool PeekMessageW(out Message message, IntPtr window, uint first, uint last, uint remove);
+    [DllImport("user32")] static extern IntPtr DispatchMessageW(ref Message message);
+    [DllImport("user32")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32")] public static extern bool IsWindow(IntPtr window);
+    [DllImport("user32")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    readonly EventProc callback;
+    readonly IntPtr hook;
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    public long DestroyMs { get; private set; } = -1;
+    public EditorShutdown(uint pid, IntPtr owner) {
+        callback = (handle, evt, window, obj, child, thread, time) => {
+            if (window == owner && obj == 0 && child == 0) DestroyMs = clock.ElapsedMilliseconds;
+        };
+        Pump();
+        hook = SetWinEventHook(0x8001,0x8001,IntPtr.Zero,callback,pid,0,0);
+        if (hook == IntPtr.Zero) throw new InvalidOperationException("Object-destroy observation could not be registered.");
+    }
+    public void Pump() { while (PeekMessageW(out var message,IntPtr.Zero,0,0,1)) DispatchMessageW(ref message); }
+    public static string Windows(uint pid) {
+        var windows = new List<string>();
+        EnumWindows((window, _) => {
+            GetWindowThreadProcessId(window,out uint owner);
+            if (owner != pid) return true;
+            var name = new StringBuilder(128);
+            GetClassName(window,name,name.Capacity);
+            windows.Add(window.ToInt64().ToString("X") + "/" + name + "/" + (IsWindowVisible(window) ? "visible" : "hidden"));
+            return true;
+        },IntPtr.Zero);
+        return windows.Count == 0 ? "none" : string.Join(",",windows);
+    }
+    public void Dispose() { if (hook != IntPtr.Zero) UnhookWinEvent(hook); GC.KeepAlive(callback); }
+}
+'@
+    function Observe-EditorShutdown($Editor,[IntPtr]$Window) {
+        $observer = [EditorShutdown]::new($Editor.Id,$Window)
+        try {
+            $stopwatch = [Diagnostics.Stopwatch]::StartNew()
+            $Editor.Refresh()
+            $initialCpu = $Editor.TotalProcessorTime.TotalMilliseconds
+            "Close route=$CloseRoute scenario=$ShutdownScenario pid=$($Editor.Id) hwnd=$($Window.ToInt64().ToString('X'))."
+            if ($CloseRoute -eq 'FileMenu') {
+                [JueonyPortableQa.Menu]::Invoke($Window,'창 닫기')
+            } elseif (![EditorShutdown]::PostMessageW($Window,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'WM_CLOSE queue rejected.' }
+            $gone = $false
+            $nextSample = 1000
+            do {
+                $observer.Pump()
+                $ms = $stopwatch.ElapsedMilliseconds
+                if (!$gone -and ![EditorShutdown]::IsWindow($Window)) {
+                    $gone = $true
+                    "Owner HWND disappeared at ${ms}ms."
+                }
+                $Editor.Refresh()
+                if ($Editor.HasExited) {
+                    "EXIT after ${ms}ms code=$($Editor.ExitCode) destroy-event-ms=$($observer.DestroyMs) windows=$([EditorShutdown]::Windows($Editor.Id))."
+                    if ($Editor.ExitCode) { throw 'Editor exited abnormally.' }
+                    return
+                }
+                if ($ms -ge $nextSample) {
+                    try {
+                        $threads = @($Editor.Threads | ForEach-Object {
+                            if ($_.ThreadState -eq 'Wait') { "Wait/$($_.WaitReason)" } else { [string]$_.ThreadState }
+                        } | Group-Object | ForEach-Object { "$($_.Name):$($_.Count)" }) -join ','
+                        $cpu = [math]::Round($Editor.TotalProcessorTime.TotalMilliseconds - $initialCpu)
+                        "WAIT ${ms}ms cpu-delta=${cpu}ms threads=$threads windows=$([EditorShutdown]::Windows($Editor.Id)) destroy-event-ms=$($observer.DestroyMs)."
+                    } catch [InvalidOperationException] {
+                        $Editor.Refresh()
+                        if (!$Editor.HasExited) { throw }
+                    }
+                    $nextSample = if ($nextSample -eq 1000) { 8000 } else { $nextSample + 8000 }
+                }
+                Start-Sleep -Milliseconds 100
+            } while ($stopwatch.Elapsed.TotalSeconds -lt $ObserveSeconds)
+            throw "TIMEOUT $ObserveSeconds seconds after $CloseRoute; cleanup is limited to PID $($Editor.Id) created by this run."
+        } finally { $observer.Dispose() }
+    }
     Use-Document $document {
         param($editor,$window)
+        if ($ShutdownScenario -eq 'Normal') {
+            Observe-EditorShutdown $editor $window
+            return
+        }
         [JueonyPortableQa.Menu]::Command($window,1041)
         $preview = Wait-EditorWindow $editor '인쇄 미리보기'
         if ([JueonyPortableQa.Menu]::Owner($preview) -ne $window) { throw 'Wrong print preview owner.' }
         if ([InstalledLocalMenu]::ButtonEnabled($preview,587)) { throw 'Single-page preview unexpectedly enables N-up PDF copy.' }
-        foreach ($mode in 2,4) {
+        $modes = switch ($ShutdownScenario) { 'TwoUp' { 2 }; 'FourUp' { 4 }; 'Both' { 2;4 } }
+        if ($ShutdownScenario -eq 'PreviewOnly') {
+            $deadline = [DateTime]::UtcNow.AddSeconds(20)
+            while (![InstalledLocalMenu]::ButtonEnabled($preview,585)) {
+                if ([DateTime]::UtcNow -ge $deadline) { throw 'Preview-only render did not finish.' }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        foreach ($mode in $modes) {
             $id = @{2=585;4=586}[$mode]
             $deadline = [DateTime]::UtcNow.AddSeconds(20)
             while (![InstalledLocalMenu]::ClickButton($preview,$id)) {
@@ -207,16 +316,14 @@ if ($Probe -eq 'Pdf') {
             }
             "PASS G127 ${mode}-up preview PDF saved one A4 sheet with two occupied slots, SHA-256 $((Get-FileHash -LiteralPath $output).Hash)."
         }
-        if ((Get-FileHash "$scratch/preview-2.pdf").Hash -eq (Get-FileHash "$scratch/preview-4.pdf").Hash) {
+        if ($ShutdownScenario -eq 'Both' -and (Get-FileHash "$scratch/preview-2.pdf").Hash -eq (Get-FileHash "$scratch/preview-4.pdf").Hash) {
             throw 'Different preview arrangements yielded identical PDF bytes.'
         }
         End-Dialog $preview 2
-        [JueonyPortableQa.Menu]::Invoke($window,'창 닫기')
-        if (!$editor.WaitForExit(8000)) {
-            $ownerPresent = [InstalledLocalMenu]::IsWindow($window)
-            throw "Editor did not exit after its regular Close menu (owner present: $ownerPresent)."
+        if ($ShutdownScenario -eq 'PreviewOnly' -and (Get-ChildItem -LiteralPath $scratch -Filter '*.pdf')) {
+            throw 'Preview-only control unexpectedly wrote a PDF.'
         }
-        if ($editor.ExitCode) { throw "Editor exited with $($editor.ExitCode) after its regular Close menu." }
+        Observe-EditorShutdown $editor $window
     }
 }
 foreach ($file in $protected) {

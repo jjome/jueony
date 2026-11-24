@@ -43,3 +43,5 @@ $target = 'build/rhwp-wrap/native-six/cargo-target'
 cargo test --release --locked --offline --jobs 3 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir $target -- --test-threads=1
 cargo build --bins --release --locked --offline --jobs 3 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir $target
 ```
+
+`cargo.log`의 최상위 테스트 실행 51개 합계는 통과 397, 실패 0, 무시 27이다. 공개 바탕쪽 위치 테스트와 매크로 저장소 스키마 회귀도 통과했다. `release.log`의 일반 릴리스 빌드는 성공했고 `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`를 생성했다. 두 명령의 종료 코드는 `cargo-exits.log`에 0으로 기록됐다.

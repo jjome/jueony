@@ -4,7 +4,7 @@
 
 대상에 이미 있는 선언 중 언어별 글꼴 레코드와 일치하는 정의를 찾아 참조 ID를 바꾼다. 탭 정의도 같은 방식으로 매핑한 뒤, 매핑된 참조를 포함하는 기존 문단·글자 모양을 찾아 새 스타일에 연결한다. 테두리 참조는 같은 ID의 이미지 없는 레코드가 일치해야 한다. 가져오기는 정의 한 개를 추가하는 편집이며 현재 본문과 직접 서식에 적용하는 작업은 기존 스타일 포트에서 별도로 실행한다.
 
-일치하는 리소스가 없거나 번호·글머리표, 임베디드 글꼴, 이미지 테두리가 필요한 정의는 거절한다. 새 리소스 복사와 스타일 내보내기는 후속 범위다.
+일치하는 리소스가 없거나 번호·글머리표, 임베디드 글꼴, 이미지 테두리가 필요한 정의는 거절한다. 새 리소스 복사는 후속 범위다.
 
 ## 재현 명령
 
@@ -43,3 +43,15 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 ```
 
 래퍼 **11건**, 격리 Win32 **1건** 통과. Win32 한 건에서 HWP→HWP, HWPX→HWPX, HWP→HWPX, HWPX→HWP가 각각 성공했다. 래퍼에서 실제로 다른 줄바꿈 값과 미인식 글꼴 종류도 거절했다. 로그는 각각 `build/rhwp-wrap/cross-style-wrapper.log`와 `build/rhwp-wrap/cross-style-win32.log`다.
+
+## 28448eeb 기반 HWPX 스타일 사본 내보내기
+
+`Jueony::export_paragraph_style_copy(version, style_id, name, absolute_hwpx_path)`는 빈 HWPX 문서에 전달받은 이름으로 문단 스타일 정의를 하나 추가해 저장한다. 반환되는 `(SaveReceipt, u8)`의 ID를 기존 가져오기 포트 또는 Win32 가져오기 팝업에서 선택한다. 사본에는 빈 문서의 기본 선언과 새 선언만 포함된다. 새 선언은 지정한 이름과 자기 자신을 가리키는 다음 스타일을 사용하며, 선택한 문단·글자 모양을 다시 적용할 수 있다.
+
+빈 문서에서 동등한 글꼴·탭·테두리와 매핑된 문단·글자 모양을 찾을 수 있어야 한다. 빈 문서 이름과 충돌하는 이름이나 매핑할 수 없는 정의는 거절한다. 출력은 절대 경로의 새 `.hwpx` 파일이다. 기존 파일이나 원본 경로에 덮어쓰지 않으며 원본의 파일 연결, 리비전과 Undo 이력은 유지된다. 대상으로 가져올 때는 충돌하는 숫자 ID를 새로 배정하고 기존 선언을 보존한다. 가져오기만 Undo/Redo 대상이다.
+
+```powershell
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/rhwp-wrap/cross-style-target --test native_paragraph_style_import -- --nocapture
+```
+
+고정 엔진 Windows GNU 환경에서 도메인 테스트 **3건 통과**. HWP와 HWPX 원본의 본문과 원본 바이트, 새 파일 전용 저장, 같은 숫자 ID에 다른 글꼴이 있는 원본의 거절, 대상 선언 ID 및 이름 충돌을 확인했다. HWPX 사본을 HWP와 HWPX에 각각 가져온 뒤 Undo/Redo와 저장·재열기도 검증했다. 로그는 `build/rhwp-wrap/style-copy-roundtrip.log`다. 이번 기능은 편집기 공개 API 범위다. Win32 내보내기 메뉴, 대상에 없는 리소스 복제 및 스타일 연결 그래프 이식은 후속 범위다.

@@ -9,9 +9,9 @@
 | 검사 | 결과 | 고정 로그 SHA-256 |
 | --- | --- | --- |
 | 기본 기능 정규 Windows Cargo 릴리스 | 종료 코드 0. 편집기 경고 18개. | `518d30a1b4e066f66c73415b2365df48c799f6ee23445c37df9cfe7cf08842c4` |
-| 기본 기능 `cargo test --release --all-targets --no-fail-fast -- --test-threads=1` | Cargo 종료 코드 0. 최상위 테스트 요약 49개에서 369건 통과, 실패 0건, 기본 제외 26건. | `729758a80b1b234e9d8a8b5675e6950fe48e7152ddd448c467c9068648e90900` |
+| 기본 기능 `cargo test --release --all-targets --no-fail-fast -- --test-threads=1` | Cargo 종료 코드 0. 47개 타깃에서 367건 통과, 실패 0건, 기본 제외 26건. | `729758a80b1b234e9d8a8b5675e6950fe48e7152ddd448c467c9068648e90900` |
 
-두 실행은 `--offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml` 환경에서 수행됐다. 최초 실행은 기존 릴리스 EXE 삭제에 실패해 종료 코드 101이었다. 재링크 후의 빌드·테스트 로그와 각 종료 코드 0 기록을 사용했다. 종료 전에 요약을 출력하는 하위 실행은 상위 집계에서 제외했다. 수정된 Win32 매크로 검사는 기본 제품 테스트에서 실제로 실행되며, 전용 자식 프로세스의 정상 종료를 검사한다.
+두 실행은 `--offline --locked --jobs 2 --target x86_64-pc-windows-gnu --manifest-path apps/editor-native/Cargo.toml` 환경에서 수행됐다. 최초 실행은 기존 릴리스 EXE 삭제에 실패해 종료 코드 101이었다. 재링크 후의 빌드·테스트 로그와 각 종료 코드 0 기록을 사용했다. 최초 집계가 하위 요약 두 개를 포함했으며, Cargo 타깃별 마지막 요약을 사용해 정정했다. 수정된 Win32 매크로 검사는 기본 제품 테스트에서 실제로 실행되며, 전용 자식 프로세스의 정상 종료를 검사한다.
 
 원본 로그는 `ecc9/jueony/build/rhwp-wrap/shutdown-fixed-*`에서 읽었다. 작업 17의 바이트 검증 복사본과 해시 목록은 `build/task17/ffd607f4-cargo-evidence/results.json`에 있다.
 

@@ -558,6 +558,13 @@ pub struct ApprovedSectionBackground(SectionBackgroundProposal);
 
 impl ApprovedSectionBackground {
     pub fn section(&self) -> usize { self.0.change.section }
+
+    /// Applies the reviewed solid background without creating a macro recording.
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let proposal = self.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        proposal.change.apply(editor, version)
+    }
 }
 
 /// Moves one supported shared master line, guarded by its original text and position.
@@ -944,11 +951,10 @@ impl DocumentMacro {
     pub fn record_section_background(
         &mut self, editor: &mut Jueony, version: DocumentVersion, approved: ApprovedSectionBackground,
     ) -> Result<DocumentVersion, ReplayError> {
-        let proposal = approved.0;
-        check_approval(&proposal.owner, proposal.version, editor, version)?;
-        let updated = proposal.change.apply(editor, version)?;
+        let change = approved.0.change;
+        let updated = approved.apply(editor, version)?;
         if updated != version {
-            self.commands.push(Command::SetSectionBackground(proposal.change));
+            self.commands.push(Command::SetSectionBackground(change));
         }
         Ok(updated)
     }

@@ -1,0 +1,52 @@
+use jueony_editor_native::{
+    DocumentVersion, TextPosition,
+    macro_replay::{ApprovedSectionBackground, ReplayError, SectionBackgroundChange, SectionBackgroundProposal},
+};
+
+use super::Preview;
+
+/// Internal typed proposal for setting the active body's section to a single RGB color.
+pub(crate) struct SolidBackgroundAgentReview {
+    captured: (DocumentVersion, TextPosition),
+    proposal: SectionBackgroundProposal,
+}
+
+pub(crate) struct ApprovedSolidBackgroundAgentReview {
+    captured: (DocumentVersion, TextPosition),
+    proposal: ApprovedSectionBackground,
+}
+
+impl SolidBackgroundAgentReview {
+    pub(crate) fn review(&self) -> SectionBackgroundChange {
+        self.proposal.review()
+    }
+
+    pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedSolidBackgroundAgentReview> {
+        accepted.then(|| ApprovedSolidBackgroundAgentReview {
+            captured: self.captured, proposal: self.proposal.approve(),
+        })
+    }
+}
+
+impl Preview {
+    pub(crate) fn review_agent_solid_background(
+        &self, color: [u8; 3],
+    ) -> Result<SolidBackgroundAgentReview, ReplayError> {
+        let (captured, _) = self.current_solid_background(None)
+            .map_err(|_| ReplayError::ChangedSectionBackground)?;
+        let proposal = self.preview_background_recording(captured, Some(color))?;
+        Ok(SolidBackgroundAgentReview { captured, proposal })
+    }
+
+    pub(crate) fn apply_agent_solid_background(
+        &mut self, approved: ApprovedSolidBackgroundAgentReview,
+    ) -> Result<(), ReplayError> {
+        if self.body_insertion().ok() != Some(approved.captured) {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let version = approved.proposal.apply(&mut self.editor, approved.captured.0)?;
+        self.cancel_pending_input();
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+}

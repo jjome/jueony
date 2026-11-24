@@ -100,6 +100,14 @@ CLI 표적 11건이 통과했다. DOCX·PDF에서 잘못된 승인값은 출력�
 
 Windows GNU Cargo에서 `test --locked --offline --jobs 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr-17/target --features native-isolated-desktop-tests --bin jueony-editor-native --bin jueony-doc --no-run`으로 빌드했다. 호스트에서 앱 바이너리는 `window::recovery_process_test:: --nocapture --test-threads=1 --include-ignored`, 최종 CLI 바이너리는 `--nocapture --include-ignored --skip native_formats_keep_their_bytes_through_inspect_audit_and_pdf`로 실행했다. CLI 실행에 `JUEONY_PDFTOTEXT`와 합성 PDF의 절대 경로 `JUEONY_IMPORT_TEST_PDF`를 지정했다. 앱 결과는 `build/nr-17/import-mcp/app.log`, 최종 CLI 결과는 같은 폴더의 `cli-final.log`에 있다.
 
+## 395cc334 최종 표적 회귀
+
+고정 기준 `395cc334ab9f2d84295ac3d4d56a1f52195ed580`에 복합 원본, 가져오기, MCP 보호 커밋을 적용했다. 첫 실행에서 폐기 실패 이후 테스트가 주입한 Ctrl+Tab으로 이웃 탭에 전환하지 못했다. 폐기 전후 활성 탭 ID를 직접 대조하고 앱의 탭 전환 메서드로 두 탭과 실행 취소를 확인하도록 테스트를 수정했다.
+
+Windows 호스트에서 앱 4건, CLI 11건, 다쪽 구조 6건, 파일 권한 2건이 통과했다. 복구 폐기·강제 종료, 잠금·외부 변경, 읽기 전용 복합 재열기, 중첩·겹침·행 분할, 변환 손실·가져오기, 로컬 MCP 승인 경합을 포함한다. 전체 Cargo와 외부 AI 세션은 실행하지 않았다.
+
+직전 섹션의 오프라인 빌드 명령에 `--test native_multipage_storage --test native_windows_file_permissions`를 추가한다. 같은 합성 PDF와 Poppler 설정으로 두 통합 테스트 바이너리에 `--nocapture`를 전달하고, 앱·CLI에는 직전 섹션의 필터를 적용한다. 로그는 `build/nr-17/final-files/cargo-build.log`, `cargo-app-rebuild.log`, `app-final.log`, `non-ui.log`에 있다.
+
 ## NR-17 기본 자동 검증 마감 기준
 
 - 검증할 고정 main에서 HWP·HWPX 이름 지정 저장, 재열기, 잠금·외부 변경·기존 대상 거절, 원본 바이트 보존을 통과한다. Windows 권한 회귀는 DACL이 적용되는 호스트에서 재실행한다.

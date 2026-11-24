@@ -137,7 +137,6 @@ fn failed_discard_keeps_both_open_tabs_and_undo_history() {
 #[cfg(feature = "native-isolated-desktop-tests")]
 fn exercise_failed_discard(format: DocumentFormat) {
     use jueony_editor_native::DraftSnapshot;
-    use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
     use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
     let window = show_test_window();
@@ -157,6 +156,7 @@ fn exercise_failed_discard(format: DocumentFormat) {
     let before = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
     assert_ne!(before, ORIGINAL);
     let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+    let active_tab = state.active_document_tab().unwrap();
     let directory = scratch.path().join("recovery");
     fs::create_dir(&directory).unwrap();
     let store = DraftRecovery::open(&directory).unwrap();
@@ -188,17 +188,18 @@ fn exercise_failed_discard(format: DocumentFormat) {
     assert_eq!(fs::read(&entry).unwrap(), bytes);
 
     let preview = state.preview.borrow();
+    assert_eq!(state.active_document_tab(), Some(active_tab));
     assert_eq!(preview.file_path(), Some(second.as_path()));
     assert_eq!(preview.preferred_format(), format);
     assert_eq!(preview.paragraph_snapshot().unwrap().text, before);
     assert!(preview.has_unsaved_changes());
     drop(preview);
     assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
-    super::window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, false);
+    state.cycle_document_tab(hwnd, false);
     assert_eq!(state.preview.borrow().file_path(), Some(first.as_path()));
     assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, ORIGINAL);
     assert!(!state.preview.borrow().has_unsaved_changes());
-    super::window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, true);
+    state.cycle_document_tab(hwnd, true);
     assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
     state.run_edit_key(hwnd, |preview| preview.restore_history(false));
     state.run_edit_key(hwnd, |preview| preview.restore_history(false));

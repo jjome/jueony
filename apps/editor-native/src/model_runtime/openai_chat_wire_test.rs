@@ -1,10 +1,42 @@
 use super::*;
 use crate::{
-    model_runtime::ChatModelApproval,
+    model_runtime::{ChatModelApproval, OpenAiUsage},
     workspaces::{WorkspaceChange, WorkspaceCommand, WorkspaceStore, WorkspaceStoreError},
 };
 
 const PROMPT: &str = "합성 문장 \"검토\"\n둘째 줄";
+
+#[test]
+#[ignore = "requires Windows loopback access"]
+fn openai_text_usage_distinguishes_reported_missing_and_malformed() {
+    let _gate = NETWORK_TEST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let selection = selected("synthetic-current");
+    let consent = NetworkConsent::from_user_approval(&selection);
+    for (usage, expected) in [
+        (Some(json!({"input_tokens": 12, "output_tokens": 3, "total_tokens": 15})),
+            OpenAiUsage::Reported { input_tokens: 12, output_tokens: 3 }),
+        (None, OpenAiUsage::Missing),
+        (Some(json!({"input_tokens": 12, "output_tokens": "bad"})), OpenAiUsage::Malformed),
+    ] {
+        let (port, server) = mock(move |request, mut stream| {
+            assert_openai_request(request);
+            let mut body = json!({"status": "completed", "output": [{
+                "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "합성 답변"}]
+            }]});
+            if let Some(usage) = usage { body["usage"] = usage; }
+            reply(&mut stream, "200 OK", "", body.to_string().as_bytes()).unwrap();
+        });
+        let request = GenerationRequest { selection: &selection, prompt: PROMPT, consent: Some(&consent) };
+        let (outcome, observed) = OpenAiResponses::loopback(port)
+            .generate_with_usage(request, &key(), &Cancellation::default(), TIMEOUT).unwrap();
+        server.join().unwrap();
+        assert_eq!(outcome.selection, selection);
+        assert_eq!(outcome.text, "합성 답변");
+        assert_eq!(observed, expected);
+    }
+    assert_released();
+}
 
 #[test]
 #[ignore = "requires Windows loopback access"]

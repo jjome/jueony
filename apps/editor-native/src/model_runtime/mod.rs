@@ -12,6 +12,8 @@ pub mod institutional_policy;
 #[cfg(windows)]
 mod anthropic;
 #[cfg(windows)]
+mod candidate_observation;
+#[cfg(windows)]
 mod chat_model_settings;
 #[cfg(windows)]
 mod gemini;
@@ -28,6 +30,11 @@ pub mod model_credentials;
 mod winhttp;
 #[cfg(windows)]
 pub use anthropic::AnthropicMessages;
+#[cfg(windows)]
+pub use candidate_observation::{
+    BODY_CANDIDATE_INPUT_CHARS, BODY_CANDIDATE_TIME_LIMIT, CandidateRunEnd, OpenAiUsage,
+    check_candidate_input, remaining_candidate_time,
+};
 #[cfg(windows)]
 pub use chat_model_settings::{ChatModelApproval, ChatModelSettings, ChatModelSettingsError};
 #[cfg(windows)]

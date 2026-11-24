@@ -209,6 +209,8 @@ enum FileCommand {
     CaptureBodyPageText,
     PasteBodyPageText,
     PasteBodyPageWeight,
+    CaptureInlinePng,
+    PasteInlinePng,
     SectionPngBackground,
     SectionLineNumbers,
     SectionPageBorderPolicy,
@@ -356,6 +358,7 @@ struct WindowState {
     renderer: RefCell<Renderer>,
     preview: RefCell<Preview>,
     body_page_text: Cell<Option<window_body_page_text::CapturedBodyPageText>>,
+    inline_png: Cell<Option<window_inline_png_copy::CapturedInlinePng>>,
     accessibility: RefCell<Option<PageAccessibility>>,
     accessible_version: Cell<Option<(DocumentVersion, u32)>>,
     tsf: RefCell<Option<TsfSession>>,
@@ -475,6 +478,7 @@ impl Window {
             renderer: RefCell::new(Renderer::new()?),
             preview: RefCell::new(preview),
             body_page_text: Cell::new(None),
+            inline_png: Cell::new(None),
             accessibility: RefCell::new(None),
             accessible_version: Cell::new(None),
             tsf: RefCell::new(None),
@@ -711,6 +715,8 @@ impl WindowState {
             MenuCommand::CaptureBodyPageText => self.run_file_command(hwnd, FileCommand::CaptureBodyPageText),
             MenuCommand::PasteBodyPageText => self.run_file_command(hwnd, FileCommand::PasteBodyPageText),
             MenuCommand::PasteBodyPageWeight => self.run_file_command(hwnd, FileCommand::PasteBodyPageWeight),
+            MenuCommand::CaptureInlinePng => self.run_file_command(hwnd, FileCommand::CaptureInlinePng),
+            MenuCommand::PasteInlinePng => self.run_file_command(hwnd, FileCommand::PasteInlinePng),
             MenuCommand::RemoveEmptySection => self.run_file_command(hwnd, FileCommand::RemoveEmptySection),
             MenuCommand::MergeBodySection => self.merge_body_section(hwnd),
             MenuCommand::MarkMergeStart => self.run_table_span_command(hwnd, Preview::mark_table_merge_start),
@@ -2211,6 +2217,8 @@ impl WindowState {
             FileCommand::CaptureBodyPageText => self.capture_body_page_text(hwnd),
             FileCommand::PasteBodyPageText => self.paste_body_page_text(hwnd, false),
             FileCommand::PasteBodyPageWeight => self.paste_body_page_text(hwnd, true),
+            FileCommand::CaptureInlinePng => self.capture_inline_png(hwnd),
+            FileCommand::PasteInlinePng => self.paste_inline_png(hwnd),
             FileCommand::RemoveEmptySection => self.remove_empty_section(hwnd),
             FileCommand::SectionRangePageSetup => self.change_section_range_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
@@ -5113,3 +5121,5 @@ mod window_page_hide;
 
 #[path = "window_body_page_text.rs"]
 mod window_body_page_text;
+#[path = "window_inline_png_copy.rs"]
+mod window_inline_png_copy;

@@ -1451,6 +1451,41 @@ impl Preview {
         Ok((version, at))
     }
 
+    pub(crate) fn capture_inline_png_copy(&self) -> Result<(DocumentVersion, u32, BodyObjectAddress), DocumentError> {
+        let (version, page, owner) = self.picture_focus.ok_or(DocumentError::InvalidRange)?;
+        let displayed = self.page().filter(|shown| shown.index == page && version == self.version)
+            .ok_or(DocumentError::StaleVersion)?;
+        if displayed.pictures.len() != 1 || displayed.pictures[0].owner != Some(owner)
+            || !displayed.tables.is_empty() || !displayed.text_boxes.is_empty() || !displayed.equations.is_empty()
+            || displayed.basic_rectangle.is_some()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        self.editor.inline_png_for_cut(version, owner)?;
+        self.editor.inline_png_size(version, owner)?;
+        Ok((version, page, owner))
+    }
+
+    pub(crate) fn inline_png_copy_destination(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<TextPosition, DocumentError> {
+        let (current, at) = self.body_page_text_insertion()?;
+        if current != version { return Err(DocumentError::StaleVersion); }
+        if at.paragraph == owner.anchor { return Err(DocumentError::InvalidRange); }
+        Ok(at)
+    }
+
+    pub(crate) fn apply_inline_png_copy(
+        &mut self, version: DocumentVersion, page: u32, owner: BodyObjectAddress, at: TextPosition,
+    ) -> Result<(), DocumentError> {
+        if self.inline_png_copy_destination(version, owner)? != at {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.duplicate_inline_png(version, page, owner, at)?;
+        self.apply_edit(Ok(EditReceipt { version, caret: at }));
+        Ok(())
+    }
+
     pub(crate) fn capture_body_page_text_source(&self) -> Result<(DocumentVersion, u32, usize), DocumentError> {
         self.body_page_text_insertion()?;
         let ((version, _), plan) = self.capture_body_page_removal()?;

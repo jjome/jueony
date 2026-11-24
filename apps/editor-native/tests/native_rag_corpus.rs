@@ -34,6 +34,15 @@ struct Totals {
 
 #[test]
 fn native_rag_corpus_baseline() {
+    evaluate(false);
+}
+
+#[test]
+fn native_rag_corpus_question_search() {
+    evaluate(true);
+}
+
+fn evaluate(question_search: bool) {
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     let evaluation: Value = serde_json::from_str(CASES).unwrap();
     let documents = manifest["documents"].as_array().unwrap();
@@ -71,6 +80,7 @@ fn native_rag_corpus_baseline() {
         else { panic!("workspace was not created") };
         if let Some((previous, selected)) = previous_session.take() {
             assert!(matches!(previous.find(&mut store, &[selected], "2026"), Err(TemporaryReferenceError::WrongChat)));
+            assert!(matches!(previous.find_question(&mut store, &[selected], "2026 기록"), Err(TemporaryReferenceError::WrongChat)));
         }
         let original = store.state().workspace(workspace_id).unwrap().active_thread();
         let mut references = TemporaryReferences::new(&mut store).unwrap();
@@ -94,6 +104,7 @@ fn native_rag_corpus_baseline() {
         let scoped = files[text(&documents[0]["primaryFile"])];
         store.apply(WorkspaceCommand::CreateThread { workspace: workspace_id, title: "Isolation probe" }).unwrap();
         assert!(matches!(references.find(&mut store, &[scoped], "2026"), Err(TemporaryReferenceError::WrongChat)));
+        assert!(matches!(references.find_question(&mut store, &[scoped], "2026 기록"), Err(TemporaryReferenceError::WrongChat)));
         // Resume the original session before running the evaluation.
         store.apply(WorkspaceCommand::SwitchThread { workspace: workspace_id, thread: original }).unwrap();
 
@@ -124,7 +135,8 @@ fn native_rag_corpus_baseline() {
             // Primary copies in manifest order preserve the existing exact-search tie order.
             let selected: Vec<_> = documents.iter().filter(allowed)
                 .map(|doc| files[text(&doc["primaryFile"])]).collect();
-            let hits = references.find(&mut store, &selected, query).unwrap();
+            let hits = if question_search { references.find_question(&mut store, &selected, query) }
+                else { references.find(&mut store, &selected, query) }.unwrap();
             let rows: Vec<_> = hits.citations.iter().map(|citation| {
                 let (label, excerpt) = references.read_citation(&mut store, citation).unwrap();
                 let doc = labels[label];
@@ -191,8 +203,50 @@ fn native_rag_corpus_baseline() {
     assert_eq!(totals.answerable, 18);
     assert_eq!(totals.unanswerable_empty + totals.unanswerable_returned, 4);
     println!("{}", json!({
-        "answerable": totals.answerable, "top1_expected_doc": totals.top1_expected_doc, "any_expected_doc": totals.any_expected_doc,
+        "question_search": question_search, "answerable": totals.answerable, "top1_expected_doc": totals.top1_expected_doc, "any_expected_doc": totals.any_expected_doc,
         "complete_evidence": totals.complete_evidence, "answerable_empty": totals.answerable_empty,
         "unanswerable_empty": totals.unanswerable_empty, "unanswerable_returned": totals.unanswerable_returned,
     }));
+}
+
+
+#[test]
+fn question_search_ranks_labelled_editions_and_rechecks_the_source() {
+    use jueony_editor_native::model_runtime::ModelSelection;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(_) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 판본 대조" }).unwrap()
+    else { panic!("workspace was not created") };
+    let mut references = TemporaryReferences::new(&mut store).unwrap();
+    let old_path = scratch.path().join("old.txt");
+    let new_path = scratch.path().join("new.md");
+    let excluded_path = scratch.path().join("excluded.txt");
+    let excerpt = "점검 주기는 이틀입니다.";
+    fs::write(&old_path, format!("발행일: 2025-01-02 | 상태: superseded\n{excerpt}")).unwrap();
+    fs::write(&new_path, format!("개정일: 2026-01-02 | 상태: current\n{excerpt}")).unwrap();
+    fs::write(&excluded_path, "개정일: 2035-01-02\n점검 주기 변경 사항").unwrap();
+    let old = references.attach(&mut store, &old_path).unwrap();
+    let new = references.attach(&mut store, &new_path).unwrap();
+    references.attach(&mut store, &excluded_path).unwrap();
+
+    let literal = references.find(&mut store, &[old, new], "점검 주기").unwrap();
+    assert_eq!(references.read_citation(&mut store, &literal.citations[0]).unwrap(), ("old.txt", "점검 주기"));
+    for (question, expected) in [("현재 점검 주기는?", "new.md"), ("이전 점검 주기는?", "old.txt")] {
+        let ranked = references.find_question(&mut store, &[old, new], question).unwrap();
+        assert_eq!(ranked.citations.len(), 2);
+        assert_eq!(references.read_citation(&mut store, &ranked.citations[0]).unwrap(), (expected, excerpt));
+    }
+    let insufficient = references.find_question(&mut store, &[old, new], "점검 장소는?").unwrap();
+    assert!(insufficient.citations.is_empty());
+
+    let ranked = references.find_question(&mut store, &[new], "점검 주기").unwrap();
+    let model = ModelSelection::gemini("synthetic".into()).unwrap();
+    let review = references.capture_review(&mut store, &model, &ranked.citations).unwrap();
+    assert_eq!(review.review().entries().next().unwrap().excerpt, excerpt);
+    let approved = review.approve();
+    fs::write(&new_path, "점검 주기는 나흘입니다.").unwrap();
+    assert!(matches!(references.find_question(&mut store, &[new], "점검 주기"), Err(TemporaryReferenceError::SourceChanged)));
+    assert!(matches!(references.consume_approval(&mut store, &model, approved), Err(TemporaryReferenceError::SourceChanged)));
 }

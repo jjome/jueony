@@ -22,6 +22,8 @@ pub struct ProjectedCellText {
     pub paragraph: usize,
     /// Unicode scalar indices in the original cell paragraph.
     pub characters: Range<usize>,
+    /// UTF-8 byte position of the verified run start in its source paragraph.
+    pub byte_start: usize,
     pub bounds: crate::Rect,
 }
 
@@ -207,7 +209,8 @@ fn collect_text(
                 return None;
             }
             Some(ProjectedCellText {
-                paragraph: last.cell_para_index, characters: start..end, bounds: page_rect(node.bbox),
+                paragraph: last.cell_para_index, characters: start..end,
+                byte_start: paragraph.text.char_indices().nth(start)?.0, bounds: page_rect(node.bbox),
             })
         })();
         text.extend(range);

@@ -486,7 +486,7 @@ pub mod projected_cells {
     ) -> Result<Option<(crate::view_preferences::CellTablePath, crate::view_preferences::CellViewLocation,
                         crate::PageCaretRect)>, DocumentError> {
         use crate::{Paragraph, TableAddress, view_preferences::{
-            CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver, NestedTableOwner,
+            CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner,
         }};
 
         if !checked.pages.contains(&issue.page_index) {
@@ -522,18 +522,22 @@ pub mod projected_cells {
             }
             let path = CellTablePath::new(root, &owners).ok()?;
             let coordinate = coordinates(cell)?;
-            let (paragraph, scalar) = match &issue.kind {
+            let (paragraph, byte, run_bounds) = match &issue.kind {
                 Kind::TextOutside { paragraph, characters, bounds } => {
-                    cell.text.iter().find(|run| run.paragraph == *paragraph
+                    let run = cell.text.iter().find(|run| run.paragraph == *paragraph
                         && run.characters == *characters && run.bounds == *bounds)?;
-                    ((*paragraph).try_into().ok()?, characters.start)
+                    ((*paragraph).try_into().ok()?, run.byte_start.try_into().ok()?, Some(run.bounds))
                 }
-                Kind::Overlap { .. } => (0, 0),
+                Kind::Overlap { .. } => (0, 0, None),
             };
-            let text = resolver.cell_paragraph(&path, coordinate, paragraph)?;
-            let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).nth(scalar)?;
-            let location = CellViewLocation::Caret { cell: coordinate, paragraph, byte: byte.try_into().ok()? };
-            let caret = resolver.caret(&path, location)?;
+            let location = CellViewLocation::Caret { cell: coordinate, paragraph, byte };
+            let caret = resolver.caret(&path, location).or_else(|| {
+                let bounds = run_bounds?;
+                let _ = edges(bounds)?;
+                Some(crate::PageCaretRect {
+                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height,
+                })
+            })?;
             (caret.page_index == issue.page_index).then_some((path, location, caret))
         };
         Ok(resolve())
@@ -661,7 +665,7 @@ pub mod projected_cells {
             let mut merged = cell(&[], 0, rect(0.0, 0.0, 20.0, 10.0));
             merged.columns = 0..2;
             merged.text.push(ProjectedCellText {
-                paragraph: 2, characters: 3..8, bounds: rect(1.0, 8.0, 10.0, 3.0),
+                paragraph: 2, characters: 3..8, byte_start: 3, bounds: rect(1.0, 8.0, 10.0, 3.0),
             });
             let mut fragment = cell(&right, 0, rect(0.0, 0.0, 10.0, 5.0));
             fragment.page_fragment = true;

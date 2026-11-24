@@ -9,6 +9,7 @@ param(
     [switch]$GeminiExcel,
     [switch]$LayoutObjects,
     [switch]$FourProviders,
+    [switch]$KeyboardEvidence,
     [switch]$MacroStyle
 )
 
@@ -41,7 +42,7 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
 }
 
@@ -209,7 +210,7 @@ fn exercise_merge() {
     }
 }
 
-if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel -or $FourProviders) {
+if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel -or $FourProviders -or $KeyboardEvidence) {
     Update-Source 'reference_pdf_win32_driver.rs' {
         param($text)
         $start = $text.IndexOf('    let thread = unsafe { GetCurrentThreadId() };')
@@ -239,6 +240,22 @@ if ($OpenAiPdf -or $ClaudeWord -or $GeminiExcel -or $FourProviders) {
 '@
         $text.Substring(0, $start) + $drive + "`n" + $text.Substring($end)
     }
+}
+
+if ($KeyboardEvidence) {
+    Update-Source 'window_body_span_paste_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $text.Replace('    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Save as usize)), None) };' + "`n" +
+            '    let version = editor.open_document(&std::fs::read(path).unwrap()).unwrap();', @'
+    let scratch = tempfile::tempdir_in(path.parent().unwrap()).unwrap();
+    let copy = scratch.path().join(path.file_name().unwrap());
+    window.state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    let version = editor.open_file(copy).unwrap();
+'@).Replace('            println!("{name}: Shift+arrow', '            assert_eq!(std::fs::read(&path).unwrap(), bytes);' + "`n" +
+            '            println!("{name}: Shift+arrow')
+    }
+    return
 }
 
 if ($FourProviders) { return }

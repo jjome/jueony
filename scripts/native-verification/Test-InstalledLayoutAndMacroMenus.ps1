@@ -27,7 +27,9 @@ foreach ($helper in 'Test-InstalledPdfReference.ps1','Test-InstalledStoriesAndPi
     $definition = [regex]::Match($source,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value
     if ($StyleOnly -and $helper -eq 'Test-InstalledStoriesAndPicture.ps1') {
         $definition = $definition.Replace('double x,double y)', 'double x,double y,double drag)')
-        $definition = $definition.Replace('Send(w,0x202,UIntPtr.Zero,point,', 'Send(w,0x200,(UIntPtr)1,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),2,1500,out _)==IntPtr.Zero || Send(w,0x202,UIntPtr.Zero,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),')
+        $definition = $definition.Replace('public static void Select(', 'public static Action<IntPtr> DragStarted; public static void Select(')
+        $definition = $definition.Replace('public static Action<IntPtr> DragStarted;', 'static bool CaptureDrag(IntPtr window) { DragStarted?.Invoke(window); return false; } public static Action<IntPtr> DragStarted;')
+        $definition = $definition.Replace('Send(w,0x202,UIntPtr.Zero,point,', 'CaptureDrag(w) || Send(w,0x200,(UIntPtr)1,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),2,1500,out _)==IntPtr.Zero || Send(w,0x202,UIntPtr.Zero,(IntPtr)(point.ToInt64()+(int)(drag*zoom*scale)),')
     }
     Add-Type -TypeDefinition $definition
 }
@@ -54,8 +56,39 @@ function Assert-ColumnCount([int]$Count) {
     if ($cols -notcontains [string]$Count) { throw "Expected stored column count $Count, observed $($cols -join ',')." }
 }
 if ($StyleOnly) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class InstalledStyleFocus {
+    public static int DragCaptures;
+    [StructLayout(LayoutKind.Sequential)]
+    struct GuiInfo {
+        public uint size,flags;
+        public IntPtr active,focus,capture,menuOwner,moveSize,caret;
+        public int left,top,right,bottom;
+    }
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32")] static extern bool GetGUIThreadInfo(uint thread,ref GuiInfo info);
+    public static void ObserveDrag(IntPtr window) {
+        var info=new GuiInfo {size=(uint)Marshal.SizeOf<GuiInfo>()};
+        if(GetGUIThreadInfo(GetWindowThreadProcessId(window,out _),ref info) && info.capture==window) DragCaptures++;
+    }
+    public static string Snapshot(IntPtr window) {
+        uint thread=GetWindowThreadProcessId(window,out _);
+        var info=new GuiInfo {size=(uint)Marshal.SizeOf<GuiInfo>()};
+        if(!GetGUIThreadInfo(thread,ref info)) return "GUI thread unavailable";
+        return $"Editor=0x{window:X} Active=0x{info.active:X} Focus=0x{info.focus:X} Capture=0x{info.capture:X}";
+    }
+}
+'@
+    [PictureHit]::DragStarted = [Action[IntPtr]]{ param($hwnd) [InstalledStyleFocus]::ObserveDrag($hwnd) }
     Use-Editor $layout {
         param($editor,$window)
+        $command = [JueonyPortableQa.Menu]::CommandId($window,'새 문단 스타일')
+        if ($command -ne 1515) { throw "Unexpected style menu ID: $command." }
+        $enabled = [JueonyPortableQa.Menu]::IsCommandEnabled($window,$command)
+        if (!$enabled) { throw "Style menu ID $command is disabled." }
+        Write-Host "Style menu ID $command enabled=$enabled; $([InstalledStyleFocus]::Snapshot($window))"
         $dialog = [IntPtr]::Zero
         foreach ($y in 84..125) {
             [PictureHit]::Select($window,125,$y,55)
@@ -64,7 +97,9 @@ if ($StyleOnly) {
             $dialog = [JueonyPortableQa.Menu]::FindWindow($editor.Id,'새 문단 스타일')
             if ($dialog -ne [IntPtr]::Zero) { break }
         }
-        if ($dialog -eq [IntPtr]::Zero) { throw 'Could not select body text for the style dialog.' }
+        if ($dialog -eq [IntPtr]::Zero) {
+            throw "Style dialog did not open after the selection attempt. Editor drag captures=$([InstalledStyleFocus]::DragCaptures); $([InstalledStyleFocus]::Snapshot($window))"
+        }
         Set-DialogValue $dialog '합성 검수 스타일'
         Save-TestCopy $window $layout
     }

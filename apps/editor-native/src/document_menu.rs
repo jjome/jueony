@@ -11,8 +11,7 @@ use windows::core::{PCWSTR, Result, w};
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuCommand {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    ModelBookmarkPrototype = 900,
+    ModelBookmark = 900,
     New = 1000,
     Open,
     Save,
@@ -338,8 +337,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        (MenuCommand::ModelBookmarkPrototype, w!("OpenAI 점 책갈피 제안 (시험)")),
+        (MenuCommand::ModelBookmark, w!("OpenAI 점 책갈피 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];

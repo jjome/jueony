@@ -35,7 +35,7 @@ pub use gemini::GeminiGenerateContent;
 #[cfg(windows)]
 pub use hyperclova::HyperClovaChatCompletions;
 #[cfg(windows)]
-pub use openai::OpenAiResponses;
+pub use openai::{OPENAI_BOOKMARK_MODEL, OpenAiResponses};
 #[cfg(windows)]
 pub use reference_data::ModelReferenceData;
 #[cfg(all(test, windows, feature = "model-loopback-tests"))]

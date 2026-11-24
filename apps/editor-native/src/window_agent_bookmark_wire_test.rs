@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 const TOOL: &str = "add_body_bookmark";
-const MODEL: &str = "synthetic-openai";
+const MODEL: &str = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
 const PROMPT: &str = "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.";
 
 #[derive(Debug, Eq, PartialEq)]

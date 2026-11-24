@@ -2646,6 +2646,12 @@ impl Preview {
         crate::agent_review::BookmarkTarget::capture(&self.editor, version, at)
     }
 
+    pub(crate) fn capture_supported_agent_bookmark(&self) -> Result<crate::agent_review::BookmarkTarget, AgentEditError> {
+        let target = self.capture_agent_bookmark()?;
+        target.check_supported(&self.editor, self.preferred_format())?;
+        Ok(target)
+    }
+
     pub(crate) fn propose_agent_bookmark(
         &self, target: crate::agent_review::BookmarkTarget, calls: Vec<crate::agent_review::AddBookmarkCall>,
     ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {

@@ -53,7 +53,7 @@ mod tests {
         let hwnd = window.hwnd;
         let menu = unsafe { GetSubMenu(GetMenu(hwnd), 0) };
         let id = MenuCommand::AllSectionsPageSetup as u32;
-        assert_eq!(id, 1530);
+        assert_eq!(id, 1549);
         assert!((0..unsafe { GetMenuItemCount(Some(menu)) }).any(|i| unsafe { GetMenuItemID(menu, i) } == id));
         let command = |command: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
         let scratch = tempfile::tempdir().unwrap();

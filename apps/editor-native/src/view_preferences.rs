@@ -431,6 +431,12 @@ fn decode_defaults(bytes: &[u8]) -> Result<NewDocumentDefaults, ViewPreferencesE
     Ok(saved.defaults)
 }
 
+#[derive(Deserialize)]
+struct StartupViewBackupHeader {
+    format: String,
+    version: u32,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct StartupViewBackup {
@@ -502,14 +508,16 @@ impl ViewPreferencesStore {
         if bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
             return Err(ViewPreferencesError::CorruptSnapshot);
         }
-        let backup: StartupViewBackup = serde_json::from_slice(bytes)
+        let header: StartupViewBackupHeader = serde_json::from_slice(bytes)
             .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
-        if backup.format != BACKUP_KIND {
+        if header.format != BACKUP_KIND {
             return Err(ViewPreferencesError::CorruptSnapshot);
         }
-        if backup.version != 1 {
-            return Err(ViewPreferencesError::UnsupportedSchema(backup.version));
+        if header.version != 1 {
+            return Err(ViewPreferencesError::UnsupportedSchema(header.version));
         }
+        let backup: StartupViewBackup = serde_json::from_slice(bytes)
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
         self.save(expected, backup.view)
     }
 

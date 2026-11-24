@@ -40,6 +40,8 @@ use crate::text_store::ParagraphSnapshot;
 
 #[path = "preview_table_calculation.rs"]
 mod table_calculation;
+#[path = "preview_table_pagination.rs"]
+mod table_pagination;
 pub(crate) use table_calculation::CalculationFormat;
 
 

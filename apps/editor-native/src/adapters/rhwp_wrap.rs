@@ -400,6 +400,15 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
     }
 }
 
+fn table_pagination_error(error: rhwp_wrap::TableStructureError) -> DocumentError {
+    use rhwp_wrap::TableStructureError::*;
+    match error {
+        TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
+    }
+}
+
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
@@ -636,6 +645,14 @@ impl DocumentEngine for RhwpWrap {
                 Ok((TableValueOutcome::DatesFilled(changed), changed != 0))
             }
         }
+    }
+
+    fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        document.table_pagination(engine_table(table)).map_err(table_pagination_error)
+    }
+
+    fn set_table_pagination(&self, document: &mut Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError> {
+        document.set_table_pagination(engine_table(table), options).map_err(table_pagination_error)
     }
 
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {

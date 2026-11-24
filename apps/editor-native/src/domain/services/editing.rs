@@ -779,6 +779,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
+    pub(crate) fn table_pagination(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.engine.table_pagination(&document.document, table)
+    }
+
+    pub(crate) fn set_table_pagination(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, options: crate::TablePagination,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_pagination(document, table)? == options {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_pagination(document, table, options))?;
+        Ok(version)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, document: &EngineDocument<E>, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -1372,6 +1390,14 @@ mod tests {
         ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
+        fn table_pagination(&self, _: &String, _: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_table_pagination(&self, _: &mut String, _: TableAddress, _: crate::TablePagination) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
 
         fn edit_table_span(

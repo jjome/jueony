@@ -486,6 +486,14 @@ impl Jueony {
     }
 
     /// Check whether the selected span can be edited.
+    pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.host.table_pagination(version, table)
+    }
+
+    pub fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_pagination(version, table, options)
+    }
+
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {

@@ -524,6 +524,15 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.editing.table_pagination(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_pagination(doc, version, table, options)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {

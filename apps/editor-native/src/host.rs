@@ -63,6 +63,16 @@ impl Host {
         self.register(Editing::create)
     }
 
+    pub(crate) fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| {
+            let document = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+                .map_err(|_| DocumentError::InvalidRange)?;
+            editing.create_from(id, document)
+        })
+    }
+
     pub(crate) fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         self.editing.paragraph_tabs(self.current_document(version)?, paragraph)
     }

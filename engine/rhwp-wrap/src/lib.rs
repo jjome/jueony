@@ -1048,6 +1048,20 @@ pub fn new_document(settings: NewDocument) -> Result<Document, CreateDocumentErr
     Ok(Document { inner })
 }
 
+/// Creates a blank document with optional page setup and existing template font IDs.
+pub fn new_document_with_defaults(
+    paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+) -> Result<Document, CreateDocumentError> {
+    let mut document = new_document(NewDocument::default())?;
+    if let Some(paper) = paper {
+        document.set_section_page_setup(0, paper).map_err(|_| CreateDocumentError)?;
+    }
+    if let Some(font_ids) = font_ids {
+        document.inner.initialize_blank_fonts(font_ids)?;
+    }
+    Ok(document)
+}
+
 pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
     let inner = rhwp::EngineDocument::open(bytes)?;
     Ok(Document { inner })

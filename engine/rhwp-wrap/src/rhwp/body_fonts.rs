@@ -16,6 +16,23 @@ use super::{character_shapes_match, replacement_source, structurally_editable_pa
 use crate::{AppliedEdit, CharacterFormatQueryError, EditDocumentError, TextPosition, TextRange};
 
 impl EngineDocument {
+    pub(crate) fn initialize_blank_fonts(&mut self, font_ids: [u16; 7]) -> Result<(), crate::CreateDocumentError> {
+        let mut document = self.core.document().clone();
+        if font_ids.iter().enumerate().any(|(language, id)| {
+            document.doc_info.font_faces.get(language).and_then(|faces| faces.get(usize::from(*id))).is_none()
+        }) {
+            return Err(crate::CreateDocumentError);
+        }
+        for shape in &mut document.doc_info.char_shapes {
+            if shape.font_ids != font_ids {
+                shape.font_ids = font_ids;
+                shape.raw_data = None;
+                document.doc_info.raw_stream_dirty = true;
+            }
+        }
+        self.core.set_document(document);
+        Ok(())
+    }
     pub(crate) fn font_declarations(&self, language: usize) -> Result<Vec<(u16, String)>, EditDocumentError> {
         if language >= 7 {
             return Err(EditDocumentError::InvalidRange);

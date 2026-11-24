@@ -379,7 +379,7 @@ fn app_page_setup(setup: rhwp_wrap::SectionPageSetup) -> SectionPageSetup {
     }
 }
 
-fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
+pub(crate) fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
     let margins = setup.margins;
     rhwp_wrap::SectionPageSetup {
         paper_width: rhwp_wrap::PageLength(setup.paper_width.0),

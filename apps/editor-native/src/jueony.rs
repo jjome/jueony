@@ -46,6 +46,12 @@ impl Jueony {
         self.host.create_document()
     }
 
+    pub fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_document_with_defaults(paper, font_ids)
+    }
+
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
         self.host.open_document(bytes)
     }

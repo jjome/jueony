@@ -2700,11 +2700,14 @@ impl WindowState {
     }
 
     fn new_document(&self, hwnd: HWND) {
+        let Ok(defaults) = self.new_document_defaults() else {
+            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+        };
         if !self.confirm_document_change(hwnd) {
             return;
         }
         self.persist_document_view();
-        let result = self.preview.borrow_mut().new_document();
+        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
         match result {
             Ok(()) => {
                 self.document_view.take();
@@ -2714,6 +2717,15 @@ impl WindowState {
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
         }
+    }
+
+    fn new_document_defaults(&self) -> std::result::Result<
+        jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn std::error::Error>,
+    > {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
+        let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
+        Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
     }
 
     fn load_view_profile(&self, profile: ProfileDirectory) {

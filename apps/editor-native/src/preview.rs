@@ -164,8 +164,14 @@ pub(crate) struct TableFillPreview {
 
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
+        Self::new_with_defaults(Default::default())
+    }
+
+    pub(crate) fn new_with_defaults(
+        defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
+    ) -> Result<Self, DocumentError> {
         let mut editor = open();
-        let version = editor.create_document()?;
+        let version = editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
@@ -2159,7 +2165,13 @@ impl Preview {
 
     /// The UI asks about unsaved changes before attempting to replace the current view.
     pub fn new_document(&mut self) -> Result<(), DocumentError> {
-        let version = self.editor.create_document()?;
+        self.new_document_with_defaults(Default::default())
+    }
+
+    pub(crate) fn new_document_with_defaults(
+        &mut self, defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
+    ) -> Result<(), DocumentError> {
+        let version = self.editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
         self.activate_document(version)?;
         self.saved_version = Some(version);
         self.file = None;

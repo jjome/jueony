@@ -211,8 +211,12 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn create(&self, id: DocumentId) -> Result<EngineDocument<E>, DocumentError> {
+        self.create_from(id, self.engine.create()?)
+    }
+
+    pub(crate) fn create_from(&self, id: DocumentId, document: E::Document) -> Result<EngineDocument<E>, DocumentError> {
         Ok(OpenDocument {
-            document: self.engine.create()?,
+            document,
             version: DocumentVersion::initial(id),
             history: History::new(),
         })

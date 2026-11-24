@@ -6,7 +6,7 @@ use crate::model::{
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
     CellParagraph, CellTextPosition, DocumentId, DocumentSourceLocation, DocumentVersion,
     EditReceipt, FormatBodyText, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages, HeaderFooterReceipt,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ReplaceCellText,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering, ReplaceCellText,
     ReplaceHeaderFooterText, ReplaceText, SectionPageSetup,
     TableAddress, TableColumnReceipt, TableColumnSide, TableCreationReceipt, TableRowReceipt, TextPosition,
     TextRange,
@@ -143,6 +143,28 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, doc| {
             engine.set_paragraph_geometry(doc, paragraph, geometry).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn paragraph_numbering_definition_count(&self, document: &EngineDocument<E>) -> u16 {
+        self.engine.paragraph_numbering_definition_count(&document.document)
+    }
+
+    pub(crate) fn paragraph_numbering(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        self.engine.paragraph_numbering(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        numbering: Option<ParagraphNumbering>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_numbering(doc, paragraph, numbering).map(|changed| ((), changed))
         }).map(|(version, ())| version)
     }
 

@@ -3,7 +3,7 @@ use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -137,6 +137,18 @@ pub(crate) trait DocumentEngine {
 
     fn set_paragraph_geometry(
         &self, _: &mut Self::Document, _: Paragraph, _: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
+
+    fn paragraph_numbering(&self, _: &Self::Document, _: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: Option<ParagraphNumbering>,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

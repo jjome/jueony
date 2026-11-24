@@ -1526,6 +1526,34 @@ impl Preview {
         }
     }
 
+    pub(crate) fn current_paragraph_numbering(
+        &self,
+    ) -> Result<(DocumentVersion, Paragraph, Option<jueony_editor_native::ParagraphNumbering>, u16), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        let numbering = self.editor.paragraph_numbering(self.version, paragraph)?;
+        let definitions = self.editor.paragraph_numbering_definition_count(self.version)?;
+        Ok((self.version, paragraph, numbering, definitions))
+    }
+
+    pub(crate) fn apply_paragraph_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph,
+        numbering: Option<jueony_editor_native::ParagraphNumbering>,
+    ) -> Result<(), DocumentError> {
+        if self.current_paragraph_numbering().map(|(current, target, _, _)| (current, target))
+            != Ok((version, paragraph))
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_numbering(version, paragraph, numbering)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_tabs(
         &self,
     ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {

@@ -120,7 +120,6 @@ pub(crate) enum MenuCommand {
     DeleteBodyBookmark = 1555,
     AddBodyBookmark = 1556,
     ParagraphNumbering = 1524,
-    ParagraphBullet = 1529,
     EditBodyMemo = 1558,
     ParagraphBullet = 1529,
     DeleteBodyMemo = 1559,

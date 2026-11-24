@@ -48,6 +48,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[path = "window_tabs.rs"]
 mod window_tabs;
+#[path = "window_selection_read.rs"]
+mod window_selection_read;
 #[path = "window_chat_pane.rs"]
 mod window_chat_pane;
 use window_tabs::WindowTabs;
@@ -794,6 +796,7 @@ impl WindowState {
             MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
             MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
+            MenuCommand::ReadSelection => self.confirm_local_selection_read(hwnd),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),

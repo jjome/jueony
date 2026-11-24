@@ -89,19 +89,21 @@ struct DialogCheck {
 
 thread_local! {
     static CHECK: Cell<Option<DialogCheck>> = const { Cell::new(None) };
+    static FOLLOW: Cell<Option<DialogCheck>> = const { Cell::new(None) };
     static MATCHED: Cell<bool> = const { Cell::new(false) };
     static DEFAULT_CANCEL: Cell<bool> = const { Cell::new(false) };
 }
 
 fn drive<T>(owner: HWND, expectation: DialogCheck, show: impl FnOnce() -> T) -> T {
     CHECK.set(Some(expectation));
-    MATCHED.set(false);
+    MATCHED.set(true);
     DEFAULT_CANCEL.set(false);
     let timer = unsafe { SetTimer(Some(owner), 194, 25, Some(click_owned_dialog)) };
     assert_ne!(timer, 0);
     let result = show();
     let _ = unsafe { KillTimer(Some(owner), timer) };
     assert!(CHECK.take().is_none(), "the Win32 dialog was not driven");
+    assert!(FOLLOW.take().is_none(), "the result dialog was not driven");
     assert!(MATCHED.get(), "the dialog did not display the approved scope or result");
     result
 }
@@ -121,7 +123,6 @@ unsafe extern "system" fn click_owned_dialog(owner: HWND, _: u32, timer: usize, 
         CHECK.set(Some(check));
         return;
     };
-    let _ = unsafe { KillTimer(Some(owner), timer) };
     let caption = window_text(dialog);
     let mut body = String::new();
     let mut child = unsafe { GetWindow(dialog, GW_CHILD) };
@@ -132,7 +133,13 @@ unsafe extern "system" fn click_owned_dialog(owner: HWND, _: u32, timer: usize, 
     const DM_GETDEFID: u32 = 0x0400;
     let default_id = unsafe { SendMessageW(dialog, DM_GETDEFID, None, None) }.0 as u16;
     DEFAULT_CANCEL.set(default_id == IDCANCEL.0 as u16);
-    MATCHED.set(caption == check.title && check.fragments.iter().all(|fragment| body.contains(fragment)));
+    let matched = caption == check.title && check.fragments.iter().all(|fragment| body.contains(fragment));
+    MATCHED.set(MATCHED.get() && matched);
+    if let Some(next) = FOLLOW.take() {
+        CHECK.set(Some(next));
+    } else {
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+    }
     println!("{}: inspected native controls and pressed button {}", check.title, check.button);
     let _ = unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(check.button as usize), LPARAM(button.0 as isize)) };
 }
@@ -170,4 +177,18 @@ pub(super) fn verify(owner: HWND, preview: &RefCell<Preview>) {
         assert_eq!(unsafe { MessageBoxW(Some(owner), wide(&result).as_pcwstr(), w!("문서 읽기 결과"),
             MB_OKCANCEL | MB_DEFBUTTON2) }, IDOK);
     });
+}
+
+pub(super) fn verify_command(owner: HWND, invoke: impl Fn()) {
+    let approval = |button| DialogCheck {
+        title: "문서 읽기 승인",
+        fragments: &["구역 1", "문단 1", "0..3", "최대 1회", "읽기 전용", "승인🧩"],
+        button,
+    };
+    drive(owner, approval(IDCANCEL.0), &invoke);
+    assert!(DEFAULT_CANCEL.get());
+    FOLLOW.set(Some(DialogCheck { title: "문서 읽기 결과", fragments: &["승인🧩"], button: IDOK.0 }));
+    drive(owner, approval(IDOK.0), &invoke);
+    drive(owner, approval(IDCANCEL.0), invoke);
+    assert!(DEFAULT_CANCEL.get());
 }

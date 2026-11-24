@@ -1,3 +1,6 @@
+#[path = "preview_selection_read.rs"]
+mod selection_read;
+
 use std::ops::Range;
 
 #[path = "preview_word_delete.rs"]

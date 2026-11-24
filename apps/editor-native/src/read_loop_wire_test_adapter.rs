@@ -18,6 +18,10 @@ pub(super) fn verify_consent_ui(owner: windows::Win32::Foundation::HWND, preview
     consent::verify(owner, preview);
 }
 
+pub(super) fn verify_selection_command(owner: windows::Win32::Foundation::HWND, invoke: impl Fn()) {
+    consent::verify_command(owner, invoke);
+}
+
 pub(super) struct ApprovedLocalWire {
     run: DocumentReadLoop,
     paragraph: Paragraph,

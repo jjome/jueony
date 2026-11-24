@@ -410,6 +410,30 @@ mod tests {
     }
 
     #[test]
+    fn span_row_boundary_rejection_preserves_both_encodings() {
+        for (last_row, last_col) in [(0, 1), (1, 0)] {
+            let mut model = EngineDocument::create(NewDocument::default()).unwrap();
+            let address = create_table(&mut model);
+            model.core.merge_table_cells_native(0, 0, address.control, 0, 0, last_row, last_col).unwrap();
+            for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                let mut document = EngineDocument::open(&model.encode(format).unwrap()).unwrap();
+                let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+                let before = document.encode(format).unwrap();
+                let table = body_table(&document.core, address).unwrap();
+                let independent: Vec<_> = (0..2).map(|row| table.cells.iter()
+                    .find(|cell| cell.row == row && cell.row_span == 1).unwrap().height).collect();
+                assert!(independent.iter().all(|height| *height > 0));
+                assert!(!document.can_delete_table_strip(address, 1, true));
+                assert_eq!(document.delete_table_strip(address, 1, true), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.insert_table_row(address, 1), Err(TableStructureError::UnsupportedContent));
+                let missing = TableAddress { control: usize::MAX, ..address };
+                assert_eq!(document.delete_table_strip(missing, 1, true), Err(EditDocumentError::InvalidRange));
+                assert_eq!(document.encode(format).unwrap(), before);
+            }
+        }
+    }
+
+    #[test]
     fn merged_and_protected_grid_writes_are_rejected() {
         for merged in [false, true] {
             let mut document = EngineDocument::create(NewDocument::default()).unwrap();

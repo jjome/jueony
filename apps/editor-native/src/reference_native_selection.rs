@@ -46,6 +46,9 @@ impl NativeSources {
     pub(super) fn search(
         &mut self, store: &mut WorkspaceStore, reader: &Reader<'_>, query: &str, question: bool,
     ) -> Result<ReferenceMatches, String> {
+        if query.trim().is_empty() || query.len() > MAX_QUERY_BYTES {
+            return Err(ReferenceError::InvalidQuery.to_string());
+        }
         self.check_scope(store)?;
         for source in &mut self.slots {
             let bytes = reader(store, self.workspace, self.folder, &source.path).ok();
@@ -102,13 +105,14 @@ impl NativeSources {
         &self, store: &mut WorkspaceStore, reader: &Reader<'_>, citation: &Citation,
     ) -> Result<String, String> {
         self.check_scope(store)?;
+        let (_, excerpt) = self.read(citation)?;
         let source = self.source(citation)?;
         let bytes = reader(store, self.workspace, self.folder, &source.path).map_err(|error| error.to_string())?;
         let digest: [u8; 32] = Sha256::digest(bytes).into();
         if source.digest != Some(digest) {
             return Err(ReferenceError::StaleCitation.to_string());
         }
-        self.read(citation).map(|(_, excerpt)| excerpt.to_owned())
+        Ok(excerpt.to_owned())
     }
 
     pub(super) fn into_selection(self, citation: Citation) -> Result<SelectedWorkspaceCitation, String> {
@@ -138,6 +142,68 @@ mod tests {
         }).unwrap();
         let bytes = editor.encode_document(version, path_format(path).unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn linked_search_limits_unicode_queries_and_reads_to_selected_sources() {
+        let scratch = tempfile::tempdir().unwrap();
+        let a = scratch.path().join("a");
+        let b = scratch.path().join("b");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(foreign) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 B" }).unwrap()
+        else { panic!("workspace") };
+        let foreign_folder = store.attach_folder(foreign, &b).unwrap();
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 A" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &a).unwrap();
+        for (directory, name) in [(&a, "chosen.hwpx"), (&a, "excluded.hwpx"), (&b, "chosen.hwpx")] {
+            write(&directory.join(name), "냉각 장치 점검 기준 🧭");
+        }
+        let chosen = FolderRelativePath::parse(Path::new("chosen.hwpx")).unwrap();
+        let missing = FolderRelativePath::parse(Path::new("missing.hwpx")).unwrap();
+        let reads = RefCell::new(Vec::new());
+        let reader = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            assert!(path == &chosen || path == &missing);
+            reads.borrow_mut().push((owner, root, path.clone()));
+            store.read_linked_document(owner, root, path)
+        };
+        let mut sources = NativeSources::new(
+            &store, workspace, store.state().revision(), folder, vec![chosen.clone(), missing.clone()],
+        ).unwrap();
+        for query in ["　".to_owned(), "🧭".repeat(MAX_QUERY_BYTES / 4 + 1)] {
+            for question in [false, true] {
+                assert!(sources.search(&mut store, &reader, &query, question).is_err());
+            }
+        }
+        assert!(reads.borrow().is_empty());
+        let literal = sources.search(&mut store, &reader, "기준 🧭", false).unwrap().citations;
+        assert_eq!(literal.len(), 1);
+        assert_eq!(sources.read(&literal[0]).unwrap(), ("chosen.hwpx", "기준 🧭"));
+        let first = sources.search(&mut store, &reader, "냉각 장치 점검 기준", true).unwrap().citations;
+        assert_eq!(first.len(), 1);
+        assert_eq!(sources.read(&first[0]).unwrap().0, "chosen.hwpx");
+        let repeat = sources.search(&mut store, &reader, "냉각 장치 점검 기준", true).unwrap().citations;
+        assert_eq!(first, repeat);
+        assert_eq!(reads.borrow().len(), 6);
+        for pair in reads.borrow().chunks_exact(2) {
+            assert_eq!(pair, [(workspace, folder, chosen.clone()), (workspace, folder, missing.clone())]);
+        }
+        assert!(sources.search(&mut store, &reader, "없는 문자열", false).unwrap().citations.is_empty());
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign }).unwrap();
+        assert!(sources.search(&mut store, &reader, "기준 🧭", false).is_err());
+        assert_eq!(reads.borrow().len(), 8);
+        let mut other = NativeSources::new(
+            &store, foreign, store.state().revision(), foreign_folder, vec![chosen.clone()],
+        ).unwrap();
+        let found = other.search(&mut store, &reader, "기준 🧭", false).unwrap().citations;
+        assert_eq!(found.len(), 1);
+        assert!(other.preview(&mut store, &reader, &literal[0]).is_err());
+        assert_eq!(reads.borrow().last(), Some(&(foreign, foreign_folder, chosen)));
+        assert_eq!(reads.borrow().len(), 9);
     }
 
     #[test]

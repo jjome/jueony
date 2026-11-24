@@ -597,7 +597,10 @@ impl EngineDocument {
     pub(super) fn caret_rect(&self, position: TextPosition) -> Result<CaretRect, CaretRectError> {
         let target = position.paragraph;
         let paragraph = body_paragraph(&self.core, target).ok_or(CaretRectError::ParagraphNotFound)?;
-        if has_unmapped_annotations(paragraph) || !notes::supports_body_caret(paragraph) {
+        if has_unmapped_paragraph_metadata(paragraph)
+            || !(paragraph.field_ranges.is_empty() && notes::supports_body_caret(paragraph)
+                || fields::supports_body_caret(paragraph))
+        {
             return Err(CaretRectError::UnsupportedContent);
         }
         let scalar_offset = paragraph
@@ -1081,14 +1084,17 @@ fn character_format_from_flags(bold: bool, italic: bool) -> BodyCharacterFormat 
 }
 
 fn has_unmapped_annotations(paragraph: &Paragraph) -> bool {
+    !paragraph.field_ranges.is_empty() || has_unmapped_paragraph_metadata(paragraph)
+}
+
+fn has_unmapped_paragraph_metadata(paragraph: &Paragraph) -> bool {
     // The ten standard header bytes contain counters and the paragraph instance ID.
     // Nonzero trailing bytes can describe revision metadata that a join would discard.
     let extended_revision = paragraph
         .raw_header_extra
         .get(10..)
         .is_some_and(|extension| extension.iter().any(|&byte| byte != 0));
-    !paragraph.field_ranges.is_empty()
-        || !paragraph.orphan_field_ends.is_empty()
+    !paragraph.orphan_field_ends.is_empty()
         || !paragraph.range_tags.is_empty()
         || !paragraph.title_marks.is_empty()
         || !paragraph.markpen_marks.is_empty()

@@ -16,6 +16,7 @@ enum Action {
     SwitchSelection { point: LPARAM, page_x: f64, page_y: f64 },
     SwitchTab(PathBuf),
     Inspect { script: String, bounds: String },
+    InspectEditableText { initial: &'static str },
     PictureSize { initial: &'static str, switch_to: Option<(BodyObjectAddress, f64, f64)> },
 }
 
@@ -125,6 +126,7 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
         assert!(!state.route_tsf_key(&key));
         assert!(state.route_object_properties_key(hwnd, &key));
     };
+    drive_object_modal(&window, Action::InspectEditableText { initial: "가😀다" }, None, open);
     drive_object_modal(&window, Action::Cancel, Some(REPLACEMENT), open);
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(caret(), before);
@@ -147,6 +149,9 @@ fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
     assert_eq!(editor.body_object_owners(reopened, owner.anchor, BodyObjectStory::TextBox).unwrap(), [owner]);
     assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok(REPLACEMENT));
     assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
+    let saved_layout = editor.page_layout(reopened, 0..1).unwrap();
+    let [saved_box] = saved_layout.pages[0].text_boxes.as_slice() else { panic!("expected one direct text box"); };
+    assert_eq!((saved_box.owner, saved_box.bounds), (owner, bounds));
     let caption = editor.body_object_owners(reopened, table.anchor, BodyObjectStory::Caption).unwrap()[0];
     assert_eq!(editor.body_object_text(reopened, caption, BodyObjectStory::Caption, 1), Ok("가😀다"));
 
@@ -201,6 +206,28 @@ fn exercise_grouped_text_box(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
     assert_eq!(std::fs::read(input).unwrap(), source);
+
+    let unrotated = editor.open_document(include_bytes!("../tests/fixtures/object-stories.hwpx")).unwrap();
+    let unrotated = editor.page_layout(unrotated, 0..1).unwrap();
+    let original_bounds = unrotated.pages[0].text_boxes[0].bounds;
+    let rotated = editor.open_document(&rotated_text_box_fixture()).unwrap();
+    let rotated_bytes = editor.encode_document(rotated, format).unwrap();
+    let path = scratch.path().join(format!("rotated.{ext}"));
+    std::fs::write(&path, &rotated_bytes).unwrap();
+    state.open_document_path(hwnd, path.clone());
+    let (version, point) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        assert!(page.text_boxes.is_empty());
+        assert!(page.basic_rectangle.is_none());
+        let run = page.text.iter().find(|run| run.text.contains("가😀다"));
+        let bounds = run.map_or(original_bounds, |run| run.bounds);
+        (version, point_for_bounds(&window, bounds).0)
+    };
+    click(hwnd, point);
+    assert!(!state.route_object_properties_key(hwnd, &key));
+    assert!(state.preview.borrow().is_current_version(version));
+    assert_eq!(std::fs::read(path).unwrap(), rotated_bytes);
 }
 
 fn clear_quit() {
@@ -1409,7 +1436,7 @@ fn drive_object_modal(window: &Window, action: Action, text: Option<&'static str
 unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let Some(mut driver) = DRIVER.take() else { return };
     let popup = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }.ok().filter(|&hwnd| hwnd != owner);
-    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. } | Action::PictureSize { .. }) {
+    let control = if driver.text.is_some() || matches!(&driver.action, Action::Inspect { .. } | Action::PictureSize { .. } | Action::InspectEditableText { .. }) {
         CAPTION_EDIT
     } else {
         IDOK.0
@@ -1430,7 +1457,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert!(!unsafe { IsWindowEnabled(owner) }.as_bool());
         let state = unsafe { &*driver.state };
-        if let Action::PictureSize { initial, .. } = &driver.action {
+        if let Action::PictureSize { initial, .. } | Action::InspectEditableText { initial } = &driver.action {
             let field = unsafe { GetDlgItem(Some(dialog), CAPTION_EDIT).unwrap() };
             let mut buffer = vec![0; unsafe { GetWindowTextLengthW(field) } as usize + 1];
             let count = unsafe { GetWindowTextW(field, &mut buffer) } as usize;
@@ -1441,7 +1468,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
             unsafe { SetDlgItemTextW(dialog, CAPTION_EDIT, PCWSTR(value.as_ptr())).unwrap() };
         }
         match driver.action {
-            Action::Cancel => return IDCANCEL,
+            Action::Cancel | Action::InspectEditableText { .. } => return IDCANCEL,
             Action::Apply => {}
             Action::Inspect { script, bounds } => {
                 use windows::Win32::UI::WindowsAndMessaging::{ES_READONLY, GWL_STYLE, GetWindowLongPtrW};

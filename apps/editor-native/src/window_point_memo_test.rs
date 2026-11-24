@@ -87,9 +87,52 @@ fn native_point_memo_search_and_navigation_preserve_both_formats() {
             }
             state.open_document_path(hwnd, path.clone());
             command(MenuCommand::NextBodyMemo);
-            let preview = state.preview.borrow();
-            assert_eq!(preview.body_memo_at_caret().unwrap().unwrap().1, memos[0]);
-            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            assert_eq!(state.preview.borrow().body_memo_at_caret().unwrap().unwrap().1, memos[0]);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            for (menu, text, driver) in [
+                (MenuCommand::EditBodyMemo, "검색 뒤 편집🙂", drive_modal as unsafe extern "system" fn(HWND, u32, usize, u32)),
+                (MenuCommand::DeleteBodyMemo, "", drive_confirmation),
+            ] {
+                DRIVER.set(Some(("다른 작성자", true, Instant::now() + std::time::Duration::from_secs(4))));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(drive_modal)) }, 0);
+                command(MenuCommand::FindBodyMemo);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                assert!(DRIVER.take().is_none());
+                assert_eq!(ORIGINAL.take().as_deref(), Some(""));
+                let before = {
+                    let preview = state.preview.borrow();
+                    let (version, selected) = preview.body_memo_at_caret().unwrap().unwrap();
+                    assert_eq!(selected, memos[1]);
+                    assert_eq!(preview.page().unwrap().index, editor.caret_rect(source, selected.position).unwrap().page_index);
+                    version
+                };
+                DRIVER.set(Some((text, true, Instant::now() + std::time::Duration::from_secs(4))));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x356, 25, Some(driver)) }, 0);
+                command(menu);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x356); }
+                assert!(DRIVER.take().is_none());
+                if menu == MenuCommand::EditBodyMemo {
+                    assert_eq!(ORIGINAL.take().as_deref(), Some(memos[1].text.as_str()));
+                }
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                let (updated, caret) = state.preview.borrow().body_insertion().unwrap();
+                assert_eq!((updated.revision, caret), (before.revision + 1, memos[1].position));
+                state.preview.borrow_mut().save_file().unwrap();
+                let changed = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                let mut expected = memos.clone();
+                if menu == MenuCommand::DeleteBodyMemo { expected.pop(); } else { expected[1].text = text.into(); }
+                assert_eq!(editor.body_memos(changed).unwrap(), expected);
+                command(MenuCommand::Undo);
+                state.preview.borrow_mut().save_file().unwrap();
+                let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                assert_eq!(editor.body_memos(restored).unwrap(), memos);
+                for memo in &memos {
+                    assert_eq!(editor.paragraph(restored, memo.position.paragraph).unwrap(),
+                        editor.paragraph(source, memo.position.paragraph).unwrap());
+                }
+                state.open_document_path(hwnd, path.clone());
+            }
         }
     });
 }

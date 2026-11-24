@@ -26,6 +26,7 @@ mod section_break;
 mod objects;
 mod preservation;
 mod sources;
+mod body_format_copy;
 mod table_calculation;
 mod table_dates;
 mod table_fill;

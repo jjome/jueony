@@ -251,6 +251,16 @@ impl Jueony {
         self.host.split_paragraph(version, at)
     }
 
+    pub fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.host.check_body_format_source(version, source)
+    }
+
+    pub fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.copy_body_format(version, source, start, end)
+    }
+
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {
         self.host.join_paragraphs(version, first)
     }

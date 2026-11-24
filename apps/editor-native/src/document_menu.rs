@@ -141,6 +141,8 @@ pub(crate) enum MenuCommand {
     SectionPageBorderPolicy = 1572,
     TableCellSize = 1573,
     SectionMasterPosition = 1574,
+    CaptureBodyFormat = 1741,
+    ApplyBodyFormat = 1742,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -203,6 +205,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Undo, w!("실행 취소\tCtrl+Z")),
         (MenuCommand::Redo, w!("다시 실행\tCtrl+Y")),
         (MenuCommand::Cut, w!("잘라내기\tCtrl+X")),
+        (MenuCommand::CaptureBodyFormat, w!("본문 모양 복사")),
+        (MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용...")),
         (MenuCommand::Copy, w!("복사\tCtrl+C")),
         (MenuCommand::Paste, w!("붙여넣기\tCtrl+V")),
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
@@ -465,6 +469,8 @@ mod tests {
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
             (1574, MenuCommand::SectionMasterPosition),
+            (1741, MenuCommand::CaptureBodyFormat),
+            (1742, MenuCommand::ApplyBodyFormat),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

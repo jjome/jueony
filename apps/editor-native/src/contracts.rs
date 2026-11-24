@@ -313,6 +313,14 @@ pub(crate) trait DocumentEngine {
         at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn check_body_format_source(&self, _: &Self::Document, _: TextPosition) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn copy_body_format(&self, _: &mut Self::Document, _: TextPosition, _: TextPosition, _: TextPosition) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Self::Document,

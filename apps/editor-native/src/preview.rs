@@ -2,6 +2,8 @@ use std::ops::Range;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;
+#[path = "preview_format_copy.rs"]
+mod format_copy;
 #[path = "preview_block_selection.rs"]
 mod block_selection;
 use block_selection::BlockSelection;
@@ -77,6 +79,7 @@ pub(crate) struct BodyFormattingTarget {
 
 pub struct Preview {
     formatting_owner: Arc<()>,
+    format_copy_source: Option<(DocumentVersion, TextPosition)>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
@@ -202,6 +205,7 @@ impl Preview {
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
+            format_copy_source: None,
             editor,
             version,
             saved_version: Some(version),

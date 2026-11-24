@@ -68,6 +68,8 @@ mod window_table_pagination;
 mod window_table_cell_size;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_format_copy.rs"]
+mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_indent_test.rs"]
 mod window_body_indent_test;
@@ -704,6 +706,8 @@ impl WindowState {
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
+            MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),

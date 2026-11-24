@@ -420,6 +420,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn check_body_format_source(&self, doc: &EngineDocument<E>, source: TextPosition) -> Result<(), DocumentError> {
+        self.engine.check_body_format_source(&doc.document, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format(doc, source, start, end)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn join_paragraphs(
         &self,
         document: &mut EngineDocument<E>,

@@ -289,6 +289,17 @@ impl Host {
         self.editing.split_paragraph(doc, version, at)
     }
 
+    pub(crate) fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.editing.check_body_format_source(self.current_document(version)?, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.copy_body_format(doc, version, source, start, end)
+    }
+
     pub(crate) fn join_paragraphs(
         &mut self,
         version: DocumentVersion,

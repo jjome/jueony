@@ -1252,6 +1252,14 @@ impl Document {
         self.inner.set_body_paragraph_style(paragraph, style)
     }
 
+    pub fn check_body_format_source(&self, source: TextPosition) -> Result<(), EditDocumentError> {
+        self.inner.check_body_format_source(source)
+    }
+
+    pub fn copy_body_format(&mut self, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, EditDocumentError> {
+        self.inner.copy_body_format(source, start, end)
+    }
+
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {
         self.inner.body_paragraph_alignment(paragraph)
     }

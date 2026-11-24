@@ -1036,6 +1036,14 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.apply(DocumentEdit::SplitParagraph { at }).map_err(edit_error)?)
     }
 
+    fn check_body_format_source(&self, doc: &Document, source: TextPosition) -> Result<(), DocumentError> {
+        doc.check_body_format_source(engine_position(source)).map_err(edit_error)
+    }
+
+    fn copy_body_format(&self, doc: &mut Document, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, DocumentError> {
+        doc.copy_body_format(engine_position(source), engine_position(start), engine_position(end)).map_err(edit_error)
+    }
+
     fn join_paragraphs(
         &self,
         document: &mut Document,

@@ -1009,6 +1009,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_line_numbers(&document.document, section)
     }
 
+    pub(crate) fn section_page_border_policy(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+        self.engine.section_page_border_policy(&document.document, section)
+    }
+
     pub(crate) fn set_section_line_numbers(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1017,6 +1023,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_line_numbers(document, section, settings)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_page_border_policy(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, settings: crate::SectionPageBorderPolicy,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_border_policy(document, section, settings)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1280,7 +1298,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_page_border_policy(&self, _: &String, _: usize) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_line_numbers(&self, _: &mut String, _: usize, _: crate::SectionLineNumbers) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_page_border_policy(&self, _: &mut String, _: usize, _: crate::SectionPageBorderPolicy) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

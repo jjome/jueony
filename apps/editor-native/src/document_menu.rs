@@ -138,6 +138,7 @@ pub(crate) enum MenuCommand {
     NextBodyBookmark = 1569,
     BackBodyBookmark = 1570,
     ForwardBodyBookmark = 1571,
+    SectionPageBorderPolicy = 1572,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -173,6 +174,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
@@ -455,6 +457,8 @@ mod tests {
             (1559, MenuCommand::DeleteBodyMemo),
             (1565, MenuCommand::AddFootnote),
             (1566, MenuCommand::SectionLineNumbers),
+            (1567, MenuCommand::FindBodyBookmark),
+            (1572, MenuCommand::SectionPageBorderPolicy),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

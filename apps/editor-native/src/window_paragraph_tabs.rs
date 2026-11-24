@@ -1,16 +1,63 @@
 use jueony_editor_native::{ParagraphNumbering, ParagraphTabStop, ParagraphTabs};
 
-use super::{HWND, WindowState};
+use crate::{document_tabs::DocumentTabId, preview::BodyFormattingTarget};
+
+use super::{HWND, Preview, ProfileArea, WindowState, WorkspaceId, WorkspaceStore};
 
 const ALIGNMENTS: [&str; 4] = ["왼쪽", "오른쪽", "가운데", "소수점"];
 
+pub(super) struct FormattingTarget {
+    body: BodyFormattingTarget,
+    tab: Option<DocumentTabId>,
+    workspace: Option<(Option<WorkspaceId>, u64)>,
+}
+
 impl WindowState {
+    fn formatting_workspace(&self) -> Result<Option<(Option<WorkspaceId>, u64)>, Box<dyn std::error::Error>> {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(None) };
+        let Some(directory) = profile.with_area(ProfileArea::Workspaces).existing()? else { return Ok(None) };
+        let store = WorkspaceStore::open(&directory)?;
+        let state = store.state();
+        Ok(Some((state.active_workspace(), state.revision())))
+    }
+
+    pub(super) fn capture_formatting_target(&self, hwnd: HWND) -> Option<FormattingTarget> {
+        match self.formatting_workspace() {
+            Ok(workspace) => Some(FormattingTarget {
+                body: self.preview.borrow().body_formatting_target(),
+                tab: self.active_document_tab(),
+                workspace,
+            }),
+            Err(_) => {
+                self.set_notice(hwnd, "현재 업무 상태를 확인할 수 없습니다.");
+                None
+            }
+        }
+    }
+
+    pub(super) fn run_formatting_edit(
+        &self, hwnd: HWND, target: FormattingTarget, edit: impl FnOnce(&mut Preview),
+    ) {
+        self.run_edit_key(hwnd, |preview| {
+            if self.active_document_tab() == target.tab
+                && preview.matches_body_formatting_target(&target.body)
+                && self.formatting_workspace().is_ok_and(|workspace| workspace == target.workspace)
+            {
+                edit(preview);
+            } else {
+                preview.show_notice("서식을 열었을 때의 대상이 변경되었습니다.");
+            }
+        });
+    }
+
     pub(super) fn change_paragraph_bullet(&self, hwnd: HWND) {
         use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let target = self.preview.borrow().bullet_target();
         let Ok((version, paragraph, current)) = target else {
             return self.set_notice(hwnd, "문자 글머리표를 편집할 일반 본문 문단을 확인하세요.");
@@ -32,7 +79,7 @@ impl WindowState {
         );
         self.file_prompt.set(false);
         match selected {
-            Ok(Some(id)) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(id)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 if preview.apply_bullet(version, paragraph, (id != 0).then_some(id)).is_err() {
                     preview.show_notice("현재 문단에 글머리표를 적용할 수 없습니다.");
                 }
@@ -46,6 +93,7 @@ impl WindowState {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
         }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let captured = self.preview.borrow().current_paragraph_numbering();
         let Ok((version, paragraph, original, definitions)) = captured else {
             return self.set_notice(hwnd, "번호를 편집할 일반 본문 문단을 확인하세요.");
@@ -79,7 +127,7 @@ impl WindowState {
             };
             Some(numbering)
         };
-        self.run_edit_key(hwnd, |preview| {
+        self.run_formatting_edit(hwnd, scope, |preview| {
             if preview.apply_paragraph_numbering(version, paragraph, numbering).is_err() {
                 preview.show_notice("현재 문단에 번호를 적용할 수 없습니다.");
             }
@@ -87,15 +135,28 @@ impl WindowState {
     }
 
     pub(super) fn change_paragraph_tabs(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        self.cancel_text_drag(hwnd);
+        let find_closed = self.close_find_dialog();
+        self.file_prompt.set(false);
+        if !find_closed {
+            return self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let Ok((version, paragraph, original)) = self.preview.borrow().current_paragraph_tabs() else {
             return self.set_notice(hwnd, "일반 본문 문단의 탭 설정을 읽을 수 없습니다.");
         };
         let Some(initial) = format_tabs(&original) else {
             return self.set_notice(hwnd, "현재 문단의 탭 종류를 편집할 수 없습니다.");
         };
+        self.file_prompt.set(true);
         let edited = crate::story_dialog::edit_single_line(
             hwnd, "문단 탭 위치", "자동 탭(0/1); 위치(HWPUNIT):정렬:채움(0–3)", &initial,
         );
+        self.file_prompt.set(false);
         let text = match edited {
             Ok(Some(text)) => text,
             Ok(None) => return,
@@ -104,11 +165,14 @@ impl WindowState {
         let Some(tabs) = parse_tabs(&text) else {
             return self.set_notice(hwnd, "자동 탭과 위치:정렬:채움을 세미콜론으로 나누어 입력하세요.");
         };
-        let result = self.preview.borrow_mut().apply_paragraph_tabs(version, paragraph, tabs);
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 문단에 탭 위치를 적용할 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        let mut applied = false;
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            applied = preview.apply_paragraph_tabs(version, paragraph, tabs).is_ok();
+            if !applied {
+                preview.show_notice("현재 문단에 탭 위치를 적용할 수 없습니다.");
+            }
+        });
+        if applied {
             self.refresh_file_view(hwnd);
         }
     }

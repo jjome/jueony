@@ -4,7 +4,7 @@ use jueony_editor_native::{DocumentFormat, Jueony, Paragraph, TextPosition, open
 use windows::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, SendMessageW, WS_VISIBLE};
 
 #[path = "window_private_clipboard_test.rs"]
-mod private_clipboard;
+pub(super) mod private_clipboard;
 
 pub(super) struct ScriptedClipboard(pub &'static str);
 

@@ -142,6 +142,23 @@ impl EngineDocument {
             let mut new_page = previous.pages[source.page as usize].clone();
             new_page.index = count;
             new_page.pictures[0].address = owner;
+            // HWPX can store text line metrics computed before the inline picture
+            // increases the line height. Reflow places the same one-run text and
+            // picture at their original origins, using the picture's line height.
+            if self.opened_format == Some(crate::DocumentFormat::Hwpx) {
+                if let (Some(actual), [expected]) = (next.pages.last(), new_page.text.as_mut_slice()) {
+                    if let [run] = actual.text.as_slice() {
+                        let bottom = expected.bounds.y + new_page.pictures[0].bounds.height;
+                        if run.bounds.height == new_page.pictures[0].bounds.height
+                            && run.bounds.height > expected.bounds.height
+                            && (expected.baseline_y..=bottom).contains(&run.baseline_y)
+                        {
+                            expected.bounds.height = run.bounds.height;
+                            expected.baseline_y = run.baseline_y;
+                        }
+                    }
+                }
+            }
             if self.core.page_count() != count + 1 || next.pages.len() != count as usize + 1
                 || next.pages[..count as usize] != previous.pages || next.pages.last() != Some(&new_page)
                 || self.body_picture_anchor(owner).map_err(|_| failed)? != anchor

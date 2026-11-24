@@ -22,7 +22,8 @@ use crate::agent_review::{AgentEditError, AgentToolPortError, WindowAgentReview}
 #[cfg(test)]
 use crate::agent_review::{AgentEditCapture, AgentEditOutcome, ApprovedAgentEdit};
 use jueony_editor_native::view_preferences::{
-    CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
+    BodyPictureAddress, CellCoordinate, CellDocumentFingerprint, CellTablePath, CellViewLocation, CellViewResolver,
+    StoredCellSelection, StoredPictureSelection,
 };
 use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphProposal, DocumentMacro, ReplayError};
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
@@ -39,6 +40,7 @@ use crate::text_store::ParagraphSnapshot;
 
 #[path = "preview_table_calculation.rs"]
 mod table_calculation;
+pub(crate) use table_calculation::CalculationFormat;
 
 
 #[path = "preview_table_formula_fill.rs"]
@@ -204,6 +206,25 @@ impl Preview {
         Ok((self.version, section, setup))
     }
 
+    pub(crate) fn current_master_line(&self) -> Result<((DocumentVersion, TextPosition), Option<String>), DocumentError> {
+        let target = self.body_insertion()?;
+        let text = self.editor.section_master_line(target.0, target.1.paragraph.section)?;
+        Ok((target, text))
+    }
+
+    pub(crate) fn apply_master_line(
+        &mut self, target: (DocumentVersion, TextPosition), text: Option<&str>,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_line(target.0, target.1.paragraph.section, text)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_section_tabs(&self) -> Result<(DocumentVersion, usize, PageLength), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() {
             return Err(DocumentError::Unsupported);
@@ -235,6 +256,26 @@ impl Preview {
             Ok(_) => {}
             Err(_) => self.show_notice("현재 구역의 단 설정을 바꿀 수 없습니다."),
         }
+    }
+
+    pub(crate) fn section_columns_at(
+        &self, target: (DocumentVersion, TextPosition),
+    ) -> Result<(u8, PageLength), DocumentError> {
+        self.editor.section_columns(target.0, target.1.paragraph.section)
+    }
+
+    pub(crate) fn set_captured_section_columns(
+        &mut self, target: (DocumentVersion, TextPosition), count: u8, gap: PageLength,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, at) = target;
+        let updated = self.editor.set_section_columns(version, at.paragraph.section, count, gap)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
     }
 
     pub(crate) fn apply_page_setup(
@@ -405,6 +446,45 @@ impl Preview {
             .ok_or(DocumentError::Unsupported)?;
         let size = self.editor.inline_png_size(self.version, owner)?;
         Ok(PictureResize { version: self.version, owner, size })
+    }
+
+    pub(crate) fn picture_selection_bounds(&self) -> Option<jueony_editor_native::PageRect> {
+        let (version, page, owner) = self.picture_focus?;
+        let displayed = self.page()?;
+        if version != self.version || page != displayed.index {
+            return None;
+        }
+        displayed.pictures.iter().find(|picture| picture.owner == Some(owner) && picture.inline)
+            .map(|picture| picture.bounds)
+    }
+
+    pub(crate) fn capture_picture_view(&self, fingerprint: CellDocumentFingerprint) -> Option<StoredPictureSelection> {
+        self.picture_selection_bounds()?;
+        let (_, _, owner) = self.picture_focus?;
+        let address = BodyPictureAddress {
+            section: owner.anchor.section.try_into().ok()?,
+            paragraph: owner.anchor.index.try_into().ok()?,
+            control: owner.control.try_into().ok()?,
+        };
+        StoredPictureSelection::capture(fingerprint, &self.editor, self.version, address).ok()
+    }
+
+    pub(crate) fn restore_picture_view(&mut self, fingerprint: CellDocumentFingerprint, saved: StoredPictureSelection) {
+        let Ok(address) = saved.restore(fingerprint, &self.editor, self.version) else { return };
+        let owner = BodyObjectAddress {
+            anchor: Paragraph { section: address.section as usize, index: address.paragraph as usize },
+            control: address.control as usize,
+        };
+        let matches = |page: &DocumentPage| page.pictures.iter().any(|picture| picture.owner == Some(owner) && picture.inline);
+        if !self.page().is_some_and(matches) {
+            let Ok(count) = self.page_count() else { return };
+            let Some(page) = (0..count).find_map(|index| document_page(&self.editor, self.version, index).ok().filter(matches))
+                else { return };
+            self.page = Some(page);
+        }
+        if let Some(page) = self.page() {
+            self.picture_focus = Some((self.version, page.index, owner));
+        }
     }
 
     pub(crate) fn picture_placement_for_edit(&self) -> Option<PicturePlacement> {

@@ -78,6 +78,15 @@ impl EngineDocument {
         {
             return Err(InvalidTarget);
         }
+        // The pinned engine inspects reverse dependencies across the entire
+        // table before writing a stored formula. It cannot inspect a nested
+        // table control as an ordinary formula field, even outside the range.
+        if table.cells.iter().flat_map(|cell| &cell.paragraphs)
+            .flat_map(|paragraph| &paragraph.controls)
+            .any(|control| matches!(control, Control::Table(_)))
+        {
+            return Err(TableCalculationError::Edit(EditDocumentError::UnsupportedContent));
+        }
         (0..=dr.abs().max(dc.abs())).map(|index| {
             let row_offset = dr.signum() * index;
             let column_offset = dc.signum() * index;

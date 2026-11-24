@@ -18,6 +18,7 @@ impl WindowState {
                 .preview_formula_fill(target, template).map_err(|error| match error {
                     DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 선택하세요.",
                     DocumentError::InvalidTableFormula => "수식 또는 표 범위 밖의 참조를 확인하세요.",
+                    DocumentError::Unsupported => "이 표 구조에서는 수식 채우기를 지원하지 않습니다.",
                     _ => "선택한 셀을 채울 수 없습니다.",
                 })
         });
@@ -47,9 +48,9 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
-        let approval = dialog::approve_calculation(hwnd, &|formula| {
+        let approval = dialog::approve_calculation(hwnd, &|formula, format| {
             self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
-                .preview_calculation(target, formula).map_err(|error| match error {
+                .preview_calculation(target, formula, format).map_err(|error| match error {
                 DocumentError::StaleVersion => "선택이 바뀌었습니다. 창을 닫고 다시 계산하세요.",
                 DocumentError::InvalidTableFormula => "수식과 참조 셀을 확인하세요.",
                 _ => "선택한 셀을 계산할 수 없습니다.",
@@ -64,7 +65,7 @@ impl WindowState {
             return;
         }
         self.run_edit_key(hwnd, |preview| {
-            match preview.apply_calculation(target, &approval.formula, &approval.value) {
+            match preview.apply_calculation(target, &approval.formula, approval.format, &approval.value) {
                 Ok(()) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
                 Err(_) => preview.show_notice("계산 결과를 적용할 수 없습니다."),
@@ -77,7 +78,7 @@ impl WindowState {
 mod tests {
     use super::*;
     use super::super::window_tabs_test::{click_table_cell, shortcut};
-    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions};
+    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -86,11 +87,18 @@ mod tests {
     };
 
     #[derive(Clone, Copy)]
-    enum Mode { Apply, Stale, FormulaApply, FormulaCancel }
+    enum Mode {
+        Apply,
+        Stale,
+        Format { precision: TablePrecision, grouped: bool, expected: &'static str },
+        FormulaApply,
+        FormulaCancel,
+    }
 
     struct Driver {
         preview: *const RefCell<Preview>,
         mode: Mode,
+        cancel: bool,
         attempts: u16,
         observed: bool,
     }
@@ -122,7 +130,12 @@ mod tests {
         windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread_id: u32) -> HANDLE);
         windows::core::link!("user32.dll" "system" fn CloseDesktop(desktop: HANDLE) -> windows::core::BOOL);
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+        windows::core::link!("kernel32.dll" "system" fn GetThreadLocale() -> u32);
+        windows::core::link!("kernel32.dll" "system" fn SetThreadLocale(locale: u32) -> windows::core::BOOL);
         std::thread::spawn(|| {
+            let initial_locale = unsafe { GetThreadLocale() };
+            let test_locale = 0x040c; // French (France) uses a decimal comma.
+            assert!(unsafe { SetThreadLocale(test_locale) }.as_bool());
             // Establish the process's default UI desktop before opening a private one.
             let default_owner = create_owner();
             let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
@@ -133,14 +146,24 @@ mod tests {
             assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
             let result = std::panic::catch_unwind(|| {
                 for extension in ["hwp", "hwpx"] {
-                    for mode in [Mode::Apply, Mode::Stale] {
+                    let formats = [
+                        (TablePrecision::Integer, "1234", "1,234"),
+                        (TablePrecision::OneDecimal, "1234.5", "1,234.5"),
+                        (TablePrecision::TwoDecimals, "1234.46", "1,234.46"),
+                    ].into_iter().flat_map(|(precision, plain, grouped)| [
+                        Mode::Format { precision, grouped: false, expected: plain },
+                        Mode::Format { precision, grouped: true, expected: grouped },
+                    ]);
+                    for mode in [Mode::Apply, Mode::Stale].into_iter().chain(formats) {
                         exercise(extension, mode);
+                        assert_eq!(unsafe { GetThreadLocale() }, test_locale);
                         let mut message = MSG::default();
                         unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
                     }
                 }
             });
             assert!(unsafe { SetThreadDesktop(previous) }.as_bool(), "failed to restore desktop: {}", Error::from_thread());
+            assert!(unsafe { SetThreadLocale(initial_locale) }.as_bool());
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
             if !unsafe { CloseDesktop(desktop) }.as_bool() {
                 let error = Error::from_thread();
@@ -176,16 +199,32 @@ mod tests {
                 let input = scratch.path().join(format!("source.{extension}"));
                 let output = scratch.path().join(format!("filled.{extension}"));
                 let original = {
-                    let mut fixture = Preview::new().unwrap();
-                    fixture.insert_table(fixture.body_insertion().unwrap(), TableDimensions { rows: 3, columns: 2 }, None).unwrap();
-                    assert!(fixture.committed_unit(u16::from(b'2')));
-                    fixture.move_table_cell(false);
-                    fixture.move_table_cell(false);
-                    assert!(fixture.committed_unit(u16::from(b'4')));
-                    fixture.save_new_file(input.clone()).unwrap();
-                    std::fs::read(&input).unwrap()
+                    use rhwp_wrap::{BodyParagraph, CellTextRange, DocumentEdit, NewDocument, TextPosition, TextRange};
+                    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+                    let body = BodyParagraph { section: 0, paragraph: 0 };
+                    fixture.apply(DocumentEdit::ReplaceText {
+                        range: TextRange { paragraph: body, bytes: 0..0 }, replacement: "X",
+                    }).unwrap();
+                    fixture.apply(DocumentEdit::InsertTable {
+                        at: TextPosition { paragraph: body, byte: 1 }, rows: 3, columns: 2,
+                    }).unwrap();
+                    let table = fixture.tables_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap()[0];
+                    for (row, value) in [(0, "2"), (1, "4")] {
+                        let paragraph = rhwp_wrap::CellParagraph { table, row, column: 0, paragraph: 0 };
+                        fixture.replace_cell_text(CellTextRange { paragraph, bytes: 0..0 }, value).unwrap();
+                    }
+                    let format = if extension == "hwp" { rhwp_wrap::DocumentFormat::Hwp } else { rhwp_wrap::DocumentFormat::Hwpx };
+                    let bytes = fixture.encode(format).unwrap();
+                    std::fs::write(&input, &bytes).unwrap();
+                    bytes
                 };
                 state.open_document_path(owner, input.clone());
+                shortcut(state, owner, VK_RIGHT.0, false, true);
+                let mut review = state.preview.borrow().capture_agent_tool_review(None).unwrap();
+                review.receive(vec![AgentToolCall {
+                    id: "formula-stale".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "Y".into(),
+                }]).unwrap();
+                review.confirm().unwrap();
                 click_table_cell(&window, 0, 1, false);
                 shortcut(state, owner, VK_F5.0, false, false);
                 shortcut(state, owner, VK_DOWN.0, false, false);
@@ -196,7 +235,7 @@ mod tests {
                 let original_revision = revision();
                 for mode in [Mode::FormulaCancel, Mode::FormulaApply] {
                     DRIVER.with(|driver| driver.replace(Some(Driver {
-                        preview: &state.preview, mode, attempts: 0, observed: false,
+                        preview: &state.preview, mode, cancel: false, attempts: 0, observed: false,
                     })));
                     assert_ne!(unsafe { SetTimer(Some(owner), 222, 25, Some(drive)) }, 0);
                     command(MenuCommand::FillTableFormulas);
@@ -206,6 +245,9 @@ mod tests {
                     assert_eq!(revision(), original_revision + u64::from(applied));
                     assert_eq!(has_result(), applied);
                 }
+                let filled_revision = revision();
+                assert!(state.preview.borrow_mut().apply_agent_tool_review(review).is_err());
+                assert_eq!(revision(), filled_revision);
                 command(MenuCommand::Undo);
                 assert!(!has_result());
                 command(MenuCommand::Redo);
@@ -219,7 +261,9 @@ mod tests {
                 }
                 let mut editor = jueony_editor_native::open();
                 let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
-                let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }).unwrap(), "X");
+                let table = (0..3).find_map(|index| editor.tables(reopened, Paragraph { section: 0, index })
+                    .ok()?.into_iter().next()).unwrap();
                 for (row, value) in [(0, "2"), (1, "4")] {
                     let cell = CellParagraph { table, row, column: 0, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);
@@ -250,43 +294,75 @@ mod tests {
             assert_eq!(preview.text_snapshot().unwrap().text, "old");
             (preview.page_with_version().unwrap().0, preview.calculation_target().unwrap())
         };
+        let original_bytes = std::fs::read(&path).unwrap();
 
-        DRIVER.with(|driver| driver.replace(Some(Driver { preview: &preview, mode, attempts: 0, observed: false })));
-        assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
-        let approval = dialog::approve_calculation(owner, &|formula| {
-            preview.borrow().preview_calculation(target, formula).map_err(|_| "계산할 수 없습니다.")
-        }).unwrap().unwrap();
-        let _ = unsafe { KillTimer(Some(owner), 221) };
-        assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+        let open_modal = |cancel| {
+            DRIVER.with(|driver| driver.replace(Some(Driver {
+                preview: &preview, mode, cancel, attempts: 0, observed: false,
+            })));
+            assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
+            let approval = dialog::approve_calculation(owner, &|formula, format| {
+                preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
+            }).unwrap();
+            let _ = unsafe { KillTimer(Some(owner), 221) };
+            if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
+                unsafe { DestroyWindow(owner) }.unwrap();
+                panic!("calculation modal did not complete its expected checks");
+            }
+            approval
+        };
+        if matches!(mode, Mode::Format { .. }) {
+            assert!(open_modal(true).is_none());
+            let mut preview = preview.borrow_mut();
+            preview.restore_history(false);
+            preview.restore_history(true);
+            assert_eq!(preview.page_with_version().unwrap().0, original);
+            assert_eq!(preview.text_snapshot().unwrap().text, "old");
+            assert!(std::fs::read(&path).unwrap() == original_bytes);
+        }
+        let approval = open_modal(false).unwrap();
 
         let mut preview = preview.borrow_mut();
-        let apply = preview.apply_calculation(target, &approval.formula, &approval.value);
+        let apply = preview.apply_calculation(target, &approval.formula, approval.format, &approval.value);
         let current = preview.page_with_version().unwrap().0;
+        let expected = match mode {
+            Mode::Apply => "3.00",
+            Mode::Format { expected, .. } => expected,
+            _ => "old",
+        };
         match mode {
-            Mode::Apply => {
+            Mode::Apply | Mode::Format { .. } => {
                 apply.unwrap();
                 assert_eq!(current.revision, original.revision + 1);
                 preview.restore_history(false);
                 assert_eq!(preview.text_snapshot().unwrap().text, "old");
+                let undone = preview.page_with_version().unwrap().0;
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, undone);
                 preview.restore_history(true);
-                assert_eq!(preview.text_snapshot().unwrap().text, "3.00");
+                assert_eq!(preview.text_snapshot().unwrap().text, expected);
             }
             Mode::Stale => {
                 assert_eq!(apply, Err(DocumentError::StaleVersion));
                 assert_eq!(current, original);
+                preview.restore_history(false);
+                assert_eq!(preview.page_with_version().unwrap().0, original);
             }
             Mode::FormulaApply | Mode::FormulaCancel => unreachable!("formula scenarios dispatch the editor menu"),
         }
-        preview.save_file().unwrap();
+        let output = folder.path().join(format!("result.{extension}"));
+        preview.save_new_file(output.clone()).unwrap();
+        assert!(std::fs::read(&path).unwrap() == original_bytes, "calculation changed the input file");
         unsafe { DestroyWindow(owner) }.unwrap();
         let mut editor = jueony_editor_native::open();
-        let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+        let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
         let table = editor.tables(reopened, Paragraph { section: 0, index: 0 }).unwrap()[0];
         let cell = |column| CellParagraph { table, row: 0, column, paragraph: 0 };
         assert_eq!(editor.cell_paragraph(reopened, cell(0)).unwrap(), "2");
-        let expected = if matches!(mode, Mode::Apply) { "3.00" } else { "old" };
         assert_eq!(editor.cell_paragraph(reopened, cell(1)).unwrap(), expected);
         assert_eq!(editor.cell_paragraph(reopened, cell(2)).unwrap(), "");
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        assert!(layout.pages[0].text.iter().any(|run| run.text == expected));
     }
 
     unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -319,21 +395,62 @@ mod tests {
             String::from_utf16(&text[..count]).ok()
         };
         let owner_disabled = !unsafe { IsWindowEnabled(owner) }.as_bool();
-        let mode = DRIVER.with(|driver| driver.borrow().as_ref().map(|driver| driver.mode));
+        let (mode, cancel) = DRIVER.with(|driver| {
+            driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
+        });
         let formula = matches!(mode, Some(Mode::FormulaApply | Mode::FormulaCancel));
-        let (expression, expected) = if formula {
-            (w!("=A1+$A$1"), "=A2+A1")
-        } else {
-            (w!("=A1+1"), "3.00")
+        let (expression, expected) = match mode {
+            Some(Mode::Format { expected, .. }) => (w!("=1234.46"), expected),
+            _ if formula => (w!("=A1+$A$1"), "=A2+A1"),
+            _ => (w!("=SUM(A1,1)"), "3.00"),
+        };
+        let click = |id: u16| {
+            let Ok(button) = (unsafe { GetDlgItem(Some(dialog), id.into()) }) else { return false };
+            unsafe { SendMessageW(button, windows::Win32::UI::WindowsAndMessaging::BM_CLICK, None, None) };
+            true
         };
         let observed = (|| {
+            if let Some(Mode::Format { precision, grouped, .. }) = mode {
+                let selected = match precision {
+                    TablePrecision::Integer => click(dialog::INTEGER),
+                    TablePrecision::OneDecimal => click(dialog::ONE_DECIMAL),
+                    TablePrecision::TwoDecimals => true,
+                };
+                if !selected || grouped && !click(dialog::GROUP_THOUSANDS) { return false; }
+            }
             if !set(expression) { return false; }
+            if !formula {
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            }
             press(dialog::PREVIEW.into());
-            if !label().is_some_and(|text| text.contains(expected)) { return false; }
+            if !label().is_some_and(|text| {
+                if formula { text.contains(expected) } else { text == format!("결과  {expected}") }
+            }) { return false; }
+            if !formula {
+                if !click(dialog::GROUP_THOUSANDS) { return false; }
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+                if !click(dialog::GROUP_THOUSANDS) { return false; }
+                if !set(w!("=1234,46")) { return false; }
+                press(dialog::PREVIEW.into());
+                if !label().is_some_and(|text| text == "계산할 수 없습니다.") { return false; }
+                if !set(expression) { return false; }
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            }
             if !set(w!("=A1+2")) { return false; }
             press(IDOK.0 as usize);
             if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            if !formula {
+                press(dialog::PREVIEW.into());
+                if !label().is_some_and(|text| text.starts_with("결과  4")) { return false; }
+            }
             if !set(expression) { return false; }
+            if !formula {
+                press(IDOK.0 as usize);
+                if !label().is_some_and(|text| text.contains("먼저 미리 보세요")) { return false; }
+            }
             press(dialog::PREVIEW.into());
             owner_disabled
         })();
@@ -347,6 +464,10 @@ mod tests {
                 }
             }
         });
-        press(if observed && !matches!(mode, Some(Mode::FormulaCancel)) { IDOK.0 as usize } else { IDCANCEL.0 as usize });
+        press(if observed && !cancel && !matches!(mode, Some(Mode::FormulaCancel)) {
+            IDOK.0 as usize
+        } else {
+            IDCANCEL.0 as usize
+        });
     }
 }

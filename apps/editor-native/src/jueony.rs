@@ -26,6 +26,10 @@ pub fn open() -> Jueony {
 }
 
 impl Jueony {
+    #[cfg(windows)]
+    pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
+        self.host.picture_document(version)
+    }
     pub(crate) fn host_identity(&self) -> Arc<()> {
         Arc::clone(&self.identity)
     }
@@ -567,6 +571,20 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_columns(version, section, count, gap)
+    }
+
+    /// Reads a section's basic one-line master shared by odd and even pages.
+    pub fn section_master_line(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        self.host.section_master_line(version, section)
+    }
+
+    /// Changes or clears a basic one-line master as one undoable edit.
+    pub fn set_section_master_line(
+        &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_master_line(version, section, text)
     }
 
     pub fn section_page_setup(

@@ -7,22 +7,44 @@ pub(super) struct CapturedBodyPageText {
     tab: Option<DocumentTabId>,
     version: DocumentVersion,
     page: u32,
+    len: usize,
+}
+
+enum PageTextPaste {
+    Plain(jueony_editor_native::BodyPageTextCopyPreview),
+    Weight((DocumentVersion, TextPosition), jueony_editor_native::BodyPageWeightCopyPreview),
+}
+
+impl PageTextPaste {
+    fn text(&self) -> &str {
+        match self {
+            Self::Plain(approval) => approval.text(),
+            Self::Weight(_, approval) => approval.text(),
+        }
+    }
+
+    fn apply(self, preview: &mut Preview) -> std::result::Result<(), DocumentError> {
+        match self {
+            Self::Plain(approval) => preview.paste_reviewed_body_page_text(approval),
+            Self::Weight(target, approval) => preview.paste_reviewed_body_page_weight(target, approval),
+        }
+    }
 }
 
 impl WindowState {
     pub(super) fn capture_body_page_text(&self, hwnd: HWND) {
         self.body_page_text.set(None);
         let captured = self.preview.borrow().capture_body_page_text_source();
-        let Ok((version, page)) = captured else {
+        let Ok((version, page, len)) = captured else {
             return self.set_notice(hwnd, "지원되는 중간 쪽의 일반 본문에 선택 없이 캐럿을 놓으세요.");
         };
         self.body_page_text.set(Some(CapturedBodyPageText {
-            tab: self.active_document_tab(), version, page,
+            tab: self.active_document_tab(), version, page, len,
         }));
         self.set_notice(hwnd, "쪽 본문을 기억했습니다. 같은 문서의 다른 문단에서 앱 전용 삽입 메뉴를 사용하세요.");
     }
 
-    pub(super) fn paste_body_page_text(&self, hwnd: HWND) {
+    pub(super) fn paste_body_page_text(&self, hwnd: HWND, keep_weight: bool) {
         let Some(captured) = self.body_page_text.get() else {
             return self.set_notice(hwnd, "먼저 현재 쪽 본문을 기억하세요.");
         };
@@ -33,11 +55,25 @@ impl WindowState {
             self.body_page_text.set(None);
             return self.set_notice(hwnd, "문서가 바뀌었습니다. 원본 쪽 본문을 다시 기억하세요.");
         }
-        let reviewed = self.preview.borrow().review_body_page_text_paste(captured.version, captured.page);
-        let Ok(approval) = reviewed else {
-            return self.set_notice(hwnd, "표시한 쪽의 다른 일반 본문 문단에 선택 없이 캐럿을 놓으세요.");
+        let reviewed = {
+            let preview = self.preview.borrow();
+            if keep_weight {
+                preview.review_body_page_weight_paste(captured.version, captured.page, captured.len)
+                    .map(|(target, approval)| PageTextPaste::Weight(target, approval))
+            } else {
+                preview.review_body_page_text_paste(captured.version, captured.page).map(PageTextPaste::Plain)
+            }
         };
-        let prompt = format!("{}쪽의 다음 텍스트를 현재 캐럿에 삽입할까요?\n\n{}", captured.page + 1, approval.text());
+        let Ok(approval) = reviewed else {
+            let notice = if keep_weight {
+                "같은 문서의 다른 일반 문단에서만 사용할 수 있으며, 문단 스타일과 글꼴을 확인하고 보통·굵게만 유지할 수 있어야 합니다."
+            } else {
+                "표시한 쪽의 다른 일반 본문 문단에 선택 없이 캐럿을 놓으세요."
+            };
+            return self.set_notice(hwnd, notice);
+        };
+        let action = if keep_weight { "굵기를 유지해 삽입" } else { "삽입" };
+        let prompt = format!("{}쪽의 다음 텍스트를 현재 캐럿에 {action}할까요?\n\n{}", captured.page + 1, approval.text());
         let prompt: Vec<_> = prompt.encode_utf16().chain([0]).collect();
         let answer = unsafe {
             MessageBoxW(Some(hwnd), PCWSTR(prompt.as_ptr()), w!("기억한 쪽 본문 텍스트 삽입"), MB_YESNO | MB_DEFBUTTON2)
@@ -48,7 +84,7 @@ impl WindowState {
         if self.active_document_tab() != captured.tab || self.body_page_text.get() != Some(captured) {
             return self.set_notice(hwnd, "확인한 복사 상태나 문서 탭이 바뀌어 삽입하지 않았습니다.");
         }
-        let result = self.preview.borrow_mut().paste_reviewed_body_page_text(approval);
+        let result = approval.apply(&mut self.preview.borrow_mut());
         if result.is_err() {
             return self.set_notice(hwnd, "확인한 캐럿·쪽·문서가 바뀌어 삽입하지 않았습니다.");
         }
@@ -62,7 +98,7 @@ impl WindowState {
 mod tests {
     use super::*;
     use crate::find_dialog::FindDirection;
-    use jueony_editor_native::{DocumentFormat, Paragraph, open};
+    use jueony_editor_native::{CharacterFormat, DocumentFormat, FontSlant, FontWeight, FormatBodyText, Paragraph, open};
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -102,7 +138,7 @@ mod tests {
         assert!(state.create_document_tab(hwnd, None));
         let source_tab = state.active_document_tab();
         let menu = unsafe { GetSubMenu(GetMenu(hwnd), 1) };
-        for command in [MenuCommand::CaptureBodyPageText, MenuCommand::PasteBodyPageText] {
+        for command in [MenuCommand::CaptureBodyPageText, MenuCommand::PasteBodyPageText, MenuCommand::PasteBodyPageWeight] {
             assert!((0..unsafe { windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount(Some(menu)) })
                 .any(|index| unsafe { GetMenuItemID(menu, index) } == command as u32));
         }
@@ -185,6 +221,71 @@ mod tests {
             };
             assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(original, format).unwrap());
             assert_eq!(std::fs::read(source).unwrap(), bytes);
+
+            let origin = Paragraph { section: 0, index: 1 };
+            let weight = editor.set_body_character_format(FormatBodyText {
+                version: original,
+                range: jueony_editor_native::TextRange { paragraph: origin, bytes: "복사".len().."복사본문".len() },
+                format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+            }).unwrap();
+            let weight_path = scratch.path().join(format!("weight.{suffix}"));
+            let weight_bytes = editor.encode_document(weight, format).unwrap();
+            std::fs::write(&weight_path, &weight_bytes).unwrap();
+            let weight_original = editor.open_file(weight_path.clone()).unwrap();
+            let reload_weight = |path: &std::path::Path| {
+                state.preview.borrow_mut().open_file(path.to_owned()).unwrap();
+                let version = place_caret(state, "복사본문");
+                dispatch(hwnd, MenuCommand::CaptureBodyPageText);
+                assert_eq!(state.body_page_text.get().map(|capture| capture.version), Some(version));
+                place_caret(state, "뒤쪽");
+                version
+            };
+            let command = MenuCommand::PasteBodyPageWeight;
+            let before = reload_weight(&weight_path);
+            answer_for(hwnd, Reply::Cancel, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            answer_for(hwnd, Reply::EditTarget, command);
+            let edited = state.preview.borrow().body_insertion().unwrap().0;
+            assert_eq!(edited.revision, before.revision + 1);
+            dispatch(hwnd, command);
+            assert!(state.preview.borrow().is_current_version(edited));
+
+            let unsupported_draft = editor.open_document(&weight_bytes).unwrap();
+            let unsupported = editor.set_body_character_format(FormatBodyText {
+                version: unsupported_draft,
+                range: jueony_editor_native::TextRange { paragraph: origin, bytes: 0.."복사".len() },
+                format: CharacterFormat { weight: None, slant: Some(FontSlant::Italic) },
+            }).unwrap();
+            let unsupported_path = scratch.path().join(format!("italic.{suffix}"));
+            std::fs::write(&unsupported_path, editor.encode_document(unsupported, format).unwrap()).unwrap();
+            let before = reload_weight(&unsupported_path);
+            dispatch(hwnd, command);
+            assert!(state.preview.borrow().is_current_version(before));
+
+            let before = reload_weight(&weight_path);
+            answer_for(hwnd, Reply::Approve, command);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+            let output = scratch.path().join(format!("weighted-copy.{suffix}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            let destination = Paragraph { section: 0, index: 2 };
+            assert_eq!(editor.paragraph(reopened, destination).unwrap(), "복사본문뒤쪽");
+            for (prefix, expected) in [("", FontWeight::Regular), ("복사", FontWeight::Bold), ("복사본문", FontWeight::Regular)] {
+                let at = TextPosition { paragraph: destination, byte: prefix.len() };
+                assert_eq!(editor.body_character_format_at(reopened, at).unwrap().weight, expected);
+            }
+            let weight_before = editor.page_layout(weight_original, 0..3).unwrap();
+            let after = editor.page_layout(reopened, 0..3).unwrap();
+            assert_eq!(after.total_pages, 3);
+            assert_eq!(&after.pages[..2], &weight_before.pages[..2]);
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                let version = preview.body_insertion().unwrap().0;
+                preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
+            };
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(weight_original, format).unwrap());
+            assert_eq!(std::fs::read(weight_path).unwrap(), weight_bytes);
         }
     }
 
@@ -193,6 +294,10 @@ mod tests {
     }
 
     fn answer(owner: HWND, reply: Reply) {
+        answer_for(owner, reply, MenuCommand::PasteBodyPageText);
+    }
+
+    fn answer_for(owner: HWND, reply: Reply, command: MenuCommand) {
         thread_local! { static REPLY: Cell<Option<Reply>> = const { Cell::new(None) }; }
         unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
             let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
@@ -214,7 +319,7 @@ mod tests {
         }
         REPLY.set(Some(reply));
         assert_ne!(unsafe { SetTimer(Some(owner), 0x375, 30, Some(respond)) }, 0);
-        dispatch(owner, MenuCommand::PasteBodyPageText);
+        dispatch(owner, command);
         let _ = unsafe { KillTimer(Some(owner), 0x375) };
         assert!(REPLY.take().is_none(), "the page text confirmation did not open");
     }

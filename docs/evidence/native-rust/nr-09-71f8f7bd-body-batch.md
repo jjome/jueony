@@ -113,3 +113,19 @@ HWP/HWPX에서 합성 입력의 SHA-256이 모드 간 일치했다. 치환·Undo
 [마우스 휠](../../../apps/editor-native/src/window.rs#L1826)은 현재 용지의 뷰를 스크롤하거나 확대한다. 다른 문서 쪽으로 이동하는 [navigate_document_page](../../../apps/editor-native/src/window.rs#L2271)는 표시 쪽을 바꾸기 전에 `cancel_text_drag`로 앵커가 담긴 드래그를 해제한다. 따라서 마우스를 누른 채 일반 페이지 이동을 거쳐 둘째 쪽에서 드래그를 연장하는 기존 경로에는 두 쪽의 끝점 증거가 함께 남지 않는다. 새 클릭은 새 앵커를 만들며 마우스 캡처가 바뀌어도 드래그가 폐기된다. 단일 쪽 hit-test의 입력 쪽을 따로 보관하는 것만으로는 이 교차 쪽 사례가 성립하지 않는다.
 
 제품 후보는 제출하지 않았다. 키보드·IME·stale 및 지원 밖 경로도 변경하지 않았다. 이 기준에서 새 Win32 실행이나 호출 계측은 하지 않았다. 재현 검토는 위 메시지 분기에서 `begin_text_drag`, `extend_text_drag`, `body_hit`, `set_body_selection`를 읽고 `wheel` 및 `navigate_document_page`의 쪽 이동·캡처 처리를 대조하는 순서다. 기존 격리 8스칼라 프로브의 정합성과 호출 횟수는 위 dd2b6e79 결과에만 해당한다.
+
+## 47baa048 같은 표시 쪽의 8스칼라 Win32 표적
+
+기준 `47baa048922e73b448acf3af8d35a5b032a16133`. [준비 스크립트](nr-09-47baa048-same-page-probe.ps1)는 공식 엔진 `14adbbf83c779371`의 255개 패치 해시를 확인하고, 무시 경로에만 기존 Win32 선택·WM_CHAR 실행기와 실험 분기를 연결한다. 쪽 경계의 앞에서 끝나는 8스칼라 선택을 만들고 양 끝이 같은 표시 쪽에 있는지 확인한다. 정상 Shift 선택과 WM_CHAR를 사용하며, 실험 분기의 지원 범위에는 제어 개체가 없는 일반 본문, 전체 문단에 글자 모양 레코드 하나, 삭제 8스칼라와 삽입 1스칼라만 포함한다. 그 외에는 편집 전에 기준 경로를 고른다. 지역 편집에 진입한 뒤 실패하면 기존 원자 편집이 원복하며 다른 편집 경로를 재시도하지 않는다.
+
+정상 동작의 검증 조건은 다음과 같다. 오프라인 Windows GNU Rust 1.93.1 도구와 검증한 의존 캐시를 사용한다.
+
+```powershell
+$scratch = Join-Path (Get-Location) 'build/rhwp-wrap/nr09-47baa048-replay'
+$source = ./docs/evidence/native-rust/nr-09-47baa048-same-page-probe.ps1 -Scratch $scratch
+cargo test --offline --locked --no-run --jobs 1 --manifest-path "$source/apps/editor-native/Cargo.toml" --target-dir $isolatedCargoTarget --target x86_64-pc-windows-gnu --features native-window-performance,native-isolated-desktop-tests --bin jueony-editor-native native_large_document_baseline
+```
+
+기존 [격리 실행기](nr-09-1fd5fe4f-edit-run.ps1)의 실행 목록을 `'long'` 하나로 제한한다. `JUEONY_NR09_LOCAL_REPLACE` 미설정·설정에서 같은 바이너리를 실행한다. `nr09_snapshot` 행의 형식·경로별 치환/Undo/Redo 파일 해시·전체 재열기 조판 해시·캐럿을 일치시킨다. 부모의 합성 원본 해시 보존도 확인한다. `nr09_begin cross`~`nr09_end cross`는 기존 하니스의 로그 이름을 재사용한 같은 쪽 선택 구간이다. 그 사이의 리플로·재조판·페이지 나누기·캐럿을 세고, local 경로가 선택되었는지 두 경로의 카운트를 대조한다. 동일 글자 모양 레코드 여부는 실험 분기에서 확인한다. 표시 쪽은 하니스의 fixture 검증 조건이며 이 스크립트의 실험 분기를 일반 제품의 자격 판정으로 사용할 수 없다.
+
+가용 물리 메모리가 2,964,984 KiB에서 1,014,016 KiB까지 줄었고 다른 Cargo 2개 및 rustc 6개가 관측돼 빌드와 실행은 보류했다. 새 제품 경로나 시간 개선률을 제출하지 않았다.

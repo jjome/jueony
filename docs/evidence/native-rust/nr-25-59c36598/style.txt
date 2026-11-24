@@ -1,0 +1,14 @@
+New document window: Jueony
+Window capture: new-style-typed.png
+Body search returned; command 1515 enabled=True.
+Window capture: new-style-selected.png
+Native menu mode verified and highlighted style item invoked.
+Window capture: new-style-dialog.png
+The installed GUI saved the new style as HWPX.
+The installed CLI produced the HWP reopen input.
+Window capture: new-style-reopened-hwp.png
+PASS hwp reopened in the installed editor and retained the new style declaration and body.
+Window capture: new-style-reopened-hwpx.png
+PASS hwpx reopened in the installed editor and retained the new style declaration and body.
+PASS new paragraph style dialog opened.
+PASS installed package hashes preserved.

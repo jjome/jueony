@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly)
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms','Recovery')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly,[switch]$SaveNewStyle)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -153,6 +153,30 @@ function Copy-TestFixture([string]$Source,[string]$Leaf) {
     [IO.File]::Copy($Source,$target)
     return $target
 }
+function Read-HwpxEntry([string]$Path,[string]$Entry) {
+    $zip = [IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $reader = [IO.StreamReader]::new($zip.GetEntry($Entry).Open())
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally { $zip.Dispose() }
+}
+function Write-RecoveryFixture([string]$Folder,[string]$Document,[uint64]$Id) {
+    $null = New-Item -Path $Folder -ItemType Directory -Force
+    $key = '0123456789ABCDEFGHIJKLMN'
+    $path = Join-Path $Folder "draft-$key.snapshot"
+    $payload = [IO.File]::ReadAllBytes($Document)
+    $header = [byte[]]::new(60)
+    [Text.Encoding]::ASCII.GetBytes('JUEONYRC').CopyTo($header,0)
+    $header[8] = 1
+    $header[10] = 2
+    [Text.Encoding]::ASCII.GetBytes($key).CopyTo($header,12)
+    [BitConverter]::GetBytes($Id).CopyTo($header,36)
+    [BitConverter]::GetBytes([uint64]7).CopyTo($header,44)
+    [BitConverter]::GetBytes([uint64]$payload.Length).CopyTo($header,52)
+    $digest = [Security.Cryptography.SHA256]::HashData([byte[]]($header + $payload))
+    [IO.File]::WriteAllBytes($path,[byte[]]($header + $digest + $payload))
+    Get-FileHash -LiteralPath $path
+}
 if ($Mode -eq 'NewStyle') {
     $editor = Start-TestProcess $install.EditorExecutable @() $scratch
     try {
@@ -197,12 +221,78 @@ if ($Mode -eq 'NewStyle') {
             throw
         }
         Save-WindowEvidence $dialog 'new-style-dialog'
-        End-Dialog $dialog 2
+        if ($SaveNewStyle) {
+            $label = '설치 새 문서 스타일'
+            Set-DialogValue $dialog $label
+            $saved = [IO.Path]::Combine($scratch,'new-style.hwpx')
+            Save-TestDocument $window $editor $saved
+            Write-Host 'The installed GUI saved the new style as HWPX.'
+            foreach ($format in $Formats) {
+                $output = [IO.Path]::Combine($scratch,"new-style.$format")
+                if ($format -eq 'hwp') {
+                    $null = & $install.CommandLineExecutable convert $saved $output
+                    if ($LASTEXITCODE) { throw 'The installed CLI could not convert the style document to HWP.' }
+                    Write-Host 'The installed CLI produced the HWP reopen input.'
+                }
+                $inspection = & $install.CommandLineExecutable inspect $output
+                if ($LASTEXITCODE -or ($inspection | ConvertFrom-Json).format -cne $format) { throw "Could not reopen $format style document." }
+                $xmlCopy = $output
+                if ($format -eq 'hwp') {
+                    $xmlCopy = [IO.Path]::Combine($scratch,'new-style-from-hwp.hwpx')
+                    $null = & $install.CommandLineExecutable convert $output $xmlCopy
+                    if ($LASTEXITCODE) { throw 'Could not inspect style stored in HWP.' }
+                }
+                if (!(Read-HwpxEntry $xmlCopy 'Contents/header.xml').Contains($label) -or
+                    !(Read-HwpxEntry $xmlCopy 'Contents/section0.xml').Contains('ABC')) {
+                    throw "Saved $format document did not preserve the style and body."
+                }
+                $before = (Get-FileHash -LiteralPath $output).Hash
+                Use-Editor $output { param($reopened,$reopenedWindow) Save-WindowEvidence $reopenedWindow "new-style-reopened-$format" }
+                if ((Get-FileHash -LiteralPath $output).Hash -cne $before) { throw "Reopening changed the $format output." }
+                "PASS $format reopened in the installed editor and retained the new style declaration and body."
+            }
+        } else { End-Dialog $dialog 2 }
         'PASS new paragraph style dialog opened.'
     } finally { Stop-TestProcess $editor; $editor.Dispose() }
     $null = & "$run/kit/Package-NativeEditor.ps1" -VerifyDirectory $install.Directory -ExpectedManifestSha256 $receipt.ManifestSha256
     'PASS installed package hashes preserved.'
     return
+} elseif ($Mode -eq 'Recovery') {
+    $source = (Resolve-Path "$PSScriptRoot/fixtures/business-form.docx").Path
+    $originals += Get-FileHash -LiteralPath $source
+    $seed = [IO.Path]::Combine($scratch,'recovery-seed.hwpx')
+    $null = & $install.CommandLineExecutable import-docx --accept-text-loss $source $seed $originals[0].Hash.ToLowerInvariant()
+    if ($LASTEXITCODE) { throw 'Could not import the recovery seed.' }
+    $seedHash = (Get-FileHash -LiteralPath $seed).Hash.ToLowerInvariant()
+    $workspaces = (New-Item (Join-Path $profile 'Jueony/Workspaces') -ItemType Directory -Force).FullName
+    $workspaceStore = Join-Path $workspaces 'workspaces.json'
+    $snapshotRoot = Join-Path $profile 'Jueony/NativeRecovery'
+    $snapshots = foreach ($id in 1,3) {
+        $draft = [IO.Path]::Combine($scratch,"workspace-$id.hwpx")
+        $null = & $install.CommandLineExecutable replace-copy --approve $seed $draft $seedHash 0 0 'CITE-48000 WORD-FIRST' "WORKSPACE-$id"
+        if ($LASTEXITCODE) { throw "Could not prepare workspace $id recovery body." }
+        Write-RecoveryFixture (Join-Path $snapshotRoot "workspace-$id") $draft $id
+    }
+    foreach ($id in 1,3) {
+        ('{"schema":1,"state":{"revision":1,"next_id":5,"active_workspace":ID,"workspaces":[{"id":1,"name":"합성 A","active_thread":2,"threads":[{"id":2,"title":"A","messages":[]}]},{"id":3,"name":"합성 B","active_thread":4,"threads":[{"id":4,"title":"B","messages":[]}]}]}}').Replace('ID',"$id") |
+            Set-Content -LiteralPath $workspaceStore -Encoding utf8NoBOM
+        $editor = Start-TestProcess $install.EditorExecutable @() $scratch
+        try {
+            $prompt = Wait-EditorWindow $editor 'Jueony 자동 복구'
+            $owner = [JueonyPortableQa.Menu]::Owner($prompt)
+            if ($owner -eq [IntPtr]::Zero) { throw 'Workspace recovery prompt has no owner.' }
+            Save-WindowEvidence $prompt "workspace-$id-recovery-prompt"
+            End-Dialog $prompt 6
+            $output = [IO.Path]::Combine($scratch,"restored-workspace-$id.hwpx")
+            Save-TestDocument $owner $editor $output
+            $other = if ($id -eq 1) { 3 } else { 1 }
+            $body = Read-HwpxEntry $output 'Contents/section0.xml'
+            if (!$body.Contains("WORKSPACE-$id") -or $body.Contains("WORKSPACE-$other")) { throw 'Workspace recovery isolation failed.' }
+            if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) { throw 'Recovery editor did not close normally.' }
+            if (Compare-Object $snapshots (Get-FileHash -LiteralPath $snapshots.Path) -Property Path,Hash) { throw 'A seeded recovery snapshot changed.' }
+            "PASS workspace $id restored its own body and both fixture hashes were preserved."
+        } finally { Stop-TestProcess $editor; $editor.Dispose() }
+    }
 } elseif ($Mode -eq 'Style') {
     if (!$StyleFixture) { $StyleFixture = "$root/build/nr25/main-837175fd/import-retry/docx.hwpx" }
     $source = (Resolve-Path -LiteralPath $StyleFixture).Path

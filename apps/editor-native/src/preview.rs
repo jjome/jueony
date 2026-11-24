@@ -850,16 +850,19 @@ impl Preview {
 
     pub(crate) fn text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
         captured.paragraph == 0
-            && self.page().is_some_and(|page| {
-                let mut matching = page.text_boxes.iter().filter(|text_box| text_box.owner == captured.owner);
-                matches!((matching.next(), matching.next()), (Some(text_box), None) if text_box.restorable_selection)
-            })
+            && self.page_has_unique_restorable_text_box(captured.owner)
             && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
+    fn page_has_unique_restorable_text_box(&self, owner: BodyObjectAddress) -> bool {
+        self.page().is_some_and(|page| {
+            let mut matching = page.text_boxes.iter().filter(|text_box| text_box.owner == owner);
+            matches!((matching.next(), matching.next()), (Some(text_box), None) if text_box.restorable_selection)
+        })
+    }
+
     fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
-        self.page().is_some_and(|page| page.index == 0 && matches!(page.text_boxes.as_slice(), [item]
-            if item.owner == owner && item.restorable_selection))
+        self.page().is_some_and(|page| page.index == 0) && self.page_has_unique_restorable_text_box(owner)
     }
 
     pub(crate) fn remember_draft_text_box(
@@ -3537,6 +3540,8 @@ impl Preview {
         if let Some(selection) = snapshot.text_box_selection() {
             let owner = selection.owner();
             if self.supports_draft_text_box(owner)
+                && (snapshot.has_verified_integrity_envelope()
+                    || self.page().is_some_and(|page| page.text_boxes.len() == 1))
                 && self.editor.body_object_text(self.version, owner, BodyObjectStory::TextBox, 0)
                     .is_ok_and(|text| selection.restore(owner, text).is_some())
             {

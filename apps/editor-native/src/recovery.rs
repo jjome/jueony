@@ -46,7 +46,7 @@ impl fmt::Display for DraftRecoveryError {
 
 impl std::error::Error for DraftRecoveryError {}
 
-pub struct DraftSnapshot(RecoverySnapshot);
+pub struct DraftSnapshot(RecoverySnapshot, bool);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftRecoveryMetadata {
@@ -116,7 +116,9 @@ impl DraftRecovery {
     }
 
     pub fn read(&self, id: &DraftId) -> Result<Option<DraftSnapshot>, DraftRecoveryError> {
-        self.store.read(&id.0).map(|snapshot| snapshot.map(DraftSnapshot)).map_err(DraftRecoveryError)
+        self.store.read_with_integrity(&id.0)
+            .map(|snapshot| snapshot.map(|(snapshot, verified)| DraftSnapshot(snapshot, verified)))
+            .map_err(DraftRecoveryError)
     }
 
     pub fn publish(&self, previous: Option<&DraftId>, snapshot: &DraftSnapshot) -> Result<DraftId, DraftRecoveryError> {
@@ -141,11 +143,12 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }))
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, false))
     }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;
+        self.1 = false;
         self
     }
 
@@ -155,11 +158,17 @@ impl DraftSnapshot {
 
     pub fn with_metadata(mut self, metadata: DraftRecoveryMetadata) -> Self {
         self.0.metadata = Some(metadata);
+        self.1 = false;
         self
     }
 
     pub fn metadata(&self) -> Option<&DraftRecoveryMetadata> {
         self.0.metadata.as_ref()
+    }
+
+    /// Whether the snapshot was read from an intact v3 recovery envelope.
+    pub fn has_verified_integrity_envelope(&self) -> bool {
+        self.1
     }
 
     pub fn format(&self) -> DocumentFormat {

@@ -195,14 +195,21 @@ impl RecoveryStore {
         Ok(drafts.into_iter().map(|(_, id)| id).collect())
     }
 
-    /// Returns verified bytes as an unbound draft.
+    #[cfg(test)]
     pub(crate) fn read(&self, id: &RecoveryId) -> Result<Option<RecoverySnapshot>, RecoveryError> {
+        Ok(self.read_with_integrity(id)?.map(|(snapshot, _)| snapshot))
+    }
+
+    /// Returns verified bytes as an unbound draft and identifies the integrity envelope.
+    pub(crate) fn read_with_integrity(
+        &self, id: &RecoveryId,
+    ) -> Result<Option<(RecoverySnapshot, bool)>, RecoveryError> {
         let path = self.entry_path(id);
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
-        Ok(Some(RecoverySnapshot { version: record.version, format: record.format,
-            bytes, text_box: record.text_box, metadata: record.metadata }))
+        Ok(Some((RecoverySnapshot { version: record.version, format: record.format,
+            bytes, text_box: record.text_box, metadata: record.metadata }, record.schema == INTEGRITY_SCHEMA)))
     }
 
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.

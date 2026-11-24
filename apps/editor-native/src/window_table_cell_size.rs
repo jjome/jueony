@@ -459,6 +459,18 @@ mod tests {
     }
 
     fn replace_table_dimension(bytes: &[u8], attribute: &str, length: u32) -> Vec<u8> {
+        rewrite_table_fixture(bytes, |mut xml| {
+            let table = xml.find("<hp:tbl ").unwrap();
+            let size = table + xml[table..].find("<hp:sz ").unwrap();
+            let key = format!(" {attribute}=\"");
+            let start = size + xml[size..].find(&key).unwrap() + key.len();
+            let end = start + xml[start..].find('"').unwrap();
+            xml.replace_range(start..end, &length.to_string());
+            xml
+        })
+    }
+
+    fn rewrite_table_fixture(bytes: &[u8], rewrite: impl Fn(String) -> String) -> Vec<u8> {
         use std::io::{Cursor, Read, Write};
         use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
         let mut source = ZipArchive::new(Cursor::new(bytes)).unwrap();
@@ -471,18 +483,30 @@ mod tests {
             let mut data = Vec::new();
             entry.read_to_end(&mut data).unwrap();
             if name == "Contents/section0.xml" {
-                let mut xml = String::from_utf8(data).unwrap();
-                let table = xml.find("<hp:tbl ").unwrap();
-                let size = table + xml[table..].find("<hp:sz ").unwrap();
-                let key = format!(" {attribute}=\"");
-                let start = size + xml[size..].find(&key).unwrap() + key.len();
-                let end = start + xml[start..].find('"').unwrap();
-                xml.replace_range(start..end, &length.to_string());
-                data = xml.into_bytes();
+                data = rewrite(String::from_utf8(data).unwrap()).into_bytes();
             }
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    fn repeat_first_two_rows_in_merged_fixture(bytes: &[u8]) -> Vec<u8> {
+        rewrite_table_fixture(bytes, |mut xml| {
+            let parsed = roxmltree::Document::parse(&xml).unwrap();
+            let table = parsed.descendants().find(|node| node.has_tag_name(
+                ("http://www.hancom.co.kr/hwpml/2011/paragraph", "tbl"))).unwrap();
+            let mut edits = vec![(table.attribute_node("pageBreak").unwrap().range_value(), "CELL"),
+                (table.attribute_node("repeatHeader").unwrap().range_value(), "1")];
+            for cell in table.descendants().filter(|node| node.tag_name().name() == "tc") {
+                let address = cell.children().find(|node| node.tag_name().name() == "cellAddr").unwrap();
+                if address.attribute("rowAddr").unwrap().parse::<u16>().unwrap() < 2 {
+                    edits.push((cell.attribute_node("header").unwrap().range_value(), "1"));
+                }
+            }
+            edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+            for (range, value) in edits { xml.replace_range(range, value); }
+            xml
+        })
     }
 
     #[test]
@@ -733,6 +757,134 @@ mod tests {
                 }
                 assert_eq!(reader.page_layout(saved, 0..1).unwrap().pages[0].tables, edited.tables);
                 assert_eq!(std::fs::read(input).unwrap(), original);
+            }
+        });
+    }
+
+    #[test]
+    fn native_n007_repeated_row_menu_uses_current_table_and_preserves_history() {
+        use super::super::window_tabs_test::click_owned_table_cell;
+        use jueony_editor_native::{TablePageBreak, TablePagination, open};
+
+        on_test_desktop("N007RepeatedRowMenu", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let at = TextPosition { paragraph, byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let body = editor.paste_body(blank, at, at, "\n별도 본문").unwrap().version;
+            let created = editor.insert_table_with_width(body, at, 4, 2, PageLength(18000)).unwrap();
+            let table = created.table;
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let texts = [["제목 A", "제목 B"], ["제목 C", "제목 D"], ["본문 A", "본문 B"], ["본문 C", "본문 D"]];
+            let mut version = created.version;
+            for (row, cells) in texts.iter().enumerate() {
+                for (column, text) in cells.iter().enumerate() {
+                    version = editor.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph: cell(row as u16, column as u16), bytes: 0..0 },
+                        replacement: text,
+                    }).unwrap().version;
+                }
+            }
+            let plain = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+            let heading = TablePagination { page_break: TablePageBreak::Row, header_rows: 2, repeat_header: true };
+            let repeated = editor.set_table_pagination(version, table, heading).unwrap();
+            let repeated_bytes = editor.encode_document(repeated, DocumentFormat::Hwpx).unwrap();
+            let multi = editor.open_document(&repeated_bytes).unwrap();
+            let other_anchor = (1..=4).map(|index| Paragraph { section: 0, index })
+                .find(|&p| editor.paragraph(multi, p) == Ok("별도 본문")).unwrap();
+            let multi = editor.insert_table_with_width(multi, TextPosition { paragraph: other_anchor, byte: 0 },
+                1, 2, PageLength(14000)).unwrap();
+            let mut merged = Vec::new();
+            for (start, end) in [((0, 0), (0, 1)), ((1, 0), (2, 0))] {
+                let plain = editor.open_document(&plain).unwrap();
+                let span = editor.edit_table_span(plain, table, TableSpanEdit::Merge { start, end }).unwrap();
+                let bytes = editor.encode_document(span, DocumentFormat::Hwpx).unwrap();
+                merged.push(editor.open_document(&repeat_first_two_rows_in_merged_fixture(&bytes)).unwrap());
+            }
+            let menu = MenuCommand::DeleteTableRow;
+            let current = || {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                (version, page.clone())
+            };
+            let reject = || {
+                assert!(!edit_menu_enabled(hwnd, menu));
+                let before = current();
+                command(hwnd, menu);
+                assert_eq!(current(), before);
+            };
+            let load = |editor: &mut jueony_editor_native::Jueony, version, format, ext, name| {
+                let path = scratch.path().join(format!("{name}.{ext}"));
+                let bytes = editor.encode_document(version, format).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                (path, bytes)
+            };
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (index, &fixture) in merged.iter().enumerate() {
+                    let (source, bytes) = load(&mut editor, fixture, format, ext, if index == 0 { "horizontal" } else { "vertical" });
+                    let stored = editor.open_file(source.clone()).unwrap();
+                    assert_eq!(editor.table_pagination(stored, table).unwrap(), heading);
+                    assert_eq!(current().1.merged_cells.len(), 1);
+                    click_table_cell(&window, 0, 0, index == 0);
+                    reject();
+                    click_table_cell(&window, 2, 1, false);
+                    reject();
+                    assert!(std::fs::read(source).unwrap() == bytes);
+                }
+                let (source, bytes) = load(&mut editor, multi.version, format, ext, "multiple");
+                click_owned_table_cell(&window, table, 0, 0);
+                reject();
+                click_owned_table_cell(&window, table, 2, 0);
+                assert!(edit_menu_enabled(hwnd, menu));
+                click_owned_table_cell(&window, multi.table, 0, 0);
+                reject();
+                assert!(std::fs::read(source).unwrap() == bytes);
+
+                for (row, name) in [(0, "first-title"), (2, "first-body")] {
+                    let (source, bytes) = load(&mut editor, repeated, format, ext, name);
+                    click_table_cell(&window, 1, 0, false);
+                    reject();
+                    click_table_cell(&window, row, 0, false);
+                    assert!(edit_menu_enabled(hwnd, menu), "{format:?}, row {row}");
+                    let before = current();
+                    command(hwnd, menu);
+                    let after = current();
+                    assert_eq!(after.0.revision, before.0.revision + 1, "{:?}", state.preview.borrow().notice());
+                    assert_eq!(after.1.table_cells.len(), 6);
+                    if row == 0 {
+                        click_table_cell(&window, 0, 0, false);
+                        reject();
+                    }
+                    command(hwnd, MenuCommand::Undo);
+                    let undone = current();
+                    assert_eq!(undone.1, before.1);
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(current(), undone);
+                    command(hwnd, MenuCommand::Redo);
+                    assert_eq!(current().1, after.1);
+                    let output = scratch.path().join(format!("{name}-copy.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let saved = editor.open_file(output.clone()).unwrap();
+                    assert_eq!(editor.table_pagination(saved, table).unwrap(),
+                        TablePagination { header_rows: if row == 0 { 1 } else { 2 }, ..heading });
+                    for (index, (_, values)) in texts.iter().enumerate().filter(|(index, _)| *index != usize::from(row)).enumerate() {
+                        for (column, expected) in values.iter().enumerate() {
+                            assert_eq!(editor.cell_paragraph(saved, cell(index as u16, column as u16)).unwrap(), *expected);
+                        }
+                    }
+                    state.open_document_path(hwnd, output);
+                    assert_eq!(current().1, after.1);
+                    assert!(std::fs::read(source).unwrap() == bytes);
+                    println!("{format:?} {name}: WM_COMMAND, same-format reopen and one Undo/Redo");
+                }
             }
         });
     }

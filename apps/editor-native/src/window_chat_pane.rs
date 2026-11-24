@@ -524,6 +524,17 @@ mod tests {
         }
     }
 
+    fn send_current_dpi(owner: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED;
+        let mut suggested = RECT::default();
+        unsafe { GetWindowRect(owner, &mut suggested).unwrap(); }
+        let dpi = dpi(owner) as usize;
+        unsafe {
+            SendMessageW(owner, WM_DPICHANGED, Some(WPARAM(dpi | (dpi << 16))),
+                Some(LPARAM(&suggested as *const RECT as isize)));
+        }
+    }
+
     #[test]
     fn native_chat_pane_width_keyboard_mouse_and_restart() {
         window_tabs_test::on_worker_desktop(CASE, || {
@@ -532,6 +543,8 @@ mod tests {
             let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
             let mut store = WorkspaceStore::open(&workspaces).unwrap();
             store.apply(WorkspaceCommand::CreateWorkspace { name: "격리 너비 검수" }).unwrap();
+            let workspace_snapshot = workspaces.join("workspaces.json");
+            let workspace_bytes = std::fs::read(&workspace_snapshot).unwrap();
             let window = Window::create().unwrap();
             let state = &window.state;
             let owner = window.hwnd;
@@ -591,12 +604,25 @@ mod tests {
             assert_eq!(std::fs::read_to_string(profile.join(WIDTH_FILE)).unwrap().trim(), desired.to_string());
 
             resize(owner, 430);
+            send_current_dpi(owner);
             assert!(!unsafe { IsWindowVisible(controls.splitter).as_bool() });
             assert_eq!(state.document_client_size(owner).unwrap().width, client_size(owner).unwrap().width);
             resize(owner, 1050);
             assert!(unsafe { IsWindowVisible(controls.splitter).as_bool() });
             assert_eq!(state.chat_pane.width.get(), desired);
             assert_eq!(unsafe { GetFocus() }, owner);
+            send_current_dpi(owner);
+            assert!(state.focus_chat_splitter(owner));
+            focus_menu(owner);
+            assert!(focused_menu(owner));
+            assert_eq!(unsafe { GetFocus() }, owner);
+            assert_eq!(state.document_client_size(owner).unwrap().width, client_size(owner).unwrap().width);
+            send_current_dpi(owner);
+            focus_menu(owner);
+            assert!(!focused_menu(owner));
+            assert_eq!(unsafe { GetFocus() }, owner);
+            unsafe { GetWindowRect(controls.transcript, &mut rect).unwrap(); }
+            assert_eq!(rect.right - rect.left, scale(desired, dpi(owner)));
             key(owner, VK_F6.0);
             assert_eq!(unsafe { GetFocus() }, controls.splitter);
             let mut keyboard = [0; 256];
@@ -635,6 +661,7 @@ mod tests {
             let output = String::from_utf8_lossy(&child.stdout);
             assert!(child.status.success() && output.contains("1 passed"),
                 "{output} {}", String::from_utf8_lossy(&child.stderr));
+            assert_eq!(std::fs::read(workspace_snapshot).unwrap(), workspace_bytes);
         });
     }
 

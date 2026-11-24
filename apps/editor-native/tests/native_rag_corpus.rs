@@ -554,3 +554,48 @@ fn question_search_quantity_evidence_variants() {
     assert_eq!((top1, evidence, false_positives, unrelated_code_hits), (2, 2, 0, 0));
     println!("{}", json!({"quantity_top1":top1, "quantity_evidence":evidence, "quantity_false_positives":false_positives, "quantity_code_hits":unrelated_code_hits}));
 }
+
+#[test]
+fn question_search_same_date_editions_and_ancillary_answer_controls() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 개정본 평가" }).unwrap();
+    let mut refs = TemporaryReferences::new(&mut store).unwrap();
+    let docs = [
+        ("policy-v2.md", "발행일: 2026-10-01 | 버전: 2 | 상태: superseded\n수장고 보존 용기 교체 신청 마감일은 2026-10-17이다."),
+        ("policy-v3.md", "발행일: 2026-10-01 | 버전: 3\n수장고 보존 용기 교체 신청 마감일은 2026-10-24이다."),
+        ("internal-note.txt", "비공식 보조 메모\n온실 배수 점검 신청 마감일은 2026-10-24이다."),
+    ];
+    let ids: Vec<_> = docs.into_iter().map(|(name, contents)| {
+        let path = scratch.path().join(name);
+        fs::write(&path, contents).unwrap();
+        refs.attach(&mut store, &path).unwrap()
+    }).collect();
+    let cases = [
+        ("latest", "수장고 보존 용기 교체 최신 신청 마감일", &[0, 2, 1][..], Some(("policy-v3.md", "2026-10-24"))),
+        ("historical", "수장고 보존 용기 교체 구본 신청 마감일", &[1, 2, 0][..], Some(("policy-v2.md", "2026-10-17"))),
+        ("selected-only", "수장고 보존 용기 교체 신청 마감일", &[1][..], Some(("policy-v3.md", "2026-10-24"))),
+        ("ancillary-only", "수장고 보존 용기 교체 신청 마감일", &[2][..], None),
+        ("missing-clause", "수장고 보존 용기 폐기 비용 상한", &[0, 1, 2][..], None),
+    ];
+    let mut results = Vec::new();
+    for (case, query, chosen, expected) in cases {
+        let selected: Vec<_> = chosen.iter().map(|&index| ids[index]).collect();
+        let found = refs.find_question(&mut store, &selected, query).unwrap();
+        let rows: Vec<_> = found.citations.iter().map(|citation| refs.read_citation(&mut store, citation).unwrap()).collect();
+        let first = rows.first().copied();
+        let hit = match expected {
+            Some((name, excerpt)) => first.is_some_and(|(label, text)| label == name && text.contains(excerpt)),
+            None => first.is_none(),
+        };
+        println!("{}", json!({"edition_control":case, "top1":first, "hits":rows.len(), "correct":hit}));
+        results.push(hit);
+    }
+    let literal = refs.find(&mut store, &[ids[2], ids[1]], "2026-10-24").unwrap();
+    let literal: Vec<_> = literal.citations.iter().map(|citation| refs.read_citation(&mut store, citation).unwrap()).collect();
+    assert_eq!(literal, [("internal-note.txt", "2026-10-24"), ("policy-v3.md", "2026-10-24")]);
+    let false_positives = results[3..].iter().filter(|&&hit| !hit).count();
+    println!("{}", json!({"latest_top1":results[0], "historical_top1":results[1],
+        "selected_evidence_top1":results[2], "no_answer_false_positives":false_positives, "no_answer_cases":2}));
+    assert_eq!(results, [true; 5]);
+}

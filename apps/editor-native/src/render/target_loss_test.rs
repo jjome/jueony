@@ -33,6 +33,12 @@ pub(super) fn sampling_properties(properties: D2D1_RENDER_TARGET_PROPERTIES) -> 
 }
 
 impl TargetProbe {
+    pub(super) fn for_points(points: Vec<(i32, i32)>) -> Self {
+        Self { inject_after_draw: None, points, pixels: Vec::new(), successful_samples: 0 }
+    }
+
+    pub(super) fn pixels(&self) -> &[u32] { &self.pixels }
+
     pub(super) fn sample(&mut self, target: &ID2D1HwndRenderTarget) -> Result<()> {
         let interop: ID2D1GdiInteropRenderTarget = target.cast()?;
         let dc = unsafe { interop.GetDC(D2D1_DC_INITIALIZE_MODE_COPY)? };
@@ -90,7 +96,7 @@ fn check_recreation() {
     let frame = Frame {
         view, sheet, document_page: Some(&document), notice: None, focused: true,
         caret: Some(TextCaret { position: BODY.encode_utf16().count() as i32, source }),
-        anchor: None, preedit: None, search: &[], cell_block: &[],
+        anchor: None, preedit: None, search: &[], cell_block: &[], selected_equation: None,
     };
 
     let pixel = |dip: f32| (dip * scale).floor() as i32;

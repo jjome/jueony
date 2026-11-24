@@ -457,6 +457,8 @@ mod tests {
             (1559, MenuCommand::DeleteBodyMemo),
             (1565, MenuCommand::AddFootnote),
             (1566, MenuCommand::SectionLineNumbers),
+            (1567, MenuCommand::FindBodyBookmark),
+            (1572, MenuCommand::SectionPageBorderPolicy),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

@@ -726,3 +726,27 @@ fn page_crossing_overlap_with_metadata_loss_keeps_the_source_and_existing_target
     assert_eq!(Sha256::digest(fs::read(source).unwrap()), source_hash);
     assert_eq!(Sha256::digest(fs::read(target).unwrap()), Sha256::digest(existing));
 }
+
+#[test]
+fn intersecting_hwp_bound_save_and_save_as_keep_page_owners() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut author = open();
+    let seed = author.open_document(OVERLAP).unwrap();
+    let bytes = author.encode_document(seed, DocumentFormat::Hwp).unwrap();
+    let source = scratch.path().join("intersecting.hwp");
+    let copy = scratch.path().join("intersecting-copy.hwp");
+    fs::write(&source, &bytes).unwrap();
+    let mut editor = open();
+    let version = editor.open_file(source.clone()).unwrap();
+    let expected = document_structure(&editor, version);
+    assert_page_overlap(&expected);
+    assert_eq!(editor.save_document(version).unwrap().path, source);
+    let saved = fs::read(&source).unwrap();
+    assert_eq!(reopen_structure(&source), expected);
+    assert_eq!(editor.save_new_file(version, copy.clone()).unwrap().path, copy);
+    assert_eq!(fs::read(&source).unwrap(), saved);
+    assert_eq!(fs::read(&copy).unwrap(), saved);
+    assert_eq!(reopen_structure(&copy), expected);
+    println!("intersecting HWP frames (hundredths of DIP): {:?}; saved SHA-256 {:x}",
+        expected[0].tables, Sha256::digest(&saved));
+}

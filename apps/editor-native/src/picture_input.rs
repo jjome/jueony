@@ -58,3 +58,65 @@ pub(crate) fn inline_dimensions(png: &[u8], setup: SectionPageSetup) -> Result<(
     let length = |value| PageLength((f64::from(value) * scale).floor().max(1.0) as u32);
     Ok((length(natural_width), length(natural_height)))
 }
+
+/// Accept only fixed-drive regular files; reject links before opening and
+/// compare the opened handle to the selected path before reading any bytes.
+pub(crate) fn read_local_background_png(path: &Path) -> Result<Vec<u8>, DocumentError> {
+    use std::os::windows::io::AsRawHandle;
+    use std::path::{Component, Prefix};
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::Foundation::HANDLE;
+
+    const MAX_BYTES: u64 = 1024 * 1024;
+    const DRIVE_FIXED: u32 = 3;
+    windows::core::link!("kernel32.dll" "system" fn GetDriveTypeW(root: PCWSTR) -> u32);
+    windows::core::link!("kernel32.dll" "system" fn GetFinalPathNameByHandleW(file: HANDLE, buffer: PWSTR, len: u32, flags: u32) -> u32);
+    let invalid = DocumentError::InvalidImage;
+    let mut parts = path.components();
+    let Some(Component::Prefix(prefix)) = parts.next() else { return Err(invalid) };
+    let Prefix::Disk(letter) = prefix.kind() else { return Err(invalid) };
+    if parts.next() != Some(Component::RootDir) || !parts.all(|part| {
+        matches!(part, Component::Normal(name) if name.to_str().is_some_and(|name| !name.contains(':')))
+    }) {
+        return Err(invalid);
+    }
+    let drive = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+    if unsafe { GetDriveTypeW(PCWSTR(drive.as_ptr())) } != DRIVE_FIXED {
+        return Err(invalid);
+    }
+    let ancestors: Vec<_> = path.ancestors().collect();
+    for ancestor in ancestors.into_iter().rev() {
+        let stat = std::fs::symlink_metadata(ancestor).map_err(|_| invalid)?;
+        if stat.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(invalid);
+        }
+    }
+    let file = OpenOptions::new().read(true).share_mode(1).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path).map_err(|_| invalid)?;
+    let stat = file.metadata().map_err(|_| invalid)?;
+    if !stat.is_file() || stat.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(invalid);
+    }
+    let mut actual = vec![0u16; 32768];
+    let size = unsafe {
+        GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), PWSTR(actual.as_mut_ptr()), actual.len() as u32, 0)
+    } as usize;
+    if size == 0 || size >= actual.len() {
+        return Err(invalid);
+    }
+    let actual = String::from_utf16(&actual[..size]).map_err(|_| invalid)?;
+    let exact = actual.strip_prefix(r"\\?\").zip(path.to_str())
+        .is_some_and(|(actual, requested)| actual.eq_ignore_ascii_case(&requested.replace('/', r"\")));
+    if !exact {
+        return Err(invalid);
+    }
+    if stat.len() > MAX_BYTES {
+        return Err(DocumentError::ImageLimit);
+    }
+    let mut bytes = Vec::with_capacity(stat.len() as usize);
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|_| invalid)?;
+    if bytes.len() as u64 != stat.len() {
+        return Err(invalid);
+    }
+    Ok(bytes)
+}

@@ -43,7 +43,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 619 | 622 | 630 | 631 | 632 | 633 | 634) {
+            if matches!(command, 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -530,6 +530,100 @@ fn native_cell_recording_replays_in_both_formats_and_rejects_complex_cell() {
             assert_eq!(version(), undone);
             assert_eq!(std::fs::read(source).unwrap(), baseline);
             assert_eq!(macros.load_recording(workspace, name).unwrap(), Some(saved_record));
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_center_paragraph_recipe_replays_with_one_undo() {
+    use jueony_editor_native::{ParagraphAlignment, macro_recipe::MacroRecipeError, macro_replay::ReplayError};
+
+    on_test_desktop("RecordedParagraph", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let command = |menu| unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); };
+        let run = |button, accept: Option<bool>| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", button)]);
+            if let Some(accept) = accept {
+                steps.push_back(("문단 가운데 정렬 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, Some((scratch.path().join("unexpected.hwpx"), true)), false);
+        };
+        let version = || window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = "문단 정의";
+            macros.save(workspace, name, "전", "후").unwrap();
+            let mut editor = jueony_editor_native::open();
+            let fixture = |editor: &mut jueony_editor_native::Jueony, file: &str, text: &str| {
+                let blank = editor.create_document().unwrap();
+                let version = editor.replace_text(ReplaceText {
+                    version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap();
+                let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Left).unwrap();
+                let path = scratch.path().join(format!("{file}.{ext}"));
+                editor.save_new_file(version, path.clone()).unwrap();
+                path
+            };
+            let source = fixture(&mut editor, "source", "정렬 대상");
+            let wrong = fixture(&mut editor, "wrong", "다른 문단");
+            let baseline = std::fs::read(&source).unwrap();
+            let twin = scratch.path().join(format!("twin.{ext}"));
+            std::fs::write(&twin, &baseline).unwrap();
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            let initial = version();
+            run(635, Some(false));
+            assert!(macros.load_recording(workspace, name).unwrap().is_none());
+            run(635, Some(true));
+            let record = macros.load_recording(workspace, name).unwrap().unwrap();
+            assert_eq!(version(), initial);
+            let foreign = window.state.preview.borrow().preview_center_paragraph(&record).unwrap().approve();
+            assert!(window.state.create_document_tab(window.hwnd, Some(twin)));
+            let unchanged = version();
+            assert!(matches!(window.state.preview.borrow_mut().apply_center_paragraph(foreign),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleDocument))));
+            assert_eq!(version(), unchanged);
+            window.state.close_active_tab(window.hwnd);
+
+            assert!(window.state.create_document_tab(window.hwnd, Some(wrong.clone())));
+            let wrong_version = version();
+            run(636, None);
+            run(635, Some(true));
+            assert_eq!(version(), wrong_version);
+            assert_eq!(macros.load_recording(workspace, name).unwrap(), Some(record.clone()));
+            window.state.close_active_tab(window.hwnd);
+
+            run(636, Some(false));
+            assert_eq!(version(), initial);
+            let stale = window.state.preview.borrow().preview_center_paragraph(&record).unwrap().approve();
+            run(636, Some(true));
+            let applied = version();
+            assert_eq!(applied.revision, initial.revision + 1);
+            assert!(matches!(window.state.preview.borrow_mut().apply_center_paragraph(stale),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(version(), applied);
+            let output = scratch.path().join(format!("aligned.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert!(editor.encode_document(reopened, format).is_ok());
+            assert_eq!(editor.paragraph_alignment(reopened, paragraph), Ok(ParagraphAlignment::Center));
+            command(MenuCommand::Undo);
+            let undone = version();
+            command(MenuCommand::Undo);
+            assert_eq!(version(), undone);
+            assert!(window.state.preview.borrow().preview_center_paragraph(&record).is_ok());
+            assert_eq!(std::fs::read(source).unwrap(), baseline);
         }
     });
 }

@@ -150,6 +150,21 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasicNumberingPattern {
+    Decimal,
+    Parenthesized,
+    ClosingParenthesis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasicNumbering {
+    pub pattern: BasicNumberingPattern,
+    /// Zero-based numbering level, from 0 through 6.
+    pub level: u8,
+    pub start: u16,
+}
+
 /// Outline levels are zero-based and use the stored definition of the paragraph's section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphOutline {
@@ -504,6 +519,7 @@ pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
     pub gradient_background: Option<PageGradientPaint>,
+    pub png_background: Option<PagePngBackground>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -517,6 +533,16 @@ pub struct Page {
     /// Visible direct body equation regions from the engine render tree.
     pub equations: Vec<PageEquation>,
     pub text_boxes: Vec<PageTextBox>,
+    /// Paint data for one verified, unobscured body rectangle on this page.
+    pub basic_rectangle: Option<PageBasicRectangle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageBasicRectangle {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
+    pub fill: Option<[u8; 3]>,
+    pub stroke: Option<([u8; 3], f64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1361,6 +1387,16 @@ impl Document {
         self.inner.body_paragraph_numbering(paragraph)
     }
 
+    pub fn create_basic_numbering(
+        &mut self, paragraph: BodyParagraph, numbering: BasicNumbering,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.create_basic_numbering(paragraph, numbering)
+    }
+
+    pub fn basic_numbering_is_supported(&self, paragraph: BodyParagraph) -> bool {
+        self.inner.basic_numbering_source(paragraph).is_ok()
+    }
+
     pub fn body_paragraph_outline(&self, paragraph: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
         self.inner.body_paragraph_outline(paragraph)
     }
@@ -1504,6 +1540,14 @@ impl Document {
         &self, table: TableAddress, cell: (u16, u16),
     ) -> Result<(PageLength, PageLength), EditDocumentError> {
         self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn equal_columns_pending(&self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, EditDocumentError> {
+        self.inner.equal_columns_pending(table, rows, columns.0, columns.1)
+    }
+
+    pub fn equalize_columns(&mut self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), EditDocumentError> {
+        self.inner.equalize_columns(table, rows, columns.0, columns.1)
     }
 
     pub fn set_table_cell_size(
@@ -1921,6 +1965,19 @@ impl Document {
     }
 
     /// Returns the section's uniform page background as RGB, or no fill.
+    /// Embeds a small RGB PNG as the first page's centered background in a simple section.
+    /// The caller supplies the SHA-256 of bytes read from its approved source.
+    pub fn set_section_png_background(
+        &mut self, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_png_background(section, bytes, sha256)
+    }
+
+    /// Returns the embedded bytes' SHA-256 for matching centered first-page PNG backgrounds.
+    pub fn section_png_background_sha256(&self, section: usize) -> Result<Option<[u8; 32]>, PageSetupError> {
+        self.inner.section_png_background_sha256(section)
+    }
+
     pub fn section_page_gradient(&self, section: usize, parity: Option<BackgroundParity>) -> Result<Option<PageGradient>, PageSetupError> {
         self.inner.section_page_gradient(section, parity)
     }
@@ -1960,6 +2017,11 @@ impl Document {
     }
 
     /// Applies one page setup atomically to every section that needs a change.
+    /// Changes the zero-based, end-exclusive contiguous section range atomically.
+    pub fn set_section_range_page_setup(&mut self, sections: Range<usize>, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
+        self.inner.set_section_range_page_setup(sections, setup)
+    }
+
     pub fn set_all_section_page_setup(&mut self, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
         self.inner.set_all_section_page_setup(setup)
     }
@@ -2032,4 +2094,11 @@ pub struct PageGradientPaint {
     pub start: (f64, f64),
     pub end: (f64, f64),
     pub stops: Vec<(f64, [u8; 3])>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePngBackground {
+    pub bounds: Rect,
+    pub clip: Rect,
+    pub png: Vec<u8>,
 }

@@ -52,7 +52,7 @@ pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
 pub use jueony::{Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftSnapshot};
 pub use model::{
-    PageTextBox,
+    PageBasicRectangle, PageTextBox,
     PageEquation,
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyReplacementReceipt, BodyTextMatches, BodyUnderline, CellEditReceipt,
@@ -67,7 +67,8 @@ pub use model::{
 };
 pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::ParagraphOutline;
+pub use rhwp_wrap::{BasicNumbering, BasicNumberingPattern};
 pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
-pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint};
+pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};

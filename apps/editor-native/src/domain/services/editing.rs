@@ -216,6 +216,22 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn basic_numbering_is_supported(&self, document: &EngineDocument<E>, paragraph: Paragraph) -> bool {
+        self.engine.basic_numbering_is_supported(&document.document, paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
+        numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.create_basic_numbering(doc, paragraph, numbering).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn paragraph_outline(
         &self, document: &EngineDocument<E>, paragraph: Paragraph,
     ) -> Result<crate::ParagraphOutline, DocumentError> {
@@ -956,6 +972,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.table_cell_size(&document.document, cell)
     }
 
+    pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_columns_pending(&doc.document, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_columns_pending(doc, table, rows, columns)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_columns(doc, table, rows, columns))?;
+        Ok(version)
+    }
+
     pub(crate) fn set_table_cell_size(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         cell: CellParagraph, size: (PageLength, PageLength),
@@ -1278,6 +1309,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_section_png_background(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_png_background(document, section, bytes, sha256)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn section_png_background_sha256(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.engine.section_png_background_sha256(&document.document, section)
+    }
+
     pub(crate) fn section_solid_background(
         &self, document: &EngineDocument<E>, section: usize,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -1379,6 +1428,21 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_all_section_page_setup(document, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_range_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_range_page_setup(document, sections, setup)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1551,6 +1615,14 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn set_section_png_background(&self, _: &mut String, _: usize, _: &[u8], _: [u8; 32]) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_png_background_sha256(&self, _: &String, _: usize) -> Result<Option<[u8; 32]>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn section_solid_background(&self, _: &String, _: usize) -> Result<Option<[u8; 3]>, DocumentError> {
             Err(DocumentError::Unsupported)
         }
@@ -1588,6 +1660,10 @@ mod tests {
         }
 
         fn set_all_section_page_setup(&self, _: &mut String, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_range_page_setup(&self, _: &mut String, _: std::ops::Range<usize>, _: SectionPageSetup) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

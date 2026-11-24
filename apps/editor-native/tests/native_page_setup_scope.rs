@@ -58,3 +58,74 @@ fn whole_document_setup_is_one_edit_and_rejects_changes_to_multicolumn_sections(
         assert_eq!(editor.set_all_section_page_setup(columns, setup), Ok(columns));
     }
 }
+
+#[test]
+fn explicit_section_range_reopens_and_rolls_back_as_one_edit() {
+    let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+    let first = BodyParagraph { section: 0, paragraph: 0 };
+    let labels = ["앞쪽", "가운데 하나", "가운데 둘", "뒤쪽"];
+    fixture.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: first, bytes: 0..0 }, replacement: &labels.concat(),
+    }).unwrap();
+    for (section, label) in labels.iter().take(3).enumerate() {
+        fixture.insert_section_break(rhwp_wrap::TextPosition {
+            paragraph: BodyParagraph { section, paragraph: 0 }, byte: label.len(),
+        }).unwrap();
+    }
+    let mut editor = open();
+    for (wire, format) in [
+        (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
+        (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
+    ] {
+        let source = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+        let initial = editor.section_page_setup(source, 0).unwrap();
+        let mut last = initial;
+        last.margins.right = PageLength(7000);
+        let source = editor.set_section_page_setup(source, 3, last).unwrap();
+        let before = editor.encode_document(source, format).unwrap();
+        let original = editor.page_layout(source, 0..4).unwrap();
+        let mut setup = initial;
+        setup.paper_width = PageLength(initial.paper_width.0 + 900);
+        setup.orientation = PageOrientation::Landscape;
+        setup.margins.left = PageLength(7500);
+
+        for invalid in [1..1, std::ops::Range { start: 3, end: 2 }, 1..usize::MAX] {
+            assert_eq!(editor.set_section_range_page_setup(source, invalid, setup), Err(DocumentError::InvalidRange));
+        }
+        assert_eq!(editor.encode_document(source, format).unwrap(), before);
+        let edited = editor.set_section_range_page_setup(source, 1..3, setup).unwrap();
+        assert_eq!(edited.revision, source.revision + 1);
+        assert_eq!(editor.set_section_range_page_setup(edited, 1..3, setup), Ok(edited));
+        assert_eq!(editor.set_section_range_page_setup(source, 1..3, setup), Err(DocumentError::StaleVersion));
+        let encoded = editor.encode_document(edited, format).unwrap();
+        let reopened = editor.open_document(&encoded).unwrap();
+        for (i, expected) in [initial, setup, setup, last].into_iter().enumerate() {
+            assert_eq!(editor.section_page_setup(reopened, i), Ok(expected));
+        }
+        let pages = editor.page_layout(reopened, 0..4).unwrap().pages;
+        assert_eq!(pages[0], original.pages[0]);
+        assert_eq!(pages[3], original.pages[3]);
+        for (page, text) in pages.iter().zip(labels) {
+            assert_eq!(page.text.iter().map(|run| run.text.as_str()).collect::<String>(), text);
+        }
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        let redone = editor.redo(undone).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), encoded);
+
+        let multi = editor.set_section_columns(reopened, 2, 2, PageLength(1200)).unwrap();
+        let saved = editor.encode_document(multi, format).unwrap();
+        let multi = editor.open_document(&saved).unwrap();
+        let preflight = editor.encode_document(multi, format).unwrap();
+        assert_eq!(editor.set_section_range_page_setup(multi, 1..3, initial), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(multi, format).unwrap(), preflight);
+        assert_eq!(editor.section_page_setup(multi, 1), Ok(setup));
+        assert_eq!(editor.section_columns(multi, 2), Ok((2, PageLength(1200))));
+
+        let complex = editor.open_document(&encoded).unwrap();
+        let complex = editor.set_section_master_line(complex, 2, Some("보존할 바탕쪽")).unwrap();
+        let complex_bytes = editor.encode_document(complex, format).unwrap();
+        assert_eq!(editor.set_section_range_page_setup(complex, 1..3, initial), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(complex, format).unwrap(), complex_bytes);
+    }
+}

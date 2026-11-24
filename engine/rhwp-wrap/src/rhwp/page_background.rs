@@ -213,7 +213,7 @@ fn read_color(border: &BorderFill) -> Result<Option<[u8; 3]>, PageSetupError> {
     }
 }
 
-fn update_background_slots(
+pub(super) fn update_background_slots(
     definition: &mut SectionDef, info: &mut DocInfo, parity: Option<BackgroundParity>, replacement: impl Fn(&BorderFill) -> Result<Fill, PageSetupError>,
 ) -> Result<bool, PageSetupError> {
     if let Some(parity) = parity {

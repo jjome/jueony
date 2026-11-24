@@ -1,6 +1,6 @@
 use super::{WindowState, invalidate};
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
-use crate::agent_review::{AgentReviewText, AgentToolCall, AgentToolPortError, WindowAgentReview};
+use crate::agent_review::{AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, WindowAgentReview};
 use crate::model_dialog::confirm_agent_edit;
 use jueony_editor_native::model_runtime::Cancellation;
 use windows::Win32::Foundation::{HWND, WPARAM};
@@ -47,6 +47,16 @@ impl WindowState {
         receive: impl FnOnce(&mut WindowAgentReview) -> Result<AgentReviewText, AgentToolPortError>,
     ) {
         let staged = self.model_session.prepare_document_review(&self.preview.borrow(), review, receive);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
+    /// Internal entry point for point-bookmark proposals. Provider responses do not route here.
+    pub(super) fn review_agent_bookmark(&self, hwnd: HWND, target: BookmarkTarget, calls: Vec<AddBookmarkCall>) {
+        let staged = self.model_session.prepare_bookmark_review(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
+    fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
         let (id, comparison) = match staged {
             Ok(staged) => staged,
             Err(message) => return self.set_notice(hwnd, message),

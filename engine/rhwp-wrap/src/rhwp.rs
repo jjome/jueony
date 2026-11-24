@@ -13,6 +13,7 @@ mod columns;
 mod header_footer;
 mod master_page;
 mod page_background;
+mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
 mod notes;
@@ -627,6 +628,7 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
+            png_background: self.project_png_background(index, &tree.root),
             gradient_background: tree.root.children.iter().find_map(|node| {
                 let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
                 let gradient = background.gradient.as_ref()?;
@@ -656,6 +658,7 @@ impl EngineDocument {
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
+            basic_rectangle: include_content.then(|| objects::preview_basic_rectangle(&self.core, &tree.root, size)).flatten(),
         };
         let mut picture_budget = pictures::PAGE_PNG_BYTE_BUDGET;
         collect_preview(&tree.root, &self.core, &mut page, Some(size), include_content, &mut picture_budget);
@@ -768,6 +771,11 @@ impl EngineDocument {
         if format == DocumentFormat::Hwp && self.core.document().sections.iter().any(|section| {
             section.section_def.line_numbers != Default::default()
         }) {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
+        if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
+            && self.has_unrepresentable_hwp_field_parameters()
+        {
             return Err(EncodeDocumentError::ContentLoss);
         }
 

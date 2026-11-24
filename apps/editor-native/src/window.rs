@@ -83,6 +83,9 @@ mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::AGENT_APPLY_MESSAGE;
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_bookmark_request.rs"]
+mod window_agent_bookmark_request;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
@@ -193,6 +196,8 @@ enum FileCommand {
     SaveNew,
     PageSetup,
     AllSectionsPageSetup,
+    SectionRangePageSetup,
+    SectionPngBackground,
     SectionLineNumbers,
     SectionPageBorderPolicy,
 
@@ -231,6 +236,7 @@ enum FileCommand {
     EditTextBox,
     ResizePicture,
     InspectEquation,
+    InspectRectangle,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
     FormatStory(HeaderFooterKind, StoryFormat),
@@ -276,6 +282,8 @@ enum ModelCommand {
     Prompt,
     Rewrite,
     WithReference,
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    BookmarkPrototype,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -380,6 +388,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
         window.open_initial_document(launch);
+        window.state.restore_chat_pane_view(window.hwnd);
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, None, 0, 0).0 {
@@ -652,6 +661,8 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::SectionPngBackground => self.run_file_command(hwnd, FileCommand::SectionPngBackground),
+            MenuCommand::SectionRangePageSetup => self.run_file_command(hwnd, FileCommand::SectionRangePageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
             MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
@@ -681,6 +692,7 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
+            MenuCommand::EqualTableColumns => self.run_equal_columns(hwnd),
             MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
             MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
@@ -754,6 +766,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
@@ -787,6 +800,7 @@ impl WindowState {
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
+            MenuCommand::DocumentFocusView => self.toggle_document_focus(hwnd),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
@@ -795,6 +809,8 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            MenuCommand::ModelBookmarkPrototype => self.run_model_command(hwnd, ModelCommand::BookmarkPrototype, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -817,6 +833,7 @@ impl WindowState {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 업무 관리를 여세요.");
         }
         self.file_prompt.set(false);
+        self.refresh_requested_chat_pane(hwnd);
         self.tsf_update(hwnd);
     }
 
@@ -850,6 +867,8 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            ModelCommand::BookmarkPrototype => return self.start_bookmark_prototype(hwnd),
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
@@ -1006,6 +1025,10 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
+                self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
+            }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),
@@ -1157,6 +1180,8 @@ impl WindowState {
                 (true, false, false) => Some(FileCommand::ResizePicture),
                 (false, true, false) => Some(FileCommand::InspectEquation),
                 (false, false, true) => Some(FileCommand::EditTextBox),
+                (false, false, false) => self.visible_selected_rectangle(hwnd, &preview)
+                    .map(|_| FileCommand::InspectRectangle),
                 _ => None,
             }
         });
@@ -1181,6 +1206,7 @@ impl WindowState {
                     && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
                         .is_ok_and(|preview| preview.block_selection_active()))))
                 || (key == VK_F5.0 && !control && !shift)
+                || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
@@ -1478,6 +1504,7 @@ impl WindowState {
                     },
                     cell_block: if picture.is_some() { picture.as_slice() } else { cell_block },
                     selected_equation: preview.selected_equation().map(|equation| equation.owner),
+                    selected_rectangle: self.visible_selected_rectangle(hwnd, &preview).map(|rectangle| rectangle.owner),
                 };
                 match renderer.draw_in_viewport(hwnd, surface, dpi, &frame, self.tab_height.get(), size.width) {
                     Ok(carets) => {
@@ -1541,6 +1568,10 @@ impl WindowState {
     fn begin_text_drag(&self, hwnd: HWND, lparam: LPARAM) -> bool {
         self.cancel_text_drag(hwnd);
         let Some(drag) = self.update_pointer(hwnd, lparam, Preview::begin_text_drag) else {
+            if let Ok(mut preview) = self.preview.try_borrow_mut() {
+                preview.clear_rectangle_focus();
+            }
+            invalidate(hwnd);
             return false;
         };
         unsafe {
@@ -1607,6 +1638,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.toggle_document_focus(hwnd);
+            }
+            return true;
+        }
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
             && self.focus_chat_splitter(hwnd)
         {
@@ -1842,6 +1879,7 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
+        MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
         MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
@@ -1994,6 +2032,8 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::SectionPngBackground => self.change_section_png_background(hwnd),
+            FileCommand::SectionRangePageSetup => self.change_section_range_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
             FileCommand::SectionPageBorderPolicy => self.change_section_page_border_policy(hwnd),
             FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
@@ -2033,6 +2073,7 @@ impl WindowState {
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
+            FileCommand::InspectRectangle => self.inspect_selected_rectangle(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
             FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
@@ -2133,6 +2174,32 @@ impl WindowState {
         if let Err(error) = crate::story_dialog::inspect_text(
             hwnd, "선택 수식 정보", &label, &equation.script.replace('\0', "�"),
         ) {
+            self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn visible_selected_rectangle(&self, hwnd: HWND, preview: &Preview) -> Option<jueony_editor_native::PageBasicRectangle> {
+        let (rectangle, (x, y)) = preview.selected_rectangle()?;
+        let size = self.document_client_size(hwnd)?;
+        let scale = 96.0 / dpi(hwnd) as f32;
+        let width = size.width as f32 * scale;
+        let height = size.height.checked_sub(self.tab_height.get())? as f32 * scale;
+        let page = self.view.get().page(width, height, preview.sheet());
+        let x = page.left + x as f32 * page.zoom;
+        let y = page.top + y as f32 * page.zoom;
+        (x >= page.left.max(0.0) && x < page.right.min(width)
+            && y >= page.top.max(0.0) && y < page.bottom.min(height - crate::page::STATUS_HEIGHT))
+            .then_some(rectangle)
+    }
+
+    fn inspect_selected_rectangle(&self, hwnd: HWND) {
+        let Some(rectangle) = self.visible_selected_rectangle(hwnd, &self.preview.borrow()) else {
+            return;
+        };
+        let bounds = rectangle.bounds;
+        let label = format!("조판 경계 (DIP)  X {:.2}  Y {:.2}\r\n너비 {:.2}  높이 {:.2}",
+            bounds.x, bounds.y, bounds.width, bounds.height);
+        if let Err(error) = crate::story_dialog::inspect_text(hwnd, "선택 사각형 정보", &label, "본문 직속 사각형") {
             self.set_notice(hwnd, error.to_string());
         }
     }
@@ -2842,6 +2909,45 @@ impl WindowState {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
                     Ok(Some("저장된 셀 기록을 실행했습니다."))
+                }
+                MacroLibraryAction::RecordCenter(index) | MacroLibraryAction::RunCenter(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordCenter(_));
+                    let recipe = if record {
+                        self.preview.borrow().capture_center_paragraph()
+                            .map_err(|_| "가운데 정렬할 일반 본문 문단에 캐럿을 놓으세요.")?
+                    } else {
+                        store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 문단 정렬 기록이 없습니다.")?
+                    };
+                    let proposal = self.preview.borrow().preview_center_paragraph(&recipe)
+                        .map_err(|_| "기록과 같은 본문 문단·원문·기존 정렬을 확인하세요.")?;
+                    let (paragraph, text, old) = proposal.review();
+                    let alignment = match old {
+                        ParagraphAlignment::Justify => "양쪽",
+                        ParagraphAlignment::Left => "왼쪽",
+                        ParagraphAlignment::Right => "오른쪽",
+                        ParagraphAlignment::Center => "가운데",
+                        ParagraphAlignment::Distribute => "배분",
+                        ParagraphAlignment::Split => "나눔",
+                    };
+                    let location = format!("구역 {} · 문단 {}", paragraph.section.saturating_add(1), paragraph.index.saturating_add(1));
+                    if !crate::model_dialog::confirm_center_paragraph(hwnd,
+                        &format!("{location} · {alignment} 정렬\n{text}"), &format!("{location} · 가운데 정렬\n{text}"))?
+                    {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if record {
+                        store.save_recording(workspace, definition.name(), &recipe)?;
+                        return Ok(Some("가운데 정렬 기록을 저장했습니다. 목록에서 실행할 수 있습니다."));
+                    }
+                    self.preview.borrow_mut().apply_center_paragraph(proposal.approve())
+                        .map_err(|_| "문서 또는 문단이 바뀌었거나 정렬을 적용할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("가운데 정렬 기록을 실행했습니다."))
                 }
                 MacroLibraryAction::SaveBlankTable(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
@@ -4651,3 +4757,6 @@ mod window_master_position;
 
 #[path = "window_page_gradient.rs"]
 mod window_page_gradient;
+
+#[path = "window_page_background_png.rs"]
+mod window_page_background_png;

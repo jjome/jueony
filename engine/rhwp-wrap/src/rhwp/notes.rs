@@ -284,6 +284,7 @@ mod tests {
         let mut document = new_document(NewDocument::default()).unwrap();
         let core = &mut document.inner.core;
         core.insert_text_native(0, 0, 0, "본문").unwrap();
+        core.split_paragraph_native(0, 0, "본문".chars().count(), None).unwrap();
         let info = &mut core.document_mut().doc_info;
         let previous_index = info.styles.iter().position(|style| {
             style.style_type == 0 && (style.local_name == "각주" || style.english_name.eq_ignore_ascii_case("Footnote"))
@@ -309,6 +310,12 @@ mod tests {
                 let at = TextPosition { paragraph: anchor, byte: "본".len() };
                 let resources = document_resource_state(input.inner.core.document());
                 let address = input.add_body_note(at, BodyNoteKind::Footnote).unwrap();
+                let empty = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 1 }, byte: 0 };
+                assert_eq!(input.paragraph_text(empty.paragraph), Ok(""));
+                let before_empty = input.encode(format).unwrap();
+                assert_eq!(input.add_body_note(empty, BodyNoteKind::Endnote), Err(BodyNoteError::UnsupportedContent));
+                let checkpoint = input.checkpoint().unwrap();
+                let empty_note = input.add_body_note(empty, BodyNoteKind::Footnote).unwrap();
                 assert!(document_resource_state(input.inner.core.document()) == resources);
                 let reopened = open_document(&input.encode(format).unwrap()).unwrap();
                 let paragraph = note_paragraph(&reopened.inner.core, address).unwrap();
@@ -319,6 +326,12 @@ mod tests {
                 assert_eq!(stored.para_shape_id, named.para_shape_id);
                 assert_eq!(stored.char_shape_id, named.char_shape_id);
                 assert_eq!(reopened.body_note_return_position(address).unwrap(), at);
+                assert_eq!(reopened.body_notes(empty.paragraph).unwrap(), [empty_note]);
+                assert_eq!(note_paragraph(&reopened.inner.core, empty_note).unwrap().style_id, new_index);
+                assert_eq!(reopened.body_note_return_position(empty_note).unwrap(), empty);
+                assert_eq!(reopened.paragraph_text(empty.paragraph), Ok(""));
+                input.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(input.encode(format).unwrap(), before_empty);
             }
         }
     }

@@ -37,7 +37,7 @@ use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphPro
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
-use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
+use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
 use crate::page::{PageDirection, Sheet};
@@ -90,6 +90,7 @@ pub struct Preview {
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    rectangle_focus: Option<(DocumentVersion, u32, jueony_editor_native::PageBasicRectangle, (f64, f64))>,
     text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
@@ -231,6 +232,7 @@ impl Preview {
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
+            rectangle_focus: None,
             text_box_focus: None,
             cell_view: None,
             merge_start: None,
@@ -363,6 +365,20 @@ impl Preview {
             GradientChange::Replace(color) =>
                 self.editor.replace_section_page_gradient(target.0, section, parity, color)?,
         };
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_section_png_background(
+        &mut self, target: (DocumentVersion, TextPosition), bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_png_background(target.0, target.1.paragraph.section, bytes, sha256)?;
         if updated == self.version {
             return Ok(false);
         }
@@ -519,6 +535,33 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.set_all_section_page_setup(version, setup)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn page_setup_for_section_range(
+        &self, version: DocumentVersion, active: usize, sections: &std::ops::Range<usize>,
+    ) -> Result<SectionPageSetup, DocumentError> {
+        if self.version != version || self.active_section() != active {
+            return Err(DocumentError::StaleVersion);
+        }
+        if sections.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.editor.section_page_setup(version, sections.end - 1)?;
+        self.editor.section_page_setup(version, sections.start)
+    }
+
+    pub(crate) fn apply_section_range_page_setup(
+        &mut self, version: DocumentVersion, active: usize, sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.active_section() != active {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_range_page_setup(version, sections, setup)?;
         if updated == version {
             return Ok(false);
         }
@@ -1227,6 +1270,30 @@ impl Preview {
         Ok((version, caret, setup))
     }
 
+    pub(crate) fn capture_center_paragraph(&self) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn preview_center_paragraph(
+        &self, recipe: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::CenterParagraphProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        recipe.preview_center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn apply_center_paragraph(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedCenterParagraph,
+    ) -> Result<(), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        let updated = approved.apply(&mut self.editor, version, at.paragraph)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn blank_table_recipe(
         &self, captured: (DocumentVersion, TextPosition), dimensions: TableDimensions, width: Option<PageLength>,
     ) -> Result<DocumentMacro, ReplayError> {
@@ -1341,6 +1408,7 @@ impl Preview {
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
+        self.clear_rectangle_focus();
         self.cancel_pending_input();
         self.merged_cell = None;
         if self.has_body_span() && !extend {
@@ -1408,7 +1476,19 @@ impl Preview {
         page.equations.iter().find(|equation| equation.owner == owner)
     }
 
+    pub(crate) fn selected_rectangle(&self) -> Option<(jueony_editor_native::PageBasicRectangle, (f64, f64))> {
+        let (version, index, rectangle, point) = self.rectangle_focus?;
+        let page = self.page()?;
+        (version == self.version && index == page.index && page.basic_rectangle == Some(rectangle)
+            && rectangle.hits(point.0, point.1)).then_some((rectangle, point))
+    }
+
+    pub(crate) fn clear_rectangle_focus(&mut self) {
+        self.rectangle_focus = None;
+    }
+
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.clear_rectangle_focus();
         self.block_selection = None;
         self.text_box_focus = None;
         let version = self.version;
@@ -1453,6 +1533,14 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.text_box_focus = Some((version, page, owner));
             self.show_notice("글상자를 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, rectangle)) = self.page().and_then(|page| {
+            page.basic_rectangle.filter(|rectangle| rectangle.hits(x, y)).map(|rectangle| (page.index, rectangle))
+        }) {
+            let caret = TextPosition { paragraph: rectangle.owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.rectangle_focus = Some((version, page, rectangle, (x, y)));
+            self.show_notice("사각형을 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -1530,6 +1618,7 @@ impl Preview {
     }
 
     fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -1582,6 +1671,7 @@ impl Preview {
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.clear_rectangle_focus();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -2149,6 +2239,22 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn basic_numbering_target(&self) -> Option<Paragraph> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        self.editor.basic_numbering_is_supported(self.version, paragraph).ok()?.then_some(paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, paragraph: Paragraph, numbering: jueony_editor_native::BasicNumbering,
+    ) -> Result<(), DocumentError> {
+        let (updated, _) = self.editor.create_basic_numbering(self.version, paragraph, numbering)?;
+        self.refresh_formatted_body(updated);
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_outline(
         &self,
     ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {
@@ -2423,6 +2529,9 @@ impl Preview {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
+                ClipboardError::UnsupportedFormat => "클립보드에 붙여넣을 일반 텍스트가 없습니다.",
+                ClipboardError::UnsupportedTarget => "현재 선택에는 일반 텍스트를 붙여넣을 수 없습니다.",
+                ClipboardError::TooLarge => "클립보드 텍스트가 붙여넣기 크기 제한을 초과했습니다.",
                 ClipboardError::UnsupportedMultiline => "표 셀에는 한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
             });
         }
@@ -2444,6 +2553,11 @@ impl Preview {
     }
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         if self.cell_focus.is_some() {
             if let Some(text) = read_paragraph(clipboard)? {
                 let at = self.active_byte();
@@ -2453,10 +2567,7 @@ impl Preview {
             }
             return Ok(());
         }
-        if let Some(text) = clipboard.read()?.filter(|text| !text.is_empty()) {
-            if text.contains('\0') {
-                return Err(ClipboardError::InvalidText);
-            }
+        if let Some(text) = read_text(clipboard)? {
             let anchor = self.selection.anchor().unwrap_or(self.caret);
             let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
             if result.is_ok() {
@@ -2528,6 +2639,26 @@ impl Preview {
         let selection = self.agent_selection().map_err(|error| AgentToolPortError::Edit(AgentEditError::Engine(error)))?
             .ok_or(AgentToolPortError::Edit(AgentEditError::InvalidRange))?;
         WindowAgentReview::capture(&self.editor, self.version, selection, slots)
+    }
+
+    pub(crate) fn capture_agent_bookmark(&self) -> Result<crate::agent_review::BookmarkTarget, AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        crate::agent_review::BookmarkTarget::capture(&self.editor, version, at)
+    }
+
+    pub(crate) fn propose_agent_bookmark(
+        &self, target: crate::agent_review::BookmarkTarget, calls: Vec<crate::agent_review::AddBookmarkCall>,
+    ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        target.propose(&self.editor, version, at, calls)
+    }
+
+    pub(crate) fn apply_agent_bookmark(&mut self, review: crate::agent_review::ApprovedBookmarkReview) -> Result<(), AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let format = self.preferred_format();
+        let receipt = review.apply(&mut self.editor, version, at, format)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
@@ -2740,6 +2871,7 @@ impl Preview {
             return Ok(false);
         }
         let page = document_page(&self.editor, self.version, next)?;
+        self.clear_rectangle_focus();
         self.page = Some(page);
         self.show_notice(format!("{} / {count}쪽", next + 1));
         Ok(true)

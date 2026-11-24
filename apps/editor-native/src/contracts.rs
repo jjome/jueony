@@ -178,6 +178,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn basic_numbering_is_supported(&self, _: &Self::Document, _: Paragraph) -> bool {
+        false
+    }
+
+    fn create_basic_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_outline(
         &self, _: &mut Self::Document, _: Paragraph, _: Option<u8>,
     ) -> Result<bool, DocumentError> {
@@ -524,6 +534,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn equal_columns_pending(&self, _doc: &Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_columns(&self, _doc: &mut Self::Document, _table: TableAddress, _rows: u16, _columns: (u16, u16)) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_table_cell_size(
         &self, _document: &mut Self::Document, _cell: CellParagraph, _size: (PageLength, PageLength),
     ) -> Result<(), DocumentError> {
@@ -635,6 +653,14 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    fn set_section_png_background(
+        &self, document: &mut Self::Document, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError>;
+
+    fn section_png_background_sha256(
+        &self, document: &Self::Document, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError>;
+
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;
 
     fn set_section_solid_background(
@@ -672,6 +698,12 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_section_range_page_setup(
+        &self,
+        document: &mut Self::Document,
+        sections: Range<usize>, setup: SectionPageSetup,
     ) -> Result<bool, DocumentError>;
 
     fn caret_rect(&self, document: &Self::Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError>;

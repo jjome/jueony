@@ -233,6 +233,7 @@ impl WindowState {
     }
 
     fn exchange_tab(&self, document: TabDocument) -> TabDocument {
+        self.preview.borrow_mut().clear_rectangle_focus();
         TabDocument {
             preview: self.preview.replace(document.preview),
             view: self.view.replace(document.view),

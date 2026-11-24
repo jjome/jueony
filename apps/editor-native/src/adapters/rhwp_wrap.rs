@@ -578,6 +578,16 @@ impl DocumentEngine for RhwpWrap {
         document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)
     }
 
+    fn basic_numbering_is_supported(&self, document: &Document, paragraph: Paragraph) -> bool {
+        document.basic_numbering_is_supported(body_paragraph(paragraph))
+    }
+
+    fn create_basic_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        document.create_basic_numbering(body_paragraph(paragraph), numbering).map_err(edit_error)
+    }
+
     fn set_paragraph_outline(
         &self, document: &mut Document, paragraph: Paragraph, level: Option<u8>,
     ) -> Result<bool, DocumentError> {
@@ -754,6 +764,14 @@ impl DocumentEngine for RhwpWrap {
             .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
     }
 
+    fn equal_columns_pending(&self, doc: &Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        doc.equal_columns_pending(engine_table(table), rows, columns).map_err(edit_error)
+    }
+
+    fn equalize_columns(&self, doc: &mut Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), DocumentError> {
+        doc.equalize_columns(engine_table(table), rows, columns).map_err(edit_error)
+    }
+
     fn set_table_cell_size(
         &self, document: &mut Document, cell: CellParagraph, size: (PageLength, PageLength),
     ) -> Result<(), DocumentError> {
@@ -919,6 +937,18 @@ impl DocumentEngine for RhwpWrap {
         document.set_section_master_text(section, Some(&master)).map_err(page_setup_error)
     }
 
+    fn set_section_png_background(
+        &self, document: &mut Document, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError> {
+        document.set_section_png_background(section, bytes, sha256).map_err(page_setup_error)
+    }
+
+    fn section_png_background_sha256(
+        &self, document: &Document, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        document.section_png_background_sha256(section).map_err(page_setup_error)
+    }
+
     fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
         doc.section_solid_background(section).map_err(page_setup_error)
     }
@@ -966,6 +996,14 @@ impl DocumentEngine for RhwpWrap {
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {
         document.set_all_section_page_setup(engine_page_setup(setup)).map_err(page_setup_error)
+    }
+
+    fn set_section_range_page_setup(
+        &self,
+        document: &mut Document,
+        sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_section_range_page_setup(sections, engine_page_setup(setup)).map_err(page_setup_error)
     }
 
     fn create(&self) -> Result<Document, DocumentError> {
@@ -1562,6 +1600,7 @@ impl DocumentEngine for RhwpWrap {
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
             gradient_background: page.gradient_background,
+            png_background: page.png_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
@@ -1577,6 +1616,15 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             tables: page.tables.into_iter().map(page_rect).collect(),
             table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
             merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            basic_rectangle: page.basic_rectangle.map(|item| crate::model::PageBasicRectangle {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+                fill: item.fill,
+                stroke: item.stroke,
+            }),
             text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
                 owner: BodyObjectAddress {
                     anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },

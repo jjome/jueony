@@ -3,7 +3,7 @@ use ::rhwp::model::{
     document::{DocInfo, Section},
     paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, Font, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
+    style::{Alignment, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::{
     serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
@@ -16,9 +16,14 @@ use super::preservation::{
 };
 use super::{EngineDocument, structurally_editable_paragraph};
 use crate::{
-    AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry,
+    AppliedEdit, BasicNumbering, BasicNumberingPattern, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry,
     ParagraphNumbering, ParagraphOutline, ParagraphTabStop, ParagraphTabs,
 };
+
+enum AppendedParagraphResource {
+    Tab(TabDef),
+    Numbering(Box<Numbering>),
+}
 
 impl EngineDocument {
     pub(crate) fn body_paragraph_tabs(&self, target: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
@@ -78,7 +83,7 @@ impl EngineDocument {
             "token": token, "tabStops": stops, "tabAutoLeft": tabs.auto_left, "tabAutoRight": tabs.auto_right
         }).to_string();
         let mods = ParaShapeMods { tab_def_id: Some(id), ..ParaShapeMods::default() };
-        self.apply_body_paragraph_shape_with(target, &mods, appended, |core| {
+        self.apply_body_paragraph_shape_with(target, &mods, appended.map(AppendedParagraphResource::Tab), |core| {
             core.set_agent_paragraph_tabs_native(target.section, target.paragraph, &request)
                 .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
         })
@@ -86,6 +91,74 @@ impl EngineDocument {
 
     pub(crate) fn paragraph_numbering_definition_count(&self) -> u16 {
         u16::try_from(self.core.document().doc_info.numberings.len()).unwrap_or(u16::MAX)
+    }
+
+    pub(crate) fn basic_numbering_source(&self, target: BodyParagraph) -> Result<(u16, String), EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        if shape.head_type != HeadType::None || shape.numbering_id != 0 || shape.para_level != 0
+            || resources.numberings.len() >= 200 || resources.char_shapes.is_empty() || !doc_info_can_rebuild(document)
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = (resources.numberings.len() + 1) as u16;
+        // A dangling stored reference must not start resolving to the new definition.
+        if document.sections.iter().any(|section| section.section_def.outline_numbering_id == id)
+            || resources.para_shapes.iter().any(|shape| {
+                matches!(shape.head_type, HeadType::Number | HeadType::Outline) && shape.numbering_id == id
+            })
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_list_native(target.section, target.paragraph),
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        let token = state["token"].as_str().ok_or(EditDocumentError::UnsupportedContent)?;
+        Ok((id, token.to_owned()))
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, target: BodyParagraph, plan: BasicNumbering,
+    ) -> Result<u16, EditDocumentError> {
+        if plan.level > 6 || plan.start == 0 {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (id, token) = self.basic_numbering_source(target)?;
+        let pattern = match plan.pattern {
+            BasicNumberingPattern::Decimal => "decimal",
+            BasicNumberingPattern::Parenthesized => "parenthesized",
+            BasicNumberingPattern::ClosingParenthesis => "closing_parenthesis",
+        };
+        let mut definition = Numbering {
+            heads: [NumberingHead { attr: 8, width_adjust: 0, text_distance: 50, char_shape_id: 0, number_format: 0 }; 7],
+            level_formats: std::array::from_fn(|index| {
+                let slot = index + 1;
+                match plan.pattern {
+                    BasicNumberingPattern::Decimal => format!("^{slot}."),
+                    BasicNumberingPattern::Parenthesized => format!("(^{slot})"),
+                    BasicNumberingPattern::ClosingParenthesis => format!("^{slot})"),
+                }
+            }),
+            start_number: if plan.level == 0 { plan.start } else { 1 },
+            level_start_numbers: [1; 7],
+            ..Numbering::default()
+        };
+        definition.level_start_numbers[usize::from(plan.level)] = u32::from(plan.start);
+        let mods = ParaShapeMods {
+            head_type: Some(HeadType::Number), numbering_id: Some(id), para_level: Some(plan.level),
+            ..ParaShapeMods::default()
+        };
+        let request = serde_json::json!({
+            "token": token, "pattern": pattern, "level": plan.level, "startNumber": plan.start,
+        }).to_string();
+        self.apply_body_paragraph_shape_with(
+            target, &mods, Some(AppendedParagraphResource::Numbering(Box::new(definition))), |core| {
+                core.set_agent_basic_numbering_native(target.section, target.paragraph, &request)
+                    .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+            },
+        )?;
+        Ok(id)
     }
 
     pub(crate) fn body_paragraph_numbering(
@@ -590,7 +663,7 @@ impl EngineDocument {
     }
 
     fn apply_body_paragraph_shape_with(
-        &mut self, target: BodyParagraph, mods: &ParaShapeMods, appended_tab: Option<TabDef>,
+        &mut self, target: BodyParagraph, mods: &ParaShapeMods, appended: Option<AppendedParagraphResource>,
         apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let (source_id, current_shape) = supported_shape(&self.core, target)?;
@@ -642,15 +715,18 @@ impl EngineDocument {
         let expected_id = u16::try_from(existing.unwrap_or(resources.para_shapes.len()))
             .map_err(|_| EditDocumentError::UnsupportedContent)?;
         debug_assert_ne!(source_id, expected_id);
-        let expected_resources = if existing.is_some() && appended_tab.is_none() {
+        let expected_resources = if existing.is_some() && appended.is_none() {
             document_resource_state(document)
         } else {
             let mut resources = resources.clone();
             if existing.is_none() {
                 resources.para_shapes.push(desired.clone());
             }
-            if let Some(tab) = appended_tab {
-                resources.tab_defs.push(tab);
+            if let Some(resource) = appended {
+                match resource {
+                    AppendedParagraphResource::Tab(tab) => resources.tab_defs.push(tab),
+                    AppendedParagraphResource::Numbering(numbering) => resources.numberings.push(*numbering),
+                }
                 resources.raw_stream_dirty = true;
             }
             document_resource_state_with_doc_info(document, &resources)
@@ -1026,6 +1102,39 @@ mod tests {
             corrupt.split_paragraph(point).unwrap();
             assert_eq!(corrupt.body_paragraph_style(other), Ok(first));
         }
+    }
+
+    #[test]
+    fn basic_numbering_creation_round_trips_start_and_decimal_language() {
+        let mut seed = EngineDocument::create(crate::NewDocument::default()).unwrap();
+        seed.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "한🙂글").unwrap();
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let count = doc.paragraph_numbering_definition_count();
+            let prefix = record_digest(&doc.core.document().doc_info.numberings);
+            let style = doc.body_paragraph_style(BODY).unwrap();
+            let plan = BasicNumbering { pattern: BasicNumberingPattern::Parenthesized, level: 0, start: 23 };
+            assert_eq!(doc.create_basic_numbering(BODY, BasicNumbering { start: 0, ..plan }), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.create_basic_numbering(BODY, BasicNumbering { level: 7, ..plan }), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.create_basic_numbering(BODY, plan), Ok(count + 1), "{format:?}");
+            assert_eq!(doc.create_basic_numbering(BODY, plan), Err(EditDocumentError::UnsupportedContent));
+            let saved = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            let definitions = &saved.core.document().doc_info.numberings;
+            assert_eq!(definitions.len(), usize::from(count + 1));
+            assert_eq!(record_digest(&definitions[..usize::from(count)].to_vec()), prefix);
+            let added = &definitions[usize::from(count)];
+            assert_eq!(added.start_number, 23);
+            assert_eq!(added.level_start_numbers, [23, 1, 1, 1, 1, 1, 1]);
+            assert_eq!(added.level_formats[0], "(^1)");
+            assert!(added.heads.iter().all(|head| head.number_format == 0));
+            assert_eq!(saved.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: count + 1, level: 0 })));
+            assert_eq!(saved.body_paragraph_style(BODY), Ok(style));
+        }
+        let next_id = seed.paragraph_numbering_definition_count() + 1;
+        seed.core.document_mut().sections[0].section_def.outline_numbering_id = next_id;
+        assert_eq!(seed.create_basic_numbering(BODY, BasicNumbering {
+            pattern: BasicNumberingPattern::Decimal, level: 0, start: 1,
+        }), Err(EditDocumentError::UnsupportedContent));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use jueony_editor_native::{ParagraphNumbering, ParagraphTabStop, ParagraphTabs};
+use jueony_editor_native::{BasicNumbering, BasicNumberingPattern, ParagraphNumbering, ParagraphTabStop, ParagraphTabs};
 
 use crate::{document_tabs::DocumentTabId, preview::BodyFormattingTarget};
 
@@ -13,6 +13,33 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
+    pub(super) fn create_basic_numbering(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().basic_numbering_target();
+        let Some(paragraph) = target else {
+            return self.set_notice(hwnd, "목록이 없는 일반 본문 문단과 번호 정의를 확인하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let edited = crate::story_dialog::edit_single_line(hwnd, "새 기본 문단 번호",
+            "형식:수준:시작값 · 형식 1=1. / 2=(1) / 3=1) · 수준 1–7 · 시작값 1–65535", "1:1:1");
+        self.file_prompt.set(false);
+        let input = match edited {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "새 기본 문단 번호 창을 열 수 없습니다."),
+        };
+        let Some(numbering) = parse_basic_numbering(&input) else {
+            return self.set_notice(hwnd, "형식, 수준, 시작값을 확인하세요.");
+        };
+        self.run_formatting_edit(hwnd, scope, |preview| match preview.create_basic_numbering(paragraph, numbering) {
+            Ok(()) => preview.show_notice("새 번호를 현재 문단에 적용했습니다."),
+            Err(_) => preview.show_notice("현재 문단에 새 기본 번호를 만들 수 없습니다."),
+        });
+    }
+
     pub(super) fn change_paragraph_outline(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -209,6 +236,19 @@ impl WindowState {
             self.refresh_file_view(hwnd);
         }
     }
+}
+
+fn parse_basic_numbering(input: &str) -> Option<BasicNumbering> {
+    let mut fields = input.split(':').map(str::trim);
+    let pattern = match fields.next()? {
+        "1" => BasicNumberingPattern::Decimal,
+        "2" => BasicNumberingPattern::Parenthesized,
+        "3" => BasicNumberingPattern::ClosingParenthesis,
+        _ => return None,
+    };
+    let level = fields.next()?.parse::<u8>().ok().filter(|level| (1..=7).contains(level))? - 1;
+    let start = fields.next()?.parse::<u16>().ok().filter(|&start| start != 0)?;
+    fields.next().is_none().then_some(BasicNumbering { pattern, level, start })
 }
 
 fn format_tabs(tabs: &ParagraphTabs) -> Option<String> {

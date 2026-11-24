@@ -12,6 +12,10 @@ pub(crate) fn institutional_policy_fixture() -> Option<Option<OsString>> {
     POLICY.with_borrow(Clone::clone)
 }
 
+pub(super) fn set_institutional_policy_fixture(path: Option<OsString>) {
+    POLICY.set(Some(path));
+}
+
 #[test]
 #[ignore = "requires local WinHTTP and an inactive Windows desktop"]
 fn native_institution_policy_guards_model_menu_dispatch() {

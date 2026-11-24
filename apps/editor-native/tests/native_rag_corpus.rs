@@ -1,6 +1,9 @@
 #![cfg(windows)]
 
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, time::Instant};
+
+#[path = "support/rag_bm25.rs"]
+mod bm25;
 
 use jueony_editor_native::{
     DocumentSourceLocation,
@@ -9,6 +12,19 @@ use jueony_editor_native::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+fn export_experiment(row: impl FnOnce() -> Value) {
+    if std::env::var_os("JUEONY_N036_EXPORT").is_some() {
+        println!("N036 {}", row());
+    }
+}
+
+fn export_passages(scope: &str, index: &bm25::Index<'_>) {
+    if std::env::var_os("JUEONY_N036_EXPORT").is_some() {
+        let passages: Vec<_> = index.passages().map(|(doc, text)| json!({"doc":doc, "text":text})).collect();
+        export_experiment(|| json!({"scope":scope, "passages":passages}));
+    }
+}
 
 const MANIFEST: &str = include_str!("../../../fixtures/rag-evaluation/manifest.json");
 const CASES: &str = include_str!("../../../fixtures/rag-evaluation/evaluation-cases.json");
@@ -30,19 +46,32 @@ struct Totals {
     answerable_empty: usize,
     unanswerable_empty: usize,
     unanswerable_returned: usize,
+    latest_questions: usize,
+    latest_top1: usize,
+    historical_questions: usize,
+    historical_top1: usize,
 }
 
 #[test]
 fn native_rag_corpus_baseline() {
-    evaluate(false);
+    evaluate(Method::Exact);
 }
 
 #[test]
 fn native_rag_corpus_question_search() {
-    evaluate(true);
+    evaluate(Method::Ranked);
 }
 
-fn evaluate(question_search: bool) {
+#[test]
+fn native_rag_corpus_bm25() {
+    evaluate(Method::Bm25);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Method { Exact, Ranked, Bm25 }
+
+fn evaluate(method: Method) {
+    let mut query_times = Vec::new();
     let manifest: Value = serde_json::from_str(MANIFEST).unwrap();
     let evaluation: Value = serde_json::from_str(CASES).unwrap();
     let documents = manifest["documents"].as_array().unwrap();
@@ -87,6 +116,7 @@ fn evaluate(question_search: bool) {
         let mut files = BTreeMap::<&str, TemporaryReferenceId>::new();
         let mut labels = BTreeMap::new();
 
+        let native_start = Instant::now();
         for document in documents.iter().filter(|document| scope(document, workspace)) {
             let id = text(&document["id"]);
             for file in document["files"].as_array().unwrap() {
@@ -99,6 +129,29 @@ fn evaluate(question_search: bool) {
                 assert!(files.insert(relative, attached).is_none());
             }
         }
+
+        println!("{}", json!({"method":format!("{method:?}"), "scope":workspace,
+            "native_attach_us":native_start.elapsed().as_micros(), "native_files":files.len()}));
+
+        let bm25 = if method == Method::Bm25 {
+            let build = |temporary| {
+                let picked: Vec<_> = documents.iter().filter(|doc| scope(doc, workspace)
+                    && (doc["scope"] != "temporary" || temporary))
+                    .map(|doc| (text(&doc["id"]), paths[text(&doc["primaryFile"])].as_path())).collect();
+                let start = Instant::now();
+                let index = bm25::Index::build(picked.iter().copied());
+                let build_us = start.elapsed().as_micros();
+                let (passages, text_bytes, terms, postings) = index.costs();
+                println!("{}", json!({"bm25_index_scope":workspace, "temporary":temporary, "files":picked.len(),
+                    "build_us":build_us, "passages":passages, "text_bytes":text_bytes,
+                    "terms":terms, "postings":postings}));
+                export_passages(&format!("{workspace}/{temporary}"), &index);
+                index
+            };
+            let has_temporary_case = cases.iter().any(|case| case["temporary"] == true
+                && case["workspace"].as_str().unwrap_or("workspace-service") == workspace);
+            Some((build(false), has_temporary_case.then(|| build(true))))
+        } else { None };
 
         // The same workspace's other chat cannot use the attached sources.
         let scoped = files[text(&documents[0]["primaryFile"])];
@@ -135,14 +188,33 @@ fn evaluate(question_search: bool) {
             // Primary copies in manifest order preserve the existing exact-search tie order.
             let selected: Vec<_> = documents.iter().filter(allowed)
                 .map(|doc| files[text(&doc["primaryFile"])]).collect();
-            let hits = if question_search { references.find_question(&mut store, &selected, query) }
-                else { references.find(&mut store, &selected, query) }.unwrap();
-            let rows: Vec<_> = hits.citations.iter().map(|citation| {
-                let (label, excerpt) = references.read_citation(&mut store, citation).unwrap();
-                let doc = labels[label];
-                assert!(documents.iter().filter(allowed).any(|document| document["id"] == doc));
-                (doc, excerpt)
-            }).collect();
+            let start = Instant::now();
+            let (rows, has_more) = match method {
+                Method::Bm25 => {
+                    let (regular, temporary_index) = bm25.as_ref().unwrap();
+                    let index = if temporary { temporary_index.as_ref().unwrap() } else { regular };
+                    index.find(query)
+                }
+                Method::Exact | Method::Ranked => {
+                    let hits = if method == Method::Ranked { references.find_question(&mut store, &selected, query) }
+                        else { references.find(&mut store, &selected, query) }.unwrap();
+                    let rows = hits.citations.iter().map(|citation| {
+                        let (label, excerpt) = references.read_citation(&mut store, citation).unwrap();
+                        (labels[label], excerpt)
+                    }).collect::<Vec<_>>();
+                    (rows, hits.has_more)
+                }
+            };
+            query_times.push(start.elapsed().as_micros());
+            if let Some((regular, temporary_index)) = &bm25 {
+                let index = if temporary { temporary_index.as_ref().unwrap() } else { regular };
+                export_experiment(|| json!({"scope":format!("{workspace}/{temporary}"), "id":id,
+                    "query":query, "expected_docs":expected_docs, "evidence":evidence,
+                    "latest":case["category"] == "version" && documents.iter().any(|doc|
+                        expected_docs.contains(&doc["id"]) && doc["status"] == "current"),
+                    "bm25":index.find_ids(query).0}));
+            }
+            assert!(rows.iter().all(|(id, _)| documents.iter().filter(allowed).any(|doc| doc["id"] == *id)));
             let expected = |doc: &str| expected_docs.iter().any(|v| v == doc);
             let answerable = !expected_docs.is_empty();
             let empty = rows.is_empty();
@@ -184,6 +256,16 @@ fn evaluate(question_search: bool) {
                 }
             }
 
+            if case["category"] == "version" {
+                let latest = documents.iter().any(|doc| expected(text(&doc["id"])) && doc["status"] == "current");
+                if latest {
+                    totals.latest_questions += 1;
+                    totals.latest_top1 += usize::from(top1);
+                } else {
+                    totals.historical_questions += 1;
+                    totals.historical_top1 += usize::from(top1);
+                }
+            }
             totals.answerable += usize::from(answerable);
             totals.top1_expected_doc += usize::from(top1);
             totals.any_expected_doc += usize::from(hit);
@@ -195,15 +277,19 @@ fn evaluate(question_search: bool) {
                 "id": id, "category": case["category"], "scope": workspace, "temporary": temporary,
                 "top1_doc": rows.first().map(|(doc, _)| doc), "first_is_expected": top1,
                 "expected_doc_returned": hit, "complete_evidence": complete, "hit_count": rows.len(),
-                "truncated": hits.has_more, "literal_controls": controls,
+                "truncated": has_more, "literal_controls": controls,
             }));
         }
         previous_session = Some((references, scoped));
     }
+    query_times.sort_unstable();
     assert_eq!(totals.answerable, 18);
     assert_eq!(totals.unanswerable_empty + totals.unanswerable_returned, 4);
     println!("{}", json!({
-        "question_search": question_search, "answerable": totals.answerable, "top1_expected_doc": totals.top1_expected_doc, "any_expected_doc": totals.any_expected_doc,
+        "method": format!("{method:?}"), "query_median_us":query_times[query_times.len()/2],
+        "query_total_us":query_times.iter().sum::<u128>(),
+        "latest_questions":totals.latest_questions, "latest_top1":totals.latest_top1,
+        "historical_questions":totals.historical_questions, "historical_top1":totals.historical_top1, "answerable": totals.answerable, "top1_expected_doc": totals.top1_expected_doc, "any_expected_doc": totals.any_expected_doc,
         "complete_evidence": totals.complete_evidence, "answerable_empty": totals.answerable_empty,
         "unanswerable_empty": totals.unanswerable_empty, "unanswerable_returned": totals.unanswerable_returned,
     }));
@@ -265,10 +351,12 @@ fn question_search_independent_variants() {
         ("stock.txt", "예비 필터의 보관 온도는 15도다.\n정비 기록은 기술실로 보낸다."),
     ];
     let mut selected = Vec::new();
+    let mut holdout_files = Vec::new();
     for (label, contents) in sources {
         let path = scratch.path().join(label);
         fs::write(&path, contents).unwrap();
         selected.push(references.attach(&mut store, &path).unwrap());
+        holdout_files.push((label, path));
     }
     let cases = [
         ("현행 냉각수 수질 점검은 언제인가요?", Some(("autumn.md", "수요일"))),
@@ -278,21 +366,57 @@ fn question_search_independent_variants() {
         ("예비 필터의 제조사 고객센터 전화번호", None),
         ("냉각수 수질과 경보 장치의 공통 교체 이력", None),
     ];
-    let mut correct = 0;
-    let mut false_positives = 0;
-    for (query, expected) in cases {
-        let result = references.find_question(&mut store, &selected, query).unwrap();
-        let first = result.citations.first().map(|citation| references.read_citation(&mut store, citation).unwrap());
-        let hit = match expected {
-            Some((label, word)) => first.is_some_and(|(actual, excerpt)| actual == label && excerpt.contains(word)),
-            None => first.is_none(),
-        };
-        correct += usize::from(hit);
-        false_positives += usize::from(expected.is_none() && first.is_some());
-        println!("{}", json!({"holdout": query, "top1": first.map(|(label, _)| label), "correct": hit}));
+    let start = Instant::now();
+    let holdout_bm25 = bm25::Index::build(holdout_files.iter().map(|(label, path)| (*label, path.as_path())));
+    let build_us = start.elapsed().as_micros();
+    let (passages, text_bytes, terms, postings) = holdout_bm25.costs();
+    println!("{}", json!({"bm25_index_scope":"holdout", "build_us":build_us, "passages":passages,
+        "text_bytes":text_bytes, "terms":terms, "postings":postings}));
+    export_passages("holdout", &holdout_bm25);
+    for method in [Method::Exact, Method::Ranked, Method::Bm25] {
+        let mut correct = 0;
+        let mut top1 = 0;
+        let mut complete = 0;
+        let mut latest = false;
+        let mut holdout_query_us = 0;
+        let mut false_positives = 0;
+        for (case, (query, expected)) in cases.into_iter().enumerate() {
+            let start = Instant::now();
+            let rows = match method {
+                Method::Bm25 => holdout_bm25.find(query).0,
+                Method::Exact | Method::Ranked => {
+                    let result = if method == Method::Ranked { references.find_question(&mut store, &selected, query) }
+                        else { references.find(&mut store, &selected, query) }.unwrap();
+                    result.citations.iter().map(|citation| references.read_citation(&mut store, citation).unwrap()).collect()
+                }
+            };
+            holdout_query_us += start.elapsed().as_micros();
+            if method == Method::Bm25 {
+                let (docs, evidence) = expected.map_or_else(|| (Vec::new(), Vec::new()),
+                    |(label, word)| (vec![label], vec![word]));
+                export_experiment(|| json!({"scope":"holdout", "id":format!("holdout-{case}"), "query":query,
+                    "expected_docs":docs, "evidence":evidence, "latest":docs.contains(&"autumn.md"),
+                    "bm25":holdout_bm25.find_ids(query).0}));
+            }
+            let first = rows.first().copied();
+            if let Some((label, word)) = expected {
+                let found = first.is_some_and(|(actual, _)| actual == label);
+                top1 += usize::from(found);
+                complete += usize::from(rows.iter().any(|(actual, excerpt)| *actual == label && excerpt.contains(word)));
+                if label == "autumn.md" { latest = found; }
+            }
+            let hit = match expected {
+                Some((label, word)) => first.is_some_and(|(actual, excerpt)| actual == label && excerpt.contains(word)),
+                None => first.is_none(),
+            };
+            correct += usize::from(hit);
+            false_positives += usize::from(expected.is_none() && first.is_some());
+            println!("{}", json!({"method":format!("{method:?}"), "holdout": query, "top1": first.map(|(label, _)| label), "correct": hit}));
+        }
+        println!("{}", json!({"method":format!("{method:?}"), "holdout_correct": correct, "holdout_false_positives": false_positives,
+            "holdout_top1":top1, "holdout_complete":complete, "holdout_latest":latest, "holdout_query_us":holdout_query_us, "total": cases.len()}));
+        if method == Method::Ranked { assert_eq!(correct, cases.len()); }
     }
-    println!("{}", json!({"holdout_correct": correct, "holdout_false_positives": false_positives, "total": cases.len()}));
-    assert_eq!(correct, cases.len());
 
     // Revisions are a fallback when dates are absent or tied.
     let mut revisions = Vec::new();

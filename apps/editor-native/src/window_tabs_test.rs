@@ -369,6 +369,91 @@ fn bullet_fixture(
 }
 
 #[test]
+fn native_basic_numbering_creates_one_definition_and_applies_it_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
+
+    fn change_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("BasicNumbering", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let style = editor.paragraph_style_declarations(blank).unwrap().into_iter()
+            .find(|(_, name)| name == "본문").unwrap().0;
+        let text = editor.paste_body(blank, at, at, "한🙂글\n기존 목록").unwrap().version;
+        let text = editor.set_paragraph_style(text, neighbor, style).unwrap();
+        let text = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
+        let old_number = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let fixture = editor.set_paragraph_numbering(text, neighbor, old_number).unwrap();
+        let submit = |value| answer_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", value);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("basic-number-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let count = editor.paragraph_numbering_definition_count(source).unwrap();
+            let current_style = editor.paragraph_style(source, paragraph).unwrap();
+            let new_number = Some(ParagraphNumbering { definition_id: count + 1, level: 0 });
+            assert_eq!(editor.basic_numbering_is_supported(source, neighbor), Ok(false));
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None);
+            submit(Some("2:1:0"));
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            drive_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", Some("2:1:23"), Some(change_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some("2:1:23"));
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            command(hwnd, MenuCommand::CreateBasicNumbering);
+            assert_eq!(version(), applied);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected, definition_count| {
+                let output = scratch.path().join(format!("basic-number-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph_numbering_definition_count(saved), Ok(definition_count));
+                assert_eq!(editor.paragraph_numbering(saved, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(old_number));
+                assert_eq!(editor.paragraph_style(saved, paragraph), Ok(current_style));
+                assert_eq!(editor.paragraph_style(saved, neighbor), Ok(style));
+                assert_eq!(editor.paragraph_alignment(saved, paragraph), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
+                assert_eq!(editor.paragraph(saved, neighbor), Ok("기존 목록"));
+            };
+            verify(&mut editor, "applied", new_number, count + 1);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None, count);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo", new_number, count + 1);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
 
@@ -1601,6 +1686,164 @@ fn native_table_span_menus_edit_one_history_step_and_reopen_both_formats() {
 }
 
 #[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_hwpx_rectangle_merge_preserves_other_tables_and_rejects_stale_owners() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TextPosition};
+
+    on_test_desktop("RectangleTableOwners", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = |index| Paragraph { section: 0, index };
+        let at = |index| TextPosition { paragraph: paragraph(index), byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let body = editor.paste_body(blank, at(0), at(0), "\n사이\n").unwrap().version;
+        let inserted = editor.insert_table_with_width(body, at(0), 3, 3, PageLength(27000)).unwrap();
+        let table = inserted.table;
+        let separator = (1..=3).find(|&index| editor.paragraph(inserted.version, paragraph(index)) == Ok("사이")).unwrap();
+        let appended = editor.insert_table_with_width(inserted.version, at(separator + 1), 1, 2, PageLength(18000)).unwrap();
+        let sibling = appended.table;
+        let addr = |table, row, column, paragraph| CellParagraph { table, row, column, paragraph };
+        let entries = [(0, 0, "AA"), (0, 1, "AB"), (0, 2, "AC"), (1, 0, "BA"), (1, 1, "BB"),
+            (1, 2, "BC"), (2, 0, "CA"), (2, 1, "CB"), (2, 2, "CC")];
+        let mut seed = appended.version;
+        for (cell, value) in entries.map(|(row, col, text)| (addr(table, row, col, 0), text))
+            .into_iter().chain([(addr(sibling, 0, 0, 0), "XY"), (addr(sibling, 0, 1, 0), "XZ")])
+        {
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: value,
+            }).unwrap().version;
+        }
+        for row in 0..3 {
+            let cell = addr(table, row, 0, 0);
+            let (width, _) = editor.table_cell_size(seed, cell).unwrap();
+            seed = editor.set_table_cell_size(seed, cell, (width, PageLength(5000))).unwrap();
+        }
+
+        let source = scratch.path().join("two-tables.hwpx");
+        let bytes = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+        std::fs::write(&source, &bytes).unwrap();
+        state.open_document_path(hwnd, source.clone());
+        let activate = |owner, row, col, merged| {
+            let point = table_cell_pointer_for(&window, Some(owner), row, col, merged);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+        };
+        let version = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = version();
+        assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 11);
+        activate(table, 0, 0, false);
+        for key in [VK_F5, VK_RIGHT, VK_DOWN] {
+            shortcut(state, hwnd, key.0, false, false);
+        }
+        assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 4);
+        activate(table, 0, 0, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(sibling, 0, 1, false);
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), before);
+        assert!(state.preview.borrow_mut().committed_unit(u16::from(b'Q')));
+        command(hwnd, MenuCommand::Undo);
+        activate(table, 1, 1, false);
+        let stale = version();
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), stale);
+
+        // Reload a clean history before the real rectangle edit.
+        state.open_document_path(hwnd, source.clone());
+        let regions = || state.preview.borrow().page().unwrap().table_cells.clone();
+        let original = regions();
+        activate(table, 1, 1, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(table, 0, 0, false);
+        let before = version();
+        assert!(edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+        let merged_bounds = state.preview.borrow().page().unwrap().merged_cells[0].bounds;
+        let original_at = |row, column| original.iter().find(|entry| {
+            entry.table == table && (entry.row, entry.column) == (row, column)
+        }).unwrap().bounds;
+        let top_left = original_at(0, 0);
+        let bottom_right = original_at(1, 1);
+        assert!((merged_bounds.height - (bottom_right.y + bottom_right.height - top_left.y)).abs() < 0.2);
+        assert!((merged_bounds.width - (bottom_right.x + bottom_right.width - top_left.x)).abs() < 0.2);
+        assert_eq!(regions(), original.iter().filter(|cell| cell.table != table || cell.row >= 2 || cell.column >= 2)
+            .copied().collect::<Vec<_>>());
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(regions(), original);
+        let undone = version();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(version(), undone);
+        command(hwnd, MenuCommand::Redo);
+        let output = scratch.path().join("merged.hwpx");
+        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+        let reopened = editor.open_file(output.clone()).unwrap();
+        let layout = editor.page_layout(reopened, 0..1).unwrap();
+        let merged_text: Vec<_> = layout.pages[0].text.iter().filter(|run| {
+            let mid_x = run.bounds.x + run.bounds.width / 2.0;
+            let mid_y = run.bounds.y + run.bounds.height / 2.0;
+            (merged_bounds.x..merged_bounds.x + merged_bounds.width).contains(&mid_x)
+                && (merged_bounds.y..merged_bounds.y + merged_bounds.height).contains(&mid_y)
+        }).map(|run| run.text.as_str()).collect();
+        assert_eq!(merged_text, ["AA", "AB", "BA", "BB"]);
+        for (row, col, value) in entries.into_iter().filter(|(row, col, _)| *row >= 2 || *col >= 2) {
+            assert_eq!(editor.cell_paragraph(reopened, addr(table, row, col, 0)), Ok(value));
+        }
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 0, 0)), Ok("XY"));
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 1, 0)), Ok("XZ"));
+        assert_eq!(editor.paragraph(reopened, paragraph(separator)), Ok("사이"));
+        state.open_document_path(hwnd, output);
+        let restored = state.preview.borrow().page().unwrap().merged_cells[0].bounds;
+        assert_eq!(restored, merged_bounds);
+        activate(table, 2, 0, false);
+        command(hwnd, MenuCommand::MarkMergeStart);
+        activate(table, 0, 2, false);
+        assert!(!edit_menu_enabled(hwnd, MenuCommand::MergeTableCells));
+        let before = version();
+        command(hwnd, MenuCommand::MergeTableCells);
+        assert_eq!(version(), before);
+        activate(table, 0, 0, true);
+        assert!(edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+        command(hwnd, MenuCommand::SplitTableCell);
+        assert_eq!(version().revision, before.revision + 1);
+        let split_regions = regions();
+        assert_eq!(split_regions.len(), original.len());
+        for (actual, prior) in split_regions.iter().zip(&original) {
+            assert_eq!((actual.table, actual.row, actual.column), (prior.table, prior.row, prior.column));
+            assert_eq!((actual.bounds.x, actual.bounds.width), (prior.bounds.x, prior.bounds.width));
+            if actual.table == sibling {
+                assert_eq!(actual.bounds, prior.bounds);
+            }
+        }
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(state.preview.borrow().page().unwrap().merged_cells[0].bounds, restored);
+        let undone = version();
+        command(hwnd, MenuCommand::Undo);
+        assert_eq!(version(), undone);
+        command(hwnd, MenuCommand::Redo);
+        assert_eq!(regions(), split_regions);
+        let split = scratch.path().join("split.hwpx");
+        state.preview.borrow_mut().save_new_file(split.clone()).unwrap();
+        let reopened = editor.open_file(split.clone()).unwrap();
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 0, 0)), Ok("XY"));
+        assert_eq!(editor.cell_paragraph(reopened, addr(sibling, 0, 1, 0)), Ok("XZ"));
+        state.open_document_path(hwnd, split);
+        assert_eq!(regions(), split_regions);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+    });
+}
+
+#[test]
 fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
     on_test_desktop("TableFill", |_| {
         use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
@@ -1855,13 +2098,20 @@ pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: b
 }
 
 fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
+    table_cell_pointer_for(window, None, row, column, merged)
+}
+
+fn table_cell_pointer_for(
+    window: &Window, table: Option<jueony_editor_native::TableAddress>, row: u16, column: u16, merged: bool,
+) -> LPARAM {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {
         let preview = state.preview.borrow();
         let page = preview.page().unwrap();
         let regions = if merged { &page.merged_cells } else { &page.table_cells };
-        let bounds = regions.iter().find(|cell| (cell.row, cell.column) == (row, column)).unwrap().bounds;
+        let bounds = regions.iter().find(|cell| table.is_none_or(|owner| cell.table == owner)
+            && (cell.row, cell.column) == (row, column)).unwrap().bounds;
         let view = state.view.get().page(width, height, preview.sheet());
         let pixels = f64::from(dpi(window.hwnd)) / 96.0;
         let x = (f64::from(view.left) + (bounds.x + bounds.width / 2.0) * f64::from(view.zoom)) * pixels;

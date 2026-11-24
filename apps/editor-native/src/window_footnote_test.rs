@@ -25,61 +25,144 @@ fn native_add_footnote_preserves_source_and_history_in_both_formats() {
             let mut editor = jueony_editor_native::open();
             let anchor = Paragraph { section: 0, index: 0 };
             let original = editor.create_document().unwrap();
+            let empty = editor.create_document().unwrap();
             let body = "가😀나다";
             let original = editor.replace_text(ReplaceText {
                 version: original,
                 range: TextRange { paragraph: anchor, bytes: 0..0 },
                 replacement: body,
             }).unwrap();
-            let at = TextPosition { paragraph: anchor, byte: "가😀".len() };
             let command = |command: MenuCommand| unsafe {
                 SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None)
             };
             for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
-                let bytes = editor.encode_document(original, format).unwrap();
-                let path = scratch.path().join(format!("insert.{extension}"));
-                std::fs::write(&path, &bytes).unwrap();
-                state.open_document_path(hwnd, path.clone());
-                unsafe {
-                    let _ = SetActiveWindow(hwnd);
-                    let _ = SetFocus(Some(hwnd));
-                }
-                for _ in body[..at.byte].chars() {
-                    window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
-                }
-                let before = state.preview.borrow().text_snapshot().unwrap().version;
-                command(MenuCommand::AddFootnote);
-                let added = {
-                    let preview = state.preview.borrow();
-                    let snapshot = preview.text_snapshot().unwrap();
-                    assert_eq!((snapshot.caret, snapshot.anchor), (at.byte, None));
-                    snapshot.version
-                };
-                assert_eq!(added.revision, before.revision + 1);
-                assert_eq!(unsafe { GetFocus() }, hwnd);
-                let (_, address, _) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
-                command(MenuCommand::AddFootnote);
-                assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, added);
-                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                for (source, body, byte) in [(original, body, "가😀".len()), (empty, "", 0)] {
+                    let at = TextPosition { paragraph: anchor, byte };
+                    let bytes = editor.encode_document(source, format).unwrap();
+                    let path = scratch.path().join(format!("insert-{byte}.{extension}"));
+                    std::fs::write(&path, &bytes).unwrap();
+                    state.open_document_path(hwnd, path.clone());
+                    unsafe {
+                        let _ = SetActiveWindow(hwnd);
+                        let _ = SetFocus(Some(hwnd));
+                    }
+                    for _ in body[..at.byte].chars() {
+                        window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+                    }
+                    let before = state.preview.borrow().text_snapshot().unwrap().version;
+                    command(MenuCommand::AddFootnote);
+                    let added = {
+                        let preview = state.preview.borrow();
+                        let snapshot = preview.text_snapshot().unwrap();
+                        assert_eq!((snapshot.caret, snapshot.anchor), (at.byte, None));
+                        snapshot.version
+                    };
+                    assert_eq!(added.revision, before.revision + 1);
+                    assert_eq!(unsafe { GetFocus() }, hwnd);
+                    let (_, address, _) = state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap();
+                    if body.is_empty() {
+                        DECISION.set(Some(false));
+                        assert_ne!(unsafe { SetTimer(Some(hwnd), 0x351, 25, Some(drive_modal)) }, 0);
+                        command(MenuCommand::EditFootnote);
+                        unsafe { let _ = KillTimer(Some(hwnd), 0x351); }
+                        assert_eq!(DECISION.take(), None);
+                        assert!(OBSERVED.take().unwrap().trim().is_empty());
+                        assert_eq!(unsafe { GetFocus() }, hwnd);
+                    }
+                    command(MenuCommand::AddFootnote);
+                    assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, added);
+                    assert_eq!(std::fs::read(&path).unwrap(), bytes);
 
-                state.preview.borrow_mut().save_file().unwrap();
-                let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
-                assert_eq!(editor.body_notes(saved, anchor).unwrap(), [address]);
-                assert_eq!(editor.body_note_return_position(saved, address).unwrap(), at);
-                assert_eq!(editor.paragraph(saved, anchor).unwrap(), body);
+                    state.preview.borrow_mut().save_file().unwrap();
+                    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    assert_eq!(editor.body_notes(saved, anchor).unwrap(), [address]);
+                    assert_eq!(editor.body_note_return_position(saved, address).unwrap(), at);
+                    assert_eq!(editor.paragraph(saved, anchor).unwrap(), body);
 
-                command(MenuCommand::Undo);
-                assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
-                state.preview.borrow_mut().save_file().unwrap();
-                let undone = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
-                assert!(editor.body_notes(undone, anchor).unwrap().is_empty());
-                assert_eq!(editor.paragraph(undone, anchor).unwrap(), body);
-                command(MenuCommand::Redo);
-                assert_eq!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap().1, address);
-                state.preview.borrow_mut().save_file().unwrap();
+                    command(MenuCommand::Undo);
+                    assert!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().is_none());
+                    state.preview.borrow_mut().save_file().unwrap();
+                    let undone = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                    assert!(editor.body_notes(undone, anchor).unwrap().is_empty());
+                    assert_eq!(editor.paragraph(undone, anchor).unwrap(), body);
+                    command(MenuCommand::Redo);
+                    assert_eq!(state.preview.borrow().body_note_for_edit(BodyNoteKind::Footnote).unwrap().unwrap().1, address);
+                    state.preview.borrow_mut().save_file().unwrap();
+                }
             }
         },
     );
+}
+
+#[test]
+fn native_add_footnote_rejects_cell_and_object_owners_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, DocumentError};
+
+    window_tabs_test::on_worker_desktop("native_add_footnote_rejects_cell_and_object_owners_in_both_formats", || {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let command = |menu: MenuCommand| unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
+        for (extension, format, bytes) in [
+            ("hwp", DocumentFormat::Hwp, include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            ("hwpx", DocumentFormat::Hwpx, include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("objects.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let (version, cell, container) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                (version, page.table_cells[0], page.text_boxes[0])
+            };
+            let mut editor = jueony_editor_native::open();
+            let source = editor.open_document(bytes).unwrap();
+            let before = editor.encode_document(source, format).unwrap();
+            for anchor in [cell.table.anchor, container.owner.anchor] {
+                assert_eq!(editor.add_body_note(source, TextPosition { paragraph: anchor, byte: 0 }, BodyNoteKind::Footnote),
+                    Err(DocumentError::Unsupported));
+                assert_eq!(editor.encode_document(source, format).unwrap(), before);
+                assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
+            }
+            for (is_cell, bounds) in [(true, cell.bounds), (false, container.bounds)] {
+                {
+                    let mut preview = state.preview.borrow_mut();
+                    assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
+                    if is_cell {
+                        let DocumentSourceLocation::Cell(location) = preview.text_snapshot().unwrap().paragraph else {
+                            panic!("expected an active cell address");
+                        };
+                        assert_eq!((location.table, location.row, location.column), (cell.table, cell.row, cell.column));
+                    } else {
+                        assert!(preview.selected_text_box_for_edit().is_ok());
+                    }
+                }
+                command(MenuCommand::AddFootnote);
+                {
+                    let preview = state.preview.borrow();
+                    if is_cell {
+                        let DocumentSourceLocation::Cell(location) = preview.text_snapshot().unwrap().paragraph else {
+                            panic!("rejected insertion lost the active cell");
+                        };
+                        assert_eq!((location.table, location.row, location.column), (cell.table, cell.row, cell.column));
+                    } else {
+                        assert!(preview.selected_text_box_for_edit().is_ok());
+                    }
+                }
+                command(MenuCommand::Undo);
+                assert!(state.preview.borrow().is_current_version(version));
+                assert!(!state.preview.borrow().has_unsaved_changes());
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+            }
+        }
+    });
 }
 
 #[test]

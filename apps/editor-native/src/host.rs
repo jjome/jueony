@@ -183,6 +183,19 @@ impl Host {
         Ok(self.editing.paragraph_numbering_definition_count(self.current_document(version)?))
     }
 
+    pub(crate) fn basic_numbering_is_supported(
+        &self, version: DocumentVersion, paragraph: Paragraph,
+    ) -> Result<bool, DocumentError> {
+        Ok(self.editing.basic_numbering_is_supported(self.current_document(version)?, paragraph))
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.create_basic_numbering(document, version, paragraph, numbering)
+    }
+
     pub(crate) fn paragraph_numbering(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }
@@ -651,6 +664,15 @@ impl Host {
         self.editing.table_cell_size(self.current_document(version)?, cell)
     }
 
+    pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_columns_pending(self.current_document(version)?, table, rows, columns)
+    }
+
+    pub(crate) fn equalize_columns(&mut self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_columns(doc, version, table, rows, columns)
+    }
+
     pub(crate) fn set_table_cell_size(
         &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
     ) -> Result<DocumentVersion, DocumentError> {
@@ -948,6 +970,19 @@ impl Host {
         self.editing.set_section_master_position(document, version, section, position)
     }
 
+    pub(crate) fn set_section_png_background(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_png_background(document, version, section, bytes, sha256)
+    }
+
+    pub(crate) fn section_png_background_sha256(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.editing.section_png_background_sha256(self.current_document(version)?, section)
+    }
+
     pub(crate) fn section_solid_background(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<Option<[u8; 3]>, DocumentError> {
@@ -1019,6 +1054,15 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_all_section_page_setup(doc, version, setup)
+    }
+
+    pub(crate) fn set_section_range_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_range_page_setup(doc, version, sections, setup)
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

@@ -2263,6 +2263,14 @@ impl Preview {
         crate::agent_review::SubdivisionTarget::capture(&self.editor, target, page, rows, columns)
     }
 
+    pub(crate) fn capture_supported_agent_subdivision(
+        &self, rows: u16, columns: u16,
+    ) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = self.capture_agent_subdivision(rows, columns)?;
+        target.check_supported(&self.editor, self.version)?;
+        Ok(target)
+    }
+
     pub(crate) fn propose_agent_subdivision(
         &self, sealed: crate::agent_review::SubdivisionTarget, calls: Option<&[crate::agent_review::SubdivisionCall]>,
     ) -> Result<(crate::agent_review::SubdivisionReview, crate::agent_review::AgentReviewText), AgentEditError> {

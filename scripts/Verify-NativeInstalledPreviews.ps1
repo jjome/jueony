@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string]$ScratchDirectory,
-    [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf')][string]$Probe,
+    [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf','NestedRead')][string]$Probe,
     [string]$WorkspaceCliSha256,
     [switch]$Hwp,
     [string]$DocumentCliSha256,
@@ -18,7 +18,7 @@ Set-StrictMode -Version Latest
 foreach ($item in @(
     @{ file="$SourceRoot/scripts/test-native-editor-portable-install.ps1"; names='Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow','Save-TestDocument' },
     @{ file="$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1"; names=@('End-Dialog') },
-    @{ file="$PSScriptRoot/Verify-NativeInstalledEdits.ps1"; names='Select-BodyText','Use-Document','Get-Section','Get-InspectionCopy' }
+    @{ file="$PSScriptRoot/Verify-NativeInstalledEdits.ps1"; names='Select-BodyText','Use-Document','Get-Section','Get-InspectionCopy','Save-ProbeWindow' }
 )) {
     $ast = [scriptblock]::Create((Get-Content -LiteralPath $item.file -Raw)).Ast
     foreach ($name in $item.names) {
@@ -68,12 +68,23 @@ function Select-File($Editor,[IntPtr]$Owner,[string]$Title,[string]$Path) {
 }
 $fixtureRoot = "$SourceRoot/apps/editor-native/tests/fixtures"
 $format = if ($Hwp) { 'hwp' } else { 'hwpx' }
-$fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.$format" } else {
+$fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.$format" } elseif ($Probe -eq 'NestedRead') {
+    "$fixtureRoot/g132-nested-span.hwpx"
+} else {
     "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$format"
 }
 $original = Get-FileHash -LiteralPath $fixture
 $document = Join-Path $scratch "verified.$format"
-[IO.File]::Copy($original.Path,$document)
+if ($Probe -eq 'NestedRead') {
+    $cli = Join-Path $InstallDirectory 'jueony-doc.exe'
+    if (!$DocumentCliSha256 -or (Get-FileHash -LiteralPath $cli).Hash -ne $DocumentCliSha256) { throw 'Installed document CLI hash differs.' }
+}
+if ($Probe -eq 'NestedRead' -and $Hwp) {
+    $null = & $cli convert $original.Path $document
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $document)) { throw 'Could not generate the synthetic HWP nested seed.' }
+} else {
+    [IO.File]::Copy($original.Path,$document)
+}
 $protected = @($original,(Get-FileHash -LiteralPath $document))
 if ($Probe -ne 'Pdf') {
     $workspaces = (New-Item -ItemType Directory (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
@@ -108,6 +119,68 @@ if ($Probe -eq 'Candidate') {
         'PASS G086 installed request and external consent opened; canceled at consent with synthetic key.'
     }
     if (Test-Path -LiteralPath (Join-Path $profile 'Jueony/ModelCredentials')) { throw 'Cancellation created a credential directory.' }
+}
+if ($Probe -eq 'NestedRead') {
+    foreach ($file in "$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1","$PSScriptRoot/Verify-NativeInstalledEdits.ps1") {
+        $text = Get-Content -LiteralPath $file -Raw
+        Add-Type -TypeDefinition ([regex]::Match($text,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
+    }
+    Add-Type -AssemblyName System.Drawing
+    function Test-ReadDialog($Editor,[IntPtr]$Window,[string]$Confirm,[string]$Result,[string]$Expected,[string[]]$Disclosure) {
+        foreach ($button in 2,1) {
+            [JueonyPortableQa.Menu]::Command($Window,1700)
+            $review = Wait-EditorWindow $Editor $Confirm
+            $description = [JueonyPortableQa.Menu]::DialogText($review,65535)
+            if ([JueonyPortableQa.Menu]::Owner($review) -ne $Window) { throw 'Wrong selection consent owner.' }
+            foreach ($part in $Disclosure) {
+                if (!$description.Contains($part)) { throw "Selection disclosure lacks '$part': $description" }
+            }
+            End-Dialog $review $button
+            if ($button -eq 2) {
+                if ([JueonyPortableQa.Menu]::FindWindow($Editor.Id,$Result) -ne [IntPtr]::Zero) { throw 'Cancel opened a read result.' }
+            } else {
+                $dialog = Wait-EditorWindow $Editor $Result
+                if ([JueonyPortableQa.Menu]::Owner($dialog) -ne $Window -or
+                    ![InstalledLocalMenu]::ContainsExactChildText($dialog,$Expected)) { throw 'Read result differed from the approved text.' }
+                End-Dialog $dialog 2
+            }
+        }
+        "PASS $format $Confirm canceled then approved exact Korean text '$Expected'."
+    }
+    function Test-ReadCopy([string]$InputPath,[string]$SavePath,[scriptblock]$Read) {
+        $baseReport = (& $cli inspect $InputPath 1) | ConvertFrom-Json
+        if ($LASTEXITCODE -or $baseReport.format -cne $format) { throw 'Could not inspect the original format.' }
+        Use-Document $InputPath {
+            param($editor,$window)
+            & $Read $editor $window
+            Save-TestDocument $window $editor $SavePath
+        }
+        $savedReport = (& $cli inspect $SavePath 1) | ConvertFrom-Json
+        if ($LASTEXITCODE -or ($baseReport | ConvertTo-Json -Compress) -cne ($savedReport | ConvertTo-Json -Compress)) {
+            throw 'Saved read-only document inspection differs.'
+        }
+        $before = (Get-Section $InputPath).DocumentElement.InnerText
+        if ((Get-Section $SavePath).DocumentElement.InnerText -cne $before) { throw 'Read-only copy lost text.' }
+        $hash = (Get-FileHash -LiteralPath $SavePath).Hash
+        Use-Document $SavePath {}
+        if ((Get-FileHash -LiteralPath $SavePath).Hash -ne $hash) { throw 'Copy changed during GUI reopen.' }
+        "PASS $format saved/reopened $([IO.Path]::GetFileName($SavePath)) SHA-256 $hash."
+    }
+    Test-ReadCopy $document (Join-Path $scratch "nested-saved.$format") {
+        param($editor,$window)
+        Save-ProbeWindow $window 'nested-source.png'
+        [PictureHit]::Select($window,184,166)
+        Test-ReadDialog $editor $window '중첩 셀 읽기 확인' '중첩 셀 읽기 결과' '왼쪽' @('부모 셀','부모 문단','선택 셀','읽기 전용')
+    }
+    $bodySource = Get-FileHash -LiteralPath "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$format"
+    $body = Join-Path $scratch "body.$format"
+    [IO.File]::Copy($bodySource.Path,$body)
+    $protected += @($bodySource,(Get-FileHash -LiteralPath $body))
+    Test-ReadCopy $body (Join-Path $scratch "body-saved.$format") {
+        param($editor,$window)
+        Select-BodyText $editor $window '총사업비'
+        Test-ReadDialog $editor $window '문서 읽기 승인' '문서 읽기 결과' '총사업비' @('로컬 읽기 전용','총사업비')
+    }
 }
 if ($Probe -eq 'Gallery') {
     $workspaceCli = Join-Path $InstallDirectory 'jueony-workspace.exe'

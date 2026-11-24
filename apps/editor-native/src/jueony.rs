@@ -1398,6 +1398,13 @@ impl Jueony {
         self.host.set_body_character_format(request)
     }
 
+    /// Checks whether a body selection uses one document-local character shape.
+    pub fn body_range_has_single_character_shape(&self, version: DocumentVersion, range: TextRange)
+        -> Result<bool, DocumentError>
+    {
+        self.host.body_range_has_single_character_shape(version, range)
+    }
+
     /// Returns the effective style at a current body position, including paragraph-end inheritance.
     pub fn body_character_format_at(
         &self,

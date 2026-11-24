@@ -1715,6 +1715,12 @@ impl DocumentEngine for RhwpWrap {
         document.set_body_character_format(range, format).map(|result| result.changed).map_err(edit_error)
     }
 
+    fn body_range_has_single_character_shape(&self, document: &Document, range: TextRange) -> Result<bool, DocumentError> {
+        document.body_range_has_single_character_shape(rhwp_wrap::TextRange {
+            paragraph: body_paragraph(range.paragraph), bytes: range.bytes,
+        }).map_err(edit_error)
+    }
+
     fn body_character_format_at(&self, document: &Document, at: TextPosition) -> Result<BodyCharacterFormat, DocumentError> {
         let format = document.body_character_format_at(engine_position(at)).map_err(character_query_error)?;
         Ok(BodyCharacterFormat { weight: app_weight(format.weight), slant: app_slant(format.slant) })

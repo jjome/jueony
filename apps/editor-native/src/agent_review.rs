@@ -107,6 +107,12 @@ impl AgentEditCapture {
     ) -> Result<Self, AgentEditError> {
         let paragraph = editor.paragraph(version, range.paragraph).map_err(document_error)?;
         let before = paragraph.get(range.bytes.clone()).ok_or(AgentEditError::InvalidRange)?;
+        if !range.bytes.is_empty()
+            && !editor.body_range_has_single_character_shape(version, range.clone()).map_err(document_error)?
+        {
+            return Err(AgentEditError::ProtectedRange);
+        }
+
         if before.chars().any(char::is_control) {
             return Err(AgentEditError::ProtectedRange);
         }

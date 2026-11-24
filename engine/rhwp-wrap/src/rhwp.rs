@@ -313,6 +313,15 @@ impl EngineDocument {
         Ok(result)
     }
 
+    pub(super) fn body_range_has_single_character_shape(&self, range: TextRange) -> Result<bool, EditDocumentError> {
+        let paragraph = body_paragraph(&self.core, range.paragraph).ok_or(EditDocumentError::InvalidRange)?;
+        let (before, selected) = replacement_source(&paragraph.text, &range.bytes, "")?;
+        if selected.is_empty() { return Ok(true); }
+        let start = before.chars().count();
+        let id = paragraph.char_shape_id_at(start).unwrap_or(0);
+        character_shape_ids_match(&self.core, paragraph, start..start + selected.chars().count(), &|candidate, _| Ok(candidate == id))
+    }
+
     pub(super) fn body_character_format_at(
         &self,
         position: TextPosition,
@@ -1210,6 +1219,15 @@ fn character_shapes_match(
     range: Range<usize>,
     matches: &impl Fn(&CharShape) -> Result<bool, EditDocumentError>,
 ) -> Result<bool, EditDocumentError> {
+    character_shape_ids_match(core, paragraph, range, &|_, shape| matches(shape))
+}
+
+fn character_shape_ids_match(
+    core: &DocumentCore,
+    paragraph: &Paragraph,
+    range: Range<usize>,
+    matches: &impl Fn(u32, &CharShape) -> Result<bool, EditDocumentError>,
+) -> Result<bool, EditDocumentError> {
     let unsupported = EditDocumentError::UnsupportedContent;
     let offsets = &paragraph.char_offsets;
     let start = *offsets.get(range.start).ok_or(unsupported)?;
@@ -1235,7 +1253,7 @@ fn character_shapes_match(
         .map(|(_, shape)| shape.char_shape_id);
     std::iter::once(initial).chain(transitions).try_fold(true, |all_match, id| {
         let shape = character_shape(core, id).ok_or(unsupported)?;
-        Ok(matches(shape)? && all_match)
+        Ok(matches(id, shape)? && all_match)
     })
 }
 

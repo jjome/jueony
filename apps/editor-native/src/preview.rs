@@ -4795,6 +4795,74 @@ mod tests {
                 assert_eq!(std::fs::read(multi_path).unwrap(), multi_bytes);
                 println!("A046 {ext}: cancel, one-line deletion, wrong owner/document/revision, multiline rejection, reopen and single Undo");
             }
+            {
+                let mut author = jueony_editor_native::open();
+                let blank = author.create_document().unwrap();
+                let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+                let source = author.paste_body(blank, at, at, "보존할 본문 한 줄").unwrap().version;
+                let input = scratch.path().join(format!("agent-combined-source.{ext}"));
+                author.save_new_file(source, input.clone()).unwrap();
+                let original = std::fs::read(&input).unwrap();
+                let mut view = Preview::new().unwrap();
+                view.open_file(input.clone()).unwrap();
+                let initial_version = view.version;
+                let initial = view.page().unwrap().clone();
+                let rgb = [210, 220, 230];
+                let master = "구분되는 바탕쪽";
+
+                let stale_master = view.review_agent_master_line(master.into()).unwrap().respond(true).unwrap();
+                let review = view.review_agent_solid_background(rgb).unwrap();
+                let accepted = modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_background_macro(owner.0, review.review())).unwrap();
+                view.apply_agent_solid_background(review.respond(accepted).unwrap()).unwrap();
+                let with_background = view.page().unwrap().clone();
+                assert_eq!(with_background.solid_background.unwrap().1, rgb);
+                let mut without_background = with_background.clone();
+                without_background.solid_background = initial.solid_background;
+                assert_eq!(without_background, initial);
+                assert_eq!(view.apply_agent_master_line(stale_master), Err(DocumentError::StaleVersion));
+                assert_eq!(view.version.revision, initial_version.revision + 1);
+                assert_eq!(view.page(), Some(&with_background));
+
+                let stale_color = view.review_agent_solid_background([230, 220, 210]).unwrap().respond(true).unwrap();
+                let review = view.review_agent_master_line(master.into()).unwrap();
+                let accepted = modal(owner.0, "바탕쪽 텍스트 변경 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                view.apply_agent_master_line(review.respond(accepted).unwrap()).unwrap();
+                let with_master = view.page().unwrap().clone();
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(master));
+                let mut without_master = with_master.clone();
+                without_master.text.retain(|run| run.text != master);
+                assert_ne!(without_master.text.len(), with_master.text.len());
+                assert_eq!(without_master, with_background);
+                assert!(view.apply_agent_solid_background(stale_color).is_err());
+                assert_eq!(view.version.revision, initial_version.revision + 2);
+                assert_eq!(view.page(), Some(&with_master));
+
+                let stale_master = view.review_agent_master_line("오래된 변경".into()).unwrap().respond(true).unwrap();
+                let review = view.review_agent_master_line_deletion().unwrap();
+                let accepted = modal(owner.0, "바탕쪽 텍스트 삭제 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                view.apply_agent_master_line(review.respond(accepted).unwrap()).unwrap();
+                assert_eq!(view.current_master_line().unwrap().1, None);
+                assert_eq!(view.apply_agent_master_line(stale_master), Err(DocumentError::StaleVersion));
+                assert_eq!(view.version.revision, initial_version.revision + 3);
+                assert_eq!(view.page(), Some(&with_background));
+
+                let output = scratch.path().join(format!("agent-combined-copy.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reopened = Preview::new().unwrap();
+                reopened.open_file(output).unwrap();
+                assert_eq!(reopened.page(), Some(&with_background));
+                assert_eq!(reopened.current_master_line().unwrap().1, None);
+                for expected in [&with_master, &with_background, &initial] {
+                    view.restore_history(false);
+                    assert_eq!(view.page(), Some(expected));
+                }
+                assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(input).unwrap(), original);
+                println!("A044–A046 {ext}: three Win32 approvals, stale cross-operation rejection, unchanged body/layout, reopen and three Undo steps");
+            }
             let mut background = Preview::new().unwrap();
             background.open_file(section_file.clone()).unwrap();
             let (captured, before) = background.current_solid_background(None).unwrap();

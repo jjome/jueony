@@ -798,6 +798,14 @@ impl Jueony {
         self.host.edit_table_span(version, table, edit)
     }
 
+    /// Splits one table cell and commits only after the resulting page has been validated.
+    pub fn split_table_span_for_preview(
+        &mut self, version: DocumentVersion, cell: CellParagraph, page: u32,
+        validate: impl FnOnce(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, crate::DocumentPage), DocumentError> {
+        self.host.split_table_span_for_preview(version, cell, page, validate)
+    }
+
     pub fn can_edit_nested_table_span(
         &self, version: DocumentVersion, path: &crate::view_preferences::CellTablePath, edit: crate::model::TableSpanEdit,
     ) -> bool {

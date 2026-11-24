@@ -2990,6 +2990,31 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn capture_agent_split_primary(&self) -> Result<crate::agent_review::SplitPrimaryTarget, AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::InvalidRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        crate::agent_review::SplitPrimaryTarget::capture(&self.editor, self.version, page, cell, self.preferred_format())
+    }
+
+    pub(crate) fn propose_agent_split_primary(
+        &self, target: crate::agent_review::SplitPrimaryTarget, calls: &[crate::agent_review::SplitPrimaryCall],
+    ) -> Result<(crate::agent_review::SplitPrimaryReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        target.propose(&self.editor, self.version, page, self.selected_merged_cell(), self.preferred_format(), calls)
+    }
+
+    pub(crate) fn apply_agent_split_primary(
+        &mut self, review: crate::agent_review::ApprovedSplitPrimaryReview,
+    ) -> Result<(), AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        let format = self.preferred_format();
+        let (version, page) = review.apply(&mut self.editor, self.version, page, Some(cell), format)?;
+        self.merged_cell = None;
+        self.publish_body_edit(EditReceipt { version, caret: TextPosition { paragraph: cell.table.anchor, byte: 0 } }, Ok(page));
+        Ok(())
+    }
+
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         self.apply_agent_tool_review_with(review, validate_page)
     }

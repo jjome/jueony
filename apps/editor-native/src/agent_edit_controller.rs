@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
-    RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
+    RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
 use crate::model_session::{ModelSession, PendingDocumentEdit};
 use crate::preview::Preview;
@@ -44,25 +44,33 @@ impl ModelSession {
     pub(crate) fn prepare_bookmark_review(
         &self, preview: &Preview, target: BookmarkTarget, calls: Vec<AddBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.prepare_bookmark(|| preview.propose_agent_bookmark(target, calls)
+        self.stage_internal_review(|| preview.propose_agent_bookmark(target, calls)
             .map(|(review, text)| (PendingDocumentEdit::Bookmark(review), text)))
     }
 
     pub(crate) fn prepare_bookmark_rename(
         &self, preview: &Preview, target: RenameBookmarkTarget, calls: Vec<RenameBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.prepare_bookmark(|| preview.propose_agent_bookmark_rename(target, calls)
+        self.stage_internal_review(|| preview.propose_agent_bookmark_rename(target, calls)
             .map(|(review, text)| (PendingDocumentEdit::Bookmark(review), text)))
     }
 
     pub(crate) fn prepare_bookmark_delete(
         &self, preview: &Preview, target: DeleteBookmarkTarget, calls: Vec<DeleteBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.prepare_bookmark(|| preview.propose_agent_bookmark_delete(target, calls)
+        self.stage_internal_review(|| preview.propose_agent_bookmark_delete(target, calls)
             .map(|(review, text)| (PendingDocumentEdit::DeleteBookmark(review), text)))
     }
 
-    fn prepare_bookmark(
+    pub(crate) fn prepare_split_primary(
+        &self, preview: &Preview, target: SplitPrimaryTarget, calls: &[SplitPrimaryCall],
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_split_primary(target, calls)
+            .map(|(review, text)| (PendingDocumentEdit::SplitPrimary(review), text))
+            .map_err(|error| error.to_string()))
+    }
+
+    fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
         if self.has_request() || self.has_review() {
@@ -109,6 +117,8 @@ impl ModelSession {
             PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review).map_err(|error| error.to_string()),
             PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
+                .map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::SplitPrimary(review) => preview.apply_agent_split_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
         };
         match result {

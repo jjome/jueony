@@ -1,6 +1,105 @@
 use super::*;
 use crate::agent_review::DeleteBookmarkCall;
 
+#[test]
+fn native_agent_split_primary_approval_preserves_both_formats() {
+    use crate::agent_review::{SplitPrimaryCall, split_primary_fixture};
+    use crate::window::window_tabs_test::click_table_cell;
+    use jueony_editor_native::CellParagraph;
+
+    window_tabs_test::on_worker_desktop("native_agent_split_primary_approval_preserves_both_formats", || {
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (source, merged, primary) = split_primary_fixture();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = source.encode_document(merged, format).unwrap();
+            for scenario in ["slot", "batch", "unconfirmed", "cancel", "selection", "tab", "revision", "source", "apply"] {
+                let input = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&input, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(input.clone())));
+                let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+                click_table_cell(&window, 1, 0, false);
+                assert!(state.preview.borrow().capture_agent_split_primary().is_err());
+                click_table_cell(&window, 0, 0, true);
+                let version = stamp();
+                let target = state.preview.borrow().capture_agent_split_primary().unwrap();
+                let single = [SplitPrimaryCall { slot: 0 }];
+                if scenario == "unconfirmed" {
+                    let (id, _) = state.model_session.prepare_split_primary(&state.preview.borrow(), target, &single).unwrap();
+                    unsafe { SendMessageW(owner, AGENT_APPLY_MESSAGE, Some(WPARAM(id)), None); }
+                    assert!(state.model_session.is_review(id));
+                    assert_eq!(stamp(), version);
+                    state.cancel_agent_review();
+                    continue;
+                }
+                let multiple = [SplitPrimaryCall { slot: 0 }, SplitPrimaryCall { slot: 0 }];
+                let wrong = [SplitPrimaryCall { slot: 1 }];
+                let calls: &[SplitPrimaryCall] = match scenario { "slot" => &wrong, "batch" => &multiple, _ => &single };
+                let visible = !matches!(scenario, "slot" | "batch");
+                REVIEW_ACTION.set(Some((scenario != "cancel", Instant::now() + Duration::from_secs(5))));
+                let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(timer, 0);
+                state.review_agent_split_primary(owner, target, calls);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                assert_eq!(REVIEW_ACTION.take().is_none(), visible);
+                if visible {
+                    let [title, before, after] = OBSERVED.take().unwrap();
+                    assert_eq!(title, "AI 본문 변경 확인");
+                    assert!(before.contains("1행 1열"));
+                    assert!(after.contains("주 셀"));
+                }
+                assert_eq!(stamp(), version);
+                let mut message = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, visible && scenario != "cancel");
+                let mut expected_disk = bytes.clone();
+                match scenario {
+                    "selection" => click_table_cell(&window, 1, 0, false),
+                    "tab" => {
+                        let other = scratch.path().join(format!("other.{ext}"));
+                        std::fs::write(&other, &bytes).unwrap();
+                        assert!(state.create_document_tab(owner, Some(other)));
+                        click_table_cell(&window, 0, 0, true);
+                    }
+                    "revision" => state.preview.borrow_mut().edit_table_span(true),
+                    "source" => {
+                        expected_disk.push(0);
+                        std::fs::write(&input, &expected_disk).unwrap();
+                    }
+                    _ => {}
+                }
+                let before_apply = stamp();
+                if queued { unsafe { DispatchMessageW(&message); } }
+                assert!(!state.model_session.has_review());
+                assert_eq!(std::fs::read(&input).unwrap(), expected_disk);
+                if scenario != "apply" {
+                    assert_eq!(stamp(), before_apply);
+                    continue;
+                }
+                assert_eq!(stamp().revision, version.revision + 1, "{:?}", state.preview.borrow().notice());
+                assert_eq!(state.preview.borrow().page().unwrap().table_cells.len(), 4);
+                let output = scratch.path().join(format!("split.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let saved = reopened.open_file(output).unwrap();
+                assert_eq!(reopened.cell_paragraph(saved, primary), Ok("주 셀"));
+                assert_eq!(reopened.cell_paragraph(saved, CellParagraph { paragraph: 1, ..primary }), Ok("둘째"));
+                assert_eq!(reopened.cell_paragraph(saved, CellParagraph { row: 1, ..primary }), Ok("이웃"));
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(state.preview.borrow().page().unwrap().merged_cells.len(), 1);
+                let undone = stamp();
+                menu(owner, MenuCommand::Undo);
+                assert_eq!(stamp(), undone);
+            }
+        }
+    });
+}
+
 const NEXT: Paragraph = Paragraph { section: 0, index: 1 };
 const OTHER_AT: TextPosition = TextPosition { paragraph: NEXT, byte: 3 };
 const OTHER_NAME: &str = "이웃 책갈피";

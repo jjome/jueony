@@ -753,6 +753,16 @@ mod tests {
             std::fs::write(&invalid, b"{broken").unwrap();
 
             let bytes = editor.encode_document(initial, DocumentFormat::Hwpx).unwrap();
+            // The existing document importer requires native style resources.
+            // A valid gallery JSON must not be treated as a native style source.
+            let mut scratch_editor = jueony_editor_native::open();
+            let scratch_version = scratch_editor.open_document(&bytes).unwrap();
+            let scratch_catalog = scratch_editor.paragraph_style_declarations(scratch_version).unwrap();
+            assert!(scratch_editor.import_paragraph_style(
+                scratch_version, &original, 0, "합성 가져오기 사전 검증",
+            ).is_err());
+            assert_eq!(scratch_editor.paragraph_style_declarations(scratch_version).unwrap(), scratch_catalog);
+            assert_eq!(scratch_editor.paragraph_style(scratch_version, paragraph), Ok(custom));
             let file = root.path().join("document.hwpx");
             std::fs::write(&file, &bytes).unwrap();
             let view_dir = profile.ensure().unwrap();

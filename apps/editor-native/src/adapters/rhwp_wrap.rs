@@ -582,6 +582,16 @@ impl DocumentEngine for RhwpWrap {
         document.basic_numbering_is_supported(body_paragraph(paragraph))
     }
 
+    fn cloneable_basic_numberings(&self, document: &Document) -> Result<Vec<u16>, DocumentError> {
+        document.cloneable_basic_numberings().map_err(edit_error)
+    }
+
+    fn clone_basic_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<u16, DocumentError> {
+        document.clone_basic_numbering(body_paragraph(paragraph), source, level).map_err(edit_error)
+    }
+
     fn create_basic_numbering(
         &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
     ) -> Result<u16, DocumentError> {

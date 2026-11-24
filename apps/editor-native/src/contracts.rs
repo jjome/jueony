@@ -182,6 +182,16 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    fn cloneable_basic_numberings(&self, _: &Self::Document) -> Result<Vec<u16>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn clone_basic_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: u16, _: u8,
+    ) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_basic_numbering(
         &self, _: &mut Self::Document, _: Paragraph, _: crate::BasicNumbering,
     ) -> Result<u16, DocumentError> {

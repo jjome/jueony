@@ -1392,6 +1392,16 @@ impl Document {
         self.inner.create_basic_numbering(paragraph, numbering)
     }
 
+    pub fn cloneable_basic_numberings(&self) -> Result<Vec<u16>, EditDocumentError> {
+        self.inner.cloneable_basic_numberings()
+    }
+
+    pub fn clone_basic_numbering(
+        &mut self, paragraph: BodyParagraph, source: u16, level: u8,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.clone_basic_numbering(paragraph, source, level)
+    }
+
     pub fn basic_numbering_is_supported(&self, paragraph: BodyParagraph) -> bool {
         self.inner.basic_numbering_source(paragraph).is_ok()
     }

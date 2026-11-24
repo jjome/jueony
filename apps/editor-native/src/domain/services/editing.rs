@@ -220,6 +220,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.basic_numbering_is_supported(&document.document, paragraph)
     }
 
+    pub(crate) fn cloneable_basic_numberings(&self, document: &EngineDocument<E>) -> Result<Vec<u16>, DocumentError> {
+        self.engine.cloneable_basic_numberings(&document.document)
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.clone_basic_numbering(doc, paragraph, source, level).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn create_basic_numbering(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         numbering: crate::BasicNumbering,

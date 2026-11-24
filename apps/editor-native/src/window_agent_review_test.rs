@@ -3,7 +3,7 @@ use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
 use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
     GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextLengthW, GetWindowTextW,
-    IDOK, WM_QUIT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    IDOK, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -18,16 +18,34 @@ thread_local! {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_agent_review_queue_integration() {
-    on_test_desktop("AgentReviewQueue", |_| {
-        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
-            for scenario in [Scenario::Escape, Scenario::Close, Scenario::Long, Scenario::Stale,
-                Scenario::Blocked, Scenario::SourceChanged, Scenario::Apply, Scenario::OwnerClose]
-            {
-                exercise(scenario, format, extension);
-                let mut message = MSG::default();
-                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+    const CASE: &str = "JUEONY_TEST_AGENT_REVIEW_QUEUE_CASE";
+    const SCENARIOS: [Scenario; 8] = [
+        Scenario::Escape, Scenario::Close, Scenario::Long, Scenario::Stale,
+        Scenario::Blocked, Scenario::SourceChanged, Scenario::Apply, Scenario::OwnerClose,
+    ];
+    const FORMATS: [(DocumentFormat, &str); 2] = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+    if std::env::var_os(CASE).is_none() {
+        // An owner close posts WM_QUIT. Keep each scenario's modal pump, thread and windows
+        // in a separate process so queued Win32 state cannot reach the next scenario.
+        let exe = std::env::current_exe().unwrap();
+        for (format_index, (_, ext)) in FORMATS.into_iter().enumerate() {
+            for (scenario_index, scenario) in SCENARIOS.into_iter().enumerate() {
+                let id = format_index * SCENARIOS.len() + scenario_index;
+                let status = std::process::Command::new(&exe)
+                    .args(["--ignored", "native_agent_review_queue_integration", "--nocapture", "--test-threads=1"])
+                    .env(CASE, id.to_string())
+                    .status().unwrap();
+                assert!(status.success(), "{ext}/{scenario:?}: isolated process {status}");
             }
         }
+        return;
+    }
+    on_test_desktop("AgentReviewQueue", |_| {
+        let id = std::env::var(CASE).unwrap().parse::<usize>().unwrap();
+        let (format, extension) = FORMATS[id / SCENARIOS.len()];
+        let scenario = SCENARIOS[id % SCENARIOS.len()];
+        exercise(scenario, format, extension);
+        println!("{extension}/{scenario:?}: verified");
     });
 }
 

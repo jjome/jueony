@@ -462,6 +462,53 @@ mod tests {
     }
 
     #[test]
+    fn a048_pinned_split_native_round_trips_two_table_hosts() {
+        let mut fixture = EngineDocument::create(NewDocument::default()).unwrap();
+        let address = create_table(&mut fixture);
+        for (cell, text) in ["앞🙂", "상단", "뒤🦀", "하단"].into_iter().enumerate() {
+            fixture.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
+        }
+
+        let end = fixture.core.document().sections[0].paragraphs.len() - 1;
+        fixture.core.insert_text_native(0, end, 0, "인접 본문").unwrap();
+
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let mut document = EngineDocument::open(&fixture.encode(format).unwrap()).unwrap();
+            let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+            let original = document.encode(format).unwrap();
+            let source = body_table(&document.core, address).unwrap().clone();
+            let undo = document.checkpoint().unwrap();
+            assert!(document.core.split_table_native(0, 0, address.control, 0).is_err());
+            assert_eq!(document.encode(format).unwrap(), original);
+            document.core.split_table_native(0, 0, address.control, 1).unwrap();
+            let edited = document.encode(format).unwrap();
+            let reopened = EngineDocument::open(&edited).unwrap();
+            let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();
+            assert!(gap.text.is_empty() && gap.controls.is_empty());
+            for (row, paragraph) in [0, 2].into_iter().enumerate() {
+                let address = reopened.tables_in_paragraph(BodyParagraph { section: 0, paragraph }).unwrap()[0];
+                let table = body_table(&reopened.core, address).unwrap();
+                assert_eq!((table.row_count, table.col_count), (1, 2));
+                assert_eq!(table.common.width, source.common.width);
+                assert_eq!(table.common.height, source.get_raw_row_heights()[row]);
+                for (column, cell) in table.cells.iter().enumerate() {
+                    assert_eq!(cell.paragraphs[0].text, source.cells[row * 2 + column].paragraphs[0].text);
+                }
+            }
+            let paragraphs = &reopened.core.document().sections[0].paragraphs;
+            assert_eq!(paragraphs.last().unwrap().text, "인접 본문");
+            let page = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+            assert_eq!(page.tables.len(), 2);
+            assert!(page.tables[0].y + page.tables[0].height <= page.tables[1].y);
+            let redo = document.checkpoint().unwrap();
+            document.restore_checkpoint(&undo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+            document.restore_checkpoint(&redo).unwrap();
+            assert_eq!(document.encode(format).unwrap(), edited);
+        }
+    }
+
+    #[test]
     fn exact_vertical_delete_preserves_heights_and_checkpoints() {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             check_exact_vertical_delete(format);

@@ -6,7 +6,7 @@ use jueony_editor_native::{
     pdf_reference::PopplerPdfExtractor,
     temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError},
-    workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
+    workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
 
@@ -52,6 +52,8 @@ const QUERY: u16 = 107;
 const SEARCH: u16 = 108;
 const SEARCH_QUESTION: u16 = 115;
 const REFRESH: u16 = 116;
+const OPEN_ORIGINAL: u16 = 117;
+const EXCERPT_LABEL: u16 = 118;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
@@ -160,7 +162,10 @@ pub(crate) fn select_workspace_citation(
         SearchCitation::Native(citation) => sources.borrow().preview(&mut store.borrow_mut(), &load_file, citation),
         _ => Err(WrongFormat.to_string()),
     };
-    let citation = match search_citation(owner, count, true, true, &find, &preview)? {
+    let bind_original = |citation: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), citation);
+    let open_original = |binding: &LinkedOriginal| original_paragraph(binding, &mut store.borrow_mut());
+    let original = OriginalActions { bind: &bind_original, open: &open_original };
+    let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original))? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
@@ -199,7 +204,7 @@ fn select_temporary(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, true, false, &find, &preview)? {
+    match search_citation(owner, 1, true, false, &find, &preview, None)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -208,13 +213,16 @@ fn select_temporary(
 
 fn search_citation(
     owner: HWND, count: usize, questions: bool, refresh: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
+    original: Option<OriginalActions<'_>>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
+    let can_open_original = original.is_some();
     let search = DialogState::new(Stage::Search(Search {
         count, questions, refresh, last_mode: Cell::new(None), find, preview, results: RefCell::new(None), selected: RefCell::new(None),
-        insufficient: Cell::new(false),
+        insufficient: Cell::new(false), original, bound_original: RefCell::new(None),
     }));
     let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
-        .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)).collect();
+        .filter(|control| (questions || control.0 != SEARCH_QUESTION) && (refresh || control.0 != REFRESH)
+            && (can_open_original || control.0 != OPEN_ORIGINAL)).collect();
     if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &controls)? {
         return Ok(None);
     }
@@ -442,7 +450,14 @@ impl SearchCitation {
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool, usize), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 
+struct OriginalActions<'a> {
+    bind: &'a dyn Fn(&Citation) -> Result<LinkedOriginal, String>,
+    open: &'a dyn Fn(&LinkedOriginal) -> Result<String, String>,
+}
+
 struct Search<'a> {
+    original: Option<OriginalActions<'a>>,
+    bound_original: RefCell<Option<(Citation, LinkedOriginal)>>,
     count: usize,
     questions: bool,
     refresh: bool,
@@ -463,11 +478,20 @@ impl Search<'_> {
     fn initialize(&self, window: HWND) -> windows::core::Result<()> {
         set_text(window, SOURCE, &format!("선택한 파일 {}개", self.count))?;
         if self.refresh { set_buttons(window, [(REFRESH, false)])?; }
+        self.clear_original(window)?;
         send(window, QUERY, EM_SETLIMITTEXT, Some(WPARAM(MAX_QUERY_BYTES)), None)?;
         set_buttons(window, [(CHOOSE, false)])
     }
 
+    fn clear_original(&self, window: HWND) -> windows::core::Result<()> {
+        self.bound_original.replace(None);
+        set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
+        if self.original.is_some() { set_buttons(window, [(OPEN_ORIGINAL, false)])?; }
+        Ok(())
+    }
+
     fn reset(&self, window: HWND) -> windows::core::Result<()> {
+        self.clear_original(window)?;
         self.results.replace(None);
         set_rows(window, MATCHES, std::iter::empty())?;
         set_text(window, EXCERPT, "")?;
@@ -530,27 +554,73 @@ impl Search<'_> {
             }
         } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
             self.find(window, id == SEARCH_QUESTION)?;
-        } else if (id == MATCHES && notification == LBN_SELCHANGE) || (id == CHOOSE && notification == 0) {
+        } else if (id == MATCHES && notification == LBN_SELCHANGE)
+            || ((id == CHOOSE || id == OPEN_ORIGINAL) && notification == 0)
+        {
             let query = read_query(window)?;
             let row = selected_row(window, MATCHES)?;
             let results = self.results.borrow();
             let selected = results.as_ref().filter(|results| query.as_ref() == Some(&results.query))
                 .and_then(|results| row.and_then(|row| results.citations.get(row)));
             let Some(citation) = selected else {
+                self.clear_original(window)?;
                 set_buttons(window, [(CHOOSE, false)])?;
                 set_text(window, EXCERPT, "")?;
                 return Ok(false);
             };
+            if id == OPEN_ORIGINAL {
+                if let (Some(actions), SearchCitation::Native(citation), Some((bound, token))) =
+                    (&self.original, citation, self.bound_original.borrow().as_ref())
+                    && bound == citation
+                {
+                    match (actions.open)(token) {
+                        Ok(text) => {
+                            set_text(window, EXCERPT, &visible_text(&text))?;
+                            if let DocumentSourceLocation::Body(paragraph) = citation.location() {
+                                set_text(window, EXCERPT_LABEL, &format!(
+                                    "원본 읽기 전용 · {}구역 {}번째 문단", paragraph.section + 1, paragraph.index + 1,
+                                ))?;
+                            }
+                        }
+                        Err(error) => {
+                            set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
+                            set_text(window, EXCERPT, "")?;
+                            set_text(window, STATUS, &error)?;
+                            set_buttons(window, [(CHOOSE, false), (OPEN_ORIGINAL, false)])?;
+                        }
+                    }
+                }
+                return Ok(false);
+            }
+            if id == MATCHES {
+                let same = matches!(citation, SearchCitation::Native(hit)
+                    if self.bound_original.borrow().as_ref().is_some_and(|(bound, _)| bound == hit));
+                if !same { self.clear_original(window)?; }
+            }
             match (self.preview)(citation) {
                 Ok(excerpt) => {
+                    set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
                     set_text(window, EXCERPT, &visible_text(&excerpt))?;
                     set_buttons(window, [(CHOOSE, true)])?;
+                    if let (Some(actions), SearchCitation::Native(hit)) = (&self.original, citation)
+                        && id == MATCHES && matches!(hit.location(), DocumentSourceLocation::Body(_))
+                        && self.bound_original.borrow().is_none()
+                    {
+                        match (actions.bind)(hit) {
+                            Ok(token) => {
+                                self.bound_original.replace(Some((hit.clone(), token)));
+                                set_buttons(window, [(OPEN_ORIGINAL, true)])?;
+                            }
+                            Err(error) => set_text(window, STATUS, &error)?,
+                        }
+                    }
                     if id == CHOOSE {
                         self.selected.replace(Some(citation.clone()));
                         return Ok(true);
                     }
                 }
                 Err(error) => {
+                    self.clear_original(window)?;
                     set_text(window, EXCERPT, "")?;
                     set_buttons(window, [(CHOOSE, false)])?;
                     set_text(window, STATUS, &error)?;
@@ -559,6 +629,17 @@ impl Search<'_> {
         }
         Ok(false)
     }
+}
+
+fn original_paragraph(binding: &LinkedOriginal, store: &mut WorkspaceStore) -> Result<String, String> {
+    let snapshot = binding.open(store).map_err(|error| error.to_string())?;
+    if !matches!(snapshot.location, DocumentSourceLocation::Body(_)) {
+        return Err("본문 문단만 원본 미리보기에서 열 수 있습니다.".into());
+    }
+    let mut editor = open();
+    let document = editor.open_document(&snapshot.bytes).map_err(|_| "원본 문서를 미리 볼 수 없습니다.".to_owned())?;
+    editor.source_text(document, snapshot.location).map(str::to_owned)
+        .map_err(|_| "선택한 원본 문단을 확인할 수 없습니다.".to_owned())
 }
 
 fn citation_location(citation: &Citation) -> String {
@@ -814,17 +895,18 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 15] = [
+const SEARCH_CONTROLS: [Control; 16] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
-    (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
+    (SOURCE, EDIT, [12, 23, 282, 14], FIELD | ES_READONLY as u32, ""),
+    (OPEN_ORIGINAL, BUTTON, [302, 22, 84, 16], TABS, "원본 확인"),
     (LABEL, STATIC, [12, 45, 298, 10], 0, "검색 입력"),
     (QUERY, EDIT, [12, 58, 212, 15], FIELD, ""),
     (SEARCH, BUTTON, [230, 58, 74, 15], TABS, "문자열 찾기"),
     (SEARCH_QUESTION, BUTTON, [310, 58, 76, 15], TABS, "질문 검색"),
     (LABEL, STATIC, [12, 83, 374, 10], 0, "검색 결과의 문서 위치"),
     (MATCHES, LIST, [12, 96, 374, 83], LIST_BOX, ""),
-    (LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),
+    (EXCERPT_LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),
     (EXCERPT, EDIT, [12, 198, 374, 51], TEXT_BOX, ""),
     (STATUS, STATIC, [12, 254, 372, 13], 0, ""),
     (INSUFFICIENT, BUTTON, [12, 269, 86, 16], TABS, "근거 부족"),
@@ -864,4 +946,115 @@ fn dword(units: &mut Vec<u16>, number: u32) {
 fn wide(units: &mut Vec<u16>, text: &str) {
     units.extend(text.encode_utf16());
     units.push(0);
+}
+
+#[cfg(test)]
+mod original_preview_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+    use jueony_editor_native::{Paragraph, TextPosition, workspaces::{WorkspaceChange, WorkspaceCommand}};
+    use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
+        WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}};
+
+    #[test]
+    fn linked_original_button_keeps_the_selected_body_and_rejects_path_replacement() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 원본 확인" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        let store = RefCell::new(store);
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let version = editor.paste_body(blank, at, at, "첫째 47000\n선택한 둘째 47000").unwrap().version;
+        for (name, format) in [("same.hwp", DocumentFormat::Hwp), ("same.hwpx", DocumentFormat::Hwpx)] {
+            let path = linked.join(name);
+            let bytes = editor.encode_document(version, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let relative = FolderRelativePath::parse(Path::new(name)).unwrap();
+            let revision = store.borrow().state().revision();
+            let sources = RefCell::new(native::NativeSources::new(&store.borrow(), workspace, revision, folder, vec![relative]).unwrap());
+            let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath|
+                store.read_linked_document(workspace, folder, path);
+            let find = |query: &str, question| {
+                let hits = sources.borrow_mut().search(&mut store.borrow_mut(), &reader, query, question)?;
+                Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, 0))
+            };
+            let preview = |hit: &SearchCitation| match hit {
+                SearchCitation::Native(hit) => sources.borrow().preview(&mut store.borrow_mut(), &reader, hit),
+                _ => panic!("native hit"),
+            };
+            let bind = |hit: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), hit);
+            let reopen = |token: &LinkedOriginal| original_paragraph(token, &mut store.borrow_mut());
+            let search = Search {
+                original: Some(OriginalActions { bind: &bind, open: &reopen }),
+                bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,
+                last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
+                selected: RefCell::new(None), insufficient: Cell::new(false),
+            };
+            let template = dialog_template("합성", 296, &SEARCH_CONTROLS);
+            let module = unsafe { GetModuleHandleW(None) }.unwrap();
+            let window = unsafe {
+                CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None, None, LPARAM(0))
+            }.unwrap();
+            let result = (|| -> windows::core::Result<()> {
+                search.initialize(window)?;
+                assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+                set_text(window, QUERY, "47000")?;
+                search.handle(window, SEARCH, 0)?;
+                send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(1)), None)?;
+                std::fs::write(&path, b"changed after search").unwrap();
+                search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+                std::fs::write(&path, &bytes).unwrap();
+                search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+                search.handle(window, OPEN_ORIGINAL, 0)?;
+                let text = |id| -> windows::core::Result<String> {
+                    let item = control(window, id)?;
+                    let mut buffer = [0; 256];
+                    let len = unsafe { GetWindowTextW(item, &mut buffer) } as usize;
+                    Ok(String::from_utf16_lossy(&buffer[..len]))
+                };
+                assert_eq!(text(EXCERPT)?, "선택한 둘째 47000");
+                assert!(text(EXCERPT_LABEL)?.contains("2번째 문단"));
+                let parked = path.with_extension("parked");
+                std::fs::rename(&path, &parked).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
+                assert!(text(EXCERPT)?.is_empty());
+                assert!(text(STATUS)?.contains("바뀌었습니다"));
+                assert!(search.selected.borrow().is_none());
+
+                let select_again = || -> windows::core::Result<()> {
+                    search.handle(window, SEARCH, 0)?;
+                    send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(1)), None)?;
+                    search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                    Ok(())
+                };
+                select_again()?;
+                let locked = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+                assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
+                assert!(text(EXCERPT)?.is_empty());
+                drop(locked);
+
+                select_again()?;
+                store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+                assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
+                assert!(text(EXCERPT)?.is_empty());
+                assert!(text(STATUS)?.contains("업무"));
+                store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                Ok(())
+            })();
+            unsafe { DestroyWindow(window) }.unwrap();
+            result.unwrap();
+        }
+    }
 }

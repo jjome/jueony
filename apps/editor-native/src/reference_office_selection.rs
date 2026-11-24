@@ -234,7 +234,7 @@ pub(super) fn select(
         SearchCitation::Office(hit) => sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, count, false, false, &find, &preview)? {
+    match search_citation(owner, count, false, false, &find, &preview, None)? {
         Some(SearchCitation::Office(hit)) => sources.into_inner().selected(hit).map(Some).map_err(Temporary),
         Some(_) => Err(WrongFormat),
         None => Ok(None),

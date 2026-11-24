@@ -174,6 +174,21 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
     use jueony_editor_native::{FileError, Paragraph};
     use jueony_editor_native::view_preferences::ZoomPercent;
     use jueony_editor_native::workspaces::{WorkspaceChange, WorkspaceCommand};
+    use sha2::{Digest, Sha256};
+    use std::os::windows::io::AsRawHandle;
+
+    fn file_id(path: &std::path::Path) -> (u64, [u8; 16]) {
+        #[repr(C)]
+        #[derive(Default)]
+        struct Identity { volume: u64, id: [u8; 16] }
+        windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
+            file: std::os::windows::io::RawHandle, class: i32, info: *mut Identity, size: u32,
+        ) -> windows::core::BOOL);
+        let file = std::fs::File::open(path).unwrap();
+        let mut id = Identity::default();
+        assert!(unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), 18, &mut id, size_of::<Identity>() as u32) }.as_bool());
+        (id.volume, id.id)
+    }
 
     on_worker_desktop("native_current_file_session_preserves_failed_saves_and_rebinds_both_formats", || {
         let window = Window::create().unwrap();
@@ -210,6 +225,32 @@ fn native_current_file_session_preserves_failed_saves_and_rebinds_both_formats()
             assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
             assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
             assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+
+            let source_id = file_id(&source);
+            let source_hash = Sha256::digest(&source_bytes);
+            let contended = scratch.path().join(format!("경합.{extension}"));
+            let replacement = contended.with_extension("replacement");
+            std::fs::write(&replacement, &source_bytes).unwrap();
+            let replacement_id = file_id(&replacement);
+            FORM_SAVE_REQUEST.set(Some((contended.clone(), false)));
+            let session = state.document_file_session();
+            let format = session.save_dialog_format(true).unwrap();
+            let selected = crate::file_dialog::save_new_document(hwnd, format).unwrap();
+            assert_eq!(selected.as_deref(), Some(contended.as_path()));
+            std::fs::rename(&replacement, &contended).unwrap();
+            assert!(matches!(session.save(selected), Err(FileError::TargetExists)));
+            assert!(!replacement.exists(), "replacement performed after Shell selection");
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(file_id(&source), source_id);
+            assert_eq!(std::fs::read(&occupied).unwrap(), b"occupied");
+            assert_eq!(file_id(&contended), replacement_id);
+            for path in [&source, &contended] {
+                assert_eq!(Sha256::digest(std::fs::read(path).unwrap()), source_hash);
+                let reopened = editor.open_file(path.clone()).unwrap();
+                assert_eq!(editor.paragraph(reopened, Paragraph { section: 0, index: 0 }), Ok(""));
+            }
+            println!("{extension}: same-name replacement after Shell approval preserved source and external target");
 
             FORM_SAVE_REQUEST.set(Some((cancelled.clone(), true)));
             command(hwnd, MenuCommand::SaveAs);

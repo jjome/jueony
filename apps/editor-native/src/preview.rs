@@ -2625,7 +2625,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_drag_stays_in_its_paragraph_and_revision() {
+    fn mouse_drag_spans_paragraphs_only_for_its_revision() {
         let mut preview = Preview::new().unwrap();
         for unit in "한\r둘".encode_utf16() {
             assert!(preview.committed_unit(unit));
@@ -2635,10 +2635,11 @@ mod tests {
         let hit_y = |rect: BodyCaretRect| rect.y + rect.height / 2.0;
         let drag = preview.begin_text_drag(source.x, hit_y(source)).unwrap();
         assert_eq!(preview.caret, START);
-        assert!(!preview.extend_text_drag(drag, other.x, hit_y(other)));
-        assert_eq!(preview.caret, START);
-        assert!(preview.selection.anchor().is_none());
+        assert!(preview.extend_text_drag(drag, other.x, hit_y(other)));
+        assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 });
+        assert_eq!(preview.selection.anchor(), Some(START));
 
+        assert!(preview.begin_text_drag(source.x, hit_y(source)).is_some());
         assert!(preview.committed_unit('새' as u16));
         let current = preview.caret;
         assert!(!preview.extend_text_drag(drag, source.x, hit_y(source)));
@@ -2654,6 +2655,22 @@ mod tests {
 
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        const TEST: &str = "preview::tests::nr23_win32_cell_modal_cancel_approve_and_single_undo";
+        const CHILD: &str = "JUEONY_NR23_WIN32_MACRO_TEST_CHILD";
+        // On an inactive desktop, running this modal and WinRT print raster tests in
+        // one process can fail after the test harness has reported both as passing.
+        if std::env::var_os(CHILD).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("launch the Win32 macro test process");
+            assert!(
+                child.status.success(), "Win32 macro test process failed ({}):\n{}\n{}",
+                child.status, String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr),
+            );
+            return;
+        }
         #[cfg(feature = "native-isolated-desktop-tests")]
         crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
         #[cfg(not(feature = "native-isolated-desktop-tests"))]

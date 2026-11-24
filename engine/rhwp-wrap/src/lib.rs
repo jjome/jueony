@@ -1713,6 +1713,11 @@ impl Document {
         self.inner.delete_table_strip(table, index, by_row)
     }
 
+    /// Splits a verified direct HWPX table at an interior row and returns the new rear table.
+    pub fn split_table_at_row(&mut self, table: TableAddress, row: u16) -> Result<TableAddress, EditDocumentError> {
+        self.inner.split_table_at_row(table, row)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.

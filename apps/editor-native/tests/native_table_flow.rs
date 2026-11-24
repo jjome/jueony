@@ -92,3 +92,29 @@ fn row_insertion_moves_the_existing_cell_and_restores_with_one_undo() {
         assert_eq!(editor.cell_paragraph(reopened, original).unwrap(), "");
     }
 }
+
+#[test]
+fn exact_hwpx_table_split_is_one_domain_history_entry() {
+    let original = include_bytes!("fixtures/a048-exact-split.hwpx");
+    let mut editor = open();
+    let version = editor.open_document(original).unwrap();
+    let front = first_cell(&editor, version).table;
+    assert!(editor.split_table_at_row(version, front, 0).is_err());
+    let (edited, rear) = editor.split_table_at_row(version, front, 1).unwrap();
+    assert_eq!(edited.revision, version.revision + 1);
+    assert_eq!(rear.anchor.index, front.anchor.index + 2);
+    assert_eq!(editor.split_table_at_row(version, front, 1), Err(DocumentError::StaleVersion));
+    let bytes = editor.encode_document(edited, DocumentFormat::Hwpx).unwrap();
+    let mut reader = open();
+    let saved = reader.open_document(&bytes).unwrap();
+    assert_eq!(reader.tables(saved, rear.anchor).unwrap(), vec![rear]);
+    assert_eq!(reader.cell_paragraph(saved, CellParagraph {
+        table: rear, row: 0, column: 0, paragraph: 0,
+    }).unwrap(), "뒤🦀");
+    let undone = editor.undo(edited).unwrap();
+    let baseline = reader.open_document(original).unwrap();
+    assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(),
+               reader.encode_document(baseline, DocumentFormat::Hwpx).unwrap());
+    let redone = editor.redo(undone).unwrap();
+    assert_eq!(editor.encode_document(redone, DocumentFormat::Hwpx).unwrap(), bytes);
+}

@@ -1039,6 +1039,15 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, document| engine.delete_table_strip(document, cell, by_row))
     }
 
+    pub(crate) fn split_table_at_row(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.split_table_at_row(document, table, row))
+    }
+
     pub(crate) fn insert_table_row(
         &self,
         document: &mut EngineDocument<E>,

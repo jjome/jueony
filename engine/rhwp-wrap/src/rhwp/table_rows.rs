@@ -110,6 +110,117 @@ impl EngineDocument {
         Ok((rows, columns))
     }
 
+    pub(crate) fn split_table_at_row(&mut self, address: TableAddress, row: u16) -> Result<TableAddress, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if row == 0 || row >= table.row_count {
+            return Err(InvalidRange);
+        }
+        let model = self.core.document();
+        let anchor = address.anchor;
+        let section = &model.sections[anchor.section];
+        let before = copy_section_model(section);
+        let heights = table.get_raw_row_heights();
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx)
+            || (table.row_count, table.col_count) != (2, 2)
+            || model.sections.len() != 1 || !model.bin_data_content.is_empty()
+            || !model.doc_info.bin_data_list.is_empty()
+            || !simple_table_anchor(&self.core, address) || !supports_simple_table(table)
+            || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0
+            || section.paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                index != anchor.paragraph && !paragraph.controls.is_empty()
+            })
+            || heights.iter().map(|&height| u64::from(height)).sum::<u64>() != u64::from(table.common.height)
+            || !raw_section_can_rebuild(section, &before)
+            || self.core.page_count() != 1
+            || !complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
+        {
+            return Err(UnsupportedContent);
+        }
+        let source = table.clone();
+        let resources = document_resource_state(model);
+        let rear = TableAddress {
+            anchor: crate::BodyParagraph { paragraph: anchor.paragraph + 2, ..anchor },
+            control: 0,
+        };
+        let split = usize::from(row) * usize::from(source.col_count);
+        let expected = [
+            (address, row, &source.cells[..split], 0),
+            (rear, source.row_count - row, &source.cells[split..], row),
+        ];
+        self.atomic_edit(|core| {
+            core.split_table_native(anchor.section, anchor.paragraph, address.control, row).map_err(|_| EditFailed)?;
+            let model = core.document();
+            let after = &model.sections[anchor.section];
+            if model.sections.len() != 1 || document_resource_state(model) != resources
+                || record_digest(&before.section_def) != record_digest(&after.section_def)
+                || after.paragraphs.len() != before.paragraphs.len() + 2
+                || core.page_count() != 1
+            {
+                return Err(EditFailed);
+            }
+            let gap = &after.paragraphs[anchor.paragraph + 1];
+            let rear_host = &after.paragraphs[rear.anchor.paragraph];
+            if !gap.text.is_empty() || !gap.controls.is_empty() || has_unmapped_annotations(gap)
+                || !rear_host.text.is_empty() || rear_host.controls.len() != 1 || has_unmapped_annotations(rear_host)
+            {
+                return Err(EditFailed);
+            }
+            for (index, original) in before.paragraphs.iter().enumerate() {
+                let mut original = original.clone();
+                let mut actual = after.paragraphs[index + if index > anchor.paragraph { 2 } else { 0 }].clone();
+                if index == anchor.paragraph {
+                    original.controls.remove(address.control);
+                    actual.controls.remove(address.control);
+                    original.line_segs.clone_from(&actual.line_segs);
+                } else {
+                    for (old, new) in original.line_segs.iter_mut().zip(&actual.line_segs) {
+                        old.vertical_pos = new.vertical_pos;
+                    }
+                }
+                actual.source_line_seg_vertical_pos.clone_from(&original.source_line_seg_vertical_pos);
+                if record_digest(&original) != record_digest(&actual) {
+                    return Err(EditFailed);
+                }
+            }
+            for (owner, rows, cells, skipped) in expected {
+                let table = body_table(core, owner).ok_or(EditFailed)?;
+                let size = usize::from(skipped)..usize::from(skipped + rows);
+                let height: u32 = heights[size].iter().sum();
+                let mut metadata = table.clone();
+                metadata.common.instance_id = source.common.instance_id;
+                if let (Some(actual), Some(original)) =
+                    (metadata.raw_ctrl_data.get_mut(32..36), source.raw_ctrl_data.get(32..36))
+                {
+                    actual.copy_from_slice(original);
+                }
+                if (table.common.instance_id == source.common.instance_id) != (owner == address)
+                    || table_metadata(&metadata) != table_metadata(&source)
+                    || !supports_simple_table(table) || (table.row_count, table.col_count) != (rows, source.col_count)
+                    || (table.common.width, table.common.height) != (source.common.width, height)
+                    || table.cells.len() != cells.len()
+                    || table.cells.iter().zip(cells).any(|(actual, original)| {
+                        let mut wanted = original.clone();
+                        wanted.row -= skipped;
+                        record_digest(actual) != record_digest(&wanted)
+                    })
+                    || !complete_table_on_one_page(core, owner, rows, source.col_count)?
+                {
+                    return Err(EditFailed);
+                }
+            }
+            let page = core.build_page_render_tree(0).map_err(|_| EditFailed)?;
+            let front = complete_table_fragment(&page.root, address, row, source.col_count).map_err(|_| EditFailed)?.ok_or(EditFailed)?;
+            let back = complete_table_fragment(&page.root, rear, source.row_count - row, source.col_count).map_err(|_| EditFailed)?.ok_or(EditFailed)?;
+            let (front, back) = (page_rect(front.bbox), page_rect(back.bbox));
+            if front.y + front.height > back.y + 0.02 {
+                return Err(EditFailed);
+            }
+            Ok(rear)
+        })
+    }
+
     fn insert_exact_vertical_row(
         &mut self, address: TableAddress, index: u16, table: &Table,
     ) -> Result<AppliedTableRowInsertion, TableStructureError> {
@@ -469,6 +580,14 @@ mod tests {
             fixture.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
         }
 
+        {
+            let section = &mut fixture.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+            table.common.height = table.get_raw_row_heights().iter().sum();
+            if let Some(height) = table.raw_ctrl_data.get_mut(16..20) {
+                height.copy_from_slice(&table.common.height.to_le_bytes());
+            }
+        }
         let end = fixture.core.document().sections[0].paragraphs.len() - 1;
         fixture.core.insert_text_native(0, end, 0, "인접 본문").unwrap();
 
@@ -480,7 +599,13 @@ mod tests {
             let undo = document.checkpoint().unwrap();
             assert!(document.core.split_table_native(0, 0, address.control, 0).is_err());
             assert_eq!(document.encode(format).unwrap(), original);
-            document.core.split_table_native(0, 0, address.control, 1).unwrap();
+            if format == DocumentFormat::Hwpx {
+                assert_eq!(document.split_table_at_row(address, 1).unwrap().anchor.paragraph, 2);
+            } else {
+                assert_eq!(document.split_table_at_row(address, 1), Err(EditDocumentError::UnsupportedContent));
+                assert_eq!(document.encode(format).unwrap(), original);
+                document.core.split_table_native(0, 0, address.control, 1).unwrap();
+            }
             let edited = document.encode(format).unwrap();
             let reopened = EngineDocument::open(&edited).unwrap();
             let gap = body_paragraph(&reopened.core, BodyParagraph { section: 0, paragraph: 1 }).unwrap();

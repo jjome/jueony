@@ -16,6 +16,7 @@ param(
     [switch]$ReleaseDesktop,
     [switch]$ParityNumberingFields,
     [switch]$MemoViewBackup,
+    [switch]$BulletMemoDelete,
     [string]$AuditFixtures,
     [switch]$MacroStyle,
     [string]$PdfToText,
@@ -24,7 +25,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop, $ParityNumberingFields, $MemoViewBackup) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop, $ParityNumberingFields, $MemoViewBackup, $BulletMemoDelete) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -62,7 +63,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($ParityNumberingFields -or $MemoViewBackup) {
+    if ($ParityNumberingFields -or $MemoViewBackup -or $BulletMemoDelete) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
@@ -125,10 +126,13 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop -and !$ParityNumberingFields -and !$MemoViewBackup) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop -and !$ParityNumberingFields -and !$MemoViewBackup -and !$BulletMemoDelete) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($MemoViewBackup) {
+if ($BulletMemoDelete) {
+    $results += Invoke-Scenario 'character-bullet' 'window::window_tabs_test::native_character_bullet_popup_preserves_numbering_styles_and_history' -Unignored
+    $results += Invoke-Scenario 'point-memo-delete' 'window::window_point_memo_test::native_point_memo_delete_roundtrips_both_formats' -Unignored -Marker 'hwpx: memo undone reopened, original preserved'
+} elseif ($MemoViewBackup) {
     $results += Invoke-Scenario 'point-memo' 'window::window_point_memo_test::native_point_memo_modal_roundtrips_both_formats' -Unignored -Marker 'hwpx: memo undone reopened, original preserved'
     $results += Invoke-Scenario 'startup-view-backup' 'window::window_tabs_test::native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files' -Unignored -Marker 'startup view: Shell cancel, backup, import and both document originals preserved'
 } elseif ($ParityNumberingFields) {

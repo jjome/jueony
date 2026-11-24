@@ -45,7 +45,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646) {
+            if matches!(command, 617 | 619 | 622 | 628 | 629 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1368,6 +1368,136 @@ fn native_heading_repeat_macro_menu_preserves_table_and_history() {
             assert_eq!(version(), restored);
             assert_eq!(std::fs::read(source).unwrap(), original);
             assert_eq!(std::fs::read(records).unwrap(), saved);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_tab_adjacent_single_delete_keeps_tab_and_character_format() {
+    use crate::selection::Direction;
+    use jueony_editor_native::TextPosition;
+    use jueony_editor_native::{CharacterFormat, FontSlant, FontWeight, FormatBodyText};
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+    on_test_desktop("TabAdjacentBodyRecording", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
+        let select = |needle| {
+            let mut preview = window.state.preview.borrow_mut();
+            let byte = if needle == "x" { 1 } else { 3 };
+            preview.return_from_story(TextPosition { paragraph, byte });
+            preview.move_horizontal(Direction::Right, true);
+        };
+        let current = || {
+            let preview = window.state.preview.borrow();
+            let snapshot = preview.paragraph_snapshot().unwrap();
+            (snapshot.version, snapshot.text.to_owned())
+        };
+        let run = |command, approval: Option<bool>| {
+            DRAFT_VALUES.set(Some(vec![0]));
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if command == 628 {
+                steps.push_back(("본문 반복 치환", IDOK.0 as usize));
+            }
+            if let Some(approve) = approval {
+                steps.push_back(("본문 선택 치환 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+        };
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let seed = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "LxTABMARKyR",
+        }).unwrap();
+        let style = CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) };
+        let styled = editor.set_body_character_format(FormatBodyText {
+            version: seed, range: TextRange { paragraph, bytes: 0..1 }, format: style,
+        }).unwrap();
+        let styled = editor.set_body_character_format(FormatBodyText {
+            version: styled, range: TextRange { paragraph, bytes: 10..11 }, format: style,
+        }).unwrap();
+        let mut input = ZipArchive::new(Cursor::new(editor.encode_document(styled, DocumentFormat::Hwpx).unwrap())).unwrap();
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+            if entry.name() == "Contents/section0.xml" {
+                let mut xml = String::new();
+                entry.read_to_string(&mut xml).unwrap();
+                assert_eq!(xml.matches("TABMARK").count(), 1);
+                output.write_all(xml.replace("TABMARK", r#"<hp:tab width="0" leader="0" type="1"/>"#).as_bytes()).unwrap();
+            } else {
+                std::io::copy(&mut entry, &mut output).unwrap();
+            }
+        }
+        let template = output.finish().unwrap().into_inner();
+        let valid = editor.open_document(&template).unwrap();
+        assert_eq!(editor.paragraph(valid, paragraph), Ok("Lx\tyR"));
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (needle, expected) in [("x", "L\tyR"), ("y", "Lx\tR")] {
+                let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                    WorkspaceCommand::CreateWorkspace { name: &format!("{ext}-{needle}") },
+                ).unwrap() else { panic!("workspace creation") };
+                macros.save(workspace, "삭제", needle, "").unwrap();
+                let source = scratch.path().join(format!("source-{needle}.{ext}"));
+                let original = editor.encode_document(valid, format).unwrap();
+                std::fs::write(&source, &original).unwrap();
+                let original_document = editor.open_document(&original).unwrap();
+                let tabs = editor.paragraph_tabs(original_document, paragraph);
+                open(&source);
+                select(needle);
+                let before = current();
+                run(628, Some(false));
+                assert_eq!(current(), before);
+                assert!(macros.load_recording(workspace, "삭제").unwrap().is_none());
+                run(628, Some(true));
+                assert_eq!(current().1, expected);
+                let record = macros.load_recording(workspace, "삭제").unwrap().unwrap();
+
+                let changed = editor.replace_text(ReplaceText {
+                    version: original_document, range: TextRange { paragraph, bytes: 0..1 }, replacement: "N",
+                }).unwrap();
+                let wrong = scratch.path().join(format!("wrong-{needle}.{ext}"));
+                editor.save_new_file(changed, wrong.clone()).unwrap();
+                open(&wrong);
+                select(needle);
+                let stale = current();
+                run(629, None);
+                assert_eq!(current(), stale);
+                open(&source);
+                select(needle);
+                let initial = current();
+                run(629, Some(true));
+                assert_eq!(current().0.revision, initial.0.revision + 1);
+                assert_eq!(current().1, expected);
+                let path = scratch.path().join(format!("result-{needle}.{ext}"));
+                window.state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                let reopened = editor.open_file(path).unwrap();
+                assert_eq!(editor.paragraph(reopened, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_tabs(reopened, paragraph), tabs);
+                let pages = editor.page_layout(reopened, 0..1).unwrap();
+                for marker in ['L', 'R'] {
+                    let run = pages.pages[0].text.iter().find(|run| run.text.contains(marker)).unwrap();
+                    assert_eq!((run.font_weight, run.font_slant), (FontWeight::Bold, FontSlant::Italic));
+                }
+                let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+                undo();
+                assert_eq!(current().1, "Lx\tyR");
+                let undone = current();
+                undo();
+                assert_eq!(current(), undone);
+                assert_eq!(std::fs::read(source).unwrap(), original);
+                assert_eq!(macros.load_recording(workspace, "삭제").unwrap(), Some(record));
+            }
         }
     });
 }

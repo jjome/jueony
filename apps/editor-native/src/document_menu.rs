@@ -174,6 +174,7 @@ pub(crate) enum MenuCommand {
     ModelBookmarkRename = 1610,
     ModelBookmarkDelete = 1611,
     ModelSplitPrimary = 1614,
+    ModelReplacePrimary = 1615,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     EditMergedPrimaryParagraph = 1753,
@@ -382,6 +383,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelBookmarkRename, w!("OpenAI 점 책갈피 이름 변경 제안…")),
         (MenuCommand::ModelBookmarkDelete, w!("OpenAI 점 책갈피 삭제 제안…")),
         (MenuCommand::ModelSplitPrimary, w!("OpenAI 가로 병합 셀 분할 제안…")),
+        (MenuCommand::ModelReplacePrimary, w!("OpenAI 가로 병합 셀 문구 교체 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
@@ -574,6 +576,7 @@ mod tests {
             (1610, MenuCommand::ModelBookmarkRename),
             (1611, MenuCommand::ModelBookmarkDelete),
             (1614, MenuCommand::ModelSplitPrimary),
+            (1615, MenuCommand::ModelReplacePrimary),
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1753, MenuCommand::EditMergedPrimaryParagraph),

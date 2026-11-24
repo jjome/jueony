@@ -54,3 +54,51 @@ fn a_file_with_the_wrong_extension_cannot_acquire_a_binding() {
     fs::copy(hwp, &wrong).unwrap();
     assert_eq!(editor.open_file(wrong), Err(FileError::FormatMismatch));
 }
+
+#[test]
+fn non_document_extensions_cannot_acquire_a_save_binding() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut editor = open();
+    let document = editor.create_document().unwrap();
+    for extension in ["hwt", "docx", "pdf", "txt"] {
+        let target = directory.path().join(format!("unsupported.{extension}"));
+        assert_eq!(editor.save_new_file(document, target.clone()), Err(FileError::InvalidTarget));
+        assert!(!target.exists());
+        assert_eq!(editor.save_document(document), Err(FileError::NoFileBinding));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_same_byte_external_replacement_requires_an_explicit_new_binding() {
+    let directory = tempfile::tempdir().unwrap();
+    for extension in ["hwp", "hwpx"] {
+        let source = directory.path().join(format!("bound.{extension}"));
+        let previous = directory.path().join(format!("previous.{extension}"));
+        let copy = directory.path().join(format!("pending.{extension}"));
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        editor.save_new_file(blank, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+        let edited = editor.replace_text(ReplaceText {
+            version: blank,
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: "저장 대기",
+        }).unwrap();
+
+        fs::rename(&source, &previous).unwrap();
+        fs::copy(&previous, &source).unwrap();
+        assert_eq!(editor.view_source(edited), Err(FileError::ExternalChange));
+        assert_eq!(editor.save_document(edited), Err(FileError::ExternalChange));
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(fs::read(&previous).unwrap(), original);
+        assert_eq!(editor.paragraph(edited, BODY), Ok("저장 대기"));
+
+        let receipt = editor.save_new_file(edited, copy.clone()).unwrap();
+        assert_eq!((receipt.path, receipt.version), (copy.clone(), edited));
+        let mut reader = open();
+        let reopened = reader.open_file(copy).unwrap();
+        assert_eq!(reader.paragraph(reopened, BODY), Ok("저장 대기"));
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
+}

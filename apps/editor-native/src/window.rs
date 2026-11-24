@@ -3105,6 +3105,46 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some("빈 표를 만들었습니다."))
                 }
+                MacroLibraryAction::RecordTableRowBreak(index) | MacroLibraryAction::RunTableRowBreak(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordTableRowBreak(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let (version, cell) = self.preview.borrow().current_table_row_break_macro()
+                        .map_err(|_| "편집할 표의 셀 첫 문단에 커서를 두세요.")?;
+                    if !record && saved.is_none() {
+                        return Ok(Some("이 정의에 저장된 표 행 나눔 기록이 없습니다."));
+                    }
+                    let describe = |mode| match mode {
+                        jueony_editor_native::TablePageBreak::None => "나누지 않음",
+                        jueony_editor_native::TablePageBreak::Cell => "셀 단위로 나눔",
+                        jueony_editor_native::TablePageBreak::Row => "행 단위로 나눔",
+                    };
+                    let proposal = self.preview.borrow().preview_table_row_break_macro(version, cell, saved.as_ref())
+                        .map_err(|_| "기록과 일치하는 셀과 변경 전 쪽 나눔을 확인하세요.")?;
+                    let (before, after) = proposal.review();
+                    if !crate::model_dialog::confirm_table_row_break_macro(hwnd, describe(before), describe(after))? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
+                        return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording(workspace, definition.name(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_table_row_break_macro(version, cell, proposal.approve(), publish)
+                        .map_err(|_| "선택한 셀이 변경됐거나 쪽 나눔을 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 표 행 나눔 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "표 행 나눔을 바꾸고 업무에 기록했습니다." } else { "표 행 나눔 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordMasterPosition(index) | MacroLibraryAction::RunMasterPosition(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

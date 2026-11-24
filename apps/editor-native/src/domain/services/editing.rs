@@ -1534,12 +1534,32 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         section: usize, position: crate::PageLength, publish: impl FnOnce() -> Result<(), PublishError>,
     ) -> Result<Result<DocumentVersion, PublishError>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_section_master_position(doc, section, position)
+        }, publish)
+    }
+
+    pub(crate) fn set_table_row_break_with_recording<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, settings: crate::TablePagination, publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.publish_recorded_edit(document, version, |engine, doc| {
+            engine.set_table_pagination(doc, table, settings)?;
+            Ok(true)
+        }, publish)
+    }
+
+    fn publish_recorded_edit<P>(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        edit: impl FnOnce(&E, &mut E::Document) -> Result<bool, DocumentError>,
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
         if document.version() != version {
             return Err(DocumentError::StaleVersion);
         }
         let next = version.next().ok_or(DocumentError::RevisionExhausted)?;
         let previous = self.engine.checkpoint(&mut document.document)?;
-        if !self.engine.set_section_master_position(&mut document.document, section, position)? {
+        if !edit(&self.engine, &mut document.document)? {
             return Ok(Ok(version));
         }
         if let Err(error) = publish() {

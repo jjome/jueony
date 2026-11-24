@@ -689,3 +689,73 @@ fn r11_legacy_v1_reopens_through_macro_and_form_ports_in_both_formats() {
         assert_eq!(fs::read(&recording_path).unwrap(), invalid_bytes);
     }
 }
+
+#[test]
+fn n038_table_row_break_records_and_replays_atomically_in_both_formats() {
+    use crate::{CellParagraph, DocumentFormat, Paragraph, TablePageBreak, TextPosition};
+    use crate::macro_replay::{TableRowBreakProposal, ReplayError};
+    use std::{collections::BTreeMap, fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let workspace = new_workspace(scratch.path(), "합성 셀");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let mut legacy = DocumentMacro::default();
+    legacy.add_replacement("old", "new").unwrap();
+    store.save_recording(workspace, "legacy", &legacy).unwrap();
+    store.save_recording(other, "legacy", &legacy).unwrap();
+    let path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let separate = store.workspace_path(other, "recordings.json").unwrap();
+    let separate_bytes = fs::read(&separate).unwrap();
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let blank = editor.create_document().unwrap();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let seeded = editor.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 2).unwrap();
+        let anchor = crate::Paragraph { section: 0, index: 0 };
+        let table = editor.tables(seeded, anchor).unwrap()[0];
+        let settings = editor.table_pagination(seeded, table).unwrap();
+        let seeded = editor.set_table_pagination(seeded, table, crate::TablePagination {
+            page_break: crate::TablePageBreak::None, ..settings
+        }).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let original = fs::read(&source).unwrap();
+        let version = editor.open_file(source.clone()).unwrap();
+        let table = editor.tables(version, anchor).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        let before = editor.table_pagination(version, table).unwrap();
+        let approved = |editor: &crate::Jueony| TableRowBreakProposal::preview(editor, version, cell).unwrap().approve();
+        let existing = fs::read(&path).unwrap();
+        let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(approved(&editor).record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().is_err());
+        assert_eq!(editor.table_pagination(version, table).unwrap(), before);
+        assert!(editor.undo(version).is_err());
+        assert_eq!(fs::read(&path).unwrap(), existing);
+        drop(blocker);
+
+        let edited = approved(&editor).record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().unwrap();
+        assert_eq!(edited.revision, version.revision + 1);
+        assert_eq!(editor.table_pagination(edited, table).unwrap().page_break, TablePageBreak::Row);
+        let undone = editor.undo(edited).unwrap();
+        assert_eq!(editor.table_pagination(undone, table).unwrap(), before);
+        let recorded = fs::read(&path).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&recorded).unwrap()["schema"], 9);
+        let current = editor.open_document(&original).unwrap();
+        let recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        assert!(store.load_recording(other, ext).unwrap().is_none());
+        assert!(matches!(recipe.preview_recorded_table_row_break(&editor, current, neighbor), Err(ReplayError::ChangedTableRowBreak)));
+        let approval = recipe.preview_recorded_table_row_break(&editor, current, cell).unwrap().approve();
+        assert!(matches!(approval.record(&mut editor, current, |r| store.insert_recording(workspace, ext, r)).unwrap(), Err(MacroStoreError::NameInUse)));
+        assert_eq!(editor.table_pagination(current, table).unwrap(), before);
+        let output = scratch.path().join(format!("result.{ext}"));
+        fs::write(&output, recipe.replay(&original, format, &BTreeMap::new()).unwrap()).unwrap();
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.table_pagination(reopened, table).unwrap().page_break, TablePageBreak::Row);
+        assert_eq!(fs::read(source).unwrap(), original);
+        assert_eq!(fs::read(&path).unwrap(), recorded);
+        assert_eq!(store.load_recording(workspace, "legacy").unwrap(), Some(legacy.clone()));
+        assert_eq!(fs::read(&separate).unwrap(), separate_bytes);
+    }
+}

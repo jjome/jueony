@@ -196,7 +196,13 @@ pub(crate) fn confirm_master_position_macro(
     let describe = |x: jueony_editor_native::PageLength| {
         format!("구역 {} · 가로 위치 {} HWPUNIT", review.section + 1, x.0)
     };
-    confirm_text_change(owner, "바탕쪽 위치 기록 확인", &describe(review.before), &describe(review.after), &MASTER_POSITION_CONTROLS)
+    confirm_text_change(owner, "바탕쪽 위치 기록 확인", &describe(review.before), &describe(review.after), &POSITION_AND_ROW_BREAK_CONTROLS)
+}
+
+pub(crate) fn confirm_table_row_break_macro(
+    owner: HWND, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "표 행 나눔 기록 확인", before, after, &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 fn confirm_text_change(
@@ -695,13 +701,13 @@ const MACRO_EDIT_CONTROLS: [Control; 6] = [
     control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "치환 적용"),
 ];
 
-const MASTER_POSITION_CONTROLS: [Control; 6] = [
+const POSITION_AND_ROW_BREAK_CONTROLS: [Control; 6] = [
     control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-    control(LABEL, STATIC, [12, 12, 354, 11], 0, "변경 전 위치"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "변경 전"),
     control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
-    control(LABEL, STATIC, [12, 126, 354, 11], 0, "변경 후 위치"),
+    control(LABEL, STATIC, [12, 126, 354, 11], 0, "변경 후"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
-    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "위치 적용"),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "변경 적용"),
 ];
 
 const COMPARISON_CONTROLS: [Control; 5] = [

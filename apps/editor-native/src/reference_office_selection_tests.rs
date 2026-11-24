@@ -179,6 +179,16 @@ fn excel_same_values_keep_the_selected_sheet_cell_through_approval() {
         let SelectedReference::Excel { reference, citation } = prior.selected(selected.clone()).unwrap()
         else { panic!("excel selection") };
         assert_eq!((citation.sheet(), citation.cell()), ("현행 기준", format!("{column}12").as_str()));
+        let original_view = reference.bind_original(&mut store, &citation).unwrap();
+        assert_eq!(original_view.open(&mut store).unwrap(), query);
+        let parked = file.with_extension("parked");
+        std::fs::rename(&file, &parked).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        assert!(original_view.open(&mut store).unwrap_err().contains("바뀌었습니다"));
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(parked, &file).unwrap();
+        assert_eq!(original_view.open(&mut store).unwrap(), query);
+
         let review = reference.capture_review(&mut store, &model, &citation).unwrap();
         assert_eq!(review.citation(), &citation);
         assert_eq!((review.label(), review.excerpt()), ("rates.xlsx", query));
@@ -194,6 +204,7 @@ fn excel_same_values_keep_the_selected_sheet_cell_through_approval() {
         std::fs::write(&file, &changed).unwrap();
         assert!(matches!(reference.consume_approval(&mut store, &model, approval),
             Err(TemporaryReferenceError::SourceChanged)));
+        assert!(original_view.open(&mut store).unwrap_err().contains("바뀌었습니다"));
         assert_eq!(std::fs::read(&file).unwrap(), changed);
         std::fs::write(&file, &original).unwrap();
     }
@@ -245,4 +256,106 @@ fn excel_builtin_date_display_remains_bound_to_the_serial_cell() {
         reference.consume_approval(&mut store, &model, review.approve()).unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
     }
+}
+
+#[test]
+fn excel_original_rejects_macro_and_external_packages_without_exposing_formula_results() {
+    use std::io::{Cursor, Write};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 XLSX 검사" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let path = FolderRelativePath::parse(Path::new("sample.xlsx")).unwrap();
+    for (part, diagnostic) in [("xl/vbaProject.bin", "매크로"), ("xl/externalLinks/externalLink1.xml", "외부 연결")] {
+        let original = date_fixture::fixture("worksheets/current.xml", "이전", "48000");
+        let mut zip = zip::ZipWriter::new_append(Cursor::new(original)).unwrap();
+        zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"synthetic inert marker").unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        std::fs::write(linked.join("sample.xlsx"), &bytes).unwrap();
+        let book = ExcelReference::attach_linked(&mut store, folder, &path).unwrap();
+        assert!(book.find(&mut store, "144000").unwrap().0.is_empty());
+        assert!(book.cite_cell(&mut store, "현행", "D1").unwrap().is_none());
+        let cited = book.cite_cell(&mut store, "현행", "B1").unwrap().unwrap();
+        assert!(book.bind_original(&mut store, &cited).err().unwrap().contains(diagnostic));
+        assert_eq!(std::fs::read(linked.join("sample.xlsx")).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn excel_original_button_displays_the_selected_sheet_and_cell() {
+    use windows::Win32::UI::{Input::KeyboardAndMouse::IsWindowEnabled,
+        WindowsAndMessaging::{CreateDialogIndirectParamW, DestroyWindow}};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let file = linked.join("sample.xlsx");
+    let original = date_fixture::ranked_fixture("이전");
+    std::fs::write(&file, &original).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 셀 원본" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let revision = store.state().revision();
+    let path = FolderRelativePath::parse(Path::new("sample.xlsx")).unwrap();
+    let sources = RefCell::new(Sources::attach(&mut store, folder, vec![path], None, revision).unwrap());
+    let store = RefCell::new(store);
+    let find = |query: &str, _| sources.borrow_mut().search(&mut store.borrow_mut(), query, folder, None, revision)
+        .map(|(rows, more)| (rows, more, 0)).map_err(|error| error.to_string());
+    let preview = |hit: &SearchCitation| {
+        let SearchCitation::Office(hit) = hit else { panic!("office hit") };
+        sources.borrow().preview(&mut store.borrow_mut(), hit).map_err(|error| error.to_string())
+    };
+    let bind = |hit: &SearchCitation| {
+        let SearchCitation::Office(hit) = hit else { panic!("office hit") };
+        sources.borrow().bind_original(&mut store.borrow_mut(), hit)
+    };
+    let open = |binding: &OriginalBinding| {
+        let OriginalBinding::Excel(binding) = binding else { panic!("excel token") };
+        binding.open(&mut store.borrow_mut()).map(str::to_owned)
+    };
+    let search = Search {
+        original: Some(OriginalActions { bind: &bind, open: &open }),
+        bound_original: RefCell::new(None), count: 1, questions: false, refresh: false,
+        last_mode: Cell::new(None), find: &find, preview: &preview, results: RefCell::new(None),
+        selected: RefCell::new(None), insufficient: Cell::new(false),
+    };
+    let template = dialog_template("합성 XLSX", 296, &SEARCH_CONTROLS);
+    let module = unsafe { GetModuleHandleW(None) }.unwrap();
+    let window = unsafe {
+        CreateDialogIndirectParamW(Some(HINSTANCE(module.0)), template.as_ptr().cast(), None, None, LPARAM(0))
+    }.unwrap();
+    let outcome = (|| -> windows::core::Result<()> {
+        search.initialize(window)?;
+        set_text(window, QUERY, "CITE-48000")?;
+        search.handle(window, SEARCH, 0)?;
+        send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(2)), None)?;
+        search.handle(window, MATCHES, LBN_SELCHANGE)?;
+        assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+        search.handle(window, OPEN_ORIGINAL, 0)?;
+        let text = |id| -> windows::core::Result<String> {
+            let mut buffer = [0; 256];
+            let len = unsafe { GetWindowTextW(control(window, id)?, &mut buffer) } as usize;
+            Ok(String::from_utf16_lossy(&buffer[..len]))
+        };
+        assert_eq!(text(EXCERPT_LABEL)?, "원본 읽기 전용 · 현행!C10");
+        assert_eq!(text(EXCERPT)?, "열째 CITE-48000");
+        let parked = file.with_extension("parked");
+        std::fs::rename(&file, parked).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
+        assert!(text(EXCERPT)?.is_empty());
+        assert!(text(STATUS)?.contains("바뀌었습니다"));
+        assert!(search.selected.borrow().is_none());
+        Ok(())
+    })();
+    unsafe { DestroyWindow(window) }.unwrap();
+    outcome.unwrap();
 }

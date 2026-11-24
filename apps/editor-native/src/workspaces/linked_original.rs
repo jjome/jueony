@@ -7,7 +7,7 @@ use crate::{DocumentFormat, DocumentSourceLocation};
 use super::{FolderId, FolderRelativePath, WorkspaceId, WorkspaceStore, linked_folders::LinkedFileIdentity};
 
 /// Process-local permission to reopen the exact source of one selected citation.
-pub struct LinkedOriginal {
+pub(crate) struct LinkedFileSnapshot {
     profile: PathBuf,
     workspace: WorkspaceId,
     revision: u64,
@@ -15,6 +15,10 @@ pub struct LinkedOriginal {
     path: FolderRelativePath,
     identity: LinkedFileIdentity,
     digest: [u8; 32],
+}
+
+pub struct LinkedOriginal {
+    file: LinkedFileSnapshot,
     format: DocumentFormat,
     location: DocumentSourceLocation,
 }
@@ -31,6 +35,28 @@ impl LinkedOriginal {
         store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
         path: FolderRelativePath, digest: [u8; 32], location: DocumentSourceLocation,
     ) -> io::Result<Self> {
+        let (file, bytes) = LinkedFileSnapshot::bind(store, workspace, revision, folder, path.clone(), digest)?;
+        let extension = path.as_path().extension().and_then(|name| name.to_str());
+        let format = match extension.map(str::to_ascii_lowercase).as_deref() {
+            Some("hwp") if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => DocumentFormat::Hwp,
+            Some("hwpx") if bytes.starts_with(b"PK\x03\x04") => DocumentFormat::Hwpx,
+            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "지원되는 HWP/HWPX 원본이 아닙니다.")),
+        };
+        Ok(Self { file, format, location })
+    }
+
+    /// Explicitly reopen as verified bytes. The caller can open these bytes in memory.
+    pub fn open(&self, store: &mut WorkspaceStore) -> io::Result<OpenedLinkedOriginal> {
+        let bytes = self.file.open(store)?;
+        Ok(OpenedLinkedOriginal { bytes, format: self.format, location: self.location })
+    }
+}
+
+impl LinkedFileSnapshot {
+    pub(crate) fn bind(
+        store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
+        path: FolderRelativePath, digest: [u8; 32],
+    ) -> io::Result<(Self, Vec<u8>)> {
         let profile = store.directory().to_owned();
         check_scope(store, &profile, workspace, revision)?;
         let (bytes, identity) = store.read_linked_original_snapshot(workspace, folder, &path).map_err(io::Error::other)?;
@@ -38,17 +64,10 @@ impl LinkedOriginal {
         if <[u8; 32]>::from(Sha256::digest(&bytes)) != digest {
             return Err(changed_source());
         }
-        let extension = path.as_path().extension().and_then(|name| name.to_str());
-        let format = match extension.map(str::to_ascii_lowercase).as_deref() {
-            Some("hwp") if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => DocumentFormat::Hwp,
-            Some("hwpx") if bytes.starts_with(b"PK\x03\x04") => DocumentFormat::Hwpx,
-            _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "지원되는 HWP/HWPX 원본이 아닙니다.")),
-        };
-        Ok(Self { profile, workspace, revision, folder, path, identity, digest, format, location })
+        Ok((Self { profile, workspace, revision, folder, path, identity, digest }, bytes))
     }
 
-    /// Explicitly reopen as verified bytes. The caller can open these bytes in memory.
-    pub fn open(&self, store: &mut WorkspaceStore) -> io::Result<OpenedLinkedOriginal> {
+    pub(crate) fn open(&self, store: &mut WorkspaceStore) -> io::Result<Vec<u8>> {
         check_scope(store, &self.profile, self.workspace, self.revision)?;
         let (bytes, identity) = store.read_linked_original_snapshot(self.workspace, self.folder, &self.path)
             .map_err(io::Error::other)?;
@@ -56,7 +75,7 @@ impl LinkedOriginal {
         if identity != self.identity || <[u8; 32]>::from(Sha256::digest(&bytes)) != self.digest {
             return Err(changed_source());
         }
-        Ok(OpenedLinkedOriginal { bytes, format: self.format, location: self.location })
+        Ok(bytes)
     }
 }
 

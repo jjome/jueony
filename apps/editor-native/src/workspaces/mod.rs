@@ -16,3 +16,4 @@ pub use store::{ImportedWorkspaceSummary, LegacyProfilePreview, WorkspaceStore, 
 
 mod linked_original;
 pub use linked_original::{LinkedOriginal, OpenedLinkedOriginal};
+pub(crate) use linked_original::LinkedFileSnapshot;

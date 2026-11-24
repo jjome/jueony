@@ -4,7 +4,7 @@ use std::{cell::{Cell, RefCell}, fmt, path::{Path, PathBuf}};
 use jueony_editor_native::{
     DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
-    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
+    temporary_references::{ExcelCitation, ExcelOriginal, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
 };
@@ -162,8 +162,15 @@ pub(crate) fn select_workspace_citation(
         SearchCitation::Native(citation) => sources.borrow().preview(&mut store.borrow_mut(), &load_file, citation),
         _ => Err(WrongFormat.to_string()),
     };
-    let bind_original = |citation: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), citation);
-    let open_original = |binding: &LinkedOriginal| original_source_text(binding, &mut store.borrow_mut());
+    let bind_original = |hit: &SearchCitation| match hit {
+        SearchCitation::Native(citation) => sources.borrow().bind_original(&mut store.borrow_mut(), citation)
+            .map(OriginalBinding::Native),
+        _ => Err(WrongFormat.to_string()),
+    };
+    let open_original = |binding: &OriginalBinding| match binding {
+        OriginalBinding::Native(binding) => original_source_text(binding, &mut store.borrow_mut()),
+        _ => Err(WrongFormat.to_string()),
+    };
     let original = OriginalActions { bind: &bind_original, open: &open_original };
     let citation = match search_citation(owner, count, true, true, &find, &preview, Some(original))? {
         Some(SearchCitation::Native(citation)) => citation,
@@ -431,7 +438,7 @@ impl Browser<'_> {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum SearchCitation {
     Native(Citation),
     Office(office::OfficeHit),
@@ -450,14 +457,28 @@ impl SearchCitation {
 type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool, usize), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 
+enum OriginalBinding {
+    Native(LinkedOriginal),
+    Excel(ExcelOriginal),
+}
+
+impl SearchCitation {
+    fn original_location(&self) -> Option<String> {
+        match self {
+            Self::Native(citation) => Some(source_location(citation.location())),
+            Self::Office(hit) => hit.original_location(),
+        }
+    }
+}
+
 struct OriginalActions<'a> {
-    bind: &'a dyn Fn(&Citation) -> Result<LinkedOriginal, String>,
-    open: &'a dyn Fn(&LinkedOriginal) -> Result<String, String>,
+    bind: &'a dyn Fn(&SearchCitation) -> Result<OriginalBinding, String>,
+    open: &'a dyn Fn(&OriginalBinding) -> Result<String, String>,
 }
 
 struct Search<'a> {
     original: Option<OriginalActions<'a>>,
-    bound_original: RefCell<Option<(Citation, LinkedOriginal)>>,
+    bound_original: RefCell<Option<(SearchCitation, OriginalBinding)>>,
     count: usize,
     questions: bool,
     refresh: bool,
@@ -569,15 +590,15 @@ impl Search<'_> {
                 return Ok(false);
             };
             if id == OPEN_ORIGINAL {
-                if let (Some(actions), SearchCitation::Native(citation), Some((bound, token))) =
-                    (&self.original, citation, self.bound_original.borrow().as_ref())
+                if let (Some(actions), Some(location), Some((bound, token))) =
+                    (&self.original, citation.original_location(), self.bound_original.borrow().as_ref())
                     && bound == citation
                 {
                     match (actions.open)(token) {
                         Ok(text) => {
                             set_text(window, EXCERPT, &visible_text(&text))?;
                             set_text(window, EXCERPT_LABEL, &format!(
-                                "원본 읽기 전용 · {}", source_location(citation.location()),
+                                "원본 읽기 전용 · {location}",
                             ))?;
                         }
                         Err(error) => {
@@ -591,8 +612,7 @@ impl Search<'_> {
                 return Ok(false);
             }
             if id == MATCHES {
-                let same = matches!(citation, SearchCitation::Native(hit)
-                    if self.bound_original.borrow().as_ref().is_some_and(|(bound, _)| bound == hit));
+                let same = self.bound_original.borrow().as_ref().is_some_and(|(bound, _)| bound == citation);
                 if !same { self.clear_original(window)?; }
             }
             match (self.preview)(citation) {
@@ -600,13 +620,13 @@ impl Search<'_> {
                     set_text(window, EXCERPT_LABEL, "선택한 인용문 원문")?;
                     set_text(window, EXCERPT, &visible_text(&excerpt))?;
                     set_buttons(window, [(CHOOSE, true)])?;
-                    if let (Some(actions), SearchCitation::Native(hit)) = (&self.original, citation)
-                        && id == MATCHES
+                    if let Some(actions) = &self.original
+                        && id == MATCHES && citation.original_location().is_some()
                         && self.bound_original.borrow().is_none()
                     {
-                        match (actions.bind)(hit) {
+                        match (actions.bind)(citation) {
                             Ok(token) => {
-                                self.bound_original.replace(Some((hit.clone(), token)));
+                                self.bound_original.replace(Some((citation.clone(), token)));
                                 set_buttons(window, [(OPEN_ORIGINAL, true)])?;
                             }
                             Err(error) => set_text(window, STATUS, &error)?,
@@ -1022,8 +1042,15 @@ mod original_preview_tests {
                 SearchCitation::Native(hit) => sources.borrow().preview(&mut store.borrow_mut(), &reader, hit),
                 _ => panic!("native hit"),
             };
-            let bind = |hit: &Citation| sources.borrow().bind_original(&mut store.borrow_mut(), hit);
-            let reopen = |token: &LinkedOriginal| original_source_text(token, &mut store.borrow_mut());
+            let bind = |hit: &SearchCitation| match hit {
+                SearchCitation::Native(hit) => sources.borrow().bind_original(&mut store.borrow_mut(), hit)
+                    .map(OriginalBinding::Native),
+                _ => panic!("native hit"),
+            };
+            let reopen = |token: &OriginalBinding| match token {
+                OriginalBinding::Native(token) => original_source_text(token, &mut store.borrow_mut()),
+                _ => panic!("native token"),
+            };
             let search = Search {
                 original: Some(OriginalActions { bind: &bind, open: &reopen }),
                 bound_original: RefCell::new(None), count: 1, questions: true, refresh: true,

@@ -7,8 +7,16 @@ use ::rhwp::model::{raw_provenance::{record_digest, section_model_digest}, table
 
 impl EngineDocument {
     pub(super) fn padding_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
+        let table = self.simple_geometry_table(address)?;
+        if self.opened_format != Some(DocumentFormat::Hwpx) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(table)
+    }
+
+    pub(super) fn simple_geometry_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
         let table = body_table(&self.core, address).ok_or(EditDocumentError::InvalidRange)?;
-        if self.opened_format != Some(DocumentFormat::Hwpx) || table.cells.len() > 200
+        if table.cells.len() > 200
             || table.common.allow_overlap || !simple_table_anchor(&self.core, address)
             || !supports_simple_table_grid(table)
             || table.cells.iter().flat_map(|cell| &cell.paragraphs).any(|paragraph| {

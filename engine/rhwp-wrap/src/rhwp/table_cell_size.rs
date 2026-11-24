@@ -1,7 +1,7 @@
 use super::preservation::{copy_section_model, raw_section_can_rebuild};
 use super::table_rows::{complete_grid_on_one_page, simple_table_anchor, supports_simple_table_grid};
 use super::{body_table, EngineDocument};
-use crate::{EditDocumentError, PageLength, TableAddress};
+use crate::{DocumentFormat, EditDocumentError, PageLength, TableAddress};
 use ::rhwp::model::{page::PageAreas, table::Table};
 
 const MIN_SIZE: u32 = 200;
@@ -16,7 +16,12 @@ fn equalize_track_sizes(selected: &mut [u32]) {
 
 impl EngineDocument {
     fn equalizable_table(&self, address: TableAddress) -> Result<&Table, EditDocumentError> {
-        let table = self.padding_table(address)?;
+        let table = self.simple_geometry_table(address)?;
+        match self.opened_format {
+            Some(DocumentFormat::Hwpx) => {}
+            Some(DocumentFormat::Hwp) if table.row_count == 2 && table.col_count == 2 => {}
+            _ => return Err(EditDocumentError::UnsupportedContent),
+        }
         let section = &self.core.document().sections[address.anchor.section];
         let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
         if !raw_section_can_rebuild(section, &copy_section_model(section))
@@ -76,7 +81,7 @@ impl EngineDocument {
         &self, address: TableAddress, columns: u16, first: u16, last: u16,
     ) -> Result<bool, EditDocumentError> {
         let heights = self.equal_row_plan(address, columns, first, last)?;
-        Ok(self.padding_table(address)?.get_raw_row_heights() != heights)
+        Ok(self.equalizable_table(address)?.get_raw_row_heights() != heights)
     }
 
     pub(crate) fn equalize_rows(
@@ -101,7 +106,7 @@ impl EngineDocument {
         &self, address: TableAddress, rows: u16, first: u16, last: u16,
     ) -> Result<bool, EditDocumentError> {
         let widths = self.equal_column_plan(address, rows, first, last)?;
-        Ok(self.padding_table(address)?.get_column_widths() != widths)
+        Ok(self.equalizable_table(address)?.get_column_widths() != widths)
     }
 
     pub(crate) fn equalize_columns(
@@ -116,7 +121,8 @@ impl EngineDocument {
         size: impl Fn(&::rhwp::model::table::Cell) -> (u32, u32),
         verify: impl FnOnce(&::rhwp::DocumentCore) -> Result<(), EditDocumentError>,
     ) -> Result<(), EditDocumentError> {
-        let mut expected = self.padding_table(address)?.clone();
+        let mut expected = self.equalizable_table(address)?.clone();
+        let remeasure = self.opened_format == Some(DocumentFormat::Hwp);
         let mut changed = vec![false; expected.cells.len()];
         let mut updates = Vec::new();
         for (index, cell) in expected.cells.iter_mut().enumerate() {
@@ -139,6 +145,10 @@ impl EngineDocument {
             core.resize_table_cells_by_cell_path_native(
                 address.anchor.section, address.anchor.paragraph, &[(address.control, 0, 0)], &updates,
             ).map_err(|_| EditDocumentError::EditFailed)?;
+            if remeasure {
+                core.remeasure_resized_table_native(address.anchor.section, address.anchor.paragraph, address.control)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             if !complete_grid_on_one_page(core, address, rows, columns, &coordinates)? {
                 return Err(EditDocumentError::EditFailed);
             }

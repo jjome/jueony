@@ -764,6 +764,14 @@ impl DocumentEngine for RhwpWrap {
             .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
     }
 
+    fn equal_columns_pending(&self, doc: &Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
+        doc.equal_columns_pending(engine_table(table), rows, columns).map_err(edit_error)
+    }
+
+    fn equalize_columns(&self, doc: &mut Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<(), DocumentError> {
+        doc.equalize_columns(engine_table(table), rows, columns).map_err(edit_error)
+    }
+
     fn set_table_cell_size(
         &self, document: &mut Document, cell: CellParagraph, size: (PageLength, PageLength),
     ) -> Result<(), DocumentError> {

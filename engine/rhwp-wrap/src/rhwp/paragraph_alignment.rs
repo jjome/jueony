@@ -3,7 +3,7 @@ use ::rhwp::model::{
     document::{DocInfo, Section},
     paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, Bullet, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
+    style::{Alignment, BorderFill, BorderLine, BorderLineType, Bullet, Fill, FillType, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, SolidFill, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::{
     serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
@@ -24,11 +24,125 @@ enum AppendedParagraphResource {
     Tab(TabDef),
     Numbering(Box<Numbering>),
     Bullet(Bullet),
+    BorderFill(Box<BorderFill>),
 }
 
 const BASIC_BULLET_CHARACTERS: [char; 8] = ['●', '○', '■', '□', '◆', '◇', '▶', '▷'];
 
 impl EngineDocument {
+    fn paragraph_background_source(&self, target: BodyParagraph) -> Result<(u16, BorderFill), EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_tabs_native(target.section, target.paragraph)
+                .map_err(|_| EditDocumentError::UnsupportedContent)?,
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        if state["editable"] != true {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = shape.border_fill_id;
+        let no_border = BorderLine { line_type: BorderLineType::None, width: 0, color: 0 };
+        let mut border = if id == 0 {
+            BorderFill { borders: [no_border; 4], ..BorderFill::default() }
+        } else {
+            resources.border_fills.get(usize::from(id - 1)).ok_or(EditDocumentError::UnsupportedContent)?.clone()
+        };
+        let plain_fill = match (border.fill.fill_type, border.fill.solid) {
+            (FillType::None, None) | (FillType::None, Some(SolidFill { background_color: 0xffffffff, .. })) => true,
+            (FillType::Solid, Some(solid)) => solid.pattern_type <= 0
+                && (solid.background_color <= 0xffffff || solid.background_color == u32::MAX)
+                && solid.pattern_color <= 0xffffff,
+            _ => false,
+        };
+        if !plain_fill || border.attr != 0 || border.three_d || border.center_line != Default::default()
+            || border.borders != [no_border; 4]
+            || border.fill.gradient.is_some() || border.fill.image.is_some() || border.fill.alpha != 0
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if let Some(raw) = border.raw_data.take() {
+            let canonical = serialize_border_fill(&border);
+            let legacy_empty = border.fill.fill_type == FillType::None
+                && canonical.strip_suffix(&[0, 0, 0, 0]) == Some(raw.as_slice());
+            if raw != canonical && !legacy_empty {
+                return Err(EditDocumentError::UnsupportedContent);
+            }
+        }
+        Ok((id, border))
+    }
+
+    pub(crate) fn body_paragraph_solid_background(&self, target: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        let (_, border) = self.paragraph_background_source(target)?;
+        Ok(border.fill.solid.filter(|solid| border.fill.fill_type == FillType::Solid && solid.background_color != u32::MAX)
+            .map(|solid| super::page_background::rgb(solid.background_color)))
+    }
+
+    pub(crate) fn set_body_paragraph_solid_background(
+        &mut self, target: BodyParagraph, [r, g, b]: [u8; 3],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (source, mut desired) = self.paragraph_background_source(target)?;
+        let color = u32::from_le_bytes([r, g, b, 0]);
+        if desired.fill.fill_type == FillType::Solid && desired.fill.solid.is_some_and(|solid| solid.background_color == color) {
+            return Ok(applied(target, false));
+        }
+        let pattern_color = desired.fill.solid.filter(|_| desired.fill.fill_type == FillType::Solid)
+            .map_or(0, |solid| solid.pattern_color);
+        desired.fill = Fill {
+            fill_type: FillType::Solid, solid: Some(SolidFill { background_color: color, pattern_color, pattern_type: -1 }),
+            ..Fill::default()
+        };
+        let document = self.core.document();
+        let fills = &document.doc_info.border_fills;
+        let existing = fills.iter().position(|entry| {
+            let mut entry = entry.clone();
+            entry.raw_data = None;
+            entry == desired
+        });
+        let id = u16::try_from(existing.unwrap_or(fills.len()) + 1).map_err(|_| EditDocumentError::UnsupportedContent)?;
+        let paragraphs = &document.sections[target.section].paragraphs;
+        let shape_at = |index| paragraphs.get(index).and_then(|paragraph: &::rhwp::model::paragraph::Paragraph| {
+            document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+        });
+        const CONNECT_BORDER: u32 = 1 << 28;
+        let current = shape_at(target.paragraph).ok_or(EditDocumentError::UnsupportedContent)?;
+        let previous_connects = target.paragraph.checked_sub(1).and_then(shape_at)
+            .is_some_and(|shape| shape.attr1 & CONNECT_BORDER != 0 && shape.border_fill_id == id);
+        let next_connects = current.attr1 & CONNECT_BORDER != 0
+            && shape_at(target.paragraph + 1).is_some_and(|shape| shape.border_fill_id == id);
+        if previous_connects || next_connects {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if existing.is_none() && (!doc_info_can_rebuild(document)
+            || document.doc_info.para_shapes.iter().any(|shape| shape.border_fill_id == id)
+            || document.doc_info.char_shapes.iter().any(|shape| shape.border_fill_id == id)
+            || document.sections.iter().any(|section| {
+                let section = &section.section_def;
+                std::iter::once(&section.page_border_fill).chain(&section.extra_page_border_fills)
+                    .any(|border| border.border_fill_id == id)
+            }))
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let [pr, pg, pb] = super::page_background::rgb(pattern_color);
+        let mut request = serde_json::json!({
+            "borderFillId": source, "fillType": "solid", "fillColor": format!("#{r:02X}{g:02X}{b:02X}"),
+            "patternType": -1, "patternColor": format!("#{pr:02X}{pg:02X}{pb:02X}"),
+        });
+        if source == 0 {
+            for side in ["borderLeft", "borderRight", "borderTop", "borderBottom"] {
+                request[side] = serde_json::json!({"type": 0, "width": 0, "color": "#000000"});
+            }
+        }
+        let request = request.to_string();
+        let mods = ParaShapeMods { border_fill_id: Some(id), ..ParaShapeMods::default() };
+        let append = existing.is_none().then(|| AppendedParagraphResource::BorderFill(Box::new(desired)));
+        self.apply_body_paragraph_shape_with(target, &mods, append, |core| {
+            core.apply_para_format_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::EditFailed)
+        })
+    }
+
     pub(crate) fn body_paragraph_tabs(&self, target: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
         let (_, shape) = supported_shape(&self.core, target)?;
         let tab = self.core.document().doc_info.tab_defs.get(usize::from(shape.tab_def_id))
@@ -821,6 +935,7 @@ impl EngineDocument {
                         resources.bullets.push(bullet);
                         resources.bullet_count = resources.bullets.len() as u32;
                     }
+                    AppendedParagraphResource::BorderFill(border) => resources.border_fills.push(*border),
                 }
                 resources.raw_stream_dirty = true;
             }
@@ -1486,6 +1601,40 @@ mod tests {
             assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(previous));
             assert_eq!(reopened.encode(format).unwrap(), original_file);
         }
+    }
+
+    #[test]
+    fn paragraph_solid_fill_round_trips_without_mutating_shared_fills() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.insert_text_native(0, 0, 0, "대상 이웃").unwrap();
+        seed.split_paragraph(crate::TextPosition { paragraph: BODY, byte: "대상 ".len() }).unwrap();
+        let neighbor = BodyParagraph { paragraph: 1, ..BODY };
+        let color = [248, 226, 139];
+        for format in FORMATS {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let id = supported_shape(&doc.core, BODY).unwrap().1.border_fill_id;
+            assert_eq!(doc.body_paragraph_solid_background(BODY), Ok(None), "{format:?} id {id} {:?} {:?}",
+                doc.core.document().doc_info.border_fills.get(usize::from(id.saturating_sub(1))),
+                doc.core.get_agent_paragraph_decoration_native(0, 0));
+            let fills = doc.core.document().doc_info.border_fills.clone();
+            assert!(doc.set_body_paragraph_solid_background(BODY, color).unwrap_or_else(|e| panic!("{format:?}: {e:?}")).changed);
+            assert!(!doc.set_body_paragraph_solid_background(BODY, color).unwrap().changed);
+            assert_eq!(&doc.core.document().doc_info.border_fills[..fills.len()], &fills);
+            let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_solid_background(BODY), Ok(Some(color)));
+            assert_eq!(reopened.body_paragraph_solid_background(neighbor), Ok(None));
+            assert_eq!(reopened.layout(crate::PageRange(0..1)).unwrap().pages[0].paragraph_backgrounds
+                .iter().map(|&(_, color)| color).collect::<Vec<_>>(), [color]);
+        }
+        let document = seed.core.document_mut();
+        let mut complex = BorderFill::default();
+        complex.fill.fill_type = FillType::Gradient;
+        document.doc_info.border_fills.push(complex);
+        let shape = document.sections[0].paragraphs[0].para_shape_id;
+        document.doc_info.para_shapes[usize::from(shape)].border_fill_id = document.doc_info.border_fills.len() as u16;
+        let resources = document_resource_state(document);
+        assert_eq!(seed.set_body_paragraph_solid_background(BODY, color), Err(EditDocumentError::UnsupportedContent));
+        assert!(document_resource_state(seed.core.document()) == resources);
     }
 
     #[test]

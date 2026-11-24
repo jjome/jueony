@@ -776,6 +776,7 @@ impl WindowState {
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::CreateBasicBullet => self.create_basic_bullet(hwnd),
+            MenuCommand::ParagraphSolidBackground => self.change_paragraph_solid_background(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
                 if !self.tsf_is_composing() {
                     self.run_edit_key(hwnd, Preview::indent_body_first_line);

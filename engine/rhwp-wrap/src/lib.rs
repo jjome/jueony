@@ -523,6 +523,7 @@ pub struct CaretRect {
 pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
+    pub paragraph_backgrounds: Vec<(Rect, [u8; 3])>,
     pub gradient_background: Option<PageGradientPaint>,
     pub png_background: Option<PagePngBackground>,
     pub size: Rect,
@@ -1410,6 +1411,16 @@ impl Document {
 
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn body_paragraph_solid_background(&self, paragraph: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        self.inner.body_paragraph_solid_background(paragraph)
+    }
+
+    pub fn set_body_paragraph_solid_background(
+        &mut self, paragraph: BodyParagraph, color: [u8; 3],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_solid_background(paragraph, color)
     }
 
     pub fn create_basic_numbering(

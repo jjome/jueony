@@ -257,6 +257,90 @@ fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
 }
 
 #[test]
+fn native_paragraph_solid_fill_preserves_selection_and_neighbor_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, TextPosition};
+
+    fn move_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("ParagraphSolidFill", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..first };
+        let at = TextPosition { paragraph: first, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let source = editor.paste_body(blank, at, at, "한🙂글\n이웃 문단").unwrap().version;
+        let source = editor.set_paragraph_alignment(source, first, ParagraphAlignment::Center).unwrap();
+        let submit = |value, callback| drive_single_line_dialog(
+            &window, MenuCommand::ParagraphSolidBackground, "문단 단색 배경", value, callback,
+        );
+        let color = [248, 226, 139];
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("paragraph-fill-source.{ext}"));
+            let bytes = editor.encode_document(source, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let initial = editor.open_file(input.clone()).unwrap();
+            let styles = [editor.paragraph_style(initial, first).unwrap(), editor.paragraph_style(initial, neighbor).unwrap()];
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..2 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None, None);
+            submit(Some("#12X456"), None);
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            submit(Some("#F8E28B"), Some(move_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some("#F8E28B"), None);
+            assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            let applied = version();
+            submit(Some("#F8E28B"), None);
+            assert_eq!(version(), applied);
+            window.draw_initial_frame().unwrap();
+            {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let [(_, actual)] = page.paragraph_backgrounds.as_slice() else { panic!("{ext}: {:?}", page.paragraph_backgrounds) };
+                assert_eq!(*actual, color);
+            }
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected| {
+                let output = scratch.path().join(format!("paragraph-fill-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph_solid_background(reopened, first), Ok(expected));
+                assert_eq!(editor.paragraph_solid_background(reopened, neighbor), Ok(None));
+                assert_eq!(editor.paragraph_style(reopened, first), Ok(styles[0]));
+                assert_eq!(editor.paragraph_style(reopened, neighbor), Ok(styles[1]));
+                assert_eq!(editor.paragraph_alignment(reopened, first), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(reopened, neighbor), Ok("이웃 문단"));
+                let page = &editor.page_layout(reopened, 0..1).unwrap().pages[0];
+                assert_eq!(page.paragraph_backgrounds.iter().map(|&(_, color)| color).collect::<Vec<_>>(),
+                    expected.into_iter().collect::<Vec<_>>());
+            };
+            verify(&mut editor, "applied", Some(color));
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_new_basic_bullet_round_trips_mapping_with_one_undo() {
     use super::window_body_font::tests::{operate_popup, operate_popup_with};
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphNumbering, TextPosition};

@@ -1,6 +1,7 @@
-#[allow(dead_code)] // Internal typed Agent port, without production provider registration.
+#[allow(dead_code)] // Also contains the internal deletion port.
 #[path = "preview_agent_master_line.rs"]
 mod agent_master_line;
+pub(crate) use agent_master_line::MasterLineAgentReview;
 
 #[allow(dead_code)] // The typed Agent port has no provider or menu registration.
 #[path = "preview_agent_solid_background.rs"]

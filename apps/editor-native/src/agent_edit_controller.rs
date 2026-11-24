@@ -141,6 +141,25 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_master_line(
+        &self, preview: &Preview, tab: Option<u64>, original_tab: Option<u64>,
+        target: crate::preview::MasterLineAgentReview,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            if tab != original_tab || !preview.check_agent_master_line(&target) {
+                return Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into());
+            }
+            let section = target.section() + 1;
+            let (before, after) = target.comparison();
+            let comparison = AgentReviewText {
+                before: format!("구역 {section}\n{}", before.unwrap_or("바탕쪽 문구 없음")),
+                after: format!("구역 {section}\n{}", after.unwrap_or("바탕쪽 문구 없음")),
+                changed: 1,
+            };
+            Ok((PendingDocumentEdit::MasterLine(original_tab, target), comparison))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -198,6 +217,14 @@ impl ModelSession {
                     Err("확인한 단색 배경 구역이나 문서가 바뀌었습니다.".into())
                 } else {
                     preview.apply_agent_solid_background(target.respond(true).unwrap())
+                        .map(|()| true).map_err(|error| format!("{error:?}"))
+                }
+            }
+            PendingDocumentEdit::MasterLine(original_tab, target) => {
+                if tab != original_tab || !preview.check_agent_master_line(&target) {
+                    Err("확인한 바탕쪽 구역이나 문서가 바뀌었습니다.".into())
+                } else {
+                    preview.apply_agent_master_line(target.respond(true).unwrap())
                         .map(|()| true).map_err(|error| format!("{error:?}"))
                 }
             }

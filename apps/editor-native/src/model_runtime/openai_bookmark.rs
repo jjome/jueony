@@ -201,6 +201,18 @@ impl OpenAiResponses {
             "Propose the locally selected solid page background at slot 0.")
     }
 
+    pub const MASTER_LINE_PROMPT: &str = "로컬에서 지정한 한 줄 바탕쪽을 적용하는 도구를 제안하세요.";
+
+    pub fn generate_master_line(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::MASTER_LINE_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_master_line",
+            "Propose applying the locally selected master page line at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

@@ -1036,7 +1036,7 @@ mod original_preview_tests {
                 store.read_linked_original_snapshot(workspace, folder, path);
             let find = |query: &str, question| {
                 let hits = sources.borrow_mut().search(&mut store.borrow_mut(), &reader, query, question)?;
-                Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, 0))
+                Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, sources.borrow().unavailable_count()))
             };
             let preview = |hit: &SearchCitation| match hit {
                 SearchCitation::Native(hit) => sources.borrow().preview(&mut store.borrow_mut(), &reader, hit),
@@ -1091,6 +1091,59 @@ mod original_preview_tests {
                 };
                 assert_eq!(text(EXCERPT)?, expected);
                 assert!(text(EXCERPT_LABEL)?.contains(coordinate));
+                if !table_cell {
+                    let current_hit = || {
+                        let results = search.results.borrow();
+                        let SearchCitation::Native(hit) = &results.as_ref().unwrap().citations[1] else { panic!("native hit") };
+                        hit.clone()
+                    };
+                    let prior = current_hit();
+                    let relative = FolderRelativePath::parse(Path::new(name)).unwrap();
+                    let (_, original_id) = store.borrow().read_linked_original_snapshot(workspace, folder, &relative).unwrap();
+                    let mut changed_editor = open();
+                    let blank = changed_editor.create_document().unwrap();
+                    let changed = changed_editor.paste_body(blank, at, at, "첫째 47000\n수정한 둘째 47000").unwrap().version;
+                    let changed_bytes = changed_editor.encode_document(changed, format).unwrap();
+                    std::fs::write(&path, &changed_bytes).unwrap();
+                    let (observed_bytes, changed_id) = store.borrow().read_linked_original_snapshot(workspace, folder, &relative).unwrap();
+                    assert_eq!(changed_id, original_id);
+                    assert_ne!(sha2::Sha256::digest(&observed_bytes), sha2::Sha256::digest(&bytes));
+
+                    assert!(unsafe { IsWindowEnabled(control(window, REFRESH)?) }.as_bool());
+                    search.handle(window, REFRESH, 0)?;
+                    let updated = current_hit();
+                    assert_eq!(updated.reference(), prior.reference());
+                    assert_ne!(updated, prior);
+                    assert!(sources.borrow().read(&prior).is_err());
+                    assert!(!unsafe { IsWindowEnabled(control(window, CHOOSE)?) }.as_bool());
+                    assert!(text(EXCERPT)?.is_empty());
+                    send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(1)), None)?;
+                    search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                    search.handle(window, OPEN_ORIGINAL, 0)?;
+                    assert_eq!(text(EXCERPT)?, "수정한 둘째 47000");
+
+                    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+                    search.handle(window, REFRESH, 0)?;
+                    assert!(search.results.borrow().as_ref().unwrap().citations.is_empty());
+                    assert!(text(STATUS)?.contains("읽기 불가"));
+                    assert!(sources.borrow().read(&updated).is_err());
+                    drop(lock);
+
+                    search.handle(window, REFRESH, 0)?;
+                    let after_lock = current_hit();
+                    assert_ne!(after_lock, updated);
+                    std::fs::remove_file(&path).unwrap();
+                    search.handle(window, REFRESH, 0)?;
+                    assert!(search.results.borrow().as_ref().unwrap().citations.is_empty());
+                    assert!(sources.borrow().read(&after_lock).is_err());
+                    assert!(text(STATUS)?.contains("읽기 불가"));
+
+                    std::fs::write(&path, &bytes).unwrap();
+                    search.handle(window, REFRESH, 0)?;
+                    send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(1)), None)?;
+                    search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                    assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+                }
                 let parked = path.with_extension("parked");
                 std::fs::rename(&path, &parked).unwrap();
                 std::fs::write(&path, &bytes).unwrap();
@@ -1115,6 +1168,9 @@ mod original_preview_tests {
                 store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
                 assert!(!search.handle(window, OPEN_ORIGINAL, 0)?);
                 assert!(text(EXCERPT)?.is_empty());
+                assert!(text(STATUS)?.contains("업무"));
+                search.handle(window, REFRESH, 0)?;
+                assert!(search.results.borrow().is_none());
                 assert!(text(STATUS)?.contains("업무"));
                 store.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
                 Ok(())

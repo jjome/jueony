@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -122,6 +123,21 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_paragraph_geometry(doc, version, paragraph, geometry)
+    }
+
+    pub(crate) fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
+        Ok(self.editing.paragraph_bullet_declarations(self.current_document(version)?))
+    }
+
+    pub(crate) fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.editing.paragraph_bullet(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_bullet(doc, version, paragraph, definition)
     }
 
     pub(crate) fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
@@ -391,6 +407,22 @@ impl Host {
         self.editing.delete_body_bookmark(document, version, address)
     }
 
+    pub(crate) fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
+        self.editing.body_memos(self.current_document(version)?)
+    }
+
+    pub(crate) fn update_body_memo(
+        &mut self, version: DocumentVersion, address: BodyMemoAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.update_body_memo(document, version, address, text)
+    }
+
+    pub(crate) fn delete_body_memo(&mut self, version: DocumentVersion, address: BodyMemoAddress) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_body_memo(document, version, address)
+    }
+
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
         self.editing.header_footers(self.current_document(version)?, section)
     }
@@ -652,6 +684,12 @@ impl Host {
     pub(crate) fn encode(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.encode(doc, format)
+    }
+
+    pub(crate) fn page_after_caret(
+        &self, version: DocumentVersion, at: TextPosition, displayed: u32,
+    ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
+        RhwpWrap::page_after_caret(self.current_document(version)?.document(), at, displayed)
     }
 
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {

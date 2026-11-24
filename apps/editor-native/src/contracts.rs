@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabs};
@@ -103,6 +104,18 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn body_memos(&self, _document: &Self::Document) -> Result<Vec<BodyMemo>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn update_body_memo(&self, _document: &mut Self::Document, _address: BodyMemoAddress, _text: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn delete_body_memo(&self, _document: &mut Self::Document, _address: BodyMemoAddress) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create(&self) -> Result<Self::Document, DocumentError>;
     fn open(&self, bytes: &[u8]) -> Result<Self::Document, DocumentError>;
 
@@ -176,6 +189,18 @@ pub(crate) trait DocumentEngine {
     }
 
     fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
+
+    fn paragraph_bullet_declarations(&self, _: &Self::Document) -> Vec<(u16, char)> { Vec::new() }
+
+    fn paragraph_bullet(&self, _: &Self::Document, _: Paragraph) -> Result<Option<u16>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_bullet(
+        &self, _: &mut Self::Document, _: Paragraph, _: Option<u16>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paragraph_numbering(&self, _: &Self::Document, _: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
         Err(DocumentError::Unsupported)

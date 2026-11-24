@@ -114,10 +114,15 @@ pub(crate) enum MenuCommand {
     ParagraphStyleImport = 1521,
     EditTextBox = 1522,
     AuditCells = 1523,
+    ExportStartupView = 1527,
+    ImportStartupView = 1528,
     RenameBodyBookmark = 1554,
     DeleteBodyBookmark = 1555,
     AddBodyBookmark = 1556,
     ParagraphNumbering = 1524,
+    EditBodyMemo = 1558,
+    ParagraphBullet = 1529,
+    DeleteBodyMemo = 1559,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -185,6 +190,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
         (MenuCommand::ParagraphNumbering, w!("문단 번호 설정...")),
+        (MenuCommand::ParagraphBullet, w!("문단 글머리표")),
         (MenuCommand::ParagraphFirstLineIndent, w!("첫 줄 10pt 들여쓰기")),
         (MenuCommand::ParagraphSpacingAfter, w!("문단 뒤 6pt 간격")),
         (MenuCommand::ParagraphTabs, w!("문단 탭 위치")),
@@ -221,6 +227,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
         (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),
+        (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
+        (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::EditHeader, w!("머리말 편집")),
         (MenuCommand::EditFooter, w!("꼬리말 편집")),
         (MenuCommand::CreateHeader, w!("머리말 만들기")),
@@ -232,6 +240,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
+        (MenuCommand::ExportStartupView, w!("시작 보기 백업")),
+        (MenuCommand::ImportStartupView, w!("시작 보기 가져오기")),
     ]),
     (w!("업무(&W)"), &[
         (MenuCommand::Workspaces, w!("업무와 채팅 관리\tCtrl+Shift+W")),
@@ -403,6 +413,13 @@ mod tests {
             (1522, MenuCommand::EditTextBox),
             (1523, MenuCommand::AuditCells),
             (1524, MenuCommand::ParagraphNumbering),
+            (1525, MenuCommand::SectionOddBackground),
+            (1526, MenuCommand::SectionEvenBackground),
+            (1527, MenuCommand::ExportStartupView),
+            (1528, MenuCommand::ImportStartupView),
+            (1529, MenuCommand::ParagraphBullet),
+            (1558, MenuCommand::EditBodyMemo),
+            (1559, MenuCommand::DeleteBodyMemo),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

@@ -939,6 +939,38 @@ document_error!(BodyBookmarkError,
     BodyBookmarkError::RecoveryFailed => "Could not restore the bookmark after a failed edit",
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyMemoAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub field_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyMemo {
+    pub address: BodyMemoAddress,
+    pub position: TextPosition,
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyMemoError {
+    NotFound,
+    InvalidText,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+document_error!(BodyMemoError,
+    BodyMemoError::NotFound => "Body point memo not found",
+    BodyMemoError::InvalidText => "Invalid memo text",
+    BodyMemoError::UnsupportedContent => "This memo requires a different edit",
+    BodyMemoError::UpdateFailed => "Could not apply and verify the memo edit",
+    BodyMemoError::RecoveryFailed => "Could not restore the memo after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -1125,6 +1157,18 @@ impl Document {
         self.inner.delete_body_bookmark(address)
     }
 
+    pub fn body_memos(&self) -> Result<Vec<BodyMemo>, BodyMemoError> {
+        self.inner.body_memos()
+    }
+
+    pub fn update_body_memo(&mut self, address: BodyMemoAddress, text: &str) -> Result<bool, BodyMemoError> {
+        self.inner.update_body_memo(address, text)
+    }
+
+    pub fn delete_body_memo(&mut self, address: BodyMemoAddress) -> Result<(), BodyMemoError> {
+        self.inner.delete_body_memo(address)
+    }
+
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
     pub fn replace_header_footer_text(
         &mut self,
@@ -1186,6 +1230,23 @@ impl Document {
 
     pub fn paragraph_numbering_definition_count(&self) -> u16 {
         self.inner.paragraph_numbering_definition_count()
+    }
+
+    /// Get the stored definition ID of a basic character bullet in one body paragraph.
+    pub fn body_paragraph_bullet(&self, paragraph: BodyParagraph) -> Result<Option<u16>, EditDocumentError> {
+        self.inner.body_paragraph_bullet(paragraph)
+    }
+
+    pub fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {
+        self.inner.paragraph_bullet_declarations()
+    }
+
+    /// Apply a stored character bullet to an unlisted or character-bulleted body paragraph.
+    /// Pass `None` to clear the bullet.
+    pub fn set_body_paragraph_bullet(
+        &mut self, paragraph: BodyParagraph, definition: Option<u16>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_bullet(paragraph, definition)
     }
 
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
@@ -1621,6 +1682,13 @@ impl Document {
     /// Immediately release the snapshot and invalidate its token.
     pub fn discard_checkpoint(&mut self, checkpoint: &DocumentCheckpoint) -> Result<(), CheckpointError> {
         self.inner.discard_checkpoint(&checkpoint.inner)
+    }
+
+    /// Resolve a body caret and project its page in one immutable document read.
+    pub fn page_after_caret(
+        &self, position: TextPosition, displayed: u32,
+    ) -> Result<(Option<CaretRect>, PageLayout), LayoutDocumentError> {
+        self.inner.page_after_caret(position, displayed)
     }
 
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {

@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -124,6 +125,20 @@ impl Jueony {
         &mut self, version: DocumentVersion, paragraph: Paragraph, geometry: ParagraphGeometry,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
+    }
+
+    pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
+        self.host.paragraph_bullet_declarations(version)
+    }
+
+    pub fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.host.paragraph_bullet(version, paragraph)
+    }
+
+    pub fn set_paragraph_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_bullet(version, paragraph, definition)
     }
 
     pub fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
@@ -350,6 +365,20 @@ impl Jueony {
         &mut self, version: DocumentVersion, address: BodyBookmarkAddress,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.delete_body_bookmark(version, address)
+    }
+
+    pub fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
+        self.host.body_memos(version)
+    }
+
+    pub fn update_body_memo(
+        &mut self, version: DocumentVersion, address: BodyMemoAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.update_body_memo(version, address, text)
+    }
+
+    pub fn delete_body_memo(&mut self, version: DocumentVersion, address: BodyMemoAddress) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_body_memo(version, address)
     }
 
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {
@@ -621,6 +650,13 @@ impl Jueony {
 
     pub fn encode_document(&self, version: DocumentVersion, format: DocumentFormat) -> Result<Vec<u8>, DocumentError> {
         self.host.encode(version, format)
+    }
+
+    /// Project the page selected by the committed caret in this exact document version.
+    pub fn page_after_caret(
+        &self, version: DocumentVersion, at: TextPosition, displayed: u32,
+    ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
+        self.host.page_after_caret(version, at, displayed)
     }
 
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {

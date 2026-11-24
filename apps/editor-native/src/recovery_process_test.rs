@@ -44,6 +44,125 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 #[test]
 #[cfg(feature = "native-isolated-desktop-tests")]
+fn save_as_rebinds_output_and_recovery_format_in_all_native_combinations() {
+    super::window_tabs_test::on_test_desktop("OutputFormatBinding", |_| {
+        use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+        for source in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            for target in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+                exercise_output_format_binding(source, target);
+                let mut message = MSG::default();
+                unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
+            }
+        }
+    });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn exercise_output_format_binding(source_format: DocumentFormat, target_format: DocumentFormat) {
+    use crate::file_dialog::modal_test::{DOCUMENT_SAVE_FORMAT_REQUEST, FORM_SAVE_REQUEST};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let source = source_path(scratch.path(), source_format);
+    let original = write_fixture(&source, source_format);
+    let target = scratch.path().join(format!("새 출력.{}", extension(target_format)));
+    let occupied = scratch.path().join(format!("기존 대상.{}", extension(target_format)));
+    let recovered = scratch.path().join(format!("복구 출력.{}", extension(target_format)));
+    let window = show_test_window();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.open_document_path(hwnd, source.clone());
+
+    let title = || {
+        let mut name = [0_u16; 160];
+        let length = unsafe { GetWindowTextW(hwnd, &mut name) } as usize;
+        String::from_utf16_lossy(&name[..length])
+    };
+    let bound = |path: &Path, expected_format, dirty| {
+        let preview = state.preview.borrow();
+        assert_eq!(preview.file_path(), Some(path));
+        assert_eq!(preview.preferred_format(), expected_format);
+        assert_eq!(preview.has_unsaved_changes(), dirty);
+        assert_eq!(title(), format!("{} — Jueony", path.file_name().unwrap().to_string_lossy()));
+    };
+    let choose = |initial, path: &Path, cancel| {
+        DOCUMENT_SAVE_FORMAT_REQUEST.set(Some((initial, target_format)));
+        FORM_SAVE_REQUEST.set(Some((path.to_path_buf(), cancel)));
+    };
+    let read = |path: &Path, format: DocumentFormat| {
+        let bytes = fs::read(path).unwrap();
+        match format {
+            DocumentFormat::Hwp => assert!(bytes.starts_with(&[0xd0, 0xcf, 0x11, 0xe0])),
+            DocumentFormat::Hwpx => assert!(bytes.starts_with(b"PK\x03\x04")),
+        }
+        let mut editor = open();
+        let version = editor.open_document(&bytes).unwrap();
+        editor.paragraph(version, BODY).unwrap().to_owned()
+    };
+    let enter = |ch: char| unsafe {
+        SendMessageW(hwnd, WM_CHAR, Some(WPARAM(ch as usize)), Some(LPARAM(1)));
+    };
+    let dirty_snapshot = || {
+        let preview = state.preview.borrow();
+        let text = preview.text_snapshot().unwrap();
+        (text.version, text.text.to_owned())
+    };
+    enter('!');
+    let first_edit = dirty_snapshot();
+    assert_ne!(first_edit.1, ORIGINAL);
+    bound(&source, source_format, true);
+
+    choose(source_format, &target, true);
+    assert!(!state.save_file(hwnd, true));
+    assert!(!target.exists());
+    bound(&source, source_format, true);
+    assert_eq!(dirty_snapshot(), first_edit);
+
+    fs::write(&occupied, b"occupied").unwrap();
+    assert!(matches!(
+        state.document_file_session().save(Some(occupied.clone())),
+        Err(FileError::TargetExists),
+    ));
+    assert_eq!(fs::read(&occupied).unwrap(), b"occupied");
+    bound(&source, source_format, true);
+    assert_eq!(dirty_snapshot(), first_edit);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    history_command(&window, super::MenuCommand::Undo);
+    assert_eq!(dirty_snapshot().1, ORIGINAL);
+    history_command(&window, super::MenuCommand::Redo);
+    assert_eq!(dirty_snapshot().1, first_edit.1);
+    bound(&source, source_format, true);
+
+    choose(source_format, &target, false);
+    assert!(state.save_file(hwnd, true));
+    bound(&target, target_format, false);
+    assert_eq!(read(&target, target_format), first_edit.1);
+
+    enter('?');
+    let second_edit = dirty_snapshot();
+    assert_ne!(first_edit.1, second_edit.1);
+    let draft = state.preview.borrow().recovery_snapshot(second_edit.0).unwrap();
+    assert_eq!(draft.format(), target_format);
+    assert!(state.save_file(hwnd, false));
+    bound(&target, target_format, false);
+    assert_eq!(read(&target, target_format), second_edit.1);
+    assert_eq!(fs::read(&source).unwrap(), original);
+
+    state.preview.borrow_mut().restore_untitled(&draft).unwrap();
+    state.refresh_file_view(hwnd);
+    assert_eq!(title(), "Jueony");
+    assert!(state.preview.borrow().file_path().is_none());
+    assert_eq!(state.preview.borrow().preferred_format(), target_format);
+    choose(target_format, &recovered, false);
+    assert!(state.save_file(hwnd, false));
+    bound(&recovered, target_format, false);
+    assert_eq!(read(&recovered, target_format), second_edit.1);
+    assert_eq!(read(&target, target_format), second_edit.1);
+    assert_eq!(fs::read(&source).unwrap(), original);
+    eprintln!("{source_format:?} -> {target_format:?}: cancel, occupied path, file dialog, resave and recovered output passed");
+}
+
+#[test]
+#[cfg(feature = "native-isolated-desktop-tests")]
 fn readonly_complex_sources_open_and_save_as_without_changing_the_original() {
     super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwp", |_| exercise_readonly_complex(DocumentFormat::Hwp));
     super::window_tabs_test::on_test_desktop("ComplexReadOnlyHwpx", |_| exercise_readonly_complex(DocumentFormat::Hwpx));
@@ -338,9 +457,13 @@ fn forced_editor_exit_restores_both_native_formats() {
         };
         let desktop = env::var(DESKTOP_ENV).unwrap();
         join_test_desktop(&desktop);
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         match env::var(ROLE_ENV).as_deref() {
             Ok("writer") => run_writer(&root, format),
             Ok("restore") => run_restore(&root, format, &desktop),
+            Ok("foreign") => run_foreign_workspace(&root, format),
+            Ok("readback") => run_saved_copy_readback(&root, format),
             _ => panic!("test child needs an explicit recovery role"),
         }
         return;
@@ -378,6 +501,7 @@ fn join_test_desktop(desktop: &str) {
 }
 
 fn run_cases(desktop: &str) {
+    use sha2::{Digest, Sha256};
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
@@ -417,6 +541,7 @@ fn run_cases(desktop: &str) {
         let isolated = DraftRecovery::open(&other_location.ensure().unwrap()).unwrap();
         assert!(isolated.drafts().unwrap().is_empty());
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
+        eprintln!("{format:?}: timer published in the owner workspace; original SHA-256 {:x} unchanged", Sha256::digest(&original));
 
         let mut external = open();
         let opened = external.open_file(source.clone()).unwrap();
@@ -443,6 +568,11 @@ fn run_cases(desktop: &str) {
         let foreign = DraftRecovery::open(&foreign_location.ensure().unwrap()).unwrap();
         assert!(foreign.drafts().unwrap().is_empty());
         assert!(foreign.read(&draft).unwrap().is_none());
+        let mut foreign_child = TestChild::start(&root, format, "foreign", desktop);
+        let foreign_status = foreign_child.wait_for_exit(WAIT_LIMIT).expect("wrong-workspace startup blocked");
+        assert!(foreign_status.success(), "{format:?} wrong-workspace startup failed: {foreign_status}");
+        assert!(foreign.drafts().unwrap().is_empty());
+        assert_eq!(checkpoint_files(), committed);
         workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: owner_workspace }).unwrap();
 
         assert_eq!(verify_published_snapshot(&store, format), draft);
@@ -453,6 +583,9 @@ fn run_cases(desktop: &str) {
         let mut reopened = TestChild::start(&root, format, "restore", desktop);
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
+        let mut readback_child = TestChild::start(&root, format, "readback", desktop);
+        let readback_status = readback_child.wait_for_exit(WAIT_LIMIT).expect("saved copy editor did not close");
+        assert!(readback_status.success(), "{format:?} saved copy editor failed: {readback_status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
         assert!(isolated.drafts().unwrap().is_empty());
         assert!(isolated.read(&draft).unwrap().is_none());
@@ -461,7 +594,8 @@ fn run_cases(desktop: &str) {
         let mut readback = open();
         let saved = readback.open_file(saved_copy).unwrap();
         assert_eq!(readback.paragraph(saved, BODY).unwrap(), RECOVERED);
-        eprintln!("{format:?}: verified draft identity, external conflict, empty startup history and first recovered edit undo/redo");
+        eprintln!("{format:?}: writer PID {}, forced exit {killed}; foreign PID {}, restore PID {}, readback PID {} exited normally; source SHA-256 {:x}",
+            writer.0.id(), foreign_child.0.id(), reopened.0.id(), readback_child.0.id(), Sha256::digest(&external_bytes));
     }
 }
 
@@ -741,6 +875,38 @@ fn run_writer(root: &Path, format: DocumentFormat) {
     }
 }
 
+fn run_foreign_workspace(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
+    window.state.restore_on_startup_with(window.hwnd, Ok(location));
+    let preview = window.state.preview.borrow();
+    assert!(!preview.has_unsaved_changes());
+    assert!(preview.file_path().is_none());
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, "");
+    assert!(!restored_path(root, format).exists());
+    drop(preview);
+    close_clean_window(&window);
+}
+
+fn close_clean_window(window: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, WM_CLOSE};
+    unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+}
+
+fn run_saved_copy_readback(root: &Path, format: DocumentFormat) {
+    let window = show_test_window();
+    let copy = restored_path(root, format);
+    window.state.open_document_path(window.hwnd, copy.clone());
+    let preview = window.state.preview.borrow();
+    assert_eq!(preview.file_path(), Some(copy.as_path()));
+    assert_eq!(preview.preferred_format(), format);
+    assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
+    assert!(!preview.has_unsaved_changes());
+    drop(preview);
+    close_clean_window(&window);
+}
+
 fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     let window = show_test_window();
     let location = ProfileDirectory::from_local_app_data(root, ProfileArea::Recovery).unwrap().scope_recovery().unwrap();
@@ -791,9 +957,29 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     assert_eq!(visible_text, RECOVERED);
     assert_eq!(preview.save_file(), Err(FileError::NoFileBinding));
     let copy = restored_path(root, format);
-    preview.save_new_file(copy.clone()).unwrap();
-    assert_eq!(preview.file_path(), Some(copy.as_path()));
-    assert!(!preview.has_unsaved_changes());
+    drop(preview);
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+        // The scratch root was canonicalized for child ownership checks. The
+        // Shell parser expects an ordinary drive path, without the Win32 verbatim prefix.
+        let path = copy.to_str().unwrap();
+        let shell_copy = PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(path));
+        FORM_SAVE_REQUEST.set(Some((shell_copy.clone(), true)));
+        history_command(&window, super::MenuCommand::SaveAs);
+        assert!(FORM_SAVE_REQUEST.take().is_none(), "canceled Shell picker was not reached");
+        assert!(!copy.exists());
+        assert!(state.preview.borrow().has_unsaved_changes());
+        FORM_SAVE_REQUEST.set(Some((shell_copy, false)));
+        history_command(&window, super::MenuCommand::SaveAs);
+        assert!(FORM_SAVE_REQUEST.take().is_none(), "accepted Shell picker was not reached");
+        eprintln!("{format:?}: canceled and accepted the real owned Windows Save As picker");
+    }
+    #[cfg(not(feature = "native-isolated-desktop-tests"))]
+    state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+    assert_eq!(fs::canonicalize(state.preview.borrow().file_path().unwrap()).unwrap(), fs::canonicalize(&copy).unwrap());
+    assert!(!state.preview.borrow().has_unsaved_changes());
+    close_clean_window(&window);
 }
 
 fn show_test_window() -> Window {

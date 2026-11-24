@@ -65,6 +65,10 @@ pub(crate) struct ProfileDirectory {
 }
 
 impl ProfileDirectory {
+    pub(crate) fn recovery_workspace(&self) -> Option<u64> {
+        self.recovery_workspace
+    }
+
     pub(crate) fn with_area(&self, area: ProfileArea) -> Self {
         Self { area, recovery_workspace: None, ..self.clone() }
     }

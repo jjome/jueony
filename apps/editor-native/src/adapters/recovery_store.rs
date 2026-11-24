@@ -10,6 +10,7 @@ use tempfile::{Builder, NamedTempFile};
 
 use crate::contracts::DocumentFormat;
 use crate::model::{DocumentId, DocumentVersion};
+use crate::recovery::DraftTextBoxSelection;
 
 const ENTRY_PREFIX: &str = "draft-";
 const ENTRY_SUFFIX: &str = ".snapshot";
@@ -18,6 +19,7 @@ const KEY_LENGTH: usize = 24;
 const MAX_PAYLOAD: u64 = 256 * 1024 * 1024;
 const SIGNATURE: &[u8; 8] = b"JUEONYRC";
 const SCHEMA: u16 = 1;
+const TEXT_BOX_SCHEMA: u16 = 2;
 const DIGEST_LENGTH: usize = 32;
 const KEY_OFFSET: usize = 12;
 const DOCUMENT_OFFSET: usize = KEY_OFFSET + KEY_LENGTH;
@@ -40,6 +42,7 @@ pub(crate) struct RecoverySnapshot {
     pub(crate) version: DocumentVersion,
     pub(crate) format: DocumentFormat,
     pub(crate) bytes: Vec<u8>,
+    pub(crate) text_box: Option<DraftTextBoxSelection>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -190,7 +193,7 @@ impl RecoveryStore {
         let Some(mut file) = open_entry(&path)? else { return Ok(None) };
         let mut bytes = Vec::new();
         let record = read_verified(&mut file, &path, id, &mut bytes)?;
-        Ok(Some(RecoverySnapshot { version: record.version, format: record.format, bytes }))
+        Ok(Some(RecoverySnapshot { version: record.version, format: record.format, bytes, text_box: record.text_box }))
     }
 
     /// Discards exactly this entry, including a damaged entry the caller selected explicitly.
@@ -242,6 +245,7 @@ struct VerifiedRecord {
     version: DocumentVersion,
     format: DocumentFormat,
     digest: [u8; DIGEST_LENGTH],
+    text_box: Option<DraftTextBoxSelection>,
 }
 
 fn verify_stage(
@@ -256,7 +260,11 @@ fn verify_stage(
     }
     let mut header = [0; HEADER_LENGTH];
     header[..8].copy_from_slice(SIGNATURE);
-    header[8..10].copy_from_slice(&SCHEMA.to_le_bytes());
+    let text_box = snapshot.text_box.map(|selection| selection.encode()
+        .ok_or_else(|| failure(RecoveryErrorKind::InvalidSnapshot, &path))).transpose()?;
+    let schema = if text_box.is_some() { TEXT_BOX_SCHEMA } else { SCHEMA };
+    let metadata = text_box.as_ref().map_or(&[][..], |bytes| bytes.as_slice());
+    header[8..10].copy_from_slice(&schema.to_le_bytes());
     header[10] = match snapshot.format { DocumentFormat::Hwp => 1, DocumentFormat::Hwpx => 2 };
     header[KEY_OFFSET..DOCUMENT_OFFSET].copy_from_slice(id.0.as_bytes());
     header[DOCUMENT_OFFSET..REVISION_OFFSET].copy_from_slice(&snapshot.version.document.0.to_le_bytes());
@@ -265,11 +273,13 @@ fn verify_stage(
     let mut hash = Sha256::new();
     hash.update(header);
     hash.update(&snapshot.bytes);
+    hash.update(metadata);
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
 
     let file = stage.as_file_mut();
     file.write_all(&header).and_then(|()| file.write_all(&digest))
-        .and_then(|()| file.write_all(&snapshot.bytes)).and_then(|()| file.sync_all())
+        .and_then(|()| file.write_all(&snapshot.bytes)).and_then(|()| file.write_all(metadata))
+        .and_then(|()| file.sync_all())
         .and_then(|()| file.rewind()).map_err(|error| file_failure(&path, error))?;
     let verified = read_verified(file, &path, id, &mut io::sink())?;
     if verified.digest != digest {
@@ -292,7 +302,8 @@ fn read_verified(
     if &header[..8] != SIGNATURE {
         return Err(corrupt());
     }
-    if u16::from_le_bytes([header[8], header[9]]) != SCHEMA {
+    let schema = u16::from_le_bytes([header[8], header[9]]);
+    if !matches!(schema, SCHEMA | TEXT_BOX_SCHEMA) {
         return Err(failure(RecoveryErrorKind::UnsupportedSchema, path));
     }
     if header[11] != 0 || &header[KEY_OFFSET..DOCUMENT_OFFSET] != id.0.as_bytes() {
@@ -309,8 +320,9 @@ fn read_verified(
     };
     let length = read_number(&header, LENGTH_OFFSET);
     let file_size = file.metadata().map_err(|error| file_failure(path, error))?.len();
+    let metadata_length = if schema == TEXT_BOX_SCHEMA { DraftTextBoxSelection::LENGTH as u64 } else { 0 };
     if length == 0 || length > MAX_PAYLOAD
-        || file_size != (HEADER_LENGTH + DIGEST_LENGTH) as u64 + length
+        || file_size != (HEADER_LENGTH + DIGEST_LENGTH) as u64 + length + metadata_length
     {
         return Err(corrupt());
     }
@@ -330,11 +342,19 @@ fn read_verified(
         output.write_all(chunk).map_err(|error| file_failure(path, error))?;
         remaining -= count as u64;
     }
+    let text_box = if schema == TEXT_BOX_SCHEMA {
+        let mut bytes = [0; DraftTextBoxSelection::LENGTH];
+        file.read_exact(&mut bytes).map_err(|error| read_failure(path, error))?;
+        hash.update(bytes);
+        Some(DraftTextBoxSelection::decode(bytes))
+    } else {
+        None
+    };
     let digest: [u8; DIGEST_LENGTH] = hash.finalize().into();
     if stored_digest != digest || file.read(&mut buffer[..1]).map_err(|error| file_failure(path, error))? != 0 {
         return Err(corrupt());
     }
-    Ok(VerifiedRecord { version, format, digest })
+    Ok(VerifiedRecord { version, format, digest, text_box })
 }
 
 fn has_signature(format: DocumentFormat, bytes: &[u8]) -> bool {
@@ -380,7 +400,30 @@ mod tests {
             DocumentFormat::Hwpx => b"PK\x03\x04".to_vec(),
         };
         bytes.extend_from_slice(value.as_bytes());
-        RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format, bytes }
+        RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format, bytes, text_box: None }
+    }
+
+    #[test]
+    fn draft_text_box_metadata_is_bound_to_the_verified_draft_envelope() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let legacy = snapshot(1, 5, DocumentFormat::Hwp, "legacy");
+        let old_id = store.create(&legacy).unwrap();
+        assert_eq!(store.read(&old_id).unwrap(), Some(legacy.clone()));
+        let owner = crate::BodyObjectAddress { anchor: crate::Paragraph { section: 0, index: 0 }, control: 2 };
+        let selected = DraftTextBoxSelection::capture(owner, "새😀글", (7, 0)).unwrap();
+        let mut updated = snapshot(1, 6, DocumentFormat::Hwpx, "updated");
+        updated.text_box = Some(selected);
+        store.publish(&old_id, &updated).unwrap();
+        assert_eq!(store.read(&old_id).unwrap(), Some(updated.clone()));
+        let foreign = store.create(&legacy).unwrap();
+        let bytes = fs::read(store.entry_path(&old_id)).unwrap();
+        fs::write(store.entry_path(&foreign), &bytes).unwrap();
+        assert_eq!(store.read(&foreign).unwrap_err().kind(), RecoveryErrorKind::Corrupt);
+        let mut damaged = bytes;
+        *damaged.last_mut().unwrap() ^= 1;
+        fs::write(store.entry_path(&old_id), &damaged).unwrap();
+        assert_eq!(store.read(&old_id).unwrap_err().kind(), RecoveryErrorKind::Corrupt);
     }
 
     #[test]

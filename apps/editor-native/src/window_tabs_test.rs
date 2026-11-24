@@ -4020,3 +4020,115 @@ fn native_local_read_loop_uses_the_approved_active_document() {
         }
     });
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_page_agent_approval_rejects_other_tab_during_review() {
+    use jueony_editor_native::{DocumentError, DocumentFormat, ReplaceText, TextRange, open};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GW_OWNER, GetWindow, IDOK, SetTimer, WM_QUIT};
+
+    unsafe extern "system" fn switch_and_accept(hwnd: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(hwnd, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == hwnd || unsafe { GetWindow(dialog, GW_OWNER) }.ok() != Some(hwnd) {
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(hwnd), timer) };
+        let tab = strip(hwnd);
+        let mut bounds = RECT::default();
+        if unsafe { SendMessageW(tab, TCM_GETITEMRECT, Some(WPARAM(1)),
+            Some(LPARAM(std::ptr::from_mut(&mut bounds).expose_provenance() as isize))) }.0 != 0
+        {
+            let point = LPARAM((((bounds.top + bounds.bottom) / 2) << 16
+                | ((bounds.left + bounds.right) / 2)) as isize);
+            unsafe {
+                SendMessageW(tab, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(tab, WM_LBUTTONUP, None, Some(point));
+            }
+        }
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+    }
+
+    {
+        // The standalone libtest process owns this desktop until exit.
+        windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+            mode: *const c_void, flags: u32, access: u32, attributes: *const c_void) -> HANDLE);
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        configure_dpi().unwrap();
+        let name = format!("Jueony-PageAgentApprovalTabs-{}", std::process::id())
+            .encode_utf16().chain([0]).collect::<Vec<_>>();
+        let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null()) };
+        assert!(!desktop.is_invalid());
+        assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            let scratch = tempfile::tempdir().unwrap();
+            let mut author = open();
+            let blank = author.create_document().unwrap();
+            let seeded = author.replace_text(ReplaceText {
+                version: blank,
+                range: TextRange { paragraph: jueony_editor_native::Paragraph { section: 0, index: 0 }, bytes: 0..0 },
+                replacement: "두 탭에 같은 본문",
+            }).unwrap();
+            let seeded = author.set_section_solid_background(seeded, 0, Some([210, 220, 230])).unwrap();
+            let seeded = author.set_section_master_line(seeded, 0, Some("두 탭에 같은 바탕쪽")).unwrap();
+            let original = author.encode_document(seeded, format).unwrap();
+            let first = scratch.path().join(format!("first.{ext}"));
+            let second = scratch.path().join(format!("second.{ext}"));
+            std::fs::write(&first, &original).unwrap();
+            std::fs::write(&second, &original).unwrap();
+            state.open_document_path(hwnd, first.clone());
+            let first_tab = state.active_document_tab().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(second.clone())));
+            let second_tab = state.active_document_tab().unwrap();
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                (preview.page_with_version().unwrap().0, preview.serialize_for_page_approval_test(format))
+            };
+            let second_before = snapshot();
+            shortcut(state, hwnd, VK_TAB.0, true, false);
+            assert_eq!(state.active_document_tab(), Some(first_tab));
+            let first_before = snapshot();
+            assert_eq!(first_before.1, second_before.1);
+
+            for action in ["color", "set", "delete"] {
+                assert_eq!(state.active_document_tab(), Some(first_tab));
+                if action == "color" {
+                    let proposal = state.preview.borrow().review_agent_solid_background([230, 220, 210]).unwrap();
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 229, 25, Some(switch_and_accept)) }, 0);
+                    let accepted = crate::model_dialog::confirm_background_macro(hwnd, proposal.review()).unwrap();
+                    assert!(accepted);
+                    assert_eq!(state.active_document_tab(), Some(second_tab));
+                    assert!(state.preview.borrow_mut().apply_agent_solid_background(proposal.respond(accepted).unwrap()).is_err());
+                } else {
+                    let proposal = if action == "set" {
+                        state.preview.borrow().review_agent_master_line("새 바탕쪽".into()).unwrap()
+                    } else {
+                        state.preview.borrow().review_agent_master_line_deletion().unwrap()
+                    };
+                    assert_ne!(unsafe { SetTimer(Some(hwnd), 229, 25, Some(switch_and_accept)) }, 0);
+                    let accepted = crate::model_dialog::confirm_agent_master_line(hwnd, proposal.comparison()).unwrap();
+                    assert!(accepted);
+                    assert_eq!(state.active_document_tab(), Some(second_tab));
+                    assert_eq!(state.preview.borrow_mut().apply_agent_master_line(proposal.respond(accepted).unwrap()),
+                        Err(DocumentError::StaleVersion));
+                }
+                assert_eq!(snapshot(), second_before);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+                shortcut(state, hwnd, VK_TAB.0, true, false);
+                assert_eq!(state.active_document_tab(), Some(first_tab));
+                assert_eq!(snapshot(), first_before);
+                assert_eq!(state.preview.borrow_mut().test_read_loop_undo(), Err(DocumentError::HistoryUnavailable));
+            }
+            assert_eq!(std::fs::read(first).unwrap(), original);
+            assert_eq!(std::fs::read(second).unwrap(), original);
+            println!("A044–A046 {ext}: clicked another live tab inside each open approval; both versions, encoded bytes and Undo preserved");
+            drop(window);
+            let mut message = MSG::default();
+            while unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+        }
+    }
+}

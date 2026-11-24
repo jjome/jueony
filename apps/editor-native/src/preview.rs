@@ -5801,3 +5801,10 @@ impl Preview {
         self.editor.undo(self.version)
     }
 }
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+impl Preview {
+    pub(crate) fn serialize_for_page_approval_test(&self, format: DocumentFormat) -> Vec<u8> {
+        self.editor.encode_document(self.version, format).unwrap()
+    }
+}

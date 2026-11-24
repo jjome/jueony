@@ -61,6 +61,22 @@ pub struct StylePreview {
     pub style_type: u8,
     pub next_package_index: usize,
     pub definition_sha256: String,
+    #[serde(skip)]
+    pub basics: StyleBasics,
+}
+
+#[derive(Debug)]
+pub struct StyleBasics {
+    pub font_size: f64,
+    pub bold: bool,
+    pub italic: bool,
+    pub alignment: String,
+}
+
+impl StylePreview {
+    pub fn matches_name(&self, name: &str) -> bool {
+        matches!((nfc(&self.name), nfc(name)), (Ok(left), Ok(right)) if left == right)
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -237,9 +253,16 @@ fn styles(package: Package) -> Result<Vec<StylePreview>> {
         }
         validate_shapes(&style.char, &style.para)?;
         let definition = serde_json::to_vec(style).map_err(|_| InvalidDefinition)?;
+        let basics = StyleBasics {
+            font_size: style.char["fontSize"].as_f64().ok_or(InvalidDefinition)?,
+            bold: style.char["bold"].as_bool().ok_or(InvalidDefinition)?,
+            italic: style.char["italic"].as_bool().ok_or(InvalidDefinition)?,
+            alignment: style.para["alignment"].as_str().ok_or(InvalidDefinition)?.into(),
+        };
         preview.push(StylePreview {
             package_index: index, name: style.name.clone(), english_name: style.english_name.clone(),
             style_type: style.style_type, next_package_index: style.next, definition_sha256: digest(&definition),
+            basics,
         });
     }
     Ok(preview)

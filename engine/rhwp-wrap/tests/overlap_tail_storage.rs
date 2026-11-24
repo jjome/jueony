@@ -171,3 +171,101 @@ fn captioned_multiline_tail_and_signed_second_table_offset_survive_hwp_encoding(
     }
     assert!(second_origins[0] > second_origins[1]);
 }
+
+#[test]
+fn n001_caption_direction_matrix_preserves_same_format_ownership() {
+    use rhwp::model::{control::Control, shape::CaptionDirection};
+    use rhwp::{
+        model::document::Document,
+        serializer::{SerializeError, serialize_hwp, serialize_hwpx},
+    };
+    use rhwp_wrap::{BodyParagraph, DocumentEdit, TextRange};
+
+    type SerializeFixture = fn(&Document) -> Result<Vec<u8>, SerializeError>;
+    let source = DocumentCore::from_bytes(include_bytes!("fixtures/g105-g106-caption-positive.hwp"))
+        .unwrap();
+    let matrix = std::env::var_os("N001_MATRIX_DIR").map(PathBuf::from);
+    for (name, direction) in [
+        ("above", CaptionDirection::Top),
+        ("below", CaptionDirection::Bottom),
+        ("right", CaptionDirection::Right),
+    ] {
+        let mut authored = source.document().clone();
+        let Control::Table(table) = &mut authored.sections[0].paragraphs[2].controls[0] else {
+            panic!("captioned table owner");
+        };
+        let caption = table.caption.as_mut().unwrap();
+        caption.direction = direction;
+        // Side captions need an explicit nonzero width.
+        if direction == CaptionDirection::Right {
+            caption.width = 6000;
+        }
+        for (extension, format, serialize) in [
+            ("hwp", DocumentFormat::Hwp, serialize_hwp as SerializeFixture),
+            ("hwpx", DocumentFormat::Hwpx, serialize_hwpx as SerializeFixture),
+        ] {
+            let observe = |bytes: &[u8]| {
+                let core = DocumentCore::from_bytes(bytes).unwrap();
+                assert_eq!(core.page_count(), 1, "{name}.{extension}");
+                let paragraphs = &core.document().sections[0].paragraphs;
+                let Control::Table(table) = &paragraphs[2].controls[0] else {
+                    panic!("{name}.{extension}: caption lost its table");
+                };
+                assert!(table.common.allow_overlap);
+                assert_eq!(table.caption.as_ref().unwrap().direction, direction, "{name}.{extension}");
+                let mut layout = Layout::default();
+                collect(&core.build_page_render_tree(0).unwrap().root, &mut layout, true);
+                let table_owners: Vec<_> = layout.tables.iter().map(|table| (table.0, table.1)).collect();
+                assert_eq!(table_owners, [(1, 0), (2, 0)], "{name}.{extension}");
+                assert_eq!(layout.captions.len(), 1);
+                let owner = layout.captions[0].caption.unwrap();
+                assert_eq!(
+                    (owner.sec_idx, owner.para_idx, owner.control_idx, owner.control_kind),
+                    (0, 2, 0, CaptionControlKind::Table),
+                );
+                assert!(layout.root.len() >= 2);
+                let mut text = String::new();
+                let mut starts = Vec::new();
+                let mut scalar = 0;
+                for (index, line) in layout.root.iter().enumerate() {
+                    let utf16_start = text.encode_utf16().count() as u32;
+                    if format == DocumentFormat::Hwp {
+                        assert_eq!(paragraphs[3].line_seg_text_start(index), utf16_start);
+                    }
+                    starts.push(utf16_start);
+                    for (start, run) in &line.runs {
+                        assert_eq!(*start, Some(scalar));
+                        text.push_str(run);
+                        scalar += run.chars().count();
+                    }
+                }
+                assert_eq!(text, paragraphs[3].text);
+                (layout, starts, text)
+            };
+
+            let input = serialize(&authored).unwrap();
+            let before = observe(&input);
+            let mut open = open_document(&input).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+            open.apply(DocumentEdit::ReplaceText {
+                range: TextRange { paragraph, bytes: 0.."앞".len() },
+                replacement: "가",
+            }).unwrap();
+            let edited = open.encode(format).unwrap();
+            assert_eq!(observe(&edited), before, "{name}.{extension}");
+            assert_eq!(open_document(&edited).unwrap().paragraph_text(paragraph), Ok("가 본문"));
+            if let Some(matrix) = &matrix {
+                fs::write(matrix.join(format!("{name}.{extension}")), &input).unwrap();
+                fs::write(matrix.join(format!("{name}-edited.{extension}")), &edited).unwrap();
+            }
+            let hex_digest = |bytes: &[u8]| -> String {
+                Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+            };
+            eprintln!(
+                "{name}.{extension}: UTF-16 starts {:?}, last table {:?}, caption {:?}, input {}, edited {}",
+                before.1, before.0.tables[1].2, before.0.captions[0].origin,
+                hex_digest(&input), hex_digest(&edited),
+            );
+        }
+    }
+}

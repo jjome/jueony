@@ -18,6 +18,7 @@ struct ModalSteps {
 
 thread_local! {
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
+    static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
@@ -43,8 +44,8 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636) {
-                let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636) {
+                let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
@@ -625,5 +626,107 @@ fn native_center_paragraph_recipe_replays_with_one_undo() {
             assert!(window.state.preview.borrow().preview_center_paragraph(&record).is_ok());
             assert_eq!(std::fs::read(source).unwrap(), baseline);
         }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_workspace_body_recipes_keep_names_templates_and_values_isolated() {
+    use jueony_editor_native::macro_replay::DocumentMacro;
+    on_test_desktop("WorkspaceBodyRecipes", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&macro_path).unwrap();
+        let WorkspaceChange::WorkspaceCreated(first) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "첫 업무" },
+        ).unwrap() else { panic!("workspace creation") };
+        let WorkspaceChange::WorkspaceCreated(second) = workspaces.apply(
+            WorkspaceCommand::CreateWorkspace { name: "둘째 업무" },
+        ).unwrap() else { panic!("workspace creation") };
+        macros.save(first, "a-shared", "ONE", "${value}").unwrap();
+        macros.save(second, "a-shared", "TWO", "${value}").unwrap();
+        macros.save(second, "b-copy", "ONE", "${value}").unwrap();
+        assert!(macros.save(second, "a-shared", "ONE", "${value}").is_err());
+        let mut old_record = DocumentMacro::default();
+        old_record.add_replacement("ONE", "${value}").unwrap();
+        old_record.declare_variable("value", jueony_editor_native::macro_replay::VariableType::Text).unwrap();
+        macros.save_recording(first, "legacy", &old_record).unwrap();
+        assert!(macros.load_recording(second, "legacy").unwrap().is_none());
+        let workspace_bytes = |id: jueony_editor_native::workspaces::WorkspaceId, suffix: &str| {
+            std::fs::read(macro_path.join(format!("macro-definitions-{}.{suffix}", id.get()))).unwrap()
+        };
+        let first_defs = workspace_bytes(first, "json");
+        let second_defs = workspace_bytes(second, "json");
+        let first_records = workspace_bytes(first, "recordings.json");
+
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let run = |index, values: &str, steps: &[(&str, usize)]| {
+            MACRO_INDEX.set(index);
+            DRAFT_VALUES.set(Some(values.encode_utf16().chain([0]).collect()));
+            let mut actions = VecDeque::from([("저장된 반복 치환", 617)]);
+            actions.extend(steps.iter().copied());
+            run_macro_steps(&window, actions, Some((scratch.path().join("unexpected.hwpx"), true)), false);
+        };
+        let input = ("본문 반복 치환", IDOK.0 as usize);
+        let review = |accept| ("본문 반복 치환 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize);
+        let command = |menu| unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None); };
+        let current = || {
+            let view = window.state.preview.borrow();
+            let snapshot = view.paragraph_snapshot().unwrap();
+            (snapshot.version, snapshot.text.to_owned())
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "ONE / TWO",
+            }).unwrap();
+            let source = scratch.path().join(format!("original.{ext}"));
+            editor.save_new_file(version, source.clone()).unwrap();
+            let baseline = std::fs::read(&source).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: first }).unwrap();
+            let initial = current();
+            run(0, "", &[input, ("본문 반복 치환", IDCANCEL.0 as usize)]);
+            assert_eq!(current(), initial);
+            run(0, "value=ONE", &[input]);
+            assert_eq!(current(), initial);
+            run(0, "value=첫 값", &[input, review(false)]);
+            assert_eq!(current(), initial);
+            run(0, "value=첫 값", &[input, review(true)]);
+            assert_eq!(current().1, "첫 값 / TWO");
+            assert_eq!(current().0.revision, initial.0.revision + 1);
+
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: second }).unwrap();
+            let changed = current();
+            run(1, "value=복사 값", &[input]);
+            assert_eq!(current(), changed);
+            run(0, "value=둘째 값", &[input, review(true)]);
+            assert_eq!(current().1, "첫 값 / 둘째 값");
+            command(MenuCommand::Undo);
+            assert_eq!(current().1, "첫 값 / TWO");
+            command(MenuCommand::Undo);
+            assert_eq!(current().1, "ONE / TWO");
+            run(1, "value=복사 값", &[input, review(true)]);
+            assert_eq!(current().1, "복사 값 / TWO");
+            command(MenuCommand::Undo);
+            assert_eq!(current().1, "ONE / TWO");
+            command(MenuCommand::Redo);
+            assert_eq!(current().1, "복사 값 / TWO");
+            let output = scratch.path().join(format!("result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert!(editor.encode_document(saved, format).is_ok());
+            assert_eq!(editor.paragraph(saved, paragraph), Ok("복사 값 / TWO"));
+            assert_eq!(std::fs::read(source).unwrap(), baseline);
+        }
+        assert_eq!(workspace_bytes(first, "json"), first_defs);
+        assert_eq!(workspace_bytes(second, "json"), second_defs);
+        assert_eq!(workspace_bytes(first, "recordings.json"), first_records);
+        assert_eq!(macros.load_recording(first, "legacy").unwrap(), Some(old_record));
     });
 }

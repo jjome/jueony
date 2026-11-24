@@ -690,6 +690,13 @@ impl Jueony {
         self.host.resize_inline_png(version, owner, size)
     }
 
+    pub(crate) fn resize_inline_png_with_recording<P>(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
+        publish: impl FnOnce() -> Result<(), P>,
+    ) -> Result<Result<DocumentVersion, P>, DocumentError> {
+        self.host.resize_inline_png_with_recording(version, owner, size, publish)
+    }
+
     pub fn insert_inline_png(
         &mut self, version: DocumentVersion, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<DocumentVersion, DocumentError> {

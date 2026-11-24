@@ -759,3 +759,74 @@ fn n038_table_row_break_records_and_replays_atomically_in_both_formats() {
         assert_eq!(fs::read(&separate).unwrap(), separate_bytes);
     }
 }
+
+#[test]
+fn n038_single_inline_png_resize_recipe_preserves_source_and_history() {
+    use crate::{DocumentFormat, PageLength, Paragraph, TextPosition};
+    use crate::business_form::BusinessForm;
+    use crate::macro_replay::{InlinePngResizeProposal, ReplayError};
+    use std::{collections::BTreeMap, fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let store = MacroStore::open(scratch.path()).unwrap();
+    let workspace = new_workspace(scratch.path(), "PNG 기록");
+    let other = new_workspace(scratch.path(), "별도 업무");
+    let mut old = DocumentMacro::default();
+    old.add_replacement("old", "new").unwrap();
+    store.save_recording(workspace, "legacy", &old).unwrap();
+    let path = store.workspace_path(workspace, "recordings.json").unwrap();
+    let before = (PageLength(3000), PageLength(2200));
+    let after = (PageLength(3800), PageLength(2600));
+    for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+        let mut editor = crate::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+        let png = editor.page_layout(fixture, 0..1).unwrap().pages[0].pictures[0].png.clone();
+        let blank = editor.create_document().unwrap();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let at = TextPosition { paragraph: anchor, byte: 0 };
+        let seeded = editor.insert_inline_png(blank, at, before.0, before.1, &png).unwrap();
+        let source = scratch.path().join(format!("source.{ext}"));
+        editor.save_new_file(seeded, source.clone()).unwrap();
+        let bytes = fs::read(&source).unwrap();
+        let version = editor.open_file(source.clone()).unwrap();
+        let layout = editor.page_layout(version, 0..1).unwrap();
+        let owner = layout.pages[0].pictures[0].owner.unwrap();
+        let preview = |editor: &crate::Jueony| InlinePngResizeProposal::preview(editor, version, owner, after).unwrap();
+        assert_eq!(preview(&editor).review(), [before, after]);
+        assert!(InlinePngResizeProposal::preview(&editor, version, owner, (PageLength(0), after.1)).is_err());
+        drop(preview(&editor));
+        let stale = preview(&editor).approve();
+        let snapshot = fs::read(&path).unwrap();
+        let blocker = OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        assert!(preview(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().is_err());
+        assert_eq!(editor.inline_png_size(version, owner), Ok(before));
+        assert!(editor.undo(version).is_err());
+        assert_eq!(fs::read(&path).unwrap(), snapshot);
+        drop(blocker);
+        let updated = preview(&editor).approve().record(&mut editor, version, |r| store.insert_recording(workspace, ext, r)).unwrap().unwrap();
+        assert_eq!(updated.revision, version.revision + 1);
+        assert!(stale.apply(&mut editor, updated).is_err());
+        assert_eq!(editor.inline_png_size(updated, owner), Ok(after));
+        let undone = editor.undo(updated).unwrap();
+        assert_eq!(editor.inline_png_size(undone, owner), Ok(before));
+        let recipe = store.load_recording(workspace, ext).unwrap().unwrap();
+        assert!(store.load_recording(other, ext).unwrap().is_none());
+        let wrong_owner = crate::BodyObjectAddress { control: owner.control + 1, ..owner };
+        assert!(matches!(recipe.preview_recorded_inline_png_resize(&editor, undone, wrong_owner), Err(ReplayError::ChangedInlinePng)));
+        let blank = editor.create_document().unwrap();
+        let split = editor.split_paragraph(blank, at).unwrap();
+        let sibling = editor.insert_inline_png(split.version, split.caret, before.0, before.1, &png).unwrap();
+        let sibling = editor.insert_inline_png(sibling, at, before.0, before.1, &png).unwrap();
+        assert_eq!(editor.page_layout(sibling, 0..1).unwrap().pages[0].pictures.len(), 2);
+        assert!(matches!(recipe.preview_recorded_inline_png_resize(&editor, sibling, owner), Err(ReplayError::ChangedInlinePng)));
+        let review = BusinessForm::open_template(source.clone(), recipe).unwrap().preview(&BTreeMap::new()).unwrap();
+        let output = scratch.path().join(format!("resize.{ext}"));
+        assert_eq!(review.approve().save_new_file(output.clone()).unwrap().format, format);
+        let reopened = editor.open_file(output).unwrap();
+        assert_eq!(editor.inline_png_size(reopened, owner), Ok(after));
+        assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures[0].png, png);
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        assert_eq!(store.load_recording(workspace, "legacy").unwrap(), Some(old.clone()));
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap()["schema"], 10);
+    }
+}

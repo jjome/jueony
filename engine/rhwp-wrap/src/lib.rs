@@ -479,6 +479,13 @@ pub struct Page {
     pub pictures: Vec<PagePicture>,
     /// Visible direct body equation regions from the engine render tree.
     pub equations: Vec<PageEquation>,
+    pub text_boxes: Vec<PageTextBox>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageTextBox {
+    pub owner: BodyObjectAddress,
+    pub bounds: Rect,
 }
 
 #[derive(Debug, Clone, PartialEq)]

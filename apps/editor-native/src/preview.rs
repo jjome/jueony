@@ -59,6 +59,7 @@ pub struct Preview {
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    text_box_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     cell_view: Option<CellViewFocus>,
     merge_start: Option<(DocumentVersion, CellParagraph)>,
     merged_cell: Option<(DocumentVersion, CellParagraph)>,
@@ -68,7 +69,7 @@ pub struct Preview {
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
     cell_search: Option<cell_search::CellSearch>,
-    body_span_overlay: Option<(DocumentVersion, Vec<jueony_editor_native::CellSearchFragment>)>,
+    body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -174,6 +175,7 @@ impl Preview {
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
+            text_box_focus: None,
             cell_view: None,
             merge_start: None,
             merged_cell: None,
@@ -438,6 +440,47 @@ impl Preview {
                 .then_some(owner);
         }
         self.selected_direct_table()
+    }
+
+    pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
+        let (version, page, owner) = self.text_box_focus.ok_or(DocumentError::Unsupported)?;
+        if version != self.version || self.page().is_none_or(|current| current.index != page) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let story = BodyObjectStory::TextBox;
+        let mut paragraph = 0;
+        let mut original = self.editor.body_object_text(version, owner, story, paragraph)?;
+        loop {
+            match self.editor.body_object_text(version, owner, story, paragraph + 1) {
+                Ok(text) => { paragraph += 1; original = text; }
+                Err(DocumentError::InvalidRange) => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(SelectedCaptionEdit { version, owner, paragraph, original: original.to_owned() })
+    }
+
+    pub(crate) fn apply_selected_text_box_text(
+        &mut self, capture: SelectedCaptionEdit, edited: &str,
+    ) -> Result<bool, DocumentError> {
+        let current = self.selected_text_box_for_edit().map_err(|_| DocumentError::StaleVersion)?;
+        if (current.version, current.owner, current.paragraph, &current.original)
+            != (capture.version, capture.owner, capture.paragraph, &capture.original)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        if edited == capture.original {
+            return Ok(false);
+        }
+        let (bytes, replacement) = story_difference(&capture.original, edited);
+        let version = self.editor.replace_body_object_text(ReplaceBodyObjectText {
+            version: capture.version, owner: capture.owner, story: BodyObjectStory::TextBox,
+            paragraph: capture.paragraph, bytes, replacement,
+        })?;
+        self.refresh_story_page(version);
+        self.text_box_focus = self.page().filter(|page| page.text_boxes.iter().any(|item| item.owner == capture.owner))
+            .map(|page| (version, page.index, capture.owner));
+        Ok(version != capture.version)
     }
 
     pub(crate) fn selected_caption_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {
@@ -800,6 +843,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         self.cancel_pending_input();
@@ -807,7 +851,7 @@ impl Preview {
         if self.has_body_span() && !extend {
             if let Ok(Some(span)) = self.selection.span(self.caret) {
                 let at = match direction { Direction::Left => span.start, Direction::Right => span.end };
-                self.set_pointer_selection(at, at);
+                self.set_body_selection(at, at, true);
             }
             return;
         }
@@ -857,7 +901,7 @@ impl Preview {
             let Ok(adjacent) = self.editor.paragraph(self.version, next.paragraph) else { return };
             next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
         }
-        self.set_pointer_selection(next, anchor);
+        self.set_body_selection(next, anchor, true);
     }
 
     pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
@@ -870,6 +914,7 @@ impl Preview {
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.text_box_focus = None;
         let version = self.version;
         self.equation_focus = None;
         self.picture_focus = None;
@@ -901,6 +946,17 @@ impl Preview {
             self.set_pointer_selection(caret, caret)?;
             self.equation_focus = Some((version, page, owner));
             self.show_notice("수식을 선택했습니다.");
+            PointerPosition::Picture
+        } else if let Some((page, owner)) = self.page().and_then(|page| {
+            page.text_boxes.iter().rev().find(|item| {
+                let bounds = item.bounds;
+                x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height
+            }).map(|item| (page.index, item.owner))
+        }) {
+            let caret = TextPosition { paragraph: owner.anchor, byte: 0 };
+            self.set_pointer_selection(caret, caret)?;
+            self.text_box_focus = Some((version, page, owner));
+            self.show_notice("글상자를 선택했습니다.");
             PointerPosition::Picture
         } else if let Some(caret) = self.cell_hit(x, y) {
             self.set_cell_selection(caret, caret.byte)?;
@@ -962,22 +1018,31 @@ impl Preview {
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        self.set_body_selection(caret, anchor, false)
+    }
+
+    fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
+        let page = self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index);
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
-            let page = self.editor.caret_rect(self.version, caret).ok()?.page_index;
-            if page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+            let page = page?;
+            if !follow_caret && page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
                 return None;
             }
             let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
-            Some((self.version, fragments))
+            Some((self.version, page, fragments))
         } else {
             None
         };
+        if let Some(page) = page.filter(|index| follow_caret && self.page().map(|page| page.index) != Some(*index)) {
+            self.page = Some(document_page(&self.editor, self.version, page).ok()?);
+        }
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
@@ -993,13 +1058,23 @@ impl Preview {
         self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
     }
 
-    pub(crate) fn body_span_fragments(&self) -> &[jueony_editor_native::CellSearchFragment] {
-        self.body_span_overlay.as_ref()
-            .filter(|(version, _)| *version == self.version && self.has_body_span())
-            .map_or(&[], |(_, fragments)| fragments)
+    pub(crate) fn body_span_fragments(&self) -> std::borrow::Cow<'_, [jueony_editor_native::CellSearchFragment]> {
+        use std::borrow::Cow;
+
+        let Some((_, cached_page, fragments)) = self.body_span_overlay.as_ref()
+            .filter(|(version, _, _)| *version == self.version && self.has_body_span()) else {
+            return Cow::Borrowed(&[]);
+        };
+        let Some(page) = self.page().map(|page| page.index) else { return Cow::Borrowed(&[]) };
+        if page == *cached_page {
+            return Cow::Borrowed(fragments);
+        }
+        let Ok(Some(span)) = self.selection.span(self.caret) else { return Cow::Borrowed(&[]) };
+        Cow::Owned(self.editor.body_span_fragments(self.version, page, span.start, span.end).unwrap_or_default())
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
+        self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
         let text = self.editor.cell_paragraph(self.version, caret.paragraph).ok()?;
@@ -1036,6 +1111,33 @@ impl Preview {
         self.page = Some(page);
         self.cell_view = Some(focus);
         Some(())
+    }
+
+    pub(crate) fn current_cell_audit(
+        &self,
+    ) -> Result<(jueony_editor_native::layout_audit::LayoutAuditReport,
+                 jueony_editor_native::layout_audit::projected_cells::Report), DocumentError> {
+        use jueony_editor_native::layout_audit::{audit_layout, projected_cells};
+        let page = self.page().ok_or(DocumentError::InvalidPageRange)?.index;
+        let checked = audit_layout(&self.editor, self.version, page..page + 1)
+            .map_err(|_| DocumentError::InvalidPageRange)?;
+        let report = projected_cells::audit(&self.editor, &checked)?;
+        Ok((checked, report))
+    }
+
+    pub(crate) fn follow_cell_audit(
+        &mut self, checked: &jueony_editor_native::layout_audit::LayoutAuditReport,
+        issue: &jueony_editor_native::layout_audit::projected_cells::Issue,
+    ) -> bool {
+        if checked.version != self.version {
+            return false;
+        }
+        let Ok(Some((path, location, caret))) =
+            jueony_editor_native::layout_audit::projected_cells::caret_target(&self.editor, checked, issue)
+        else { return false };
+        self.publish_cell_view(CellViewFocus {
+            version: self.version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+        }).is_some()
     }
 
     fn set_cell_view(&mut self, path: CellTablePath, location: CellViewLocation) -> Option<()> {
@@ -2046,7 +2148,7 @@ impl Preview {
 
     fn delete_body_selection(&mut self) -> bool {
         let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) else { return false };
-        if self.body_span_overlay.as_ref().is_some_and(|(version, _)| *version == self.version) {
+        if self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version) {
             let result = self.editor.paste_body(self.version, anchor, self.caret, "");
             self.apply_edit(result);
         } else {

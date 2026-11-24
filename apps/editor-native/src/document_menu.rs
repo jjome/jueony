@@ -109,6 +109,8 @@ pub(crate) enum MenuCommand {
     InspectEquation = 1519,
     SectionSolidBackground = 1520,
     ParagraphStyleImport = 1521,
+    EditTextBox = 1522,
+    AuditCells = 1523,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -156,6 +158,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
+        (MenuCommand::AuditCells, w!("쪽의 표 셀 검사")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),
         (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
         (MenuCommand::Close, w!("창 닫기")),
@@ -186,6 +189,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InspectEquation, w!("선택 수식 정보")),
         (MenuCommand::InsertTable, w!("표 만들기")),
         (MenuCommand::EditObjectCaption, w!("개체 캡션 마지막 문단 편집")),
+        (MenuCommand::EditTextBox, w!("글상자 마지막 문단 편집")),
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),

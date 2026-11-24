@@ -58,6 +58,73 @@ fn native_selected_picture_caption_modal_recovers_both_formats() {
     });
 }
 
+#[test]
+fn native_selected_textbox_modal_recovers_both_formats() {
+    on_caption_desktop("native_selected_textbox_modal_recovers_both_formats", || {
+        for (format, ext, source) in [
+            (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp").as_slice()),
+            (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx").as_slice()),
+        ] {
+            exercise_text_box(format, ext, source);
+            println!("{format:?}: wrong owner, selection, cancel, approve, reopen and Undo passed");
+            clear_quit();
+        }
+    });
+}
+
+fn exercise_text_box(format: DocumentFormat, ext: &str, source: &[u8]) {
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    let scratch = tempfile::tempdir().unwrap();
+    let input = scratch.path().join(format!("textbox.{ext}"));
+    std::fs::write(&input, source).unwrap();
+    state.open_document_path(hwnd, input.clone());
+    let (owner, bounds, table, version) = {
+        let preview = state.preview.borrow();
+        let (version, page) = preview.page_with_version().unwrap();
+        let [text_box] = page.text_boxes.as_slice() else { panic!("expected one visible direct text box") };
+        (text_box.owner, text_box.bounds, page.table_cells[0].table, version)
+    };
+    click(hwnd, point_for(&window, table).0);
+    command(hwnd, MenuCommand::EditTextBox);
+    assert_eq!(state.preview.borrow().notice(), Some("편집할 본문 글상자를 선택하세요."));
+    assert!(state.preview.borrow().is_current_version(version));
+    assert!(!state.preview.borrow().has_unsaved_changes());
+
+    let point = point_for_bounds(&window, bounds).0;
+    click(hwnd, point);
+    let read = || state.preview.borrow().selected_text_box_for_edit().unwrap().original;
+    assert_eq!(read(), "가😀다");
+    modal_command(&window, MenuCommand::EditTextBox, Action::Cancel);
+    assert_eq!(read(), "가😀다");
+    assert!(state.preview.borrow().is_current_version(version));
+    modal_command(&window, MenuCommand::EditTextBox, Action::Apply);
+    assert_eq!(read(), REPLACEMENT);
+    assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, version.revision + 1);
+
+    let output = scratch.path().join(format!("edited.{ext}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let baseline = editor.open_document(source).unwrap();
+    let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+    assert_eq!(editor.body_object_owners(reopened, owner.anchor, BodyObjectStory::TextBox).unwrap(), [owner]);
+    assert_eq!(editor.body_object_text(reopened, owner, BodyObjectStory::TextBox, 0), Ok(REPLACEMENT));
+    assert_eq!(editor.paragraph(reopened, owner.anchor), editor.paragraph(baseline, owner.anchor));
+    let caption = editor.body_object_owners(reopened, table.anchor, BodyObjectStory::Caption).unwrap()[0];
+    assert_eq!(editor.body_object_text(reopened, caption, BodyObjectStory::Caption, 1), Ok("가😀다"));
+
+    command(hwnd, MenuCommand::Undo);
+    click(hwnd, point);
+    assert_eq!(read(), "가😀다");
+    let undone = scratch.path().join(format!("undone.{ext}"));
+    state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+    assert_eq!(std::fs::read(undone).unwrap(), editor.encode_document(baseline, format).unwrap());
+    assert_eq!(std::fs::read(input).unwrap(), source);
+}
+
 fn clear_quit() {
     let mut message = MSG::default();
     unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }

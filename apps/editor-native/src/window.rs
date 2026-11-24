@@ -1,3 +1,5 @@
+#[path = "audit_dialog.rs"]
+mod audit_dialog;
 use crate::preview::TableFillKind;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -186,6 +188,7 @@ enum FileCommand {
     MoveEndnote { forward: bool },
     EditStory(HeaderFooterKind),
     EditObjectCaption,
+    EditTextBox,
     ResizePicture,
     InspectEquation,
     CreateStory(HeaderFooterKind),
@@ -622,6 +625,7 @@ impl WindowState {
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
+            MenuCommand::EditTextBox => self.run_file_command(hwnd, FileCommand::EditTextBox),
             MenuCommand::ResizePicture => self.run_file_command(hwnd, FileCommand::ResizePicture),
             MenuCommand::InspectEquation => self.run_file_command(hwnd, FileCommand::InspectEquation),
             MenuCommand::CreateHeader => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Header)),
@@ -633,6 +637,7 @@ impl WindowState {
             MenuCommand::PrintFourUp => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::Four)),
             MenuCommand::PrintPreview => self.run_file_command(hwnd, FileCommand::PrintPreview),
             MenuCommand::Recover => self.run_file_command(hwnd, FileCommand::Recover),
+            MenuCommand::AuditCells => self.show_cell_audit(hwnd),
             MenuCommand::CompareBody => self.run_file_command(hwnd, FileCommand::CompareBody),
             MenuCommand::Close => self.run_file_command(hwnd, FileCommand::Close),
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
@@ -1307,6 +1312,7 @@ impl WindowState {
                         })
                     })
                 };
+                let body_span = preview.body_span_fragments();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -1317,7 +1323,7 @@ impl WindowState {
                     anchor,
                     preedit: preedit.as_ref(),
                     search: if preview.has_body_span() {
-                        preview.body_span_fragments()
+                        body_span.as_ref()
                     } else {
                         preview.cell_search_fragments()
                     },
@@ -1536,7 +1542,18 @@ impl WindowState {
             }
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 {
             let direction = if key == VK_LEFT.0 { Direction::Left } else { Direction::Right };
-            self.run_edit_key(hwnd, |preview| preview.move_horizontal(direction, shift));
+            let mut reveal = None;
+            self.run_edit_key(hwnd, |preview| {
+                let previous = preview.page().map(|page| page.index);
+                preview.move_horizontal(direction, shift);
+                if previous != preview.page().map(|page| page.index) {
+                    reveal = preview.paragraph_snapshot().ok()
+                        .and_then(|snapshot| preview.active_caret_at(snapshot.caret).ok());
+                }
+            });
+            if let Some(rect) = reveal {
+                self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+            }
             return true;
         } else if key == VK_DELETE.0 {
             self.run_edit_key(hwnd, Preview::delete);
@@ -1815,6 +1832,7 @@ impl WindowState {
             FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
+            FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
@@ -1855,6 +1873,33 @@ impl WindowState {
         })();
         if let Err(error) = result {
             self.set_notice(hwnd, error.to_string());
+        }
+    }
+
+    fn show_cell_audit(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let audit = self.preview.borrow().current_cell_audit();
+        let (checked, report) = match audit {
+            Ok(audit) => audit,
+            Err(error) => return self.set_notice(hwnd, format!("표 셀을 검사할 수 없습니다. {error:?}")),
+        };
+        if report.issues.is_empty() {
+            return self.set_notice(hwnd, if report.limited { "확인한 범위에서 표 셀 문제가 없습니다." } else { "이 쪽에서 표 셀 문제가 없습니다." });
+        }
+        match audit_dialog::choose(hwnd, &report) {
+            Ok(Some(index)) => {
+                if tab != self.active_document_tab() || !self.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[index]) {
+                    return self.set_notice(hwnd, "현재 문서에서 검사 위치를 확인할 수 없습니다.");
+                }
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                invalidate(hwnd);
+            }
+            Ok(None) => {}
+            Err(error) => self.set_notice(hwnd, error.to_string()),
         }
     }
 
@@ -1955,6 +2000,33 @@ impl WindowState {
             Ok(false) => {}
             Err(DocumentError::StaleVersion) => self.set_notice(hwnd, "선택한 그림이 바뀌어 크기를 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "선택한 그림에 해당 크기를 적용할 수 없습니다."),
+        }
+    }
+
+    fn edit_selected_text_box(&self, hwnd: HWND) {
+        let tab = self.active_document_tab();
+        let capture = self.preview.borrow().selected_text_box_for_edit();
+        let Ok(capture) = capture else {
+            return self.set_notice(hwnd, "편집할 본문 글상자를 선택하세요.");
+        };
+        let edited = match crate::story_dialog::edit_single_line(
+            hwnd, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용", &capture.original,
+        ) {
+            Ok(Some(edited)) => edited,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 글상자 편집을 적용하지 않았습니다.");
+        }
+        let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "선택한 글상자에 변경을 적용할 수 없습니다."),
         }
     }
 

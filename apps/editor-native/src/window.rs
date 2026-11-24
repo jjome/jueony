@@ -374,7 +374,9 @@ impl Window {
         match launch {
             LaunchArguments::Blank => self.state.restore_on_startup(self.hwnd),
             LaunchArguments::Open(path) => {
-                if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery) {
+                if let Ok(profile) = ProfileDirectory::for_current_user(ProfileArea::Recovery)
+                    .and_then(ProfileDirectory::scope_recovery)
+                {
                     self.state.start_recovery_timer(self.hwnd, profile);
                 }
                 self.state.open_document_path(self.hwnd, path);
@@ -954,7 +956,8 @@ impl WindowState {
     }
 
     fn restore_on_startup(&self, hwnd: HWND) {
-        let location = ProfileDirectory::for_current_user(ProfileArea::Recovery).map_err(RecoveryPromptError::Profile);
+        let location = ProfileDirectory::for_current_user(ProfileArea::Recovery)
+            .and_then(ProfileDirectory::scope_recovery).map_err(RecoveryPromptError::Profile);
         self.restore_on_startup_with(hwnd, location);
     }
 
@@ -2722,7 +2725,9 @@ impl WindowState {
     }
 
     fn manage_recovery(&self, hwnd: HWND) {
-        let result = ProfileDirectory::for_current_user(ProfileArea::Recovery).and_then(|path| path.existing());
+        let location = self.recovery.borrow().as_ref().map(|recovery| recovery.location().clone());
+        let Some(location) = location else { return self.set_notice(hwnd, "자동 복구 폴더를 사용할 수 없습니다.") };
+        let result = location.existing();
         let directory = match result {
             Ok(Some(directory)) => directory,
             Ok(None) => return self.set_notice(hwnd, "보관한 자동 복구본이 없습니다."),

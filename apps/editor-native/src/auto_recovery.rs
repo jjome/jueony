@@ -27,6 +27,9 @@ pub(crate) enum RecoveryUpdate {
 }
 
 impl AutoRecovery {
+    pub(crate) fn location(&self) -> &ProfileDirectory {
+        &self.location
+    }
     pub(crate) fn new(location: ProfileDirectory) -> Self {
         Self { location, observed: None, published: None, sent: None, retry_after: None }
     }

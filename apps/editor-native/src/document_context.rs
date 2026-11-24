@@ -138,6 +138,12 @@ impl ApprovedDocumentContext {
         Ok(())
     }
 
+    pub(crate) fn check_current(&self, editor: &Jueony) -> Result<(), ContextError> {
+        self.check_editor(editor)?;
+        let _locations = editor.source_locations(self.version)?;
+        Ok(())
+    }
+
     fn check_editor(&self, editor: &Jueony) -> Result<(), ContextError> {
         if !Arc::ptr_eq(&self.editor, &editor.review_identity()) {
             return Err(ContextError::WrongEditor);

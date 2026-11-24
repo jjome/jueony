@@ -60,7 +60,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
         }).unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let cases: &[&str] = match (BOUNDED, IDENTITY_ONLY, format) {
-                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "revision-race", "stale-third", "stale-inflight", "failure", "decline", "apply"],
+                (true, _, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "revision-race", "stale-third", "stale-inflight", "nested-borrow", "failure", "decline", "apply"],
                 (false, true, DocumentFormat::Hwp) => &["revision-race"],
                 (false, true, DocumentFormat::Hwpx) => &["tab-race"],
                 (false, false, _) => &["no-consent", "policy-denied", "duplicate", "cancel-wire", "stale-wire", "decline", "apply"],
@@ -111,7 +111,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                         "duplicate" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"첫 후보\""))],
                         "failure" => vec![reply(json!("\"첫 후보\"")), b"{".to_vec()],
                         "cancel-wire" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
-                        "stale-wire" | "revision-race" => vec![reply(json!("\"첫 후보\""))],
+                        "stale-wire" | "revision-race" | "nested-borrow" => vec![reply(json!("\"첫 후보\""))],
                         "stale-third" | "stale-inflight" => vec![reply(json!("\"첫 후보\"")), reply(json!("\"둘째 후보\""))],
                         "decline" => candidates.iter().map(|value| reply(json!(serde_json::to_string(value).unwrap()))).collect(),
                         _ => ["첫 후보", "둘째 후보", "셋째 후보"].iter()
@@ -174,6 +174,11 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                     unsafe { SendMessageW(owner, WM_KEYDOWN, Some(WPARAM(VK_LEFT.0 as usize)), Some(LPARAM(1))); }
                     assert!(state.model_session.test_worker().unwrap().cancellation.is_cancelled());
                 }
+                if case == "nested-borrow" {
+                    let _preview = state.preview.borrow_mut();
+                    unsafe { SendMessageW(owner, WM_MOVE, None, None); }
+                    assert!(state.model_session.test_worker().unwrap().cancellation.is_cancelled());
+                }
                 if case == "stale-third" {
                     let other = scratch.path().join(format!("stale-third-other.{ext}"));
                     std::fs::write(&other, &bytes).unwrap();
@@ -207,7 +212,7 @@ fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
                 if case == "cancel-wire" { assert!(state.model_session.cancel_request()); }
                 release.send(()).unwrap();
                 server.join().unwrap();
-                if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third" | "stale-inflight") {
+                if BOUNDED && matches!(case, "stale-wire" | "revision-race" | "stale-third" | "stale-inflight" | "nested-borrow") {
                     let deadline = Instant::now() + Duration::from_secs(3);
                     while state.model_session.has_request() && Instant::now() < deadline {
                         unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker_id)), None); }

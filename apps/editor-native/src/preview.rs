@@ -3568,6 +3568,18 @@ impl Preview {
         review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
     }
 
+    pub(crate) fn matches_body_candidate_target(&self, review: &WindowAgentReview) -> bool {
+        if self.version != review.version() || self.cell_focus.is_some() {
+            return false;
+        }
+        // The capture already validated the UTF-8 range at this exact version.
+        let Some(anchor) = self.selection.anchor().filter(|anchor| {
+            anchor.paragraph == self.caret.paragraph && anchor.byte != self.caret.byte
+        }) else { return false };
+        let bytes = anchor.byte.min(self.caret.byte)..anchor.byte.max(self.caret.byte);
+        review.matches_selection(&self.editor, Some(&TextRange { paragraph: self.caret.paragraph, bytes }))
+    }
+
     pub(crate) fn capture_agent_tool_review(
         &self, slots: Option<Vec<TextRange>>,
     ) -> Result<WindowAgentReview, AgentToolPortError> {

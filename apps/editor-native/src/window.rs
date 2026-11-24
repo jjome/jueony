@@ -1279,10 +1279,10 @@ impl WindowState {
 
     fn check_candidate_dispatch_target(&self, id: Option<usize>) {
         self.model_session.check_candidate_dispatch(id, |tab, edit| {
-            let preview = self.preview.try_borrow().ok()?;
-            let tabs = self.tabs.try_borrow().ok()?;
-            Some(tab == tabs.as_ref().map(|tabs| tabs.session.active().get())
-                && preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit))
+            // Reentrant UI work can hold either borrow while an issued permit is pending.
+            // Treat an unobservable target as invalid rather than leaving the permit live.
+            let (Ok(preview), Ok(tabs)) = (self.preview.try_borrow(), self.tabs.try_borrow()) else { return Some(false) };
+            Some(tab == tabs.as_ref().map(|tabs| tabs.session.active().get()) && preview.matches_body_candidate_target(edit))
         });
     }
 

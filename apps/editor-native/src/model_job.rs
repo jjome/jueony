@@ -195,7 +195,7 @@ impl ModelJob {
         if grant && let Ok(reply) = dispatch.ready.try_recv() {
             let permit = (!self.cancellation.is_cancelled())
                 .then(|| NextCandidateRequest(Arc::clone(&dispatch.invalidated)));
-            let _ = reply.send(permit);
+            let _ = reply.try_send(permit);
         }
     }
 

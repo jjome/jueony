@@ -359,6 +359,25 @@ mod tests {
         std::fs::write(&first, &same_bytes).unwrap();
         assert_eq!(sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations, initial);
 
+        let previous_identity = sources.slots[0].identity;
+        let previous_digest = sources.slots[0].digest;
+        let parked = first.with_extension("parked");
+        std::fs::rename(&first, &parked).unwrap();
+        std::fs::write(&first, &same_bytes).unwrap();
+        assert!(sources.preview(&mut store, &reader, &initial[0]).is_err());
+        let reads_before = reads.get();
+        let replaced = sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations;
+        assert_eq!(reads.get() - reads_before, 2);
+        assert_eq!(sources.slots[0].digest, previous_digest);
+        assert_ne!(sources.slots[0].identity, previous_identity);
+        assert_eq!(replaced[0].reference(), id);
+        assert_ne!(replaced[0], initial[0]);
+        assert_eq!(replaced[1], unchanged);
+        assert!(sources.read(&initial[0]).is_err());
+        assert!(sources.bind_original(&mut store, &initial[0]).is_err());
+        assert_eq!(sources.preview(&mut store, &reader, &replaced[0]).unwrap(), "냉각 장치");
+        let initial = replaced;
+
         write(&first, "냉각 장치 기준 30");
         assert!(sources.preview(&mut store, &reader, &initial[0]).is_err());
         let refreshed = sources.search(&mut store, &reader, "냉각 장치", false).unwrap().citations;

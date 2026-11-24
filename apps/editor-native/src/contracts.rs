@@ -533,6 +533,12 @@ pub(crate) trait DocumentEngine {
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError>;
 
+    fn set_all_section_page_setup(
+        &self,
+        document: &mut Self::Document,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError>;
+
     fn caret_rect(&self, document: &Self::Document, at: TextPosition) -> Result<BodyCaretRect, DocumentError>;
 
     fn hit_test_body(

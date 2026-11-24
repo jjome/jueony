@@ -124,6 +124,7 @@ pub(crate) enum MenuCommand {
     ParagraphBullet = 1529,
     ExportParagraphStyle = 1530,
     TablePagination = 1548,
+    AllSectionsPageSetup = 1549,
     DeleteBodyMemo = 1559,
     FindBodyMemo = 1560,
     PreviousBodyMemo = 1561,
@@ -164,6 +165,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Save, w!("저장\tCtrl+S")),
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
+        (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
@@ -434,6 +436,7 @@ mod tests {
             (1529, MenuCommand::ParagraphBullet),
             (1530, MenuCommand::ExportParagraphStyle),
             (1548, MenuCommand::TablePagination),
+            (1549, MenuCommand::AllSectionsPageSetup),
             (1558, MenuCommand::EditBodyMemo),
             (1559, MenuCommand::DeleteBodyMemo),
         ] {

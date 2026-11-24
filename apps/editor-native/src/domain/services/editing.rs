@@ -1076,6 +1076,21 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_all_section_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_all_section_page_setup(document, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn pdf(
         &self,
         document: &EngineDocument<E>,
@@ -1241,6 +1256,10 @@ mod tests {
         }
 
         fn set_section_page_setup(&self, _: &mut String, _: usize, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_all_section_page_setup(&self, _: &mut String, _: SectionPageSetup) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

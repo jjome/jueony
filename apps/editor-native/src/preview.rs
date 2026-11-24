@@ -325,6 +325,20 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn apply_all_section_page_setup(
+        &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.active_section() != section {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_all_section_page_setup(version, setup)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
     pub(crate) fn preview_section_macro(
         &self, version: DocumentVersion, section: usize, updated: SectionPageSetup,
     ) -> Result<SectionPageSetupProposal, ReplayError> {

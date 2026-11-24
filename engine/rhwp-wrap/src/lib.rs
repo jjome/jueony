@@ -1760,6 +1760,11 @@ impl Document {
         self.inner.set_section_solid_background(section, color)
     }
 
+    /// Applies one page setup atomically to every section that needs a change.
+    pub fn set_all_section_page_setup(&mut self, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
+        self.inner.set_all_section_page_setup(setup)
+    }
+
     /// Replace the page setup of one supported body section. Returns true when
     /// the stored geometry changed and can be saved with its existing content.
     pub fn set_section_page_setup(

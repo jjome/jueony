@@ -42,7 +42,25 @@ struct Driver<'a> {
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn owned_agent_review_returns_focus_and_dispatches_only_live_confirmations() {
-    let (desktop, result) = std::thread::spawn(|| {
+    with_review_desktop(|| {
+        exercise(Action::Escape, false);
+        exercise(Action::Close, false);
+        exercise(Action::Apply, true);
+        exercise(Action::Apply, false);
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn a043_local_wire_uses_the_native_agent_confirmation() {
+    with_review_desktop(|| super::line_number_tests::exercise_line_number_wire(|review, confirmed| {
+        let action = if confirmed { Action::Apply } else { Action::Escape };
+        run_modal(action, &review.before, &review.after)
+    }));
+}
+
+fn with_review_desktop(exercise: impl FnOnce() + Send + 'static) {
+    let (desktop, result) = std::thread::spawn(move || {
         let name: Vec<_> = format!("Jueony-Agent-Review-{}", std::process::id())
             .encode_utf16().chain([0]).collect();
         // A new UI thread attaches to this desktop without switching the input desktop.
@@ -50,12 +68,7 @@ fn owned_agent_review_returns_focus_and_dispatches_only_live_confirmations() {
             CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(), null(), 0, 0x0087, null())
         };
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
-        let result = std::panic::catch_unwind(|| {
-            exercise(Action::Escape, false);
-            exercise(Action::Close, false);
-            exercise(Action::Apply, true);
-            exercise(Action::Apply, false);
-        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(exercise));
         (desktop.0.addr(), result)
     }).join().unwrap();
     assert!(unsafe { CloseDesktop(HANDLE(desktop as *mut c_void)) }.as_bool(), "{}", Error::from_thread());

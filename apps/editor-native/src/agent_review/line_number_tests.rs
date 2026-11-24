@@ -2,6 +2,21 @@ use super::*;
 use jueony_editor_native::SectionLineNumbers;
 use std::sync::Arc;
 
+const RESPONSE: &str = r#"[{"name":"set_section_line_numbers","arguments":{"slot":0}}]"#;
+
+fn accepts_line_number_slot(response: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Arguments { slot: u8 }
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Call<'a> { name: &'a str, arguments: Arguments }
+
+    matches!(serde_json::from_str::<[Call<'_>; 1]>(response),
+        Ok([Call { name: "set_section_line_numbers", arguments: Arguments { slot: 0 } }]))
+}
+
 // Synthetic internal review. The caller supplies the current section at apply time.
 struct PendingLineNumbers {
     editor: Arc<()>,
@@ -21,6 +36,18 @@ impl PendingLineNumbers {
             editor: editor.review_identity(), version, section, after,
             before: editor.section_line_numbers(version, section).map_err(document_error)?,
         })
+    }
+
+    fn review(&self, editor: &Jueony, current: DocumentVersion, section: usize, response: &str)
+        -> Option<AgentReviewText>
+    {
+        if !accepts_line_number_slot(response) || current != self.version || section != self.section
+            || !Arc::ptr_eq(&self.editor, &editor.review_identity())
+            || editor.section_line_numbers(current, section).ok()? != self.before
+        {
+            return None;
+        }
+        Some(self.comparison())
     }
 
     fn comparison(&self) -> AgentReviewText {
@@ -64,6 +91,10 @@ impl ApprovedLineNumbers {
 
 #[test]
 fn a043_synthetic_line_number_review_checks_context_and_reopens_copy() {
+    exercise_line_number_wire(|_, confirmed| confirmed);
+}
+
+pub(super) fn exercise_line_number_wire(confirm: impl Fn(&AgentReviewText, bool) -> bool) {
     use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
     let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
     let paragraph = BodyParagraph { section: 0, paragraph: 0 };
@@ -71,6 +102,12 @@ fn a043_synthetic_line_number_review_checks_context_and_reopens_copy() {
         range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫째둘째",
     }).unwrap();
     fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
+    let mut legacy = open();
+    let hwp = fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
+    let legacy_version = legacy.open_document(&hwp).unwrap();
+    let legacy_bytes = legacy.encode_document(legacy_version, DocumentFormat::Hwp).unwrap();
+    assert!(PendingLineNumbers::capture(&legacy, legacy_version, 0, SectionLineNumbers::default()).is_err());
+    assert_eq!(legacy.encode_document(legacy_version, DocumentFormat::Hwp).unwrap(), legacy_bytes);
     let original = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let source = scratch.path().join("source.hwpx");
@@ -82,29 +119,48 @@ fn a043_synthetic_line_number_review_checks_context_and_reopens_copy() {
     let settings = SectionLineNumbers { enabled: true, start: 7, distance: 450, ..before };
     let capture = |editor: &Jueony| PendingLineNumbers::capture(editor, base, 0, settings).unwrap();
     let pending = capture(&editor);
-    let comparison = pending.comparison();
+    for invalid in [
+        r#"[]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":1}}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":"0"}}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":0,"slot":0}}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":0,"section":1,"row":2}}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":0,"start":99}}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":0},"document":"other.hwpx"}]"#,
+        r#"[{"name":"set_section_line_numbers","arguments":{"slot":0}},{"name":"set_section_line_numbers","arguments":{"slot":0}}]"#,
+        r#"[{"name":"set_page_hide","arguments":{"slot":0}}]"#,
+    ] {
+        assert!(pending.review(&editor, base, 0, invalid).is_none(), "{invalid}");
+    }
+    let comparison = pending.review(&editor, base, 0, RESPONSE).unwrap();
     assert_eq!(comparison.before, format!("1구역 · {before:?}"));
     assert_eq!(comparison.after, format!("1구역 · {settings:?}"));
     assert_eq!(comparison.changed, 1);
+    assert!(!confirm(&comparison, false));
     drop(pending);
     let baseline = editor.encode_document(base, DocumentFormat::Hwpx).unwrap();
     assert!(matches!(capture(&editor).approve().apply(&mut editor, base, 1), Err(AgentEditError::ChangedContext)));
     let mut other = open();
     let other_version = other.open_document(&original).unwrap();
     assert!(matches!(capture(&editor).approve().apply(&mut other, other_version, 0), Err(AgentEditError::ChangedContext)));
+    let delayed = capture(&editor);
     let stale = capture(&editor).approve();
     let changed = editor.set_section_line_numbers(base, 1, settings).unwrap();
+    assert!(delayed.review(&editor, changed, 0, RESPONSE).is_none());
     assert!(matches!(stale.apply(&mut editor, changed, 0), Err(AgentEditError::ChangedContext)));
     let restored = editor.undo(changed).unwrap();
     assert_eq!(editor.encode_document(restored, DocumentFormat::Hwpx).unwrap(), baseline);
-    let edited = PendingLineNumbers::capture(&editor, restored, 0, settings).unwrap()
-        .approve().apply(&mut editor, restored, 0).unwrap();
+    let pending = PendingLineNumbers::capture(&editor, restored, 0, settings).unwrap();
+    let comparison = pending.review(&editor, restored, 0, RESPONSE).unwrap();
+    assert!(confirm(&comparison, true));
+    let edited = pending.approve().apply(&mut editor, restored, 0).unwrap();
     assert_eq!(edited.revision, restored.revision + 1);
     let output = scratch.path().join("reviewed.hwpx");
     editor.save_new_file(edited, output.clone()).unwrap();
     let reopened = other.open_file(output).unwrap();
     assert_eq!(other.section_line_numbers(reopened, 0), Ok(settings));
     assert_eq!(other.section_line_numbers(reopened, 1), Ok(neighbor));
+    assert_eq!(other.encode_document(reopened, DocumentFormat::Hwp), Err(jueony_editor_native::DocumentError::ContentLoss));
     let undone = editor.undo(edited).unwrap();
     assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), baseline);
     assert_eq!(std::fs::read(source).unwrap(), original);

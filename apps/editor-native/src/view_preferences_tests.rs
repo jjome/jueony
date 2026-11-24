@@ -556,6 +556,20 @@ fn a_separate_process_saves_and_an_older_generation_cannot_overwrite_it() {
     fs::write(scratch.path().join(CHILD_MARKER), CHILD_MARKER_BYTES).unwrap();
     let store = ViewPreferencesStore::open(scratch.path()).unwrap();
     let stale = store.save(&store.load().unwrap(), ViewPreferences::FitPage).unwrap();
+    use crate::workspaces::{WorkspaceCommand, WorkspaceStore};
+    let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+    for name in ["업무 A", "업무 B"] {
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name }).unwrap();
+    }
+    let [workspace_a, workspace_b] = workspaces.state().workspaces() else { panic!("expected two workspaces") };
+    let source = scratch.path().join("synthetic.hwp");
+    fs::write(&source, b"synthetic original").unwrap();
+    let source = fs::canonicalize(source).unwrap();
+    let primary = ViewPreferencesStore::open_document(scratch.path(), workspace_a.id(), &source).unwrap();
+    let neighbor = ViewPreferencesStore::open_document(scratch.path(), workspace_b.id(), &source).unwrap();
+    let stale_document = primary.save(&primary.load().unwrap(), percent(125)).unwrap();
+    neighbor.save(&neighbor.load().unwrap(), percent(175)).unwrap();
+    let neighbor_bytes = fs::read(&neighbor.target).unwrap();
     let mut child = Command::new(env::current_exe().unwrap())
         .args(["--exact", "view_preferences::tests::write_from_fixture_process", "--ignored"])
         .env(CHILD_ROOT, scratch.path()).spawn().unwrap();
@@ -579,6 +593,24 @@ fn a_separate_process_saves_and_an_older_generation_cannot_overwrite_it() {
     let original = fs::read(&target).unwrap();
     assert!(matches!(store.save(&stale, ViewPreferences::ActualSize), Err(ViewPreferencesError::Conflict)));
     assert_eq!(fs::read(&target).unwrap(), original);
+    assert!(matches!(store.import_startup_view(&stale, &store.export_startup_view().unwrap()), Err(ViewPreferencesError::Conflict)));
+    assert_eq!(fs::read(&target).unwrap(), original);
+    let latest = primary.load().unwrap();
+    assert_eq!(latest.value(), Some(percent(200)));
+    let current_document = fs::read(&primary.target).unwrap();
+    assert!(matches!(primary.save(&stale_document, percent(225)), Err(ViewPreferencesError::Conflict)));
+    let denied = OpenOptions::new().read(true).share_mode(SHARE_READ | SHARE_WRITE).open(&primary.target).unwrap();
+    assert!(matches!(primary.save(&latest, percent(225)), Err(ViewPreferencesError::Io(_))));
+    assert_eq!(fs::read(&primary.target).unwrap(), current_document);
+    drop(denied);
+    let mut future: serde_json::Value = serde_json::from_slice(&current_document).unwrap();
+    future["schema"] = 1000.into();
+    let future = serde_json::to_vec(&future).unwrap();
+    fs::write(&primary.target, &future).unwrap();
+    assert!(matches!(primary.save(&latest, percent(225)), Err(ViewPreferencesError::UnsupportedSchema(1000))));
+    assert_eq!(fs::read(&primary.target).unwrap(), future);
+    assert_eq!(fs::read(&neighbor.target).unwrap(), neighbor_bytes);
+    assert_eq!(fs::read(&source).unwrap(), b"synthetic original");
     assert_eq!(store.save(&reopened, ViewPreferences::ActualSize).unwrap().value(), Some(ViewPreferences::ActualSize));
 }
 
@@ -592,6 +624,11 @@ fn write_from_fixture_process() {
     assert_eq!(first.value(), Some(ViewPreferences::FitPage));
     let second = store.save(&first, percent(200)).unwrap();
     store.save(&second, ViewPreferences::FitPage).unwrap();
+    let workspaces = crate::workspaces::WorkspaceStore::open(&directory).unwrap();
+    let owner = workspaces.state().workspaces()[0].id();
+    let source = fs::canonicalize(directory.join("synthetic.hwp")).unwrap();
+    let view = ViewPreferencesStore::open_document(&directory, owner, &source).unwrap();
+    view.save(&view.load().unwrap(), percent(200)).unwrap();
 }
 
 #[cfg(feature = "workspace-reparse-tests")]

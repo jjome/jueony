@@ -363,6 +363,17 @@ pub struct PageRange(pub Range<u32>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageLength(pub u32);
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterPageText {
+    pub text: String,
+    pub x: PageLength,
+    pub y: PageLength,
+    /// Font size in hundredths of a point.
+    pub font_size: u16,
+    pub color: [u8; 3],
+    pub bold: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageOrientation {
     Portrait,
@@ -1451,6 +1462,18 @@ impl Document {
     /// Sets equal-width, left-to-right columns in an eligible body section.
     pub fn set_section_columns(&mut self, section: usize, count: u8, gap: PageLength) -> Result<bool, PageSetupError> {
         self.inner.set_section_columns(section, count, gap)
+    }
+
+    /// Reads the basic text master shared by both odd and even pages.
+    pub fn section_master_text(&self, section: usize) -> Result<Option<MasterPageText>, PageSetupError> {
+        self.inner.section_master_text(section)
+    }
+
+    /// Sets the shared basic text master, or removes it when passed `None`.
+    pub fn set_section_master_text(
+        &mut self, section: usize, master: Option<&MasterPageText>,
+    ) -> Result<bool, PageSetupError> {
+        self.inner.set_section_master_text(section, master)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

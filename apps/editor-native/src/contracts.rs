@@ -419,6 +419,12 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, section: usize, count: u8, gap: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
+    fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
+
+    fn set_section_master_line(
+        &self, document: &mut Self::Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;
 
     fn set_section_page_setup(

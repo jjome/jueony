@@ -100,7 +100,9 @@ pub(crate) enum MenuCommand {
     SectionOneColumn = 1514,
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
-    ParagraphStyleImport = 1517,
+    SectionColumnsDialog = 1517,
+    SectionMasterLine = 1518,
+    ParagraphStyleImport = 1519,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -136,8 +138,10 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
+        (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
         (MenuCommand::SectionTwoColumns, w!("같은 너비 2단 (간격 12pt)")),
         (MenuCommand::SectionOneColumn, w!("1단으로 되돌리기")),
+        (MenuCommand::SectionColumnsDialog, w!("구역 단 설정...")),
         (MenuCommand::ExportPdf, w!("PDF 내보내기\tCtrl+Shift+E")),
         (MenuCommand::PrintPreview, w!("인쇄 미리보기")),
         (MenuCommand::Print, w!("인쇄\tCtrl+P")),
@@ -362,6 +366,10 @@ mod tests {
             (1017, MenuCommand::Replace),
             (1070, MenuCommand::CalculateTableCell),
             (1500, MenuCommand::InsertSectionBreak),
+            (1516, MenuCommand::ResizePicture),
+            (1517, MenuCommand::SectionColumnsDialog),
+            (1518, MenuCommand::SectionMasterLine),
+            (1519, MenuCommand::ParagraphStyleImport),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

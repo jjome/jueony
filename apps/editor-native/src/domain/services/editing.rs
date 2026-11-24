@@ -822,6 +822,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_master_line(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<Option<String>, DocumentError> {
+        self.engine.section_master_line(&document.document, section)
+    }
+
+    pub(crate) fn set_section_master_line(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_master_line(document, section, text)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -979,6 +997,14 @@ mod tests {
         }
 
         fn set_section_columns(&self, _: &mut String, _: usize, _: u8, _: crate::PageLength) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_master_line(&self, _: &String, _: usize) -> Result<Option<String>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

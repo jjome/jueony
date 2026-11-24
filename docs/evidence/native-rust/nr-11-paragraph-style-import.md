@@ -23,7 +23,7 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --te
 
 ## Win32 독립 경로
 
-**편집 → 문단 스타일 가져오기**의 명령 ID는 `1517`이다. 원본 HWP/HWPX의 전체 경로를 입력하고, 기존 Win32 스타일 팝업에서 원본 선언을 선택한 뒤 대상 문서에서 쓸 이름을 입력한다. 원본은 읽기 전용으로 열고 일반 파일의 입력 크기를 64 MiB로 제한한다. 원본 스타일 목록과 이식에 동일한 바이트를 사용하며, 적용 직전 대상 버전을 다시 검사한다.
+**편집 → 문단 스타일 가져오기**의 명령 ID는 `2e189336` 합류 후보에서 `1519`다. 원본 HWP/HWPX의 전체 경로를 입력하고, 기존 Win32 스타일 팝업에서 원본 선언을 선택한 뒤 대상 문서에서 쓸 이름을 입력한다. 원본은 읽기 전용으로 열고 일반 파일의 입력 크기를 64 MiB로 제한한다. 원본 스타일 목록과 이식에 동일한 바이트를 사용하며, 적용 직전 대상 버전을 다시 검사한다.
 
 격리 Windows 데스크톱의 `import_body_style_menu_preserves_source_and_target_history`에서 두 형식을 각각 실행했다. 원본의 언어별 글꼴 선언 ID를 교환하고 원본의 참조도 맞춰 의미를 보존했다. 대상의 기존 숫자 ID가 다른 글꼴을 가리키는 경우에도 가져오기가 성공했다. 필요한 글꼴 정의가 없는 원본, 없는 파일, 중복 이름, 경로 창 취소 및 이름 창 취소는 리비전을 증가시키지 않았다. 성공 후 저장·재열기와 한 번의 Undo에서 대상의 본문 스타일·정렬·부분 밑줄, 정상 및 거절 원본의 바이트 불변을 확인했다.
 
@@ -36,3 +36,16 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --te
 같은 형식 두 조합은 일치 리소스로 이식된다. 교차 형식 두 조합의 테스트 원본은 대상의 정의와 일치하지 않아 리소스 오류로 거절되어야 한다. 이 검수는 교차 형식에서 정의가 같다는 가정을 하지 않으며, 기존 리비전·대상 서식과 원본 바이트의 보존을 검사한다.
 
 고정 Windows GNU 캐시로 `395cc334` 병합 후보를 빌드했다. `build/rhwp-wrap/style-import-395-final.exe --nocapture --test-threads=1 import_body_style_menu body_style_creation_and_popup_application` 결과는 **2건 통과, 0건 실패**였다. 네 형식 조합은 가져오기 테스트 하나에서 실행된다. 로그는 `build/rhwp-wrap/style-import-cross-win32.log`에 있다.
+
+## 2e189336 메뉴 합류
+
+메뉴 생성 및 `WM_COMMAND` 해석 테스트가 그림 크기 `1516`, 다단 설정 `1517`, 바탕쪽 `1518`, 스타일 가져오기 `1519`의 존재·고유성 및 정확한 연결을 검사한다. 이전 가져오기 후보의 `1517`은 다단 설정에 배정됐다.
+
+고정 Windows GNU 캐시로 빌드한 `build/rhwp-wrap/style-import-2e189336-tests.exe`에서 다음 필터를 실행했다.
+
+```powershell
+build/rhwp-wrap/style-import-2e189336-tests.exe --nocapture --test-threads=1 import_body_style_menu body_style_creation_and_popup_application win32_menu_ids_match_only_genuine_menu_commands section_columns_dialog_discovers master_page_menu_edits native_selected_png_resize_modal native_selected_png_placement_modal native_inline_picture_highlight_restores
+build/rhwp-wrap/style-import-2e189336-tests.exe --nocapture --test-threads=1 section_columns_dialog_discovers
+```
+
+첫 실행은 **7건 통과, 1건 실패**였다. 다단 대화상자는 본문 검사 후 격리 데스크톱 종료의 `CloseDesktop`에서 실패했으며, 같은 바이너리의 단독 재실행은 **1건 통과, 0건 실패**였다. 메뉴 ID, 스타일 생성/적용/가져오기, 바탕쪽 편집·제거, 그림 크기·배치 재열기 및 그림 선택 복원은 첫 실행에서 통과했다. 로그는 각각 `build/rhwp-wrap/style-import-2e189336-win32.log`, `build/rhwp-wrap/style-import-2e189336-columns-retry.log`다.

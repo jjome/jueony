@@ -12,6 +12,44 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rect
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
 impl EngineDocument {
+    // Only the covered second row of this exact two-row HWPX shape is supported.
+    fn exact_vertical_delete(&self, address: TableAddress, index: u16, table: &Table) -> Result<bool, EditDocumentError> {
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx) || index != 1
+            || self.core.page_count() != 1 || table.row_count != 2 || table.col_count != 2
+            || table.cells.len() != 3 || !table.zones.is_empty()
+            || self.core.document().sections.iter().flat_map(|section| &section.paragraphs)
+                .flat_map(|paragraph| &paragraph.controls)
+                .filter(|control| matches!(control, Control::Table(_))).count() != 1
+        {
+            return Ok(false);
+        }
+        let [merged, upper, lower] = table.cells.as_slice() else { return Ok(false) };
+        let coordinates = [(0, 0), (0, 1), (1, 1)];
+        if (merged.row, merged.col, merged.row_span, merged.col_span) != (0, 0, 2, 1)
+            || (upper.row, upper.col, upper.row_span, upper.col_span) != (0, 1, 1, 1)
+            || (lower.row, lower.col, lower.row_span, lower.col_span) != (1, 1, 1, 1)
+            || upper.width != lower.width || upper.height == 0 || lower.height == 0
+            || upper.height.checked_add(lower.height) != Some(merged.height)
+            || merged.height != table.common.height
+            || table.get_raw_row_heights() != [upper.height, lower.height]
+            || table.cells.iter().any(|cell| cell.editable_in_form() || cell.cell_protect()
+                || cell.field_name.is_some() || cell.is_header || cell.text_direction != 0
+                || cell.line_wrap != 0 || cell.paragraphs.is_empty()
+                || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
+                    || has_unmapped_annotations(paragraph) || paragraph.text.chars().any(char::is_control)))
+            || table.row_sizes != [2, 1]
+        {
+            return Ok(false);
+        }
+        let mut after = table.clone();
+        if after.delete_row(index).is_err() || !supports_simple_table(&after)
+            || after.common.height != upper.height || after.cells[0].height != upper.height
+        {
+            return Ok(false);
+        }
+        complete_grid_on_one_page(&self.core, address, 2, 2, &coordinates)
+    }
+
     fn deletable_table_strip(
         &self, address: TableAddress, index: u16, by_row: bool,
     ) -> Result<&Table, EditDocumentError> {
@@ -22,9 +60,13 @@ impl EngineDocument {
             return Err(InvalidRange);
         }
         let section = &self.core.document().sections[address.anchor.section];
-        if !simple_table_anchor(&self.core, address) || !supports_simple_table(table)
+        if !simple_table_anchor(&self.core, address)
             || !raw_section_can_rebuild(section, &copy_section_model(section))
-            || !complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
+            || !(if supports_simple_table(table) {
+                complete_table_on_one_page(&self.core, address, table.row_count, table.col_count)?
+            } else {
+                by_row && self.exact_vertical_delete(address, index, table)?
+            })
         {
             return Err(UnsupportedContent);
         }
@@ -352,6 +394,50 @@ mod tests {
     fn create_table(document: &mut EngineDocument) -> TableAddress {
         document.core.create_table_native(0, 0, 0, 2, 2).unwrap();
         document.tables_in_paragraph(FIRST).unwrap()[0]
+    }
+
+    #[test]
+    fn exact_vertical_delete_preserves_hwpx_heights_and_checkpoints() {
+        let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
+        let address = create_table(&mut sample);
+        sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 1, 0).unwrap();
+        let section = &mut sample.core.document_mut().sections[0];
+        section.raw_stream = None;
+        let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+        table.common.height = 4800;
+        if let Some(bytes) = table.raw_ctrl_data.get_mut(16..20) {
+            bytes.copy_from_slice(&4800_u32.to_le_bytes());
+        }
+        for cell in &mut table.cells {
+            cell.height = if cell.row_span == 2 { 4800 } else if cell.row == 0 { 2000 } else { 2800 };
+        }
+        let mut document = EngineDocument::open(&sample.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let address = document.tables_in_paragraph(FIRST).unwrap()[0];
+        let before = body_table(&document.core, address).unwrap().clone();
+        println!("before: height={} rows={:?} cells={:?}", before.common.height, before.get_raw_row_heights(),
+            before.cells.iter().map(|c| (c.row,c.col,c.row_span,c.height)).collect::<Vec<_>>());
+        assert_eq!(before.get_raw_row_heights(), [2000, 2800]);
+        assert_eq!(before.common.height, 4800);
+        let original = document.encode(DocumentFormat::Hwpx).unwrap();
+        let undo = document.checkpoint().unwrap();
+        assert_eq!(document.delete_table_strip(address, 0, true), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), original);
+        assert!(document.can_delete_table_strip(address, 1, true));
+        assert_eq!(document.delete_table_strip(address, 1, true), Ok((1, 2)));
+        let bytes = document.encode(DocumentFormat::Hwpx).unwrap();
+        let reopened = EngineDocument::open(&bytes).unwrap();
+        let reopened_address = reopened.tables_in_paragraph(FIRST).unwrap()[0];
+        let table = body_table(&reopened.core, reopened_address).unwrap();
+        println!("after: height={} rows={:?} cells={:?}", table.common.height, table.get_raw_row_heights(),
+            table.cells.iter().map(|c| (c.row,c.col,c.row_span,c.height)).collect::<Vec<_>>());
+        assert_eq!(table.common.height, 2000);
+        assert_eq!(table.get_raw_row_heights(), [2000]);
+        assert!(table.cells.iter().all(|c| c.row_span == 1 && c.height == 2000));
+        let redo = document.checkpoint().unwrap();
+        document.restore_checkpoint(&undo).unwrap();
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), original);
+        document.restore_checkpoint(&redo).unwrap();
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), bytes);
     }
 
     #[test]

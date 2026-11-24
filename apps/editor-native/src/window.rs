@@ -374,6 +374,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
         let _ = ShowWindow(window.hwnd, SW_SHOW);
         window.draw_initial_frame()?;
         window.open_initial_document(launch);
+        window.state.restore_chat_pane_view(window.hwnd);
         let mut message = MSG::default();
         loop {
             match GetMessageW(&mut message, None, 0, 0).0 {
@@ -778,6 +779,7 @@ impl WindowState {
             MenuCommand::Workspaces => self.open_workspaces(hwnd),
             MenuCommand::WorkspaceChat => self.run_file_command(hwnd, FileCommand::ChatHistory),
             MenuCommand::WorkspaceChatPane => self.toggle_chat_pane(hwnd),
+            MenuCommand::DocumentFocusView => self.toggle_document_focus(hwnd),
             MenuCommand::MacroReplace => self.run_file_command(hwnd, FileCommand::MacroReplace),
             MenuCommand::MacroLibrary => self.run_file_command(hwnd, FileCommand::MacroLibrary),
             MenuCommand::ModelPrompt => self.run_model_command(hwnd, ModelCommand::Prompt, None),
@@ -808,6 +810,7 @@ impl WindowState {
             self.set_notice(hwnd, "한글 입력 조합이나 열린 대화상자를 마친 뒤 업무 관리를 여세요.");
         }
         self.file_prompt.set(false);
+        self.refresh_requested_chat_pane(hwnd);
         self.tsf_update(hwnd);
     }
 
@@ -1172,6 +1175,7 @@ impl WindowState {
                     && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
                         .is_ok_and(|preview| preview.block_selection_active()))))
                 || (key == VK_F5.0 && !control && !shift)
+                || (key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
             {
@@ -1598,6 +1602,12 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && control && shift {
+            if state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.toggle_document_focus(hwnd);
+            }
+            return true;
+        }
         if key == windows::Win32::UI::Input::KeyboardAndMouse::VK_F6.0 && !control && !shift
             && self.focus_chat_splitter(hwnd)
         {

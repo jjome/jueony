@@ -153,6 +153,7 @@ pub(crate) enum MenuCommand {
     CenterHeader = 1584,
     CenterFooter = 1585,
     WorkspaceChatPane = 1586,
+    DocumentFocusView = 1587,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -302,6 +303,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::NextPage, w!("다음 쪽\tCtrl+PageDown")),
         (MenuCommand::FitPage, w!("쪽 맞춤")),
         (MenuCommand::ActualSize, w!("실제 크기")),
+        (MenuCommand::DocumentFocusView, w!("문서 집중 보기\tCtrl+Shift+F6")),
         (MenuCommand::SaveStartupView, w!("현재 배율을 시작 보기로 저장")),
         (MenuCommand::ExportStartupView, w!("시작 보기 백업")),
         (MenuCommand::ImportStartupView, w!("시작 보기 가져오기")),
@@ -505,6 +507,7 @@ mod tests {
             (1584, MenuCommand::CenterHeader),
             (1585, MenuCommand::CenterFooter),
             (1586, MenuCommand::WorkspaceChatPane),
+            (1587, MenuCommand::DocumentFocusView),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

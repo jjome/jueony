@@ -1,0 +1,5 @@
+Window capture: workspace-1-recovery-prompt.png
+PASS hwp workspace 1 canceled recovery and save, then restored its own body; both snapshot hashes and normal exits verified.
+Window capture: workspace-3-recovery-prompt.png
+PASS hwp workspace 3 canceled recovery and save, then restored its own body; both snapshot hashes and normal exits verified.
+PASS source and installed package hashes preserved.

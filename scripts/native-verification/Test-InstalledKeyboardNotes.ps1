@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms','Recovery','DocumentMenus')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly,[switch]$SaveNewStyle)
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[ValidateSet('Style','NewStyle','Notes','Forms','Recovery','DocumentMenus','FileDialogs')][Parameter(Mandatory)][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly,[switch]$SaveNewStyle,[ValidateSet('hwp','hwpx')][string]$RecoveryFormat='hwpx',[switch]$FileErrorProbe)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -34,6 +34,10 @@ public static class OwnedEditorKeys {
     [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
     [DllImport("user32")] static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
     [DllImport("user32")] static extern bool PostMessageW(IntPtr window,uint message,UIntPtr wparam,IntPtr lparam);
+    public static void CloseDialog(IntPtr dialog) {
+        if(!PostMessageW(dialog,0x10,UIntPtr.Zero,IntPtr.Zero))
+            throw new InvalidOperationException("Could not post close to the owned dialog.");
+    }
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
     [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
         public int size;
@@ -176,7 +180,7 @@ function Write-RecoveryFixture([string]$Folder,[string]$Document,[uint64]$Id) {
     $header = [byte[]]::new(60)
     [Text.Encoding]::ASCII.GetBytes('JUEONYRC').CopyTo($header,0)
     $header[8] = 1
-    $header[10] = 2
+    $header[10] = if ([IO.Path]::GetExtension($Document) -ieq '.hwp') { 1 } else { 2 }
     [Text.Encoding]::ASCII.GetBytes($key).CopyTo($header,12)
     [BitConverter]::GetBytes($Id).CopyTo($header,36)
     [BitConverter]::GetBytes([uint64]7).CopyTo($header,44)
@@ -185,7 +189,93 @@ function Write-RecoveryFixture([string]$Folder,[string]$Document,[uint64]$Id) {
     [IO.File]::WriteAllBytes($path,[byte[]]($header + $digest + $payload))
     Get-FileHash -LiteralPath $path
 }
-if ($Mode -eq 'NewStyle') {
+function Set-FilePickerPath([IntPtr]$Dialog,[string]$Path) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    while (![JueonyPortableQa.Menu]::SetFilename($Dialog,$Path)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Shell filename field unavailable.' }
+        Start-Sleep -Milliseconds 100
+    }
+}
+function Assert-NoSaveAfterCancel($Editor,[IntPtr]$Window,[string]$Path) {
+    [JueonyPortableQa.Menu]::Invoke($Window,'새 이름으로 저장')
+    $dialog = Wait-EditorWindow $Editor '새 파일로 저장'
+    Set-FilePickerPath $dialog $Path
+    End-Dialog $dialog 2
+    if (Test-Path -LiteralPath $Path) { throw 'Canceled Save As created a file.' }
+}
+function Assert-FileErrorDismissed($Editor,[IntPtr]$Window,[string]$Format,[string]$Title) {
+    $invalid = [IO.Path]::Combine($scratch,"dialog-invalid.$Format")
+    'Synthetic invalid document' | Set-Content -LiteralPath $invalid -Encoding utf8NoBOM
+    $script:originals += Get-FileHash -LiteralPath $invalid
+    [JueonyPortableQa.Menu]::Invoke($Window,'열기')
+    $picker = Wait-EditorWindow $Editor '문서 열기'
+    Set-FilePickerPath $picker $invalid
+    [JueonyPortableQa.Menu]::Command($picker,1)
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    while ([PdfReferenceList]::IsWindow($picker)) {
+        if ([DateTime]::UtcNow -ge $deadline) {
+            Save-WindowEvidence $picker "$Format-invalid-picker"
+            throw 'Shell Open did not submit the invalid document path.'
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    $errorDialog = Wait-EditorWindow $Editor 'Jueony'
+    if ([JueonyPortableQa.Menu]::Owner($errorDialog) -ne $Window) { throw 'The file error did not belong to the document window.' }
+    Save-WindowEvidence $errorDialog "$Format-file-error"
+    [OwnedEditorKeys]::CloseDialog($errorDialog)
+    $deadline = [DateTime]::UtcNow.AddSeconds(8)
+    while ([PdfReferenceList]::IsWindow($errorDialog)) {
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'File error dialog did not close.' }
+        Start-Sleep -Milliseconds 100
+    }
+    $null = Wait-EditorWindow $Editor $Title
+    "PASS $Format invalid input raised an owned dismissible dialog and retained the original binding."
+}
+if ($Mode -eq 'FileDialogs') {
+    $fixture = (Resolve-Path "$PSScriptRoot/fixtures/business-form.docx").Path
+    $fixtureDigest = Get-FileHash -LiteralPath $fixture
+    $originals += $fixtureDigest
+    $hwpxSource = [IO.Path]::Combine($scratch,'dialog-original.hwpx')
+    $null = & $install.CommandLineExecutable import-docx --accept-text-loss $fixture $hwpxSource $fixtureDigest.Hash.ToLowerInvariant()
+    if ($LASTEXITCODE) { throw 'Could not prepare the plain document fixture.' }
+    foreach ($format in $Formats) {
+        $source = [IO.Path]::ChangeExtension($hwpxSource,$format)
+        if ($format -eq 'hwp') {
+            $null = & $install.CommandLineExecutable convert $hwpxSource $source
+            if ($LASTEXITCODE) { throw 'Could not prepare the HWP plain document fixture.' }
+        }
+        $originals += Get-FileHash -LiteralPath $source
+        $inputCopy = Copy-TestFixture $source "dialog-input.$format"
+        $originals += Get-FileHash -LiteralPath $inputCopy
+        $output = [IO.Path]::Combine($scratch,"dialog-saved.$format")
+        $canceled = [IO.Path]::Combine($scratch,"dialog-canceled.$format")
+        $editor = Start-TestProcess $install.EditorExecutable @() $scratch
+        try {
+            $window = Wait-EditorWindow $editor 'Jueony'
+            [JueonyPortableQa.Menu]::Invoke($window,'열기')
+            $picker = Wait-EditorWindow $editor '문서 열기'
+            Set-FilePickerPath $picker $inputCopy
+            End-Dialog $picker 2
+            $null = Wait-EditorWindow $editor 'Jueony'
+            [JueonyPortableQa.Menu]::Invoke($window,'열기')
+            $picker = Wait-EditorWindow $editor '문서 열기'
+            Set-FilePickerPath $picker $inputCopy
+            End-Dialog $picker 1
+            $sourceTitle = "$([IO.Path]::GetFileName($inputCopy)) — Jueony"
+            $window = Wait-EditorWindow $editor $sourceTitle
+            if ($FileErrorProbe) { Assert-FileErrorDismissed $editor $window $format $sourceTitle }
+            [JueonyPortableQa.Menu]::Invoke($window,'쪽 나누기')
+            Assert-NoSaveAfterCancel $editor $window $canceled
+            $null = Wait-EditorWindow $editor $sourceTitle
+            Save-TestDocument $window $editor $output
+            if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) { throw 'File dialog editor did not close normally.' }
+        } finally { Stop-TestProcess $editor; $editor.Dispose() }
+        $result = & $install.CommandLineExecutable inspect $output | ConvertFrom-Json
+        if ($LASTEXITCODE -or $result.format -cne $format -or $result.page_count -ne 2) { throw 'Saved file failed installed CLI inspection or did not contain the added page break.' }
+        Use-Editor $output { param($process,$window) Save-WindowEvidence $window "$format-saved-reopened" }
+        "PASS $format native Open and Save As cancellation, separate saved file, CLI/GUI reopen and normal window exits."
+    }
+} elseif ($Mode -eq 'NewStyle') {
     $editor = Start-TestProcess $install.EditorExecutable @() $scratch
     try {
         $window = $editor.MainWindowHandle
@@ -337,7 +427,9 @@ if ($Mode -eq 'NewStyle') {
     $seed = [IO.Path]::Combine($scratch,'recovery-seed.hwpx')
     $null = & $install.CommandLineExecutable import-docx --accept-text-loss $source $seed $originals[0].Hash.ToLowerInvariant()
     if ($LASTEXITCODE) { throw 'Could not import the recovery seed.' }
-    $seedHash = (Get-FileHash -LiteralPath $seed).Hash.ToLowerInvariant()
+    $seedDigest = Get-FileHash -LiteralPath $seed
+    $originals += $seedDigest
+    $seedHash = $seedDigest.Hash.ToLowerInvariant()
     $workspaces = (New-Item (Join-Path $profile 'Jueony/Workspaces') -ItemType Directory -Force).FullName
     $workspaceStore = Join-Path $workspaces 'workspaces.json'
     $snapshotRoot = Join-Path $profile 'Jueony/NativeRecovery'
@@ -345,11 +437,29 @@ if ($Mode -eq 'NewStyle') {
         $draft = [IO.Path]::Combine($scratch,"workspace-$id.hwpx")
         $null = & $install.CommandLineExecutable replace-copy --approve $seed $draft $seedHash 0 0 'CITE-48000 WORD-FIRST' "WORKSPACE-$id"
         if ($LASTEXITCODE) { throw "Could not prepare workspace $id recovery body." }
+        if ($RecoveryFormat -eq 'hwp') {
+            $hwpDraft = [IO.Path]::ChangeExtension($draft,'hwp')
+            $null = & $install.CommandLineExecutable convert $draft $hwpDraft
+            if ($LASTEXITCODE) { throw "Could not prepare HWP recovery snapshot for workspace $id." }
+            $draft = $hwpDraft
+        }
+        $script:originals += Get-FileHash -LiteralPath $draft
         Write-RecoveryFixture (Join-Path $snapshotRoot "workspace-$id") $draft $id
     }
     foreach ($id in 1,3) {
         ('{"schema":1,"state":{"revision":1,"next_id":5,"active_workspace":ID,"workspaces":[{"id":1,"name":"합성 A","active_thread":2,"threads":[{"id":2,"title":"A","messages":[]}]},{"id":3,"name":"합성 B","active_thread":4,"threads":[{"id":4,"title":"B","messages":[]}]}]}}').Replace('ID',"$id") |
             Set-Content -LiteralPath $workspaceStore -Encoding utf8NoBOM
+        $canceledEditor = Start-TestProcess $install.EditorExecutable @() $scratch
+        try {
+            End-Dialog (Wait-EditorWindow $canceledEditor 'Jueony 자동 복구') 2
+            $null = Wait-EditorWindow $canceledEditor 'Jueony'
+            if (!$canceledEditor.CloseMainWindow() -or !$canceledEditor.WaitForExit(5000) -or $canceledEditor.ExitCode -ne 0) {
+                throw 'Canceled recovery editor did not close normally.'
+            }
+            if (Compare-Object $snapshots (Get-FileHash -LiteralPath $snapshots.Path) -Property Path,Hash) {
+                throw 'Canceling recovery changed a snapshot.'
+            }
+        } finally { Stop-TestProcess $canceledEditor; $canceledEditor.Dispose() }
         $editor = Start-TestProcess $install.EditorExecutable @() $scratch
         try {
             $prompt = Wait-EditorWindow $editor 'Jueony 자동 복구'
@@ -357,14 +467,21 @@ if ($Mode -eq 'NewStyle') {
             if ($owner -eq [IntPtr]::Zero) { throw 'Workspace recovery prompt has no owner.' }
             Save-WindowEvidence $prompt "workspace-$id-recovery-prompt"
             End-Dialog $prompt 6
-            $output = [IO.Path]::Combine($scratch,"restored-workspace-$id.hwpx")
+            $output = [IO.Path]::Combine($scratch,"restored-workspace-$id.$RecoveryFormat")
+            Assert-NoSaveAfterCancel $editor $owner ([IO.Path]::Combine($scratch,"recovery-canceled-$id.$RecoveryFormat"))
             Save-TestDocument $owner $editor $output
             $other = if ($id -eq 1) { 3 } else { 1 }
-            $body = Read-HwpxEntry $output 'Contents/section0.xml'
+            $xml = $output
+            if ($RecoveryFormat -eq 'hwp') {
+                $xml = [IO.Path]::ChangeExtension($output,'hwpx')
+                $null = & $install.CommandLineExecutable convert $output $xml
+                if ($LASTEXITCODE) { throw 'Could not inspect the restored HWP body.' }
+            }
+            $body = Read-HwpxEntry $xml 'Contents/section0.xml'
             if (!$body.Contains("WORKSPACE-$id") -or $body.Contains("WORKSPACE-$other")) { throw 'Workspace recovery isolation failed.' }
             if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(5000) -or $editor.ExitCode -ne 0) { throw 'Recovery editor did not close normally.' }
             if (Compare-Object $snapshots (Get-FileHash -LiteralPath $snapshots.Path) -Property Path,Hash) { throw 'A seeded recovery snapshot changed.' }
-            "PASS workspace $id restored its own body and both fixture hashes were preserved."
+            "PASS $RecoveryFormat workspace $id canceled recovery and save, then restored its own body; both snapshot hashes and normal exits verified."
         } finally { Stop-TestProcess $editor; $editor.Dispose() }
     }
 } elseif ($Mode -eq 'Style') {

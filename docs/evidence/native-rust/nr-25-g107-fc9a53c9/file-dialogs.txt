@@ -1,0 +1,9 @@
+Window capture: hwp-file-error.png
+PASS hwp invalid input raised an owned dismissible dialog and retained the original binding.
+Window capture: hwp-saved-reopened.png
+PASS hwp native Open and Save As cancellation, separate saved file, CLI/GUI reopen and normal window exits.
+Window capture: hwpx-file-error.png
+PASS hwpx invalid input raised an owned dismissible dialog and retained the original binding.
+Window capture: hwpx-saved-reopened.png
+PASS hwpx native Open and Save As cancellation, separate saved file, CLI/GUI reopen and normal window exits.
+PASS source and installed package hashes preserved.

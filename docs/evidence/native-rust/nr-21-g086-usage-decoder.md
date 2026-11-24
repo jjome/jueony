@@ -14,3 +14,16 @@ G086 기존 한도는 공통 함수로 이동했다. 허용 호출 수, 누적 �
 ```
 
 시험 루트와 로그는 `build/rhwp-wrap/n045-app/g086-usage-contract`의 `test_root.rs`, `build.log`, `tests.log`에 있다.
+
+## 87c71f8a 이식 검증
+
+기준 `87c71f8a34c4b402af26a86a91329b535f77951f`에서 기존 255패치 엔진 Windows GNU 캐시로 라이브러리 표적만 링크했다. 표준 OpenAI 텍스트 어댑터의 localhost WinHTTP가 동일한 응답 텍스트를 유지하며 사용량 보고·누락·잘못된 값을 구분하는 세 합성 응답을 통과했다. 기존 텍스트 호출 및 한도 단위 검사도 통과했다. 일반 오프라인 `--bin` 검사도 통과했다. 실제 공급자나 동의·기록 API는 사용하지 않았다.
+
+```powershell
+& $testBinary --ignored openai_text_usage_distinguishes_reported_missing_and_malformed --test-threads=1
+& $testBinary --ignored selected_model_bearer_and_korean_prompt_cross_real_winhttp --test-threads=1
+& $testBinary candidate_observation::tests --test-threads=1
+cargo check --offline --locked -j 2 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native
+```
+
+`build/rhwp-wrap/n045-app/g086-usage-verified`에 `build-lib-test.ps1`, `loopback.log`, `legacy-loopback.log`, `unit.log`, `cargo-check.log`가 있다.

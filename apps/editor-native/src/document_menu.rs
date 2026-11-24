@@ -149,10 +149,10 @@ pub(crate) enum MenuCommand {
     SectionPageGradient = 1579,
     DeleteHeader = 1580,
     DeleteFooter = 1581,
-    WorkspaceChatPane = 1582,
     TableDefaultPadding = 1583,
     CenterHeader = 1584,
     CenterFooter = 1585,
+    WorkspaceChatPane = 1586,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -504,6 +504,7 @@ mod tests {
             (1583, MenuCommand::TableDefaultPadding),
             (1584, MenuCommand::CenterHeader),
             (1585, MenuCommand::CenterFooter),
+            (1586, MenuCommand::WorkspaceChatPane),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

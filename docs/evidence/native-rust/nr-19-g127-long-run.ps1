@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Binary,
-    [Parameter(Mandatory)][string]$Output
+    [Parameter(Mandatory)][string]$Output,
+    [switch]$PhaseProbe
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
@@ -27,8 +28,10 @@ function Measure-Case($pages, $format, $mode) {
     $tag = "$pages-$format-$mode"
     $before = [JueonyDesktopRun]::CpuTicks()
     $buildsBefore = @(Get-Process cargo,rustc,clang,ld.lld -ErrorAction SilentlyContinue).Count
+    $test = if ($PhaseProbe) { 'print_preview_pdf::imposed_pdf_long_document_probe' }
+        else { 'print_preview::pdf_copy::imposed_pdf_long_document_probe' }
     $job = Start-Process -FilePath $program -ArgumentList @(
-        '--exact','print_preview::pdf_copy::imposed_pdf_long_document_probe','--ignored','--test-threads=1','--nocapture'
+        '--exact',$test,'--ignored','--test-threads=1','--nocapture'
     ) -WindowStyle Hidden -PassThru -WorkingDirectory $run -RedirectStandardOutput "$run/$tag.log" -RedirectStandardError "$run/$tag.err"
     $working = 0L
     $private = 0L
@@ -63,13 +66,15 @@ try {
     }
     $env:JUEONY_G127_LONG_ROOT = $run
     Get-FileHash -LiteralPath $program
-    foreach ($pages in 17,73) {
+    $sizes = if ($PhaseProbe) { @(73) } else { @(17,73) }
+    foreach ($pages in $sizes) {
         foreach ($format in 'hwp','hwpx') { Measure-Case $pages $format 'prepare' }
     }
     foreach ($case in @(
         @(17,'hwp','2'), @(17,'hwpx','4'), @(73,'hwp','4'), @(73,'hwpx','2'),
         @(73,'hwp','2'), @(73,'hwpx','4'), @(17,'hwp','4'), @(17,'hwpx','2')
     )) {
+        if ($PhaseProbe -and $case[0] -ne 73) { continue }
         Measure-Case @case
     }
 } finally {

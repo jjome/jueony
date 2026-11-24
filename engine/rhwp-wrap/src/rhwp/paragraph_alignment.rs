@@ -1582,6 +1582,56 @@ mod tests {
     ];
 
     #[test]
+    fn n011_hwp_style_self_link_and_fonts_survive_both_destination_formats() {
+        let mut seed = crate::new_document(NewDocument::default()).unwrap();
+        let source_id = seed.create_paragraph_style(0, "HWP 합성 원본 스타일").unwrap();
+        let source_bytes = seed.encode(DocumentFormat::Hwp).unwrap();
+        let source = crate::open_document(&source_bytes).unwrap();
+        let source_before = source.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(source.next_paragraph_style(source_id), Ok(Some(source_id)));
+        let source_info = &source.inner.core.document().doc_info;
+        let (_, source_chars) = style_shapes(source_info, source_id).unwrap();
+        let source_fonts = source_info.char_shapes[usize::from(source_chars)].font_ids;
+        let mut target_seed = crate::new_document(NewDocument::default()).unwrap();
+        let existing = target_seed.create_paragraph_style(0, "기존 대상 스타일").unwrap();
+        target_seed.set_body_paragraph_style(BODY, existing).unwrap();
+        for format in FORMATS {
+            let target_bytes = target_seed.encode(format).unwrap();
+            let mut target = crate::open_document(&target_bytes).unwrap();
+            let unchanged = target.encode(format).unwrap();
+            let original_catalog = target.paragraph_style_declarations();
+            let original_next = target.next_paragraph_style(existing);
+            let info = &target.inner.core.document().doc_info;
+            let original_faces = record_digest(&info.font_faces);
+            let expected_shapes = style_shapes(info, existing).unwrap();
+
+            let mut missing = crate::open_document(&source_bytes).unwrap();
+            let missing_face = &mut missing.inner.core.document_mut().doc_info.font_faces[0][usize::from(source_fonts[0])];
+            missing_face.name = "Synthetic Missing Font N011".into();
+            assert_eq!(target.import_paragraph_style(&missing, source_id, "거절"), Err(EditDocumentError::UnsupportedContent));
+            assert!(target.encode(format).unwrap() == unchanged);
+
+            let imported = target.import_paragraph_style(&source, source_id, "HWP에서 가져온 스타일").unwrap();
+            let reopened = crate::open_document(&target.encode(format).unwrap()).unwrap();
+            let mut expected_catalog = original_catalog;
+            expected_catalog.push((imported, "HWP에서 가져온 스타일".into()));
+            assert_eq!(reopened.paragraph_style_declarations(), expected_catalog);
+            assert_eq!(reopened.next_paragraph_style(imported), Ok(Some(imported)));
+            assert_eq!(reopened.next_paragraph_style(existing), original_next);
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(existing));
+            let info = &reopened.inner.core.document().doc_info;
+            assert_eq!(record_digest(&info.font_faces), original_faces);
+            assert_eq!(style_shapes(info, imported), Ok(expected_shapes));
+            for (language, source_font) in source_fonts.into_iter().enumerate() {
+                let destination_font = info.char_shapes[usize::from(expected_shapes.1)].font_ids[language];
+                assert_eq!(info.font_faces[language][usize::from(destination_font)].name,
+                    source_info.font_faces[language][usize::from(source_font)].name);
+            }
+        }
+        assert!(source.encode(DocumentFormat::Hwp).unwrap() == source_before);
+    }
+
+    #[test]
     fn cross_format_style_reuses_target_resources_without_ignoring_mismatches() {
         for (source_format, target_format) in [
             (DocumentFormat::Hwp, DocumentFormat::Hwpx), (DocumentFormat::Hwpx, DocumentFormat::Hwp),

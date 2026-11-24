@@ -41,6 +41,38 @@ impl WindowState {
         preview.prepare_agent_cell_width(width).map(Some).map_err(|error| error.to_string())
     }
 
+    pub(super) fn simple_row_target_is_current(&self, prepared: &crate::preview::table_cell_size::PreparedSimpleRow) -> bool {
+        self.active_document_tab() == prepared.tab && self.preview.borrow().verify_table_cell_target(&prepared.target).is_ok()
+    }
+
+    pub(super) fn confirm_prepared_simple_row(&self, hwnd: HWND, prepared: crate::preview::table_cell_size::PreparedSimpleRow) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.simple_row_target_is_current(&prepared) {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        let focus = unsafe { GetFocus() };
+        self.file_prompt.set(true);
+        let accepted = crate::model_dialog::confirm_agent_simple_row(hwnd, &prepared.comparison.before, &prepared.comparison.after);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        restore_review_focus(hwnd, focus);
+        match accepted {
+            Ok(false) => return self.set_notice(hwnd, "빈 행 추가를 취소했습니다."),
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+            Ok(true) => {}
+        }
+        if self.tsf_is_composing() || !self.simple_row_target_is_current(&prepared) {
+            return self.set_notice(hwnd, "검토하던 셀 또는 문서가 바뀌었습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| {
+            match preview.apply_agent_simple_row(prepared) {
+                Ok(_) => preview.show_notice("선택 행 아래에 빈 행을 추가했습니다."),
+                Err(_) => preview.show_notice("검토하던 셀 또는 문서가 바뀌었습니다."),
+            }
+        });
+    }
+
     pub(super) fn confirm_prepared_cell_width(&self, hwnd: HWND, (target, review, comparison): crate::preview::table_cell_size::PreparedCellWidth) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.preview.borrow().verify_table_cell_target(&target).is_err()

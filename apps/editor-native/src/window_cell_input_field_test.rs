@@ -3,7 +3,7 @@ use jueony_editor_native::{
     DocumentFormat, ReplaceText, TextRange,
     note_editing::{BodyNoteKind, ReplaceBodyNoteText},
     view_preferences::{CellCoordinate, CellTablePath, CellViewLocation, CellViewResolver, StoredCellSelection,
-        ViewPreferencesError, ViewPreferencesStore},
+        NestedTableOwner, ViewPreferencesError, ViewPreferencesStore},
 };
 use std::io::{Cursor, Read, Write};
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -13,8 +13,14 @@ const RESTART_TEST: &str = "window::window_input_field_test::cell_input_field_te
 const NOTE: TextPosition = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 7 };
 const TABLE: Paragraph = Paragraph { section: 0, index: 2 };
 const VALUE: &str = "가😀나다";
+const DEEP_ROOT: &str = "JUEONY_N016_SYNTHETIC_DEEP_FIELD_ROOT";
+const DEEP_PROBE: &str = "window::window_input_field_test::cell_input_field_test::deep_input_field_boundary_probe";
 
 fn fixture(cell_value: &str) -> Vec<u8> {
+    field_fixture(cell_value, false)
+}
+
+fn field_fixture(cell_value: &str, deep: bool) -> Vec<u8> {
     let mut editor = jueony_editor_native::open();
     let first = Paragraph { section: 0, index: 0 };
     let blank = editor.create_document().unwrap();
@@ -24,7 +30,8 @@ fn fixture(cell_value: &str) -> Vec<u8> {
     let split = editor.split_paragraph(body, TextPosition { paragraph: first, byte: "ROOT_SLOT".len() }).unwrap();
     let split = editor.split_paragraph(split.version, TextPosition { paragraph: NOTE.paragraph, byte: "각😀주".len() }).unwrap();
     let table_version = editor.insert_table(split.version, split.caret, 1, 2).unwrap();
-    let note = editor.add_body_note(table_version, NOTE, BodyNoteKind::Footnote).unwrap();
+    let kind = if deep { BodyNoteKind::Endnote } else { BodyNoteKind::Footnote };
+    let note = editor.add_body_note(table_version, NOTE, kind).unwrap();
     let end = editor.body_note_text(note.version, note.address).unwrap().len();
     let note = editor.replace_body_note_text(ReplaceBodyNoteText {
         version: note.version, address: note.address, bytes: end..end, replacement: "각😀끝",
@@ -39,12 +46,17 @@ fn fixture(cell_value: &str) -> Vec<u8> {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).unwrap();
             let tree = roxmltree::Document::parse(&xml).unwrap();
-            let cells = tree.descendants().filter(|node| node.tag_name().name() == "tc")
-                .map(|cell| cell.descendants().find(|node| node.tag_name().name() == "run").unwrap().range())
-                .collect::<Vec<_>>();
-            assert_eq!(cells.len(), 2);
-            for (id, span) in cells.into_iter().enumerate().rev() {
-                xml.replace_range(span, &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(id + 10, cell_value)));
+            if deep {
+                let range = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap().range();
+                xml.replace_range(range, &deep_table(cell_value));
+            } else {
+                let cells = tree.descendants().filter(|node| node.tag_name().name() == "tc")
+                    .map(|cell| cell.descendants().find(|node| node.tag_name().name() == "run").unwrap().range())
+                    .collect::<Vec<_>>();
+                assert_eq!(cells.len(), 2);
+                for (id, span) in cells.into_iter().enumerate().rev() {
+                    xml.replace_range(span, &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(id + 10, cell_value)));
+                }
             }
             assert_eq!(xml.matches("<hp:t>ROOT_SLOT</hp:t>").count(), 1);
             xml = xml.replace("<hp:t>ROOT_SLOT</hp:t>", &field_xml(12, VALUE));
@@ -54,6 +66,29 @@ fn fixture(cell_value: &str) -> Vec<u8> {
         }
     }
     output.finish().unwrap().into_inner()
+}
+
+fn section_xml(bytes: &[u8]) -> String {
+    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut xml = String::new();
+    zip.by_name("Contents/section0.xml").unwrap().read_to_string(&mut xml).unwrap();
+    xml
+}
+
+fn deep_table(value: &str) -> String {
+    let source = section_xml(include_bytes!("../tests/fixtures/nested-cell-state.hwpx"));
+    let tree = roxmltree::Document::parse(&source).unwrap();
+    let root = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+    let inner = root.descendants().filter(|node| node.tag_name().name() == "tbl").nth(2).unwrap();
+    let run = inner.descendants().find(|node| node.tag_name().name() == "run").unwrap();
+    let root_range = root.range();
+    let mut table = source[root_range.clone()].to_owned();
+    let span = run.range();
+    table.replace_range(span.start - root_range.start..span.end - root_range.start,
+        &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(10, value)));
+    let caption = format!(r#"<hp:caption side="BOTTOM" fullSz="0" width="0" gap="0" lastWidth="6000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{}</hp:run></hp:p></hp:subList></hp:caption>"#, field_xml(11, value));
+    table.insert_str(table.find('>').unwrap() + 1, &caption);
+    table.replace("charPrIDRef=\"7\"", "charPrIDRef=\"0\"")
 }
 
 fn field_xml(id: usize, value: &str) -> String {
@@ -225,5 +260,165 @@ fn cell_input_field_boundary_probe() {
         }
         unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
         assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+    });
+}
+
+fn deep_cell_target(
+    bytes: &[u8], expected_body: &str, store: &ViewPreferencesStore,
+) -> (StoredCellSelection, jueony_editor_native::PageCaretRect, jueony_editor_native::PageRect) {
+    let mut editor = jueony_editor_native::open();
+    let version = editor.open_document(bytes).unwrap();
+    let fields = editor.body_fields(version).unwrap();
+    assert_eq!(fields.len(), 1);
+    assert_eq!(fields[0].value, expected_body);
+    let root = editor.tables(version, TABLE).unwrap()[0];
+    let path = CellTablePath::new(root, &[
+        NestedTableOwner { cell: CellCoordinate { row: 0, column: 1 }, paragraph: 0, control: 0 },
+        NestedTableOwner { cell: CellCoordinate { row: 1, column: 0 }, paragraph: 0, control: 0 },
+    ]).unwrap();
+    let cell = CellCoordinate { row: 0, column: 0 };
+    let plain = CellCoordinate { row: 0, column: 1 };
+    let resolver = editor.cell_view_resolver(version).unwrap();
+    assert!(resolver.cell_paragraph(&path, cell, 0).is_none());
+    let (page, bounds) = resolver.block(&path, cell, cell).unwrap();
+    let [bounds] = bounds.as_slice() else { panic!("single nested cell") };
+    let location = CellViewLocation::Caret { cell: plain, paragraph: 0, byte: 3 };
+    let caret = resolver.caret(&path, location).unwrap();
+    assert_eq!(page, caret.page_index);
+    let fingerprint = store.cell_document_fingerprint(bytes).unwrap();
+    let xml = section_xml(&editor.encode_document(version, DocumentFormat::Hwpx).unwrap());
+    let tree = roxmltree::Document::parse(&xml).unwrap();
+    for (tag, table_depth) in [("caption", 1), ("tc", 3)] {
+        let field = tree.descendants().find(|field| field.tag_name().name() == "fieldBegin"
+            && field.ancestors().filter(|node| node.tag_name().name() == "tbl").count() == table_depth
+            && field.ancestors().any(|node| node.tag_name().name() == tag)).unwrap();
+        let paragraph = field.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+        let end = paragraph.descendants().find(|node| node.tag_name().name() == "fieldEnd").unwrap();
+        assert_eq!(field.attribute("id"), end.attribute("beginIDRef"));
+        assert_eq!(paragraph.descendants().filter(|node| node.tag_name().name() == "t")
+            .filter_map(|node| node.text()).collect::<String>(), format!("가😀{VALUE}끝"));
+    }
+    let location = CellViewLocation::Block { anchor: plain, focus: plain };
+    (StoredCellSelection::capture(fingerprint, path, location, &resolver).unwrap(), caret, *bounds)
+}
+
+fn visit_deep_endnote(window: &Window, range: Option<(usize, usize)>) -> (usize, usize) {
+    let preview = &window.state.preview;
+    preview.borrow_mut().return_from_story(NOTE);
+    let before = preview.borrow().body_note_for_edit(BodyNoteKind::Endnote).unwrap().unwrap();
+    assert!(before.2.ends_with("각😀끝"));
+    let selected = super::super::window_footnote_test::exercise_story_modal_selection(
+        window, MenuCommand::EditEndnote, range, false,
+    );
+    assert_eq!(preview.borrow().body_note_for_edit(BodyNoteKind::Endnote).unwrap(), Some(before));
+    selected
+}
+
+fn exercise_deep_boundary(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::workspaces::WorkspaceCommand;
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+    if !restarted {
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "중첩 누름틀 경계" }).unwrap();
+        let hwpx = field_fixture(VALUE, true);
+        let mut editor = jueony_editor_native::open();
+        let version = editor.open_document(&hwpx).unwrap();
+        std::fs::write(root.join("deep.hwp"), editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
+        std::fs::write(root.join("deep.hwpx"), hwpx).unwrap();
+    }
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let views = profile.ensure().unwrap();
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    for ext in ["hwp", "hwpx"] {
+        let path = root.join(format!("deep.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        eprintln!("{ext}: verifying depth two fixture, restarted={restarted}");
+        let store = ViewPreferencesStore::open_document(&views, workspace, &path.canonicalize().unwrap()).unwrap();
+        let (expected_cell, caret, bounds) = deep_cell_target(&bytes, VALUE, &store);
+        let fingerprint = store.cell_document_fingerprint(&bytes).unwrap();
+        state.open_document_path(hwnd, path.clone());
+        let check_cell = || {
+            let preview = state.preview.borrow();
+            let captured = preview.capture_cell_view(fingerprint).expect("depth two selection");
+            assert_eq!(captured, expected_cell);
+            assert!(preview.input_field_at_caret().is_err());
+            assert!(preview.body_note_for_edit(BodyNoteKind::Endnote).unwrap().is_none());
+        };
+        if restarted {
+            check_cell();
+        }
+        assert_eq!(visit_input_field(&window, (!restarted).then_some((3, 0))), (3, 0));
+        assert_eq!(visit_deep_endnote(&window, (!restarted).then_some((3, 3))), (3, 3));
+        position_input_field(&window);
+        assert_eq!(state.preview.borrow().page().unwrap().index, caret.page_index);
+        let (width, height) = state.document_viewport(hwnd).unwrap();
+        let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+        let scale = f64::from(dpi(hwnd)) / 96.0;
+        let click = |x: f64, y: f64| {
+            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16;
+            let y = ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as u16
+                + state.tab_height.get() as u16;
+            let point = LPARAM(((y as isize) << 16) | x as isize);
+            unsafe {
+                SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+            }
+        };
+        click(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+        assert!(!matches!(state.preview.borrow().input_field_at_caret(), Ok(Some(_))));
+        let before = state.preview.borrow().page_with_version().unwrap().0;
+        unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditBodyInputField as usize)), None); }
+        assert_eq!(state.preview.borrow().notice(), Some("편집할 하나의 본문 누름틀에 캐럿을 놓으세요."));
+        assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+        click(caret.x, caret.y + caret.height / 2.0);
+        window_tabs_test::shortcut(state, hwnd, windows::Win32::UI::Input::KeyboardAndMouse::VK_F5.0, false, false);
+        check_cell();
+        if restarted {
+            position_input_field(&window);
+            let replacement = "나😀가다";
+            super::super::window_footnote_test::drive_edited_story_selection(&window, replacement, (3, 0), || {
+                unsafe { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditBodyInputField as usize)), None); }
+            });
+            let edited = root.join(format!("edited.{ext}"));
+            state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
+            deep_cell_target(&std::fs::read(edited).unwrap(), replacement, &store);
+            eprintln!("{ext}: depth two block, body input field, and endnote restored; edit preserved nested and caption controls");
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
+#[test]
+fn native_deep_input_field_boundary_survives_restart() {
+    window_tabs_test::on_worker_desktop("native_deep_input_field_boundary_survives_restart", || {
+        let scratch = tempfile::Builder::new().prefix("jueony-n016-deep-").tempdir().unwrap();
+        exercise_deep_boundary(scratch.path(), false);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", DEEP_PROBE, "--nocapture"])
+            .env(DEEP_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+        eprint!("{stderr}");
+    });
+}
+
+#[test]
+fn deep_input_field_boundary_probe() {
+    if std::env::var_os(DEEP_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(DEEP_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(DEEP_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with("jueony-n016-deep-"));
+        exercise_deep_boundary(&root, true);
     });
 }

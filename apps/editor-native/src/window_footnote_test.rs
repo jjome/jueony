@@ -477,15 +477,21 @@ fn exercise_note_selection(window: &Window, input: Option<(usize, usize)>) -> (u
 pub(super) fn exercise_story_modal_selection(
     window: &Window, command: MenuCommand, input: Option<(usize, usize)>, accept: bool,
 ) -> (usize, usize) {
+    drive_story_modal_selection(window, input, accept, || {
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+    })
+}
+
+pub(super) fn drive_story_modal_selection(
+    window: &Window, input: Option<(usize, usize)>, accept: bool, open: impl FnOnce(),
+) -> (usize, usize) {
     STORY_SELECTION_APPLY.set(accept);
     let hwnd = window.hwnd;
     NOTE_RANGE_INPUT.set(input);
     NOTE_RANGE_OBSERVED.set(None);
     assert_ne!(unsafe { SetTimer(Some(hwnd), 0x352, 40, Some(drive_note_selection)) }, 0);
-    unsafe {
-        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
-        let _ = KillTimer(Some(hwnd), 0x352);
-    }
+    open();
+    let _ = unsafe { KillTimer(Some(hwnd), 0x352) };
     NOTE_RANGE_OBSERVED.take().unwrap()
 }
 

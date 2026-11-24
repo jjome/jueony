@@ -1,9 +1,10 @@
 use jueony_editor_native::view_preferences::{DocumentViewState, VersionedViewPreferences, ViewPreferencesStore};
-use jueony_editor_native::{DocumentFormat, DocumentVersion};
+use jueony_editor_native::{BodyObjectAddress, DocumentFormat, DocumentVersion};
 use jueony_editor_native::note_editing::BodyNoteAddress;
 use jueony_editor_native::field_editing::BodyField;
 use jueony_editor_native::view_preferences::{
     CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot, input_field_view::InputFieldViewSnapshot,
+    text_box_view::{TextBoxView, TextBoxViewSnapshot},
 };
 use std::sync::Arc;
 
@@ -32,6 +33,12 @@ pub(super) struct OpenStoryView<T> {
 type OpenBodyNoteView = OpenStoryView<BodyNoteViewSnapshot>;
 type OpenInputFieldView = OpenStoryView<InputFieldViewSnapshot>;
 
+pub(super) struct OpenTextBoxView {
+    fingerprint: CellDocumentFingerprint,
+    snapshot: TextBoxViewSnapshot,
+    pub(super) range: Option<(usize, usize)>,
+}
+
 pub(super) struct DocumentFileSession<'a> {
     preview: &'a RefCell<Preview>,
     view: &'a Cell<View>,
@@ -49,6 +56,27 @@ impl WindowState {
             profile: &self.view_profile,
             binding: &self.document_view,
         }
+    }
+
+    pub(super) fn open_text_box_view(&self, owner: BodyObjectAddress, text: &str) -> Option<OpenTextBoxView> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let fingerprint = binding.story_fingerprint(&self.preview.borrow())?;
+        let snapshot = binding.store.load_text_box_view().ok()?;
+        let range = snapshot.selection.and_then(|saved| saved.restore(fingerprint, owner, text));
+        Some(OpenTextBoxView { fingerprint, snapshot, range })
+    }
+
+    pub(super) fn persist_text_box_view(
+        &self, opened: OpenTextBoxView, owner: BodyObjectAddress, text: &str, range: (usize, usize),
+    ) {
+        let binding = self.document_view.borrow();
+        let Some(binding) = binding.as_ref() else { return };
+        if binding.story_fingerprint(&self.preview.borrow()) != Some(opened.fingerprint) {
+            return;
+        }
+        let Some(selection) = TextBoxView::capture(opened.fingerprint, owner, text, range) else { return };
+        let _ = binding.store.save_text_box_view(&opened.snapshot, selection);
     }
 
     pub(super) fn open_body_note_view(&self, version: DocumentVersion, address: BodyNoteAddress) -> Option<OpenBodyNoteView> {

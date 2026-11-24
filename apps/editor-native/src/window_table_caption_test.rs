@@ -208,6 +208,80 @@ fn clear_quit() {
 }
 
 #[test]
+fn native_textbox_alignment_pixels_survive_same_format_save() {
+    on_caption_desktop("native_textbox_alignment_pixels_survive_same_format_save", || {
+        use jueony_editor_native::PageRect;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = jueony_editor_native::open();
+            let seed = editor.open_document(include_bytes!("../tests/fixtures/textbox-vertical-alignment.hwpx")).unwrap();
+            let source = editor.encode_document(seed, format).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let input = scratch.path().join(format!("alignment.{ext}"));
+            let output = scratch.path().join(format!("copy.{ext}"));
+            std::fs::write(&input, &source).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let layout = || {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                let mut boxes = page.text_boxes.clone();
+                boxes.sort_by(|left, right| left.bounds.x.total_cmp(&right.bounds.x));
+                let runs = page.text.iter().filter(|run| run.text.contains("상자") || run.text.contains("인접"))
+                    .map(|run| run.bounds).collect::<Vec<_>>();
+                (boxes, runs)
+            };
+            let (boxes, runs) = layout();
+            assert_eq!(boxes.len(), 3);
+            assert_eq!(runs.len(), 4);
+            let offsets: Vec<_> = boxes.iter().map(|item| {
+                let run = runs.iter().find(|run| run.x > item.bounds.x && run.x < item.bounds.x + item.bounds.width)
+                    .unwrap();
+                run.y - item.bounds.y
+            }).collect();
+            assert!(offsets[0] + 10.0 < offsets[1] && offsets[1] + 10.0 < offsets[2], "{offsets:?}");
+
+            let pixels = || {
+                let pixel = |x, y| {
+                    let packed = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0.0;
+                    (i32::from(packed as u16), i32::from((packed >> 16) as u16))
+                };
+                let points: Vec<_> = runs.iter().flat_map(|run| {
+                    let (left, top) = pixel(run.x, run.y);
+                    let (right, bottom) = pixel(run.x + run.width, run.y + run.height);
+                    (top..bottom).flat_map(move |y| (left..right).map(move |x| (x, y)))
+                }).collect();
+                state.renderer.borrow_mut().sample_window_pixels(points.to_vec());
+                window.draw_initial_frame().unwrap();
+                let pixels = state.renderer.borrow().sampled_window_pixels().to_vec();
+                assert_eq!(pixels.len(), points.len());
+                assert!(pixels.iter().any(|&color| color < 0x808080), "text pixels missing");
+                (points, pixels)
+            };
+            let before = pixels();
+            let saved_view = state.view.get();
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            state.open_document_path(hwnd, output);
+            state.view.set(saved_view);
+            assert_eq!(layout(), (boxes, runs.clone()));
+            assert!(state.preview.borrow().text_snapshot().unwrap().text.contains("인접 본문🙂"));
+            assert_eq!(pixels(), before);
+            assert_eq!(std::fs::read(input).unwrap(), source);
+            println!("{format:?}: Top/Center/Bottom offsets {offsets:?}, nearby body and HWND pixels survived same-format save");
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
 fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
     on_caption_desktop("native_basic_rectangle_paints_owner_bounds_in_both_formats", || {
         use jueony_editor_native::PageRect;
@@ -1378,4 +1452,135 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     DELIVERED.set(result.is_ok());
     let button = result.unwrap_or(IDCANCEL);
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+}
+
+const TEXTBOX_RESTART_ROOT: &str = "JUEONY_N014_SYNTHETIC_ROOT";
+const TEXTBOX_RESTART_TEST: &str = "window::window_tabs_test::window_table_caption_test::textbox_view_restart_probe";
+
+fn text_box_fixtures() -> [(DocumentFormat, &'static str, &'static [u8]); 2] {
+    [
+        (DocumentFormat::Hwp, "hwp", include_bytes!("../tests/fixtures/object-stories.hwp")),
+        (DocumentFormat::Hwpx, "hwpx", include_bytes!("../tests/fixtures/object-stories.hwpx")),
+    ]
+}
+
+fn select_text_box_for_view(window: &Window) -> BodyObjectAddress {
+    let item = {
+        let preview = window.state.preview.borrow();
+        let [text_box] = preview.page().unwrap().text_boxes.as_slice() else { panic!("one direct text box") };
+        assert!(text_box.restorable_selection, "{text_box:?}");
+        *text_box
+    };
+    unsafe {
+        let _ = SetActiveWindow(window.hwnd);
+        let _ = SetFocus(Some(window.hwnd));
+    }
+    click(window.hwnd, point_for_bounds(window, item.bounds).0);
+    assert_eq!(window.state.preview.borrow().selected_text_box_for_edit().unwrap().owner(), item.owner);
+    item.owner
+}
+
+fn textbox_p_range(window: &Window, input: Option<(usize, usize)>, accept: bool) -> (usize, usize) {
+    crate::window::window_footnote_test::drive_story_modal_selection(window, input, accept, || {
+        assert!(window.state.route_object_properties_key(window.hwnd, &properties_key(window.hwnd, 1)));
+    })
+}
+
+#[test]
+fn textbox_view_restores_in_a_new_process_in_both_formats() {
+    on_caption_desktop("textbox_view_restores_in_a_new_process_in_both_formats", || {
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "글상자 보기 검사" }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.enable_document_tabs(window.hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, ext, bytes) in text_box_fixtures() {
+            let path = root.path().join(format!("source.{ext}"));
+            std::fs::write(&path, bytes).unwrap();
+            if format == DocumentFormat::Hwp {
+                state.open_document_path(window.hwnd, path.clone());
+            } else {
+                assert!(state.create_document_tab(window.hwnd, Some(path.clone())));
+            }
+            let owner = select_text_box_for_view(&window);
+            let before = state.preview.borrow().page_with_version().unwrap().0;
+            let range = if format == DocumentFormat::Hwp { (3, 0) } else { (1, 1) };
+            assert_eq!(textbox_p_range(&window, Some(range), true), range);
+            assert_eq!(unsafe { GetFocus() }, window.hwnd);
+            assert_eq!(textbox_p_range(&window, Some((0, 0)), false), (0, 0));
+            assert_eq!(textbox_p_range(&window, None, false), range);
+            assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().owner(), owner);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEXTBOX_RESTART_TEST, "--nocapture"])
+            .env(TEXTBOX_RESTART_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn textbox_view_restart_probe() {
+    if std::env::var_os(TEXTBOX_RESTART_ROOT).is_none() { return; }
+    on_caption_desktop(TEXTBOX_RESTART_TEST, || {
+        use jueony_editor_native::ReplaceBodyObjectText;
+        let root = PathBuf::from(std::env::var_os(TEXTBOX_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut editor = jueony_editor_native::open();
+        for (format, ext, bytes) in text_box_fixtures() {
+            let path = root.join(format!("source.{ext}"));
+            state.open_document_path(hwnd, path.clone());
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            let table = state.preview.borrow().page().unwrap().table_cells[0].table;
+            click(hwnd, point_for(&window, table).0);
+            assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+            let owner = select_text_box_for_view(&window);
+            let range = if format == DocumentFormat::Hwp { (3, 0) } else { (1, 1) };
+            assert_eq!(textbox_p_range(&window, None, false), range);
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+
+            let sibling = root.join(format!("sibling.{ext}"));
+            std::fs::write(&sibling, bytes).unwrap();
+            let original_tab = state.active_document_tab().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(sibling.clone())));
+            assert_ne!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            command(hwnd, MenuCommand::CloseTab);
+            assert_eq!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(std::fs::read(sibling).unwrap(), bytes);
+
+            let version = editor.open_document(bytes).unwrap();
+            let changed = editor.replace_body_object_text(ReplaceBodyObjectText {
+                version, owner, story: BodyObjectStory::TextBox, paragraph: 0, bytes: 0..0, replacement: "새",
+            }).unwrap();
+            let changed = editor.encode_document(changed, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(select_text_box_for_view(&window), owner);
+            assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(std::fs::read(path).unwrap(), changed);
+        }
+    });
 }

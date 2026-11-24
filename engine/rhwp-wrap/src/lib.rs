@@ -394,6 +394,11 @@ pub struct CellTextRange {
     pub bytes: Range<usize>,
 }
 
+pub enum ClipboardTextRange {
+    Body(TextRange),
+    Cell(CellTextRange),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedCellEdit {
     pub changed: bool,
@@ -549,6 +554,7 @@ pub struct PageBasicRectangle {
 pub struct PageTextBox {
     pub owner: BodyObjectAddress,
     pub bounds: Rect,
+    pub restorable_selection: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1809,6 +1815,15 @@ impl Document {
 
     /// Merges an eligible body section into its preceding section.
     /// The preceding section's settings are kept and the caret is at the join.
+    pub fn can_remove_empty_section(&self, caret: TextPosition) -> bool {
+        self.inner.can_remove_empty_section(caret)
+    }
+
+    /// Removes one compatible, empty interior section at the exact body caret.
+    pub fn remove_empty_section(&mut self, caret: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.remove_empty_section(caret)
+    }
+
     pub fn merge_section_boundary(&mut self, right_section: usize) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.merge_section_boundary(right_section)
     }
@@ -1878,6 +1893,13 @@ impl Document {
         &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.paste_body(start, end, paragraphs)
+    }
+
+    /// Get selection-relative UTF-8 ranges whose weight is representable in clipboard HTML.
+    pub fn text_cut_bold_runs(
+        &self, range: ClipboardTextRange,
+    ) -> Result<Vec<std::ops::Range<usize>>, EditDocumentError> {
+        self.inner.text_cut_bold_runs(range)
     }
 
     /// Replace one plain body range with text and explicit weight as a single edit.

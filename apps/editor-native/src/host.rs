@@ -345,6 +345,12 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn text_cut_bold_runs(
+        &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.editing.text_cut_bold_runs(self.current_document(version)?, location, bytes)
+    }
+
     pub(crate) fn paste_inline_body(
         &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<EditReceipt, DocumentError> {
@@ -397,6 +403,17 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.insert_section_break(document, version, at)
+    }
+
+    pub(crate) fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.current_document(version).is_ok_and(|doc| self.editing.can_remove_empty_section(doc, at))
+    }
+
+    pub(crate) fn remove_empty_section(
+        &mut self, version: DocumentVersion, at: TextPosition,
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_empty_section(doc, version, at)
     }
 
     pub(crate) fn merge_section_boundary(

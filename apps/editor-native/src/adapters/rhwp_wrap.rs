@@ -681,6 +681,15 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn can_remove_empty_section(&self, document: &Document, at: TextPosition) -> bool {
+        document.can_remove_empty_section(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
+    }
+
+    fn remove_empty_section(&self, document: &mut Document, at: TextPosition) -> Result<TextPosition, DocumentError> {
+        let at = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        returned_caret(document.remove_empty_section(at).map_err(edit_error)?)
+    }
+
     fn merge_section_boundary(&self, document: &mut Document, right_section: usize) -> Result<TextPosition, DocumentError> {
         returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
     }
@@ -1159,6 +1168,19 @@ impl DocumentEngine for RhwpWrap {
         let edit = document.paste_body(position(start), position(end), paragraphs).map_err(edit_error)?;
         let changed = edit.changed;
         Ok((returned_caret(edit)?, changed))
+    }
+
+    fn text_cut_bold_runs(
+        &self, document: &Document, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        use rhwp_wrap::ClipboardTextRange;
+        let range = match location {
+            crate::DocumentSourceLocation::Body(paragraph) =>
+                ClipboardTextRange::Body(rhwp_wrap::TextRange { paragraph: body_paragraph(paragraph), bytes }),
+            crate::DocumentSourceLocation::Cell(paragraph) =>
+                ClipboardTextRange::Cell(rhwp_wrap::CellTextRange { paragraph: engine_cell(paragraph), bytes }),
+        };
+        document.text_cut_bold_runs(range).map_err(edit_error)
     }
 
     fn paste_inline_body(
@@ -1692,6 +1714,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     control: item.owner.control,
                 },
                 bounds: page_rect(item.bounds),
+                restorable_selection: item.restorable_selection,
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

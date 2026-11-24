@@ -200,6 +200,19 @@ impl Preview {
         self.editor.next_paragraph_style(version, id)
     }
 
+    pub(crate) fn current_style_rename_id(&self) -> Option<u8> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err() {
+            return None;
+        }
+        self.editor.paragraph_style(self.version, self.caret.paragraph).ok().filter(|id| *id != 0)
+    }
+
+    pub(crate) fn check_reviewed_style_rename(
+        &self, tab: crate::document_tabs::DocumentTabId, review: &crate::agent_review::style_rename::RenameReview,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        review.check(&self.editor, self.version, tab)
+    }
+
     pub(crate) fn review_current_style_rename(
         &self, tab: crate::document_tabs::DocumentTabId, id: u8, name: &str,
     ) -> Result<Option<(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText)>,

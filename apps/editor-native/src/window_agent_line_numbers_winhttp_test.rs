@@ -543,3 +543,128 @@ fn exercise_master_line_wire(desktop: usize, delete: bool) {
     set_institutional_policy_fixture(None);
     FIXTURE.take();
 }
+
+unsafe extern "system" fn drive_style_rename_name(owner: HWND, _: u32, timer: usize, _: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::SetDlgItemTextW;
+    let Some(dialog) = owned_popup(owner) else { return };
+    if unsafe { SetDlgItemTextW(dialog, 610, windows::core::w!("로컬 새 이름")) }.is_err() { return; }
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+    }
+}
+
+#[test]
+#[ignore = "requires an inactive Win32 desktop and local WinHTTP"]
+fn native_openai_a009_release_menu() {
+    use super::super::window_institution_policy_test::set_institutional_policy_fixture;
+    use jueony_editor_native::{DocumentFormat, Paragraph};
+    on_test_desktop("OpenAiStyleRenameRelease", |_| {
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let owner = window.hwnd;
+        state.enable_document_tabs(owner).unwrap();
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let (fallback, _) = mpsc::channel();
+        FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
+        let policy = scratch.path().join("policy.json");
+        std::fs::write(&policy, json!({"version":1,"rules":[{
+            "provider":"open_ai","model":MODEL,"destination":ModelSelection::openai(MODEL.into()).unwrap().destination(),
+            "uploads":["prompt"],
+        }]}).to_string()).unwrap();
+        set_institutional_policy_fixture(Some(policy.into_os_string()));
+        let mut seed = jueony_editor_native::open();
+        let blank = seed.create_document().unwrap();
+        let canonical = seed.encode_document(blank, DocumentFormat::Hwpx).unwrap();
+        let blank = seed.open_document(&canonical).unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let at = jueony_editor_native::TextPosition { paragraph, byte: 0 };
+        let text = seed.paste_body(blank, at, at, "로컬 원문").unwrap().version;
+        let (styled, id) = seed.create_paragraph_style(text, 0, "로컬 원래 이름").unwrap();
+        let source = seed.set_paragraph_style(styled, paragraph, id).unwrap();
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = seed.encode_document(source, format).unwrap();
+            for scenario in ["deny-send", "decline", "stale-tab", "apply"] {
+                let path = scratch.path().join(format!("{scenario}.{ext}"));
+                std::fs::write(&path, &bytes).unwrap();
+                assert!(state.create_document_tab(owner, Some(path.clone())));
+                let version = || state.preview.borrow().text_snapshot().unwrap().version;
+                let before = version();
+                let timer = unsafe { SetTimer(Some(owner), 149, 25, Some(drive_style_rename_name)) };
+                assert_ne!(timer, 0);
+                let invoke = || menu(owner, MenuCommand::ModelStyleRename);
+                if scenario == "deny-send" {
+                    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let port = listener.local_addr().unwrap().port();
+                    OPENAI_WIRE.set(Some(port));
+                    decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, invoke);
+                    assert_eq!(OPENAI_WIRE.take(), Some(port));
+                    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+                    assert_eq!(version(), before);
+                    continue;
+                }
+                let reply = json!({"status":"completed","output":[{
+                    "type":"function_call","status":"completed","call_id":"release_style_rename",
+                    "name":"rename_paragraph_style","arguments":"{\"slot\":0}",
+                }]}).to_string();
+                let (port, wire, server) = openai_server(reply.into_bytes(), false);
+                OPENAI_WIRE.set(Some(port));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, invoke);
+                unsafe { let _ = KillTimer(Some(owner), timer); }
+                let payload: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+                server.join().unwrap();
+                assert_eq!(payload["input"], OpenAiResponses::STYLE_RENAME_PROMPT);
+                assert_eq!(payload["tools"][0]["parameters"]["properties"], json!({"slot":{"type":"integer","enum":[0]}}));
+                assert!(!payload.to_string().contains("로컬 새 이름"));
+                wait_for_worker(state);
+                let worker = state.model_session.test_worker().unwrap().id;
+                if scenario == "stale-tab" {
+                    assert!(state.create_document_tab(owner, None));
+                }
+                REVIEW_ACTION.set(Some((scenario == "apply", Instant::now() + Duration::from_secs(5))));
+                let review_timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) };
+                assert_ne!(review_timer, 0);
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review_timer); }
+                assert_eq!(REVIEW_ACTION.take().is_some(), scenario == "stale-tab");
+                if scenario != "stale-tab" {
+                    let [_, old, new] = OBSERVED.take().unwrap();
+                    assert!(old.contains("로컬 원래 이름"));
+                    assert!(new.contains("로컬 새 이름"));
+                    assert!(new.contains(&format!("스타일 ID {id}")));
+                    assert!(new.contains("구역 1 문단 1"));
+                }
+                let mut msg = MSG::default();
+                let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
+                assert_eq!(queued, scenario == "apply");
+                if queued {
+                    unsafe { DispatchMessageW(&msg); DispatchMessageW(&msg); }
+                    assert_eq!(version().revision, before.revision + 1);
+                    let mut reopened = jueony_editor_native::open();
+                    for (label, name) in [("approved", "로컬 새 이름"), ("undone", "로컬 원래 이름")] {
+                        let output = scratch.path().join(format!("{label}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                        let revision = reopened.open_file(output).unwrap();
+                        assert!(reopened.paragraph_style_declarations(revision).unwrap().contains(&(id, name.into())));
+                        assert_eq!(reopened.paragraph_style(revision, paragraph), Ok(id));
+                        assert_eq!(reopened.paragraph(revision, paragraph), Ok("로컬 원문"));
+                        if label == "approved" { menu(owner, MenuCommand::Undo); }
+                    }
+                } else if scenario == "decline" {
+                    assert_eq!(version(), before);
+                }
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
+        }
+        set_institutional_policy_fixture(None);
+        FIXTURE.take();
+    });
+}

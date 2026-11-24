@@ -259,6 +259,33 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn capture_agent_style_rename(
+        &self, hwnd: HWND,
+    ) -> Result<Option<(crate::agent_review::style_rename::RenameReview, AgentReviewText)>, String> {
+        let tab = self.active_document_tab().ok_or("현재 문서 탭이 없습니다.")?;
+        let scope = self.capture_formatting_target(hwnd).ok_or("현재 서식 대상을 확인할 수 없습니다.")?;
+        let id = self.preview.borrow().current_style_rename_id().ok_or("이름을 바꿀 일반 본문 스타일을 선택하세요.")?;
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "AI 문단 스타일 새 이름", "문서 안에서만 사용할 새 이름", "",
+        ).map_err(|error| error.to_string())?;
+        let Some(name) = name else { return Ok(None) };
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &scope) {
+            return Err("이름 입력 중 문서 또는 선택이 바뀌었습니다.".into());
+        }
+        preview.review_current_style_rename(tab, id, &name).map_err(|error| error.to_string())?
+            .map(Some).ok_or_else(|| "이 문서의 스타일 참조를 검증할 수 없습니다.".into())
+    }
+
+    pub(super) fn review_agent_style_rename(
+        &self, hwnd: HWND, target: crate::agent_review::style_rename::RenameReview, comparison: AgentReviewText,
+    ) {
+        let staged = self.model_session.prepare_style_rename(
+            &self.preview.borrow(), self.active_document_tab(), target, comparison,
+        );
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     pub(super) fn review_agent_line_numbers(&self, hwnd: HWND, target: crate::agent_review::LineNumberTarget) {
         let tab = self.active_document_tab().map(|id| id.get());
         let staged = self.model_session.prepare_line_numbers(&self.preview.borrow(), tab, target);

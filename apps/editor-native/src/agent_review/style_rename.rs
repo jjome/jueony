@@ -16,6 +16,24 @@ pub(crate) struct RenameReview {
 pub(crate) struct ApprovedRename(RenameReview);
 
 impl RenameReview {
+    pub(crate) fn check(&self, editor: &Jueony, version: DocumentVersion, tab: DocumentTabId)
+        -> Result<(), AgentEditError>
+    {
+        if !Arc::ptr_eq(&self.editor, &editor.review_identity()) || self.version.document != version.document {
+            return Err(AgentEditError::StaleDocument);
+        }
+        if self.version != version {
+            return Err(AgentEditError::StaleRevision);
+        }
+        if self.tab != tab || editor.paragraph_style_owners(version, self.id).map_err(document_error)? != self.owners {
+            return Err(AgentEditError::ChangedContext);
+        }
+        verify_bound_source(editor, version)
+    }
+
+    pub(crate) fn approve_fixed(self) -> ApprovedRename {
+        ApprovedRename(self)
+    }
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, tab: DocumentTabId, paragraph: Paragraph, name: &str, format: DocumentFormat)
         -> Result<(Self, AgentReviewText), AgentEditError>
     {
@@ -87,16 +105,7 @@ impl ApprovedRename {
         -> Result<DocumentVersion, AgentEditError>
     {
         let review = self.0;
-        if !Arc::ptr_eq(&review.editor, &editor.review_identity()) || review.version.document != version.document {
-            return Err(AgentEditError::StaleDocument);
-        }
-        if review.version != version {
-            return Err(AgentEditError::StaleRevision);
-        }
-        if review.tab != tab || editor.paragraph_style_owners(version, review.id).map_err(document_error)? != review.owners {
-            return Err(AgentEditError::ChangedContext);
-        }
-        verify_bound_source(editor, version)?;
+        review.check(editor, version, tab)?;
         editor.rename_paragraph_style(version, review.id, &review.name).map_err(document_error)
     }
 }

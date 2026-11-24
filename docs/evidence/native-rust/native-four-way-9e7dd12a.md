@@ -16,7 +16,7 @@
 
 ## 재현 환경
 
-Rust 1.93.1 Windows GNU, 동일한 준비 엔진 `51a97fdb577378f1` 및 로컬 의존성 캐시를 사용한다. `build.ps1`로 두 격리 기능을 켜 앱 테스트 바이너리를 직접 빌드하고 `wrapper.ps1`로 래퍼 테스트를 빌드한다. 각 Win32 실행에 합성 파일, 전용 `LOCALAPPDATA`, `APPDATA`, `TEMP`, 비활성 데스크톱을 사용한다. PDF 그룹은 기존 검증된 Poppler 26.07.0과 합성 `hwpx-1-2.pdf`를 사용한다.
+Rust 1.93.1 Windows GNU, 동일한 준비 엔진 `51a97fdb577378f1` 및 로컬 의존성 캐시를 사용한다. `build.ps1`로 `native-isolated-desktop-tests,model-loopback-tests`를 켜 앱 테스트 바이너리를 직접 빌드하고 `wrapper.ps1`로 래퍼 테스트를 빌드한다. 각 Win32 실행에 합성 파일, 전용 `LOCALAPPDATA`, `APPDATA`, `TEMP`, 비활성 데스크톱을 사용한다. PDF 그룹은 기존 검증된 Poppler 26.07.0과 합성 `hwpx-1-2.pdf`를 사용한다.
 
 래퍼의 배경·테두리 표적 5개가 통과했다. `solid_recording_port_refuses_gradient_and_image_without_changing_bytes`는 HWP·HWPX에서 단색 포트가 그러데이션 및 이미지 레코드를 변경하지 않는지 확인한다. 그러데이션의 원형·그림 거절, 첫 쪽·테두리 영역, 홀짝 단색 체크포인트와 테두리 표시 회귀도 통과했다. 로그는 `wrapper.log`다.
 
@@ -51,3 +51,7 @@ cargo build --bins --release --locked --offline --jobs 3 --manifest-path apps/ed
 | `cross.log` | 17 | 글자 스타일, 모양 복사, 질문 검색과 참고 자료 승인, 기관 정책, 현재 탭·파일, 로컬 Agent 대기열과 미저장 문맥. 미저장 문맥에서 HWP·HWPX 각각 6가지 승인·거절 사례를 검사했다. |
 
 앱 표적 36개와 래퍼 5개가 통과했다. 드롭·붙여넣기는 합성 HDROP을 사용했다. 독립 한컴 한글, 물리 입력과 앱 간 클립보드, 실제 사용자 프로필·계정 및 외부 모델 전송은 미실행이다.
+
+## 새 기준의 기본 Cargo와 일반 릴리스
+
+새 `cargo.log`에서 기본 기능 최상위 테스트 실행 52개는 통과 404, 실패 0, 무시 27이었다. 새 `release.log`는 위 명령의 별도 일반 Windows 릴리스 성공을 기록한다. 이 기준에서 새로 만든 `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`를 확인했다. 두 종료 코드는 새 `cargo-exits.log`에서 모두 0이다. 설치 패키지는 만들지 않았다.

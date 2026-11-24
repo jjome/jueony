@@ -20,6 +20,35 @@ fn style_menu_position() -> Result<POINT, &'static str> {
 }
 
 impl WindowState {
+    pub(super) fn rename_body_style(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Ok((_, mut declarations)) = self.preview.borrow().stored_body_styles() else {
+            return self.set_notice(hwnd, "문서의 문단 스타일을 확인할 수 없습니다.");
+        };
+        declarations.retain(|(id, _)| *id != 0);
+        if declarations.is_empty() {
+            return self.set_notice(hwnd, "이름을 바꿀 문단 스타일이 없습니다.");
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        self.file_prompt.set(true);
+        let chosen = choose_style_rename(hwnd, &declarations);
+        self.file_prompt.set(false);
+        match chosen {
+            Ok(Some((id, name))) => self.run_formatting_edit(hwnd, scope, |preview| {
+                use jueony_editor_native::DocumentError;
+                match preview.rename_body_style(id, &name) {
+                    Ok(()) => preview.show_notice("문단 스타일 이름을 변경했습니다."),
+                    Err(DocumentError::InvalidRange) => preview.show_notice("새 이름의 길이, 공백, 중복 여부를 확인하세요."),
+                    Err(_) => preview.show_notice("선택한 문단 스타일의 이름을 바꿀 수 없습니다."),
+                }
+            }),
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
     pub(super) fn choose_character_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -161,7 +190,20 @@ impl WindowState {
 const IMPORT_PATH_TITLE: &str = "스타일 원본 문서";
 const IMPORT_NAME_TITLE: &str = "가져올 문단 스타일 이름";
 const EXPORT_NAME_TITLE: &str = "문단 스타일 사본 이름";
+const RENAME_STYLE_TITLE: &str = "문단 스타일 이름 변경";
 const MAX_STYLE_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+
+fn choose_style_rename(hwnd: HWND, declarations: &[(u8, String)]) -> Result<Option<(u8, String)>, &'static str> {
+    let point = style_menu_position()?;
+    let chosen = crate::preview::body_font_menu::choose_declaration(hwnd, point.x, point.y, declarations, None)
+        .map_err(|_| "문단 스타일 메뉴를 열 수 없습니다.")?;
+    let Some(id) = chosen else { return Ok(None) };
+    let (_, original) = declarations.iter().find(|(entry, _)| *entry == id)
+        .ok_or("선택한 스타일을 찾을 수 없습니다.")?;
+    let name = crate::story_dialog::edit_single_line(hwnd, RENAME_STYLE_TITLE, "새 표시 이름", original)
+        .map_err(|_| "스타일 이름 창을 열 수 없습니다.")?;
+    Ok(name.map(|name| (id, name)))
+}
 
 fn choose_style_export(
     hwnd: HWND, declarations: &[(u8, String)],
@@ -525,6 +567,8 @@ mod tests {
 
     thread_local! {
         static STYLE_DIALOG_ANSWERS: RefCell<Option<StyleDialogAnswers>> = const { RefCell::new(None) };
+        static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
+        static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
     }
 
     unsafe extern "system" fn answer_style_dialog(owner: HWND, _: u32, _: usize, _: u32) {
@@ -555,6 +599,12 @@ mod tests {
             Some((dialog, value))
         });
         let Some((window, value)) = action else { return };
+        let mut initial = [0u16; 256];
+        let len = unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgItemTextW(window, 610, &mut initial) };
+        STYLE_DIALOG_INITIAL.replace(String::from_utf16_lossy(&initial[..len as usize]));
+        if let Some(callback) = STYLE_DIALOG_BEFORE_REPLY.take() {
+            callback(owner);
+        }
         unsafe {
             if let Some(value) = value {
                 let value: Vec<_> = value.encode_utf16().chain([0]).collect();
@@ -585,6 +635,122 @@ mod tests {
         let finished = STYLE_DIALOG_ANSWERS.with(|answers| answers.take()).unwrap().step;
         let owner = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
         assert_eq!(finished, steps, "{path:?}: {:?}", owner.preview.borrow().notice());
+    }
+
+    #[test]
+    fn native_paragraph_style_rename_preserves_links_and_updates_export_name() {
+        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+        use jueony_editor_native::{DocumentError, Jueony};
+
+        const OLD: &str = "합성 문단 스타일";
+        const NEW: &str = "새 문단 스타일 📝";
+        const COPY: &str = "새 문단 스타일 📝 사본";
+        fn change_file(hwnd: HWND) {
+            let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+            let path = state.preview.borrow().file_path().unwrap().to_path_buf();
+            let extension = path.extension().unwrap().to_str().unwrap();
+            state.open_document_path(hwnd, path.with_file_name(format!("other.{extension}")));
+        }
+
+        on_test_desktop("RenameStyle", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let first = Paragraph { section: 0, index: 0 };
+            let second = Paragraph { index: 1, ..first };
+            let at = TextPosition { paragraph: first, byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let (created, id) = editor.create_paragraph_style(blank, 0, OLD).unwrap();
+            let next = editor.paragraph_style_declarations(created).unwrap().iter()
+                .find(|(_, name)| name == "본문").unwrap().0;
+            let linked = editor.set_next_paragraph_style(created, id, next).unwrap();
+            let body = editor.paste_body(linked, at, at, "합성 본문\n이웃 문단").unwrap().version;
+            let body = editor.set_paragraph_style(body, first, id).unwrap();
+            let body = editor.set_paragraph_style(body, second, id).unwrap();
+            let marked = editor.set_body_underline(body, TextRange { paragraph: first, bytes: 0..3 }, true).unwrap();
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                let input = scratch.path().join(format!("rename-source.{ext}"));
+                let other = scratch.path().join(format!("other.{ext}"));
+                let bytes = editor.encode_document(marked, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                std::fs::write(&other, &bytes).unwrap();
+                let native = editor.open_file(input.clone()).unwrap();
+                assert_eq!(editor.rename_paragraph_style(native, 0, NEW), Err(DocumentError::Unsupported));
+                assert_eq!(editor.rename_paragraph_style(native, id, OLD), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.rename_paragraph_style(native, id, "본문"), Err(DocumentError::InvalidRange));
+                assert_eq!(editor.rename_paragraph_style(native, id, " Normal "), Err(DocumentError::InvalidRange));
+                state.open_document_path(hwnd, input.clone());
+                let version = || state.preview.borrow().page_with_version().unwrap().0;
+                let before = version();
+                let rename = |name| drive_style_dialogs(hwnd, MenuCommand::ParagraphStyleRename, StyleDialogAnswers {
+                    path: None, name, name_title: super::RENAME_STYLE_TITLE, popup_key: None, step: 1,
+                }, 3);
+                operate_popup(hwnd, MenuCommand::ParagraphStyleRename, None);
+                rename(None);
+                assert_eq!(version(), before);
+                assert_eq!(STYLE_DIALOG_INITIAL.take(), OLD);
+                rename(Some("본문"));
+                assert_eq!(version(), before);
+                assert!(state.preview.borrow().notice().unwrap().contains("중복"));
+                STYLE_DIALOG_BEFORE_REPLY.set(Some(move_selection));
+                rename(Some(NEW));
+                assert_eq!(version(), before);
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), before);
+                STYLE_DIALOG_BEFORE_REPLY.set(Some(change_file));
+                rename(Some(NEW));
+                assert_eq!(state.preview.borrow().file_path(), Some(other.as_path()));
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                let other_version = version();
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), other_version);
+                state.open_document_path(hwnd, input.clone());
+                let before = version();
+                rename(Some(NEW));
+                let updated = version();
+                assert_eq!(updated.revision, before.revision + 1);
+                let check = |editor: &mut Jueony, label, name: &str| {
+                    let path = scratch.path().join(format!("rename-{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let reopened = editor.open_file(path).unwrap();
+                    assert!(editor.paragraph_style_declarations(reopened).unwrap().contains(&(id, name.to_owned())));
+                    assert_eq!(editor.next_paragraph_style(reopened, id), Ok(Some(next)));
+                    for para in [first, second] {
+                        assert_eq!(editor.paragraph_style(reopened, para), Ok(id));
+                        assert_eq!(editor.paragraph_geometry(reopened, para), editor.paragraph_geometry(native, para));
+                    }
+                    assert_eq!(editor.paragraph(reopened, first), Ok("합성 본문"));
+                    assert_eq!(editor.paragraph(reopened, second), Ok("이웃 문단"));
+                    assert_eq!(editor.body_underline_at(reopened, at), Ok(BodyUnderline::Single));
+                };
+                check(&mut editor, "applied", NEW);
+                send_command(hwnd, MenuCommand::Undo);
+                check(&mut editor, "undo", OLD);
+                send_command(hwnd, MenuCommand::Redo);
+                check(&mut editor, "redo", NEW);
+                let current = version();
+                let copy_path = scratch.path().join(format!("renamed-copy-{ext}.hwpx"));
+                FORM_SAVE_REQUEST.set(Some((copy_path.clone(), false)));
+                drive_style_dialogs(hwnd, MenuCommand::ExportParagraphStyle, StyleDialogAnswers {
+                    path: None, name: Some(COPY), name_title: EXPORT_NAME_TITLE, popup_key: None, step: 1,
+                }, 3);
+                assert_eq!(STYLE_DIALOG_INITIAL.take(), COPY);
+                assert!(FORM_SAVE_REQUEST.take().is_none());
+                let copy = editor.open_file(copy_path).unwrap_or_else(|error| {
+                    panic!("{ext}: {error:?}, {:?}", state.preview.borrow().notice())
+                });
+                assert_eq!(editor.paragraph_style_declarations(copy).unwrap().last().unwrap().1, COPY);
+                assert_eq!(version(), current);
+                assert!(std::fs::read(input).unwrap() == bytes);
+                assert!(std::fs::read(other).unwrap() == bytes);
+            }
+        });
     }
 
     #[test]

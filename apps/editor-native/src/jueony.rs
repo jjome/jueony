@@ -99,6 +99,13 @@ impl Jueony {
         self.host.paragraph_style_declarations(version)
     }
 
+    /// Changes the local name of an existing paragraph style while keeping its declaration ID.
+    pub fn rename_paragraph_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.rename_paragraph_style(version, id, name)
+    }
+
     /// Lists available document-local character styles by declaration ID.
     pub fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.host.character_style_declarations(version)

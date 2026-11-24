@@ -3,7 +3,7 @@ use ::rhwp::model::{
     document::{DocInfo, Section},
     paragraph::ColumnBreakType,
     raw_provenance::{bytes_digest, record_digest, section_model_digest},
-    style::{Alignment, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
+    style::{Alignment, Bullet, Font, HeadType, Numbering, NumberingHead, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::{
     serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
@@ -23,7 +23,10 @@ use crate::{
 enum AppendedParagraphResource {
     Tab(TabDef),
     Numbering(Box<Numbering>),
+    Bullet(Bullet),
 }
+
+const BASIC_BULLET_CHARACTERS: [char; 8] = ['●', '○', '■', '□', '◆', '◇', '▶', '▷'];
 
 impl EngineDocument {
     pub(crate) fn body_paragraph_tabs(&self, target: BodyParagraph) -> Result<ParagraphTabs, EditDocumentError> {
@@ -296,6 +299,58 @@ impl EngineDocument {
                 let id = (index + 1) as u16;
                 self.validate_basic_bullet(id).ok().map(|()| (id, bullet.bullet_char))
             }).collect()
+    }
+
+    pub(crate) fn new_basic_bullet_characters(&self, target: BodyParagraph) -> Result<Vec<char>, EditDocumentError> {
+        self.basic_bullet_source(target)?;
+        let existing = &self.core.document().doc_info.bullets;
+        Ok(BASIC_BULLET_CHARACTERS.into_iter()
+            .filter(|character| existing.iter().all(|bullet| bullet.bullet_char != *character))
+            .collect())
+    }
+
+    fn basic_bullet_source(&self, target: BodyParagraph) -> Result<(u16, String), EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        if shape.head_type != HeadType::None || shape.numbering_id != 0 || shape.para_level != 0
+            || resources.bullets.len() >= 200 || resources.char_shapes.is_empty() || !doc_info_can_rebuild(document)
+            || (self.opened_format == Some(crate::DocumentFormat::Hwp)
+                && resources.bullet_count as usize != resources.bullets.len())
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let id = (resources.bullets.len() + 1) as u16;
+        if resources.para_shapes.iter().any(|shape| shape.head_type == HeadType::Bullet && shape.numbering_id == id) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_list_native(target.section, target.paragraph),
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        let token = state["token"].as_str().ok_or(EditDocumentError::UnsupportedContent)?;
+        Ok((id, token.to_owned()))
+    }
+
+    pub(crate) fn create_basic_bullet(&mut self, target: BodyParagraph, character: char) -> Result<u16, EditDocumentError> {
+        let (id, token) = self.basic_bullet_source(target)?;
+        if !BASIC_BULLET_CHARACTERS.contains(&character)
+            || self.core.document().doc_info.bullets.iter().any(|bullet| bullet.bullet_char == character)
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let definition = Bullet { bullet_char: character, attr: 1 << 3, text_distance: 50, ..Bullet::default() };
+        let mods = ParaShapeMods {
+            head_type: Some(HeadType::Bullet), numbering_id: Some(id), para_level: Some(0),
+            ..ParaShapeMods::default()
+        };
+        let request = serde_json::json!({"token": token, "character": character.to_string()}).to_string();
+        self.apply_body_paragraph_shape_with(target, &mods, Some(AppendedParagraphResource::Bullet(definition)), |core| {
+            core.set_agent_basic_bullet_native(target.section, target.paragraph, &request)
+                .map_err(|_| EditDocumentError::UnsupportedContent)?;
+            core.document_mut().doc_info.bullet_count = u32::from(id);
+            Ok(())
+        })?;
+        Ok(id)
     }
 
     pub(crate) fn set_body_paragraph_bullet(
@@ -762,6 +817,10 @@ impl EngineDocument {
                 match resource {
                     AppendedParagraphResource::Tab(tab) => resources.tab_defs.push(tab),
                     AppendedParagraphResource::Numbering(numbering) => resources.numberings.push(*numbering),
+                    AppendedParagraphResource::Bullet(bullet) => {
+                        resources.bullets.push(bullet);
+                        resources.bullet_count = resources.bullets.len() as u32;
+                    }
                 }
                 resources.raw_stream_dirty = true;
             }
@@ -1426,6 +1485,36 @@ mod tests {
             reopened.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(previous));
             assert_eq!(reopened.encode(format).unwrap(), original_file);
+        }
+    }
+
+    #[test]
+    fn new_basic_bullet_round_trips_id_character_and_mapping() {
+        let mut seed = EngineDocument::create(NewDocument::default()).unwrap();
+        seed.core.insert_text_native(0, 0, 0, "새 글머리표").unwrap();
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let before = document.paragraph_bullet_declarations();
+            let character = document.new_basic_bullet_characters(BODY).unwrap()[0];
+            let expected = document.core.document().doc_info.bullets.len() as u16 + 1;
+            assert_eq!(document.create_basic_bullet(BODY, 'A'), Err(EditDocumentError::InvalidRange));
+            assert_eq!(document.create_basic_bullet(BODY, character), Ok(expected));
+            let bytes = document.encode(format).unwrap();
+            let mut reopened = EngineDocument::open(&bytes).unwrap();
+            let info = &reopened.core.document().doc_info;
+            assert_eq!(info.bullets.len(), usize::from(expected));
+            if format == crate::DocumentFormat::Hwp {
+                assert_eq!(info.bullet_count, u32::from(expected));
+            }
+            assert_eq!(reopened.body_paragraph_bullet(BODY), Ok(Some(expected)));
+            let mut declarations = before;
+            declarations.push((expected, character));
+            assert_eq!(reopened.paragraph_bullet_declarations(), declarations);
+            reopened.set_body_paragraph_bullet(BODY, None).unwrap();
+            let available = reopened.new_basic_bullet_characters(BODY)
+                .unwrap_or_else(|error| panic!("{format:?}: {error:?}"));
+            assert!(!available.contains(&character));
+            assert_eq!(reopened.create_basic_bullet(BODY, character), Err(EditDocumentError::InvalidRange));
         }
     }
 

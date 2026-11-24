@@ -84,6 +84,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn body_field_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_body_field_value(
         &self, _document: &mut Self::Document, _address: BodyFieldAddress, _value: &str,
     ) -> Result<bool, DocumentError> {
@@ -251,6 +255,14 @@ pub(crate) trait DocumentEngine {
     }
 
     fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
+
+    fn new_basic_bullet_characters(&self, _: &Self::Document, _: Paragraph) -> Result<Vec<char>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn create_basic_bullet(&self, _: &mut Self::Document, _: Paragraph, _: char) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
 
     fn paragraph_bullet_declarations(&self, _: &Self::Document) -> Vec<(u16, char)> { Vec::new() }
 

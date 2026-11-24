@@ -2,6 +2,7 @@ use super::{
     AgentEditCapture, AgentEditError, AgentReviewText, DocumentFormat, DocumentVersion, EditReceipt,
     Jueony, TextPosition, TextRange, document_error, preflight_document, verify_copy,
 };
+use jueony_editor_native::bookmark_editing::BodyBookmark;
 use std::sync::Arc;
 
 /// The caller cannot supply coordinates through a tool response.
@@ -20,6 +21,17 @@ pub(crate) struct BookmarkTarget {
 pub(crate) struct BookmarkReview {
     target: BookmarkTarget,
     name: String,
+    previous: Option<BodyBookmark>,
+}
+
+pub(crate) struct RenameBookmarkTarget {
+    point: BookmarkTarget,
+    previous: BodyBookmark,
+}
+
+pub(crate) struct RenameBookmarkCall {
+    pub(crate) slot: usize,
+    pub(crate) name: String,
 }
 
 pub(crate) struct ApprovedBookmarkReview(BookmarkReview);
@@ -70,21 +82,51 @@ impl BookmarkTarget {
         let [AddBookmarkCall { slot: 0, name }] = calls.as_slice() else {
             return Err("본문 책갈피 슬롯 0에 이름 하나만 제안할 수 있습니다.".into());
         };
+        self.review(editor, version, name, None)
+    }
+
+    fn review(
+        self, editor: &Jueony, version: DocumentVersion, name: &str, previous: Option<BodyBookmark>,
+    ) -> Result<(BookmarkReview, AgentReviewText), String> {
         if name.trim().is_empty() || name.chars().count() > 100 || name.chars().any(char::is_control) {
             return Err("책갈피 이름은 제어 문자 없이 1~100자로 입력하세요.".into());
         }
         let existing = editor.body_bookmarks(version).map_err(|error| document_error(error).to_string())?;
-        if existing.iter().any(|bookmark| bookmark.name == *name) {
+        if previous.as_ref().is_some_and(|bookmark| !existing.contains(bookmark)) {
+            return Err(AgentEditError::ChangedContext.to_string());
+        }
+        if previous.as_ref().is_some_and(|bookmark| bookmark.name == name) {
+            return Err("책갈피 이름이 바뀌지 않았습니다.".into());
+        }
+        if existing.iter().any(|bookmark| bookmark.name == name) {
             return Err("이미 같은 이름의 책갈피가 있습니다.".into());
         }
+        let at = self.at;
         let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
             at.paragraph.index + 1, at.byte);
-        let comparison = AgentReviewText {
-            before: location.clone(),
-            after: format!("{location}\r\n점 책갈피 추가: {name}"),
-            changed: 1,
+        let (before, after) = match &previous {
+            Some(bookmark) => (format!("{location}\r\n기존 점 책갈피: {}", bookmark.name),
+                format!("{location}\r\n점 책갈피 이름 변경: {name}")),
+            None => (location.clone(), format!("{location}\r\n점 책갈피 추가: {name}")),
         };
-        Ok((BookmarkReview { target: self, name: name.clone() }, comparison))
+        Ok((BookmarkReview { target: self, name: name.to_owned(), previous }, AgentReviewText { before, after, changed: 1 }))
+    }
+}
+
+impl RenameBookmarkTarget {
+    pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, previous: BodyBookmark) -> Result<Self, AgentEditError> {
+        let point = BookmarkTarget::capture(editor, version, previous.position)?;
+        Ok(Self { point, previous })
+    }
+
+    pub(crate) fn propose(
+        self, editor: &Jueony, version: DocumentVersion, at: TextPosition, calls: Vec<RenameBookmarkCall>,
+    ) -> Result<(BookmarkReview, AgentReviewText), String> {
+        self.point.verify(editor, version, at).map_err(|error| error.to_string())?;
+        let [RenameBookmarkCall { slot: 0, name }] = calls.as_slice() else {
+            return Err("본문 책갈피 슬롯 0에 이름 하나만 제안할 수 있습니다.".into());
+        };
+        self.point.review(editor, version, name, Some(self.previous))
     }
 }
 
@@ -92,24 +134,37 @@ impl BookmarkReview {
     pub(crate) fn approve(self) -> ApprovedBookmarkReview {
         ApprovedBookmarkReview(self)
     }
+
+    fn edit(&self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, AgentEditError> {
+        if let Some(previous) = &self.previous {
+            let mut expected = editor.body_bookmarks(version).map_err(document_error)?;
+            let bookmark = expected.iter_mut().find(|bookmark| **bookmark == *previous)
+                .ok_or(AgentEditError::ChangedContext)?;
+            bookmark.name.clone_from(&self.name);
+            let updated = editor.rename_body_bookmark(version, previous.address, &self.name).map_err(document_error)?;
+            if updated == version || editor.body_bookmarks(updated).map_err(document_error)? != expected {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            return Ok(updated);
+        }
+        let receipt = editor.add_body_bookmark(version, self.target.at, &self.name).map_err(document_error)?;
+        let bookmarks = editor.body_bookmarks(receipt.version).map_err(document_error)?;
+        if !bookmarks.iter().any(|bookmark| bookmark.address == receipt.address
+            && bookmark.position == self.target.at && bookmark.name == self.name)
+        {
+            return Err(AgentEditError::PreflightReadback);
+        }
+        Ok(receipt.version)
+    }
 }
 
 impl ApprovedBookmarkReview {
     pub(crate) fn apply(
         self, editor: &mut Jueony, version: DocumentVersion, at: TextPosition, format: DocumentFormat,
     ) -> Result<EditReceipt, AgentEditError> {
-        let BookmarkReview { target, name } = self.0;
-        target.verify(editor, version, at)?;
-        preflight_document(editor, version, format, |copy, version| {
-            let receipt = copy.add_body_bookmark(version, at, &name).map_err(document_error)?;
-            let bookmarks = copy.body_bookmarks(receipt.version).map_err(document_error)?;
-            if !bookmarks.iter().any(|bookmark| bookmark.address == receipt.address
-                && bookmark.position == at && bookmark.name == name)
-            {
-                return Err(AgentEditError::PreflightReadback);
-            }
-            Ok(receipt.version)
-        }, |copy, edited, path| {
+        let review = self.0;
+        review.target.verify(editor, version, at)?;
+        preflight_document(editor, version, format, |copy, version| review.edit(copy, version), |copy, edited, path| {
             copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
         }, |before, version, after, reopened| {
             verify_copy(before, version, after, reopened)?;
@@ -119,7 +174,14 @@ impl ApprovedBookmarkReview {
             }
             Ok(())
         })?;
-        let receipt = editor.add_body_bookmark(version, at, &name).map_err(document_error)?;
-        Ok(EditReceipt { version: receipt.version, caret: at })
+        let version = if let Some(previous) = &review.previous {
+            if !editor.body_bookmarks(version).map_err(document_error)?.contains(previous) {
+                return Err(AgentEditError::ChangedContext);
+            }
+            editor.rename_body_bookmark(version, previous.address, &review.name).map_err(document_error)?
+        } else {
+            editor.add_body_bookmark(version, at, &review.name).map_err(document_error)?.version
+        };
+        Ok(EditReceipt { version, caret: at })
     }
 }

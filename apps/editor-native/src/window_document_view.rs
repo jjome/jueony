@@ -1,7 +1,10 @@
 use jueony_editor_native::view_preferences::{DocumentViewState, VersionedViewPreferences, ViewPreferencesStore};
 use jueony_editor_native::{DocumentFormat, DocumentVersion};
 use jueony_editor_native::note_editing::BodyNoteAddress;
-use jueony_editor_native::view_preferences::{CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot};
+use jueony_editor_native::field_editing::BodyField;
+use jueony_editor_native::view_preferences::{
+    CellDocumentFingerprint, footnote_view::BodyNoteViewSnapshot, input_field_view::InputFieldViewSnapshot,
+};
 use std::sync::Arc;
 
 use super::*;
@@ -19,12 +22,15 @@ pub(super) enum FileSaveOutcome {
     Written,
 }
 
-pub(super) struct OpenBodyNoteView {
+pub(super) struct OpenStoryView<T> {
     owner: Arc<()>,
     fingerprint: CellDocumentFingerprint,
-    snapshot: BodyNoteViewSnapshot,
+    snapshot: T,
     pub(super) range: Option<(usize, usize)>,
 }
+
+type OpenBodyNoteView = OpenStoryView<BodyNoteViewSnapshot>;
+type OpenInputFieldView = OpenStoryView<InputFieldViewSnapshot>;
 
 pub(super) struct DocumentFileSession<'a> {
     preview: &'a RefCell<Preview>,
@@ -69,6 +75,32 @@ impl WindowState {
         }
         let Some(selection) = preview.capture_body_note_view(opened.fingerprint, version, address, range) else { return };
         let _ = binding.store.save_body_note_view(address.kind, &opened.snapshot, selection);
+    }
+
+    pub(super) fn open_input_field_view(&self, version: DocumentVersion, field: &BodyField) -> Option<OpenInputFieldView> {
+        let binding = self.document_view.borrow();
+        let binding = binding.as_ref()?;
+        let preview = self.preview.borrow();
+        let fingerprint = binding.story_fingerprint(&preview)?;
+        preview.capture_input_field_view(fingerprint, version, field, (0, 0))?;
+        let snapshot = binding.store.load_input_field_view().ok()?;
+        let range = snapshot.value().and_then(|stored| preview.restore_input_field_view(stored, fingerprint, version, field));
+        Some(OpenStoryView { owner: preview.story_view_owner(), fingerprint, snapshot, range })
+    }
+
+    pub(super) fn persist_input_field_view(
+        &self, opened: OpenInputFieldView, version: DocumentVersion, field: &BodyField, range: (usize, usize),
+    ) {
+        let binding = self.document_view.borrow();
+        let Some(binding) = binding.as_ref() else { return };
+        let preview = self.preview.borrow();
+        if !Arc::ptr_eq(&opened.owner, &preview.story_view_owner())
+            || binding.story_fingerprint(&preview) != Some(opened.fingerprint)
+        {
+            return;
+        }
+        let Some(selection) = preview.capture_input_field_view(opened.fingerprint, version, field, range) else { return };
+        let _ = binding.store.save_input_field_view(&opened.snapshot, selection);
     }
 
     pub(super) fn restored_story_selection(

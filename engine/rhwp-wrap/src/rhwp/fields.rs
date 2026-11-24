@@ -90,10 +90,7 @@ impl EngineDocument {
         Ok(fields)
     }
 
-    pub(crate) fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
-        if value.chars().any(char::is_control) || value.contains('\u{fffc}') {
-            return Err(BodyFieldError::InvalidText);
-        }
+    fn supported_body_field(&self, address: BodyFieldAddress) -> Result<(&Paragraph, &FieldRange, Range<usize>), BodyFieldError> {
         let anchor = address.anchor;
         let owner = super::body_paragraph(&self.core, anchor).ok_or(BodyFieldError::NotFound)?;
         let Some(Control::Field(field)) = owner.controls.get(address.control) else { return Err(BodyFieldError::NotFound) };
@@ -116,7 +113,24 @@ impl EngineDocument {
         {
             return Err(BodyFieldError::UnsupportedContent);
         }
-        if info.value == value {
+        Ok((owner, range, bytes))
+    }
+
+    pub(crate) fn body_field_view_text(&self, address: BodyFieldAddress) -> Result<&str, BodyFieldError> {
+        let (owner, _, bytes) = self.supported_body_field(address)?;
+        if bytes.is_empty() {
+            return Err(BodyFieldError::UnsupportedContent);
+        }
+        Ok(&owner.text[bytes])
+    }
+
+    pub(crate) fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
+        if value.chars().any(char::is_control) || value.contains('\u{fffc}') {
+            return Err(BodyFieldError::InvalidText);
+        }
+        let anchor = address.anchor;
+        let (owner, range, bytes) = self.supported_body_field(address)?;
+        if owner.text[bytes.clone()] == *value {
             return Ok(false);
         }
         let start = range.start_char_idx;
@@ -252,6 +266,10 @@ mod tests {
             assert_eq!(field.name.as_deref(), Some("신청자"));
             assert_eq!(field.range, TextRange { paragraph: anchor, bytes: start..start + "기존".len() });
             assert_eq!(field.value, "기존");
+            assert_eq!(document.body_field_view_text(field.address), Ok("기존"));
+            let mut other = field.address;
+            other.field_id = other.field_id.wrapping_add(1);
+            assert!(document.body_field_view_text(other).is_err());
             assert_eq!(document.replace_body_field_value(field.address, "줄\n바꿈"), Err(BodyFieldError::InvalidText));
             let checkpoint = document.checkpoint().unwrap();
             assert!(document.replace_body_field_value(field.address, "새🙂").unwrap());
@@ -268,9 +286,16 @@ mod tests {
             let empty = emptied.body_fields().unwrap().pop().unwrap();
             assert_eq!(empty.range.bytes, start..start);
             assert_eq!(empty.value, "");
+            assert_eq!(emptied.body_field_view_text(empty.address), Err(BodyFieldError::UnsupportedContent));
             assert_eq!(emptied.paragraph_text(anchor).unwrap(), "가😀나다");
             document.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(document.body_fields().unwrap(), vec![field]);
+            let owner = &mut document.inner.core.document_mut().sections[0].paragraphs[0];
+            let overlapping = owner.field_ranges[0].clone();
+            owner.field_ranges.push(overlapping);
+            let before = document.inner.core.document().sections[0].paragraphs[0].field_ranges.len();
+            assert_eq!(document.body_field_view_text(changed.address), Err(BodyFieldError::UnsupportedContent));
+            assert_eq!(document.inner.core.document().sections[0].paragraphs[0].field_ranges.len(), before);
         }
     }
 }

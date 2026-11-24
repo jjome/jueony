@@ -163,6 +163,17 @@ impl Jueony {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
+    pub fn new_basic_bullet_characters(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {
+        self.host.new_basic_bullet_characters(version, paragraph)
+    }
+
+    /// Adds one basic character bullet and applies it in the same history entry.
+    pub fn create_basic_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, character: char,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        self.host.create_basic_bullet(version, paragraph, character)
+    }
+
     pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
         self.host.paragraph_bullet_declarations(version)
     }
@@ -453,6 +464,10 @@ impl Jueony {
 
     pub fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
         self.host.body_fields(version)
+    }
+
+    pub(crate) fn body_field_view_text(&self, version: DocumentVersion, address: BodyFieldAddress) -> Result<&str, DocumentError> {
+        self.host.body_field_view_text(version, address)
     }
 
     pub fn replace_body_field_value(

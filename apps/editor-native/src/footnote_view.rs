@@ -79,25 +79,26 @@ impl BodyNoteView {
 }
 
 #[derive(Clone, Debug)]
-pub struct BodyNoteViewSnapshot {
+pub struct ScopedSelectionSnapshot<T> {
     target: PathBuf,
     bytes: Option<Vec<u8>>,
-    value: Option<BodyNoteView>,
+    value: Option<T>,
 }
 
+pub type BodyNoteViewSnapshot = ScopedSelectionSnapshot<BodyNoteView>;
 pub type FootnoteViewSnapshot = BodyNoteViewSnapshot;
 
-impl BodyNoteViewSnapshot {
-    pub fn value(&self) -> Option<BodyNoteView> {
+impl<T: Copy> ScopedSelectionSnapshot<T> {
+    pub fn value(&self) -> Option<T> {
         self.value
     }
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Saved {
+struct Saved<T> {
     schema: u32,
-    selection: BodyNoteView,
+    selection: T,
 }
 
 fn kind_tag(kind: BodyNoteKind) -> Option<SavedNoteKind> {
@@ -120,11 +121,19 @@ impl ViewPreferencesStore {
     }
 
     pub fn load_body_note_view(&self, kind: BodyNoteKind) -> Result<BodyNoteViewSnapshot, ViewPreferencesError> {
+        self.load_scoped_selection(note_extension(kind), |selection: &BodyNoteView| {
+            selection.kind == kind_tag(kind) && selection.fingerprint.scope == self.cell_scope()
+        })
+    }
+
+    pub(super) fn load_scoped_selection<T: serde::de::DeserializeOwned>(
+        &self, extension: &str, validate: impl FnOnce(&T) -> bool,
+    ) -> Result<ScopedSelectionSnapshot<T>, ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension(note_extension(kind));
+        let target = self.target.with_extension(extension);
         let bytes = snapshot_bytes(&target, MAX_NOTE_BYTES)?;
         let value = bytes.as_deref().map(|bytes| {
             let invalid = |_| ViewPreferencesError::CorruptSnapshot;
@@ -132,13 +141,13 @@ impl ViewPreferencesStore {
             if header.schema != 1 {
                 return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
             }
-            let saved: Saved = serde_json::from_slice(bytes).map_err(invalid)?;
-            if saved.selection.kind != kind_tag(kind) || saved.selection.fingerprint.scope != self.cell_scope() {
+            let saved: Saved<T> = serde_json::from_slice(bytes).map_err(invalid)?;
+            if !validate(&saved.selection) {
                 return Err(ViewPreferencesError::Conflict);
             }
             Ok(saved.selection)
         }).transpose()?;
-        Ok(BodyNoteViewSnapshot { target, bytes, value })
+        Ok(ScopedSelectionSnapshot { target, bytes, value })
     }
 
     pub fn save_footnote_view(
@@ -150,19 +159,28 @@ impl ViewPreferencesStore {
     pub fn save_body_note_view(
         &self, kind: BodyNoteKind, expected: &BodyNoteViewSnapshot, selection: BodyNoteView,
     ) -> Result<(), ViewPreferencesError> {
+        if selection.kind != kind_tag(kind) || selection.fingerprint.scope != self.cell_scope() {
+            return Err(ViewPreferencesError::Conflict);
+        }
+        self.save_scoped_selection(note_extension(kind), expected, selection)
+    }
+
+    pub(super) fn save_scoped_selection<T: PartialEq + Serialize>(
+        &self, extension: &str, expected: &ScopedSelectionSnapshot<T>, selection: T,
+    ) -> Result<(), ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension(note_extension(kind));
-        if expected.target != target || selection.kind != kind_tag(kind) || selection.fingerprint.scope != self.cell_scope() {
+        let target = self.target.with_extension(extension);
+        if expected.target != target {
             return Err(ViewPreferencesError::Conflict);
         }
         let _writer = lock_writers(&self.lock)?;
         if snapshot_bytes(&target, MAX_NOTE_BYTES)? != expected.bytes {
             return Err(ViewPreferencesError::Conflict);
         }
-        if expected.value == Some(selection) {
+        if expected.value.as_ref() == Some(&selection) {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&Saved { schema: 1, selection })

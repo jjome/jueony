@@ -1,6 +1,9 @@
 use std::cell::RefCell;
 
-use crate::agent_review::{AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, WindowAgentReview};
+use crate::agent_review::{
+    AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkReview, BookmarkTarget,
+    RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
+};
 use crate::model_session::{ModelSession, PendingDocumentEdit};
 use crate::preview::Preview;
 
@@ -41,11 +44,23 @@ impl ModelSession {
     pub(crate) fn prepare_bookmark_review(
         &self, preview: &Preview, target: BookmarkTarget, calls: Vec<AddBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
+        self.prepare_bookmark(|| preview.propose_agent_bookmark(target, calls))
+    }
+
+    pub(crate) fn prepare_bookmark_rename(
+        &self, preview: &Preview, target: RenameBookmarkTarget, calls: Vec<RenameBookmarkCall>,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.prepare_bookmark(|| preview.propose_agent_bookmark_rename(target, calls))
+    }
+
+    fn prepare_bookmark(
+        &self, propose: impl FnOnce() -> Result<(BookmarkReview, AgentReviewText), String>,
+    ) -> Result<(usize, AgentReviewText), String> {
         if self.has_request() || self.has_review() {
             return Err("이미 진행 중인 AI 요청이 있습니다.".into());
         }
-        let (review, comparison) = preview.propose_agent_bookmark(target, calls)?;
-        let id = self.stage_review(PendingDocumentEdit::AddBookmark(review)).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
+        let (review, comparison) = propose()?;
+        let id = self.stage_review(PendingDocumentEdit::Bookmark(review)).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
         Ok((id, comparison))
     }
 
@@ -83,7 +98,7 @@ impl ModelSession {
         let mut preview = preview.borrow_mut();
         let result = match review {
             PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review).map_err(|error| error.to_string()),
-            PendingDocumentEdit::AddBookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
         };
         match result {
             Ok(true) => ReviewApplication::Changed,

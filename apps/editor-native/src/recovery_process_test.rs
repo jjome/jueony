@@ -343,6 +343,19 @@ fn run_cases(desktop: &str) {
         }).expect("editor did not publish the draft using the real Windows timer");
         let store = DraftRecovery::open(&location.existing().unwrap().unwrap()).unwrap();
         let draft = verify_published_snapshot(&store, format);
+        let recovery_dir = location.existing().unwrap().unwrap();
+        let checkpoint_files = || {
+            let mut files: Vec<_> = fs::read_dir(&recovery_dir).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_file()).collect();
+            files.sort();
+            files.into_iter().map(|path| (path.clone(), fs::read(path).unwrap())).collect::<Vec<_>>()
+        };
+        let committed = checkpoint_files();
+        assert!(!committed.is_empty());
+        let other = tempfile::tempdir().unwrap();
+        let other_location = ProfileDirectory::from_local_app_data(other.path(), ProfileArea::Recovery).unwrap();
+        let isolated = DraftRecovery::open(&other_location.ensure().unwrap()).unwrap();
+        assert!(isolated.drafts().unwrap().is_empty());
         assert_eq!(fs::read(&source).unwrap(), original, "the locked save changed its source");
 
         let mut external = open();
@@ -375,6 +388,9 @@ fn run_cases(desktop: &str) {
         let status = reopened.wait_for_exit(WAIT_LIMIT).expect("the restored editor did not complete");
         assert!(status.success(), "{format:?} restored editor assertions failed: {status}");
         assert_eq!(verify_published_snapshot(&store, format), draft, "opening a draft replaced the stored item");
+        assert!(isolated.drafts().unwrap().is_empty());
+        assert!(isolated.read(&draft).unwrap().is_none());
+        assert_eq!(checkpoint_files(), committed);
         assert_eq!(fs::read(&source).unwrap(), external_bytes, "startup recovery changed the original file");
         let mut readback = open();
         let saved = readback.open_file(saved_copy).unwrap();

@@ -6,6 +6,48 @@ fn percent(value: u16) -> ViewPreferences {
 }
 
 #[test]
+fn startup_backup_round_trip_preserves_workspace_document_and_failed_imports() {
+    use crate::workspaces::{WorkspaceCommand, WorkspaceStore};
+
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let origin = ViewPreferencesStore::open(source.path()).unwrap();
+    origin.save(&origin.load().unwrap(), percent(175)).unwrap();
+    let portable = origin.export_startup_view().unwrap();
+    let backup = source.path().join("startup-view.json");
+    fs::write(&backup, &portable).unwrap();
+    let mut workspaces = WorkspaceStore::open(target.path()).unwrap();
+    workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+    let workspace = workspaces.state().active_workspace().unwrap();
+    let document = target.path().join("합성.hwp");
+    let document = ViewPreferencesStore::open_document(target.path(), workspace, &document).unwrap();
+    document.save(&document.load().unwrap(), percent(250)).unwrap();
+    let view = ViewPreferencesStore::open(target.path()).unwrap();
+    let stale = view.load().unwrap();
+    let current = view.save(&stale, percent(115)).unwrap();
+    let opening = fs::read(&view.target).unwrap();
+    assert!(matches!(view.import_startup_view(&stale, &portable), Err(ViewPreferencesError::Conflict)));
+    assert!(matches!(view.import_startup_view(&current, b"{"), Err(ViewPreferencesError::CorruptSnapshot)));
+    let future = br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#;
+    assert!(matches!(view.import_startup_view(&current, future), Err(ViewPreferencesError::UnsupportedSchema(2))));
+    assert_eq!(fs::read(&view.target).unwrap(), opening);
+
+    let workspace_file = target.path().join("workspaces.json");
+    let workspace_bytes = fs::read(&workspace_file).unwrap();
+    let document_bytes = fs::read(&document.target).unwrap();
+    let updated = view.import_startup_view(&current, &fs::read(&backup).unwrap()).unwrap();
+    assert_eq!(ViewPreferencesStore::open(target.path()).unwrap().load().unwrap().value(), Some(percent(175)));
+    assert_eq!(fs::read(&backup).unwrap(), portable);
+    assert_eq!(fs::read(&workspace_file).unwrap(), workspace_bytes);
+    assert_eq!(fs::read(&document.target).unwrap(), document_bytes);
+    assert!(matches!(document.export_startup_view(), Err(ViewPreferencesError::InvalidEntry)));
+
+    fs::write(&view.target, b"damaged target").unwrap();
+    assert!(matches!(view.import_startup_view(&updated, &portable), Err(ViewPreferencesError::CorruptSnapshot)));
+    assert_eq!(fs::read(&view.target).unwrap(), b"damaged target");
+}
+
+#[test]
 fn a_missing_preference_is_read_only_and_every_mode_survives_reopening() {
     let scratch = tempfile::tempdir().unwrap();
     assert!(matches!(ViewPreferencesStore::open(&scratch.path().join("missing")), Err(ViewPreferencesError::InvalidDirectory)));

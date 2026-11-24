@@ -405,7 +405,51 @@ pub struct ViewPreferencesStore {
     document: bool,
 }
 
+const BACKUP_KIND: &str = "jueony-startup-view";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StartupViewBackup {
+    format: String,
+    version: u32,
+    view: ViewPreferences,
+}
+
 impl ViewPreferencesStore {
+    /// Exports the effective startup view without creating or modifying profile files.
+    pub fn export_startup_view(&self) -> Result<Vec<u8>, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        let view = self.load()?.value().unwrap_or(ViewPreferences::FitPage);
+        serde_json::to_vec(&StartupViewBackup { format: BACKUP_KIND.into(), version: 1, view })
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)
+    }
+
+    /// Imports only the startup view, using the revision observed before approval.
+    pub fn import_startup_view(
+        &self, expected: &VersionedViewPreferences, bytes: &[u8],
+    ) -> Result<VersionedViewPreferences, ViewPreferencesError> {
+        if self.document {
+            return Err(ViewPreferencesError::InvalidEntry);
+        }
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(ViewPreferencesError::TooLarge);
+        }
+        if bytes.iter().copied().find(|byte| !byte.is_ascii_whitespace()) != Some(b'{') {
+            return Err(ViewPreferencesError::CorruptSnapshot);
+        }
+        let backup: StartupViewBackup = serde_json::from_slice(bytes)
+            .map_err(|_| ViewPreferencesError::CorruptSnapshot)?;
+        if backup.format != BACKUP_KIND {
+            return Err(ViewPreferencesError::CorruptSnapshot);
+        }
+        if backup.version != 1 {
+            return Err(ViewPreferencesError::UnsupportedSchema(backup.version));
+        }
+        self.save(expected, backup.view)
+    }
+
     /// Binds to an existing application-owned profile directory.
     pub fn open(directory: &Path) -> Result<Self, ViewPreferencesError> {
         let checked = checked_directory(directory)?;

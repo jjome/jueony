@@ -2072,6 +2072,10 @@ impl Preview {
         Ok(self.selected_bytes()?.map(|bytes| TextRange { paragraph: self.caret.paragraph, bytes }))
     }
 
+    pub(crate) fn matches_agent_review_selection(&self, review: &WindowAgentReview) -> bool {
+        review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
+    }
+
     pub(crate) fn capture_agent_tool_review(
         &self, slots: Option<Vec<TextRange>>,
     ) -> Result<WindowAgentReview, AgentToolPortError> {

@@ -2,7 +2,7 @@
 
 [설계](148-native-rust-architecture.md) · [구현 계획과 완료 기준](149-native-rust-work-plan.md) · [기존 편집기 현황](jueony-progress.md)
 
-**기능별 실행 작업 246개** · 구현 76/246 · 부분 127 · 검증 69/246 · 부분 133 · Agent 16/121 · 부분 9
+**기능별 실행 작업 246개** · 구현 76/246 · 부분 128 · 검증 69/246 · 부분 134 · Agent 16/121 · 부분 9
 
 **다음 착수 가능** [NR-04](#nr-04) · [NR-05](#nr-05)
 
@@ -30,7 +30,7 @@
 | [쪽·구역·용지·배경](#쪽구역용지배경) | 18 | 3/23 · 부분 10 | 3/23 · 부분 10 | 0/17 | [NR-05](#nr-05) |
 | [머리말·각주·필드·책갈피](#머리말각주필드책갈피) | 11 | 4/9 · 부분 5 | 4/9 · 부분 5 | 3/8 | [NR-14](#nr-14) |
 | [그림·도형·글상자·수식·개체](#그림도형글상자수식개체) | 18 | 0/1 · 부분 1 | 0/1 · 부분 1 | — | [NR-15](#nr-15) |
-| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 3/11 · 부분 5 | 3/11 · 부분 5 | 0/1 · 부분 1 | [NR-16](#nr-16) |
+| [화면·메뉴·작업 창·단축키](#화면메뉴작업-창단축키) | 30 | 3/11 · 부분 6 | 3/11 · 부분 6 | 0/1 · 부분 1 | [NR-16](#nr-16) |
 | [상태 저장·환경·선택 복원](#상태-저장환경선택-복원) | 33 | 8/21 · 부분 12 | 8/21 · 부분 12 | 0/1 | [NR-17](#nr-17) |
 | [보안·개인정보·검토·메모](#보안개인정보검토메모) | 11 | 1/1 | 1/1 | — | — |
 | [출력·변환·교정·외부 도구](#출력변환교정외부-도구) | 23 | 2/3 · 부분 1 | 2/3 · 부분 1 | — | [NR-19](#nr-19) |
@@ -58,7 +58,7 @@
 
 **rhwp-wrap과 Windows 빌드**
 
-고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. cc736ee6에서 앱의 직접 rhwp-wrap 의존과 Win32·Direct2D 런타임 경계를 확인했다. 준비 엔진 캐시 2곳의 패치 254개와 소스 2,117개를 대조했고 패치와 소스 변경을 탐지하는 통제 검사 8건이 통과했다. 실제 GUI·CLI의 PE는 05d11836에서 확인했다. [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) 1fd5fe4f의 정규 Windows 빌드·배포 패키지·설치 CLI/GUI의 해시를 대조했다. 준비 엔진 패치 254개와 로컬 실행 경계를 독립 검수에 연결했다. [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md)
+고정 입력·공개 계약·첫 HWP/HWPX 작성 시나리오 검증. 정밀 글꼴·쪽 화면 비교는 NR-05. cc736ee6에서 앱의 직접 rhwp-wrap 의존과 Win32·Direct2D 런타임 경계를 확인했다. 준비 엔진 캐시 2곳의 패치 254개와 소스 2,117개를 대조했고 패치와 소스 변경을 탐지하는 통제 검사 8건이 통과했다. 실제 GUI·CLI의 PE는 05d11836에서 확인했다. [네이티브 실행과 준비 엔진 검사](evidence/native-rust/r13-g004-native-runtime-boundary.md) 1fd5fe4f의 정규 Windows 빌드·배포 패키지·설치 CLI/GUI의 해시를 대조했다. 준비 엔진 패치 254개와 로컬 실행 경계를 독립 검수에 연결했다. [1fd5fe4f Windows 설치·복구 검사](evidence/native-rust/nr-26-1fd5fe4f-installed-recovery.md) 로컬 빌드에서 이전 준비 엔진이 남아 있어 고정 준비 절차를 다시 실행했다. 이전 산출물은 별도 디렉터리에 보존했다. 새 입력 ID 51a97fdb577378f1의 패치 254개와 준비 소스 2,117개가 통합 검증 사본과 일치했다.
 
 [Windows 래퍼 7개 검사](evidence/native-rust/nr-01-wrapper-windows.md)
 
@@ -193,7 +193,7 @@ Ctrl+F/H 일반 본문 이전·다음·한 건·모두 바꾸기, 다른 쪽 이
 
 **메뉴·문서 탭·단축키·접근성**
 
-기본 메뉴·단축키·새 문서·Undo와 현재 쪽 UI Automation에 이어 `ae5f0b50`으로 문서 탭을 통합했다. 격리 Win32에서 세 탭 클릭·양방향 Ctrl+Tab·닫기 취소와 탭별 Undo·저장·복구·UIA·TSF 분리를 검증했다. 통합 기준에서 앱 135건·편집기 라이브러리 94건·래퍼 40건 통과, 조건부 18건 제외. 패널·선택 텍스트 접근성과 별도 데스크톱의 물리 입력은 진행 중. `f52a13b6`의 로컬 통합 인계에서 일반 릴리스 및 오프라인 전체 367건이 통과했다. 26개 NR 중 4개 완료·22개 부분의 구현·실환경 잔여 항목을 별도 인계 문서에 정리했다. 후보 `4b64f6d7`에서 문서 탭의 열기·전환·닫기 상태 교환과 비활성 탭 복구를 Session으로 옮겼다. 실제 Win32 11건과 정규 릴리스가 통과했다. 최신 Win32·업무 메뉴와 합류 중. `07fc0d5e`로 문서 탭의 상태 교환과 비활성 탭 복구를 Session으로 옮겼다. 정규 릴리스와 두 형식의 실제 탭·업무·포커스·복구·AI 검증이 통과했다. 현재 편집과 업무·모델 제어 경계는 진행 중. `d6aabaf0`의 현재 문서 파일 세션이 열기·저장·새 이름 저장 후 바인딩과 보기 상태를 담당한다. 두 형식과 다중 탭, 복구, TSF 포커스, 기관 전송 정책의 회귀를 확인했다. 업무·채팅 전환과 모델 요청 조정 분리는 남았다. `71416e84`에서 업무 저장소와 활성 채팅 선택·업무 전환을 WorkspaceSession에 이관했다. 실제 Windows 활동 전환과 업무 격리·오래된 승인 거절을 확인했다. 모델 요청 수명 경계 분리는 남았다. [업무 세션](evidence/native-rust/nr-16-r12-workspace-session.md) `8f354f30`에서 모델 요청·취소·완료 및 편집 검토 식별자를 ModelSession으로 옮겼다. 기관 정책·자료 범위·동일 형식 사전 검사 회귀가 통과했다. 승인 UI와 문서 적용 호출의 분리가 남았다. [모델 요청 세션](evidence/native-rust/nr-16-r12-model-session.md) `dc13e2df`의 승인 적용 컨트롤러에서 현재 대상·문서 버전·선택·승인 식별자를 확인한다. 같은 형식 사본과 디스크 원본 검사, Win32 UI·포커스 회귀를 보존했다. 전송·자격증명·자료 모달의 추가 분리는 남았다. [승인 적용 경계](evidence/native-rust/nr-16-r12-agent-edit-controller.md) `86ca45ae`에서 연결 폴더와 임시 자료의 검토 대상 확정·취소·업무 상태와 원본 검사를 분리했다. PDF·Office·본문 첨부와 N045 승인 순서를 통과했다. [참고 자료 승인 경계](evidence/native-rust/nr-16-r12-reference-approval.md) `1a8e9cd7`의 읽기 전용 채팅 기록 패널은 드래그·키보드·기본값 복귀와 재시작 너비를 보존한다. 문서 캐럿·탭·TSF 및 기존 업무 모달을 통합 검증했다. [채팅 패널 너비](evidence/native-rust/nr-16-g013-native-chat-pane.md) `d4125dfa`에서 문서 집중 보기로 채팅 기록 패널을 숨기고 해제하면 원래 표시 상태와 너비가 돌아온다. 양형식에서 탭·F6·TSF와 재시작을 검증했다. [집중 보기](evidence/native-rust/nr-16-g015-native-document-focus.md) `3af018a7`에서 Enter로 모델 전송 확인을 열고 Shift+Enter로 줄을 바꾼다. 합성 조합 확정 Enter, 명시 승인·취소·진행·오류를 실제 격리 Windows에서 검증했다. [모델 입력 키](evidence/native-rust/nr-16-g017-native-prompt-keys.md) `a30a5dab`에서 지원 표 계산·채우기와 용지 설정의 성공·무변경·취소·지원 밖 상태를 각각 표시한다. 두 형식 Win32에서 미등록 Agent와 외부 변경 거절 시 문서·이력을 보존했다. [실제 명령 판정](evidence/native-rust/nr-16-g018-native-command-verdicts.md)
+기본 메뉴·단축키·새 문서·Undo와 현재 쪽 UI Automation에 이어 `ae5f0b50`으로 문서 탭을 통합했다. 격리 Win32에서 세 탭 클릭·양방향 Ctrl+Tab·닫기 취소와 탭별 Undo·저장·복구·UIA·TSF 분리를 검증했다. 통합 기준에서 앱 135건·편집기 라이브러리 94건·래퍼 40건 통과, 조건부 18건 제외. 패널·선택 텍스트 접근성과 별도 데스크톱의 물리 입력은 진행 중. `f52a13b6`의 로컬 통합 인계에서 일반 릴리스 및 오프라인 전체 367건이 통과했다. 26개 NR 중 4개 완료·22개 부분의 구현·실환경 잔여 항목을 별도 인계 문서에 정리했다. 후보 `4b64f6d7`에서 문서 탭의 열기·전환·닫기 상태 교환과 비활성 탭 복구를 Session으로 옮겼다. 실제 Win32 11건과 정규 릴리스가 통과했다. 최신 Win32·업무 메뉴와 합류 중. `07fc0d5e`로 문서 탭의 상태 교환과 비활성 탭 복구를 Session으로 옮겼다. 정규 릴리스와 두 형식의 실제 탭·업무·포커스·복구·AI 검증이 통과했다. 현재 편집과 업무·모델 제어 경계는 진행 중. `d6aabaf0`의 현재 문서 파일 세션이 열기·저장·새 이름 저장 후 바인딩과 보기 상태를 담당한다. 두 형식과 다중 탭, 복구, TSF 포커스, 기관 전송 정책의 회귀를 확인했다. 업무·채팅 전환과 모델 요청 조정 분리는 남았다. `71416e84`에서 업무 저장소와 활성 채팅 선택·업무 전환을 WorkspaceSession에 이관했다. 실제 Windows 활동 전환과 업무 격리·오래된 승인 거절을 확인했다. 모델 요청 수명 경계 분리는 남았다. [업무 세션](evidence/native-rust/nr-16-r12-workspace-session.md) `8f354f30`에서 모델 요청·취소·완료 및 편집 검토 식별자를 ModelSession으로 옮겼다. 기관 정책·자료 범위·동일 형식 사전 검사 회귀가 통과했다. 승인 UI와 문서 적용 호출의 분리가 남았다. [모델 요청 세션](evidence/native-rust/nr-16-r12-model-session.md) `dc13e2df`의 승인 적용 컨트롤러에서 현재 대상·문서 버전·선택·승인 식별자를 확인한다. 같은 형식 사본과 디스크 원본 검사, Win32 UI·포커스 회귀를 보존했다. 전송·자격증명·자료 모달의 추가 분리는 남았다. [승인 적용 경계](evidence/native-rust/nr-16-r12-agent-edit-controller.md) `86ca45ae`에서 연결 폴더와 임시 자료의 검토 대상 확정·취소·업무 상태와 원본 검사를 분리했다. PDF·Office·본문 첨부와 N045 승인 순서를 통과했다. [참고 자료 승인 경계](evidence/native-rust/nr-16-r12-reference-approval.md) `1a8e9cd7`의 읽기 전용 채팅 기록 패널은 드래그·키보드·기본값 복귀와 재시작 너비를 보존한다. 문서 캐럿·탭·TSF 및 기존 업무 모달을 통합 검증했다. [채팅 패널 너비](evidence/native-rust/nr-16-g013-native-chat-pane.md) `d4125dfa`에서 문서 집중 보기로 채팅 기록 패널을 숨기고 해제하면 원래 표시 상태와 너비가 돌아온다. 양형식에서 탭·F6·TSF와 재시작을 검증했다. [집중 보기](evidence/native-rust/nr-16-g015-native-document-focus.md) `3af018a7`에서 Enter로 모델 전송 확인을 열고 Shift+Enter로 줄을 바꾼다. 합성 조합 확정 Enter, 명시 승인·취소·진행·오류를 실제 격리 Windows에서 검증했다. [모델 입력 키](evidence/native-rust/nr-16-g017-native-prompt-keys.md) `a30a5dab`에서 지원 표 계산·채우기와 용지 설정의 성공·무변경·취소·지원 밖 상태를 각각 표시한다. 두 형식 Win32에서 미등록 Agent와 외부 변경 거절 시 문서·이력을 보존했다. [실제 명령 판정](evidence/native-rust/nr-16-g018-native-command-verdicts.md) 업무 창에서 채팅과 현재 업무의 연결 루트 목록의 높이를 드래그·방향키·Home/End로 조절한다. 격리 Windows 2건에서 스크롤·선택·포커스, 크기 제한과 업무 분리를 확인했다. 다시 열면 기본 높이로 시작하며 연결 폴더의 하위 경로는 기존 폴더 창에서 연다. 실기기 DPI와 스크린리더는 대기. [정규 업무 창 분할 조절](evidence/native-rust/nr-16-g014-workspace-folder-split.md)
 
 [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) · [Windows UI Automation 현재 쪽](../apps/editor-native/.dosa/accessibility.md) · [Windows 문서 탭](../apps/editor-native/.dosa/document_tabs.md)
 
@@ -563,7 +563,7 @@ A4 세로 모아보기와 선택 프린터 영역의 2·4쪽 스풀 경로. 실�
 | --- | --- | --- | --- | --- | --- |
 | [G012](<features/12-ui-and-shortcuts.md#g012>) 앱과 편집기의 중복 메뉴 통합 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 네이티브 메뉴·새 문서](evidence/native-rust/nr-16-window-menu.md) |
 | [G013](<features/12-ui-and-shortcuts.md#g013>) 채팅·문서 사이 가변 너비 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g013-native-chat-pane.md) |
-| [G014](<features/12-ui-and-shortcuts.md#g014>) 채팅 목록·폴더 트리 사이 가변 높이 | [NR-16](#nr-16) | ☐ 계획 | ☐ 미검증 | — | — |
+| [G014](<features/12-ui-and-shortcuts.md#g014>) 채팅 목록·폴더 트리 사이 가변 높이 | [NR-16](#nr-16) | ◐ 진행 | ◐ 부분 | — | [정규 업무 창 분할 조절](evidence/native-rust/nr-16-g014-workspace-folder-split.md) |
 | [G015](<features/12-ui-and-shortcuts.md#g015>) 문서 집중 보기·패널 복원 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g015-native-document-focus.md) |
 | [G016](<features/12-ui-and-shortcuts.md#g016>) 문서 탭 순환과 활성 탭 소유 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 문서 탭과 독립 상태](../apps/editor-native/.dosa/document_tabs.md) |
 | [G017](<features/12-ui-and-shortcuts.md#g017>) 채팅 Enter 전송·Shift+Enter 줄바꿈 | [NR-16](#nr-16) | ☑ 완료 | ☑ 완료 | — | [Windows 구현 및 검증](evidence/native-rust/nr-16-g017-native-prompt-keys.md) |

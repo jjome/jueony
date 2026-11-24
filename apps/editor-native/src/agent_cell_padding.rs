@@ -4,12 +4,12 @@ use jueony_editor_native::{CellPadding, DocumentFormat, DocumentVersion, Jueony}
 use super::agent_cell_width::{Selection, sizes};
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
-struct CellPaddingReview {
+pub(crate) struct CellPaddingReview {
     owner: SplitPrimaryTarget,
     units: [i16; 4],
 }
 
-struct ApprovedCellPadding(CellPaddingReview);
+pub(crate) struct ApprovedCellPadding(CellPaddingReview);
 
 fn padding(editor: &Jueony, selection: Selection) -> Result<[CellPadding; 4], AgentEditError> {
     let read = |row, column| editor.table_cell_padding(selection.version,
@@ -18,7 +18,7 @@ fn padding(editor: &Jueony, selection: Selection) -> Result<[CellPadding; 4], Ag
 }
 
 impl CellPaddingReview {
-    fn prepare(editor: &Jueony, selection: Selection, units: [i16; 4]) -> Result<(Self, AgentReviewText), AgentEditError> {
+    pub(crate) fn prepare(editor: &Jueony, selection: Selection, units: [i16; 4]) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         if format != DocumentFormat::Hwpx {
             return Err(AgentEditError::ProtectedRange);
@@ -57,13 +57,13 @@ impl CellPaddingReview {
         Ok((Self { owner, units }, AgentReviewText { before, after: describe("셀 지정", units), changed: 1 }))
     }
 
-    fn approve(self) -> ApprovedCellPadding {
+    pub(crate) fn approve(self) -> ApprovedCellPadding {
         ApprovedCellPadding(self)
     }
 }
 
 impl ApprovedCellPadding {
-    fn apply(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+    pub(crate) fn apply(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         self.0.owner.verify(editor, version, page, Some(cell), format)?;
         editor.set_table_cell_padding(version, cell, Some(self.0.units)).map_err(document_error)

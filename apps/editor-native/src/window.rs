@@ -62,6 +62,8 @@ mod window_paragraph_tabs;
 mod window_body_font;
 #[path = "window_table_calculation.rs"]
 mod window_table_calculation;
+#[path = "window_table_pagination.rs"]
+mod window_table_pagination;
 #[path = "window_body_style.rs"]
 mod window_body_style;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -178,6 +180,7 @@ enum FileCommand {
     Save,
     SaveNew,
     PageSetup,
+    AllSectionsPageSetup,
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
@@ -363,7 +366,9 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message) {
+                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                        || window.state.route_picture_properties_key(window.hwnd, &message)
+                    {
                         continue;
                     }
                     let _ = TranslateMessage(&message);
@@ -613,6 +618,7 @@ impl WindowState {
             MenuCommand::Save => self.run_file_command(hwnd, FileCommand::Save),
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
+            MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
@@ -632,6 +638,7 @@ impl WindowState {
             MenuCommand::MergeTableCells => self.run_table_span_command(hwnd, |preview| preview.edit_table_span(false)),
             MenuCommand::FillTableFormulas => self.run_table_formula_fill(hwnd),
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
+            MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -1077,6 +1084,21 @@ impl WindowState {
     fn detach_tsf(&self) {
         let session = self.tsf.try_borrow_mut().ok().and_then(|mut stored| stored.take());
         drop(session);
+    }
+
+    fn route_picture_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
+        if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
+            || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
+            || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
+            || unsafe { GetFocus() } != hwnd
+        {
+            return false;
+        }
+        let selected = self.preview.try_borrow().is_ok_and(|preview| preview.picture_selection_bounds().is_some());
+        if selected && message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, FileCommand::ResizePicture);
+        }
+        selected
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
@@ -1720,6 +1742,7 @@ impl WindowState {
             command.set_available(menu, date_available);
         }
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
+        MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         true
     }
 
@@ -1869,6 +1892,7 @@ impl WindowState {
             FileCommand::Save => { self.save_file(hwnd, false); }
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
+            FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
@@ -2595,7 +2619,11 @@ impl WindowState {
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    review.approve().save_new_file(output).map_err(file_error_message)?;
+                    let saved = review.approve().save_new_file(output).map_err(file_error_message)?;
+                    if !self.create_document_tab(hwnd, Some(saved.path)) {
+                        return Ok(Some("업무 양식 사본을 저장했습니다. 새 탭에서 열지 못했습니다."));
+                    }
+                    self.record_recent_document(hwnd);
                     Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
                 MacroLibraryAction::Delete(index) => {
@@ -2676,11 +2704,14 @@ impl WindowState {
     }
 
     fn new_document(&self, hwnd: HWND) {
+        let Ok(defaults) = self.new_document_defaults() else {
+            return self.set_notice(hwnd, "새 문서 기본값을 읽을 수 없습니다.");
+        };
         if !self.confirm_document_change(hwnd) {
             return;
         }
         self.persist_document_view();
-        let result = self.preview.borrow_mut().new_document();
+        let result = self.preview.borrow_mut().new_document_with_defaults(defaults);
         match result {
             Ok(()) => {
                 self.document_view.take();
@@ -2690,6 +2721,15 @@ impl WindowState {
             }
             Err(error) => show_file_error(hwnd, &format!("새 문서를 만들 수 없습니다. {error:?}")),
         }
+    }
+
+    fn new_document_defaults(&self) -> std::result::Result<
+        jueony_editor_native::view_preferences::NewDocumentDefaults, Box<dyn std::error::Error>,
+    > {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(Default::default()) };
+        let Some(directory) = profile.existing()? else { return Ok(Default::default()) };
+        Ok(ViewPreferencesStore::open(&directory)?.load_new_document_defaults()?)
     }
 
     fn load_view_profile(&self, profile: ProfileDirectory) {
@@ -4269,3 +4309,6 @@ mod tests {
         }
     }
 }
+
+#[path = "window_page_setup_scope.rs"]
+mod window_page_setup_scope;

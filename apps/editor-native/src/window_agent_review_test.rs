@@ -2,22 +2,24 @@ use super::*;
 use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
 use windows::Win32::UI::Input::KeyboardAndMouse::{IsWindowEnabled, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_ENABLEDPOPUP, GW_OWNER, GetWindow, IDOK, WM_QUIT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, GetWindowTextLengthW, GetWindowTextW,
+    IDOK, WM_QUIT, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
 };
 
 #[derive(Clone, Copy, Debug)]
-enum Scenario { Escape, Close, Stale, Apply, OwnerClose }
+enum Scenario { Escape, Close, Long, Stale, Apply, OwnerClose }
 
 thread_local! {
     static DRIVER: Cell<Option<(Scenario, u16)>> = const { Cell::new(None) };
     static SENT: Cell<bool> = const { Cell::new(false) };
+    static COMPARED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_agent_review_queue_integration() {
     on_test_desktop("AgentReviewQueue", |_| {
-        for scenario in [Scenario::Escape, Scenario::Close, Scenario::Stale, Scenario::Apply, Scenario::OwnerClose] {
+        for scenario in [Scenario::Escape, Scenario::Close, Scenario::Long, Scenario::Stale, Scenario::Apply, Scenario::OwnerClose] {
             exercise(scenario);
             let mut message = MSG::default();
             unsafe { let _ = PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE); }
@@ -43,9 +45,37 @@ fn exercise(scenario: Scenario) {
     std::fs::write(&input, &original).unwrap();
     state.open_document_path(owner, input.clone());
     for _ in 0..4 {
-        shortcut(state, owner, VK_RIGHT.0, false, true);
+        state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
     }
     let ranges = vec![TextRange { paragraph, bytes: 0..2 }, TextRange { paragraph, bytes: 2..4 }];
+    if matches!(scenario, Scenario::Escape) {
+        let stale = state.preview.borrow().capture_agent_tool_review(Some(ranges.clone())).unwrap();
+        state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, false);
+        state.review_agent_tools(owner, stale, vec![AgentToolCall {
+            id: "stale".into(), name: REPLACE_BODY_TOOL.into(), slot: 0, replacement: "표시되면 안 되는 값".into(),
+        }]);
+        assert_eq!(state.preview.borrow().notice(), Some("응답을 기다리는 동안 선택 범위가 바뀌어 이 제안을 표시할 수 없습니다."));
+        assert!(state.agent_review.borrow().is_none());
+        for _ in 0..4 {
+            state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
+        }
+        for (slot, replacement, expected) in [
+            (0, "AB".to_owned(), "변경 전과 변경 후가 같습니다."),
+            (2, "비허용 응답의 내용".to_owned(), "요청한 도구 대상이 검토 범위를 벗어났습니다."),
+            (0, "x".repeat(2 * 1024 * 1024), "입력 내용을 대화상자에서 확인할 수 없습니다."),
+        ] {
+            let review = state.preview.borrow().capture_agent_tool_review(Some(ranges.clone())).unwrap();
+            let version = review.version();
+            state.review_agent_tools(owner, review, vec![AgentToolCall {
+                id: "synthetic".into(), name: REPLACE_BODY_TOOL.into(), slot, replacement,
+            }]);
+            assert!(state.agent_review.borrow().is_none());
+            assert_eq!(state.preview.borrow().notice(), Some(expected));
+            assert!(state.preview.borrow().is_current_version(version));
+            let mut event = MSG::default();
+            assert!(!unsafe { PeekMessageW(&mut event, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool());
+        }
+    }
     let review = state.preview.borrow().capture_agent_tool_review(Some(ranges)).unwrap();
     let version = review.version();
     let field = unsafe {
@@ -59,13 +89,17 @@ fn exercise(scenario: Scenario) {
     }
     DRIVER.set(Some((scenario, 0)));
     SENT.set(false);
+    COMPARED.set(false);
     assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive)) }, 0);
     // This is the same response entry point used by the Rewrite menu after the model job finishes.
-    state.review_agent_tools(owner, review, ["한글", "변경"].into_iter().enumerate().map(|(slot, value)| AgentToolCall {
-        id: format!("synthetic_{slot}"), name: REPLACE_BODY_TOOL.into(), slot, replacement: value.into(),
+    let first = if matches!(scenario, Scenario::Long) { "가".repeat(10_000) + "끝" } else { "한글".into() };
+    let second = if matches!(scenario, Scenario::Escape) { "CD" } else { "변경" };
+    state.review_agent_tools(owner, review, [first, second.into()].into_iter().enumerate().map(|(slot, replacement)| AgentToolCall {
+        id: format!("synthetic_{slot}"), name: REPLACE_BODY_TOOL.into(), slot, replacement,
     }).collect());
     let _ = unsafe { KillTimer(Some(owner), 127) };
     assert!(SENT.get(), "{scenario:?}: no modal action was delivered");
+    assert!(COMPARED.get(), "{scenario:?}: modal clipped or displayed incorrect comparison details");
     assert!(unsafe { IsWindowEnabled(owner) }.as_bool());
     assert_eq!(unsafe { GetFocus() }, field, "{scenario:?}: previous focus was not restored");
     assert!(state.preview.borrow().is_current_version(version));
@@ -77,7 +111,7 @@ fn exercise(scenario: Scenario) {
     assert_eq!(state.agent_review.borrow().is_some(), confirmed);
     let text = || state.preview.borrow().text_snapshot().unwrap().text.to_owned();
     match scenario {
-        Scenario::Escape | Scenario::Close => assert_eq!(text(), "ABCD"),
+        Scenario::Escape | Scenario::Close | Scenario::Long => assert_eq!(text(), "ABCD"),
         Scenario::Stale => {
             // A manual Windows character message is processed before the deferred reply.
             unsafe { SendMessageW(owner, WM_CHAR, Some(WPARAM('X' as usize)), Some(LPARAM(1))) };
@@ -135,13 +169,28 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
     DRIVER.set(None);
     unsafe {
         let _ = KillTimer(Some(owner), timer);
+        let mixed = matches!(scenario, Scenario::Escape);
+        let first = if matches!(scenario, Scenario::Long) { "가".repeat(10_000) + "끝" } else { "한글".into() };
+        let second = if mixed { "CD" } else { "변경" };
+        let summary = if mixed { "검토 대상 2개 · 변경 1개 · 미변경 1개" } else { "검토 대상 2개 · 변경 2개 · 미변경 0개" };
+        let operation = if mixed { "미변경" } else { "교체" };
+        let count = first.chars().count();
+        COMPARED.set([(108, "AB", "CD"), (109, first.as_str(), second)].into_iter().all(|(id, first, second)| {
+            let Ok(control) = GetDlgItem(Some(dialog), id) else { return false };
+            let mut buffer = vec![0; GetWindowTextLengthW(control).max(0) as usize + 1];
+            let length = GetWindowTextW(control, &mut buffer).max(0) as usize;
+            let text = String::from_utf16_lossy(&buffer[..length]);
+            text.starts_with(summary)
+                && text.contains(&format!("본문 · 구역 1 · 문단 1 · 원본 UTF-8 0–2 · 교체 (2 → {count}자)\r\n{first}"))
+                && text.ends_with(&format!("본문 · 구역 1 · 문단 1 · 원본 UTF-8 2–4 · {operation} (2 → 2자)\r\n{second}"))
+        }));
         match scenario {
             Scenario::Escape => {
                 let message = MSG { hwnd: GetFocus(), message: WM_KEYDOWN, wParam: WPARAM(VK_ESCAPE.0.into()), ..Default::default() };
                 SENT.set(IsDialogMessageW(dialog, &message).as_bool());
                 if !SENT.get() { SendMessageW(dialog, WM_CLOSE, None, None); }
             }
-            Scenario::Close => {
+            Scenario::Close | Scenario::Long => {
                 SendMessageW(dialog, WM_CLOSE, None, None);
                 SENT.set(true);
             }

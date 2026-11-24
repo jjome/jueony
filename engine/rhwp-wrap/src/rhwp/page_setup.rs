@@ -20,40 +20,59 @@ impl EngineDocument {
         index: usize,
         setup: SectionPageSetup,
     ) -> Result<bool, PageSetupError> {
+        self.set_page_setup_for_indices(index..=index, setup)
+    }
+
+    pub(crate) fn set_all_section_page_setup(
+        &mut self, setup: SectionPageSetup,
+    ) -> Result<bool, PageSetupError> {
+        self.set_page_setup_for_indices(0..self.core.document().sections.len(), setup)
+    }
+
+    fn set_page_setup_for_indices(
+        &mut self, indices: impl IntoIterator<Item = usize>, setup: SectionPageSetup,
+    ) -> Result<bool, PageSetupError> {
         let document = self.core.document();
-        let original = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
-        let current = read_page_setup(&original.section_def.page_def);
-        if current == setup {
+        let mut plans = Vec::new();
+        for index in indices {
+            let original = document.sections.get(index).ok_or(PageSetupError::SectionNotFound)?;
+            let current = read_page_setup(&original.section_def.page_def);
+            if current == setup {
+                continue;
+            }
+            if !valid_geometry(setup) {
+                return Err(PageSetupError::InvalidGeometry);
+            }
+            if !valid_geometry(current) || !supports_page_edit(original) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            let mut expected = copy_section_model(original);
+            if !raw_section_can_rebuild(original, &expected) {
+                return Err(PageSetupError::UnsupportedContent);
+            }
+            let old_width = PageAreas::from_page_def(&original.section_def.page_def).body_area.width();
+            let json = apply_expected_setup(&mut expected, setup);
+            let new_width = PageAreas::from_page_def(&expected.section_def.page_def).body_area.width();
+            plans.push((index, expected, json, old_width != new_width));
+        }
+        if plans.is_empty() {
             return Ok(false);
         }
-        if !valid_geometry(setup) {
-            return Err(PageSetupError::InvalidGeometry);
-        }
-        if !valid_geometry(current) || !supports_page_edit(original) {
-            return Err(PageSetupError::UnsupportedContent);
-        }
 
-        let mut expected = copy_section_model(original);
-        // The native setter invalidates the original BodyText stream. Refuse
-        // to drop any original binary data the current writer cannot reproduce.
-        if !raw_section_can_rebuild(original, &expected) {
-            return Err(PageSetupError::UnsupportedContent);
-        }
-        let old_wrap_width = PageAreas::from_page_def(&original.section_def.page_def).body_area.width();
-        let json = apply_expected_setup(&mut expected, setup);
-        let new_wrap_width = PageAreas::from_page_def(&expected.section_def.page_def).body_area.width();
-        let neighbors = other_section_state(document, index);
         let resources = document_resource_state(document);
-
         self.atomic_edit(|core| {
-            core.set_page_def_native(index, &json).map_err(|_| EditDocumentError::EditFailed)?;
-            let document = core.document();
-            let updated = document.sections.get(index).ok_or(EditDocumentError::EditFailed)?;
-            if !matches_updated_section(expected, updated, old_wrap_width != new_wrap_width)
-                || other_section_state(document, index) != neighbors
-                || document_resource_state(document) != resources
-            {
-                return Err(EditDocumentError::EditFailed);
+            let failed = EditDocumentError::EditFailed;
+            for (index, expected, json, width_changed) in plans {
+                let neighbors = other_section_state(core.document(), index);
+                core.set_page_def_native(index, &json).map_err(|_| failed)?;
+                let document = core.document();
+                let current = document.sections.get(index).ok_or(failed)?;
+                if !matches_updated_section(expected, current, width_changed)
+                    || other_section_state(document, index) != neighbors
+                    || document_resource_state(document) != resources
+                {
+                    return Err(failed);
+                }
             }
             Ok(())
         }).map_err(|error| match error {

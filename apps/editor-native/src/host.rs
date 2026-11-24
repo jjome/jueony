@@ -63,6 +63,16 @@ impl Host {
         self.register(Editing::create)
     }
 
+    pub(crate) fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.register(|editing, id| {
+            let document = rhwp_wrap::new_document_with_defaults(paper.map(crate::adapters::engine_page_setup), font_ids)
+                .map_err(|_| DocumentError::InvalidRange)?;
+            editing.create_from(id, document)
+        })
+    }
+
     pub(crate) fn paragraph_tabs(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<ParagraphTabs, DocumentError> {
         self.editing.paragraph_tabs(self.current_document(version)?, paragraph)
     }
@@ -524,6 +534,15 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.editing.table_pagination(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_pagination(doc, version, table, options)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -784,6 +803,15 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_page_setup(doc, version, section, setup)
+    }
+
+    pub(crate) fn set_all_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_all_section_page_setup(doc, version, setup)
     }
 
     pub(crate) fn pdf_bytes(&self, version: DocumentVersion, pages: Range<u32>) -> Result<Vec<u8>, DocumentError> {

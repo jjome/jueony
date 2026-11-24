@@ -379,7 +379,7 @@ fn app_page_setup(setup: rhwp_wrap::SectionPageSetup) -> SectionPageSetup {
     }
 }
 
-fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
+pub(crate) fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
     let margins = setup.margins;
     rhwp_wrap::SectionPageSetup {
         paper_width: rhwp_wrap::PageLength(setup.paper_width.0),
@@ -397,6 +397,15 @@ fn engine_page_setup(setup: SectionPageSetup) -> rhwp_wrap::SectionPageSetup {
             footer: rhwp_wrap::PageLength(margins.footer.0),
             gutter: rhwp_wrap::PageLength(margins.gutter.0),
         },
+    }
+}
+
+fn table_pagination_error(error: rhwp_wrap::TableStructureError) -> DocumentError {
+    use rhwp_wrap::TableStructureError::*;
+    match error {
+        TableNotFound | InvalidRowIndex => DocumentError::InvalidRange,
+        UnsupportedContent => DocumentError::Unsupported,
+        UpdateFailed | RecoveryFailed => DocumentError::EngineFailure,
     }
 }
 
@@ -638,6 +647,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_pagination(&self, document: &Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        document.table_pagination(engine_table(table)).map_err(table_pagination_error)
+    }
+
+    fn set_table_pagination(&self, document: &mut Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError> {
+        document.set_table_pagination(engine_table(table), options).map_err(table_pagination_error)
+    }
+
     fn can_edit_table_span(&self, document: &Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool {
         use crate::model::TableSpanEdit;
 
@@ -764,6 +781,14 @@ impl DocumentEngine for RhwpWrap {
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError> {
         document.set_section_page_setup(section, engine_page_setup(setup)).map_err(page_setup_error)
+    }
+
+    fn set_all_section_page_setup(
+        &self,
+        document: &mut Document,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        document.set_all_section_page_setup(engine_page_setup(setup)).map_err(page_setup_error)
     }
 
     fn create(&self) -> Result<Document, DocumentError> {

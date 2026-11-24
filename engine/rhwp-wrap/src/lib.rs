@@ -1048,6 +1048,20 @@ pub fn new_document(settings: NewDocument) -> Result<Document, CreateDocumentErr
     Ok(Document { inner })
 }
 
+/// Creates a blank document with optional page setup and existing template font IDs.
+pub fn new_document_with_defaults(
+    paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+) -> Result<Document, CreateDocumentError> {
+    let mut document = new_document(NewDocument::default())?;
+    if let Some(paper) = paper {
+        document.set_section_page_setup(0, paper).map_err(|_| CreateDocumentError)?;
+    }
+    if let Some(font_ids) = font_ids {
+        document.inner.initialize_blank_fonts(font_ids)?;
+    }
+    Ok(document)
+}
+
 pub fn open_document(bytes: &[u8]) -> Result<Document, OpenDocumentError> {
     let inner = rhwp::EngineDocument::open(bytes)?;
     Ok(Document { inner })
@@ -1758,6 +1772,11 @@ impl Document {
         &mut self, section: usize, color: Option<[u8; 3]>,
     ) -> Result<bool, PageSetupError> {
         self.inner.set_section_solid_background(section, color)
+    }
+
+    /// Applies one page setup atomically to every section that needs a change.
+    pub fn set_all_section_page_setup(&mut self, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
+        self.inner.set_all_section_page_setup(setup)
     }
 
     /// Replace the page setup of one supported body section. Returns true when

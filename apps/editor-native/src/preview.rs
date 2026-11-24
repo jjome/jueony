@@ -40,6 +40,8 @@ use crate::text_store::ParagraphSnapshot;
 
 #[path = "preview_table_calculation.rs"]
 mod table_calculation;
+#[path = "preview_table_pagination.rs"]
+mod table_pagination;
 pub(crate) use table_calculation::CalculationFormat;
 
 
@@ -162,8 +164,14 @@ pub(crate) struct TableFillPreview {
 
 impl Preview {
     pub fn new() -> Result<Self, DocumentError> {
+        Self::new_with_defaults(Default::default())
+    }
+
+    pub(crate) fn new_with_defaults(
+        defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
+    ) -> Result<Self, DocumentError> {
         let mut editor = open();
-        let version = editor.create_document()?;
+        let version = editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
         let page = first_page(&editor, version)?;
         Ok(Self {
             formatting_owner: Arc::new(()),
@@ -316,6 +324,20 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let updated = self.editor.set_section_page_setup(version, section, setup)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_all_section_page_setup(
+        &mut self, version: DocumentVersion, section: usize, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.active_section() != section {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_all_section_page_setup(version, setup)?;
         if updated == version {
             return Ok(false);
         }
@@ -2050,6 +2072,10 @@ impl Preview {
         Ok(self.selected_bytes()?.map(|bytes| TextRange { paragraph: self.caret.paragraph, bytes }))
     }
 
+    pub(crate) fn matches_agent_review_selection(&self, review: &WindowAgentReview) -> bool {
+        review.matches_selection(&self.editor, self.agent_selection().ok().flatten().as_ref())
+    }
+
     pub(crate) fn capture_agent_tool_review(
         &self, slots: Option<Vec<TextRange>>,
     ) -> Result<WindowAgentReview, AgentToolPortError> {
@@ -2143,7 +2169,13 @@ impl Preview {
 
     /// The UI asks about unsaved changes before attempting to replace the current view.
     pub fn new_document(&mut self) -> Result<(), DocumentError> {
-        let version = self.editor.create_document()?;
+        self.new_document_with_defaults(Default::default())
+    }
+
+    pub(crate) fn new_document_with_defaults(
+        &mut self, defaults: jueony_editor_native::view_preferences::NewDocumentDefaults,
+    ) -> Result<(), DocumentError> {
+        let version = self.editor.create_document_with_defaults(defaults.paper, defaults.font_ids)?;
         self.activate_document(version)?;
         self.saved_version = Some(version);
         self.file = None;

@@ -427,6 +427,9 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_pagination(&self, document: &Self::Document, table: TableAddress) -> Result<crate::TablePagination, DocumentError>;
+    fn set_table_pagination(&self, document: &mut Self::Document, table: TableAddress, options: crate::TablePagination) -> Result<(), DocumentError>;
+
     fn can_edit_table_span(&self, document: &Self::Document, table: TableAddress, edit: crate::model::TableSpanEdit) -> bool;
 
     /// Apply one table-span transaction. Errors preserve the document.
@@ -527,6 +530,12 @@ pub(crate) trait DocumentEngine {
         &self,
         document: &mut Self::Document,
         section: usize,
+        setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_all_section_page_setup(
+        &self,
+        document: &mut Self::Document,
         setup: SectionPageSetup,
     ) -> Result<bool, DocumentError>;
 

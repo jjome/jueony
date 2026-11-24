@@ -211,8 +211,12 @@ impl<E: DocumentEngine> Editing<E> {
     }
 
     pub(crate) fn create(&self, id: DocumentId) -> Result<EngineDocument<E>, DocumentError> {
+        self.create_from(id, self.engine.create()?)
+    }
+
+    pub(crate) fn create_from(&self, id: DocumentId, document: E::Document) -> Result<EngineDocument<E>, DocumentError> {
         Ok(OpenDocument {
-            document: self.engine.create()?,
+            document,
             version: DocumentVersion::initial(id),
             history: History::new(),
         })
@@ -779,6 +783,24 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
+    pub(crate) fn table_pagination(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.engine.table_pagination(&document.document, table)
+    }
+
+    pub(crate) fn set_table_pagination(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        table: TableAddress, options: crate::TablePagination,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_pagination(document, table)? == options {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_pagination(document, table, options))?;
+        Ok(version)
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, document: &EngineDocument<E>, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -1058,6 +1080,21 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn set_all_section_page_setup(
+        &self,
+        document: &mut EngineDocument<E>,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_all_section_page_setup(document, setup)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn pdf(
         &self,
         document: &EngineDocument<E>,
@@ -1226,6 +1263,10 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn set_all_section_page_setup(&self, _: &mut String, _: SectionPageSetup) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn create(&self) -> Result<String, DocumentError> {
             Ok(String::new())
         }
@@ -1372,6 +1413,14 @@ mod tests {
         ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError> {
             Err(DocumentError::Unsupported)
         }
+        fn table_pagination(&self, _: &String, _: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_table_pagination(&self, _: &mut String, _: TableAddress, _: crate::TablePagination) -> Result<(), DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn can_edit_table_span(&self, _: &String, _: TableAddress, _: crate::model::TableSpanEdit) -> bool { false }
 
         fn edit_table_span(

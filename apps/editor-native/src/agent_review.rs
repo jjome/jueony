@@ -347,6 +347,7 @@ impl fmt::Display for AgentToolPortError {
 pub(crate) struct WindowAgentReview {
     port: AgentToolPort,
     round: AgentToolRound,
+    editor: Arc<()>,
     version: DocumentVersion,
     selection: TextRange,
     slots: Vec<TextRange>,
@@ -354,10 +355,21 @@ pub(crate) struct WindowAgentReview {
     caret_byte: usize,
 }
 
+pub(crate) struct AgentReviewText {
+    pub(crate) before: String,
+    pub(crate) after: String,
+    pub(crate) changed: usize,
+}
+
 impl WindowAgentReview {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, selection: TextRange, slots: Option<Vec<TextRange>>,
     ) -> Result<Self, AgentToolPortError> {
+        let tables = editor.tables(version, selection.paragraph).map_err(document_error)
+            .map_err(AgentToolPortError::Edit)?;
+        if !tables.is_empty() {
+            return Err(AgentToolPortError::Edit(AgentEditError::ProtectedRange));
+        }
         let text = AgentEditCapture::capture(editor, version, selection.clone())
             .map_err(AgentToolPortError::Edit)?.before;
         let slots = slots.unwrap_or_else(|| vec![selection.clone()]);
@@ -369,7 +381,7 @@ impl WindowAgentReview {
         let mut port = AgentToolPort::default();
         let round = port.begin(editor, version, &slots)?;
         let caret_byte = selection.bytes.start;
-        Ok(Self { port, round, version, selection, slots, text, caret_byte })
+        Ok(Self { port, round, editor: editor.review_identity(), version, selection, slots, text, caret_byte })
     }
 
     pub(crate) fn selected_text(&self) -> &str {
@@ -380,59 +392,78 @@ impl WindowAgentReview {
         self.version
     }
 
+    pub(crate) fn matches_selection(&self, editor: &Jueony, selection: Option<&TextRange>) -> bool {
+        Arc::ptr_eq(&self.editor, &editor.review_identity()) && selection == Some(&self.selection)
+    }
+
     pub(crate) fn receive(
         &mut self, calls: Vec<AgentToolCall>,
-    ) -> Result<(String, String), AgentToolPortError> {
+    ) -> Result<AgentReviewText, AgentToolPortError> {
         self.port.receive(&self.round, calls)?;
         self.preview_text()
     }
 
     pub(crate) fn receive_openai_response(
         &mut self, bytes: &[u8], cancellation: &Cancellation,
-    ) -> Result<(String, String), AgentToolPortError> {
+    ) -> Result<AgentReviewText, AgentToolPortError> {
         self.port.receive_openai_response(&self.round, bytes, cancellation)?;
         self.preview_text()
     }
 
     pub(crate) fn receive_anthropic_response(
         &mut self, bytes: &[u8], cancellation: &Cancellation,
-    ) -> Result<(String, String), AgentToolPortError> {
+    ) -> Result<AgentReviewText, AgentToolPortError> {
         self.port.receive_anthropic_response(&self.round, bytes, cancellation)?;
         self.preview_text()
     }
 
     pub(crate) fn receive_gemini_response(
         &mut self, bytes: &[u8], cancellation: &Cancellation,
-    ) -> Result<(String, String), AgentToolPortError> {
+    ) -> Result<AgentReviewText, AgentToolPortError> {
         self.port.receive_gemini_response(&self.round, bytes, cancellation)?;
         self.preview_text()
     }
 
     pub(crate) fn receive_hyperclova_response(
         &mut self, bytes: &[u8], cancellation: &Cancellation,
-    ) -> Result<(String, String), AgentToolPortError> {
+    ) -> Result<AgentReviewText, AgentToolPortError> {
         self.port.receive_wire_response(&self.round, bytes, cancellation, |body, cancel| {
             HyperClovaChatCompletions::decode_body_tool_response(body, cancel).map(|call| vec![call])
         })?;
         self.preview_text()
     }
 
-    fn preview_text(&mut self) -> Result<(String, String), AgentToolPortError> {
+    fn preview_text(&mut self) -> Result<AgentReviewText, AgentToolPortError> {
         let mut before = Vec::new();
         let mut after = Vec::new();
         let previews = self.port.previews(&self.round)?;
+        let total = previews.len();
+        let mut changed = 0;
         let single = previews.len() == 1;
         for edit in previews {
             if single {
                 self.caret_byte = edit.range.bytes.start + edit.after.len();
             }
-            let location = format!("구역 {} · 문단 {} · UTF-8 {}–{}",
+            let operation = match (edit.before, edit.after) {
+                (before, after) if before == after => "미변경",
+                ("", _) => "삽입",
+                (_, "") => "삭제",
+                _ => "교체",
+            };
+            changed += usize::from(edit.before != edit.after);
+            let location = format!("본문 · 구역 {} · 문단 {} · 원본 UTF-8 {}–{} · {operation} ({} → {}자)",
                 edit.range.paragraph.section + 1, edit.range.paragraph.index + 1,
-                edit.range.bytes.start, edit.range.bytes.end);
+                edit.range.bytes.start, edit.range.bytes.end,
+                edit.before.chars().count(), edit.after.chars().count());
             before.push(format!("{location}\r\n{}", edit.before));
             after.push(format!("{location}\r\n{}", edit.after));
         }
-        Ok((before.join("\r\n\r\n"), after.join("\r\n\r\n")))
+        let summary = format!("검토 대상 {total}개 · 변경 {changed}개 · 미변경 {}개", total - changed);
+        Ok(AgentReviewText {
+            before: format!("{summary}\r\n\r\n{}", before.join("\r\n\r\n")),
+            after: format!("{summary}\r\n\r\n{}", after.join("\r\n\r\n")),
+            changed,
+        })
     }
 
     pub(crate) fn confirm(&mut self) -> Result<(), AgentToolPortError> {
@@ -1246,6 +1277,8 @@ mod tests {
             let original_tables = editor.tables(version, BODY).unwrap();
             assert_eq!(original_tables.len(), 1);
             let original_text = editor.paragraph(version, BODY).unwrap().to_owned();
+            assert!(matches!(WindowAgentReview::capture(&editor, version, range(BODY, 0..0), None),
+                Err(AgentToolPortError::Edit(AgentEditError::ProtectedRange))));
             let proposal = AgentEditCapture::capture(&editor, version, range(BODY, 0..0)).unwrap()
                 .propose("허용되지 않는 위치".to_owned()).unwrap();
             assert_eq!(proposal.approve().apply(&mut editor, version), Err(AgentEditError::ProtectedRange));

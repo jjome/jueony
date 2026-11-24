@@ -46,6 +46,12 @@ impl Jueony {
         self.host.create_document()
     }
 
+    pub fn create_document_with_defaults(
+        &mut self, paper: Option<SectionPageSetup>, font_ids: Option<[u16; 7]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.create_document_with_defaults(paper, font_ids)
+    }
+
     pub fn open_document(&mut self, bytes: &[u8]) -> Result<DocumentVersion, DocumentError> {
         self.host.open_document(bytes)
     }
@@ -486,6 +492,14 @@ impl Jueony {
     }
 
     /// Check whether the selected span can be edited.
+    pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
+        self.host.table_pagination(version, table)
+    }
+
+    pub fn set_table_pagination(&mut self, version: DocumentVersion, table: TableAddress, options: crate::TablePagination) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_pagination(version, table, options)
+    }
+
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -752,6 +766,14 @@ impl Jueony {
         setup: SectionPageSetup,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_page_setup(version, section, setup)
+    }
+
+    pub fn set_all_section_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_all_section_page_setup(version, setup)
     }
 
     /// Returns actual engine geometry for a valid body position at the current version.

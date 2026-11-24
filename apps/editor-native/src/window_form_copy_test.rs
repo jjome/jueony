@@ -77,6 +77,20 @@ fn run_menu(window: &Window, approval: Option<bool>, output: Option<(PathBuf, bo
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_business_form_menu_saves_only_approved_new_paths() {
+    const REOPEN: &str = "JUEONY_NR23_REOPEN_COPY";
+    if std::env::var_os(REOPEN).is_some() {
+        on_test_desktop("BusinessFormReopen", |_| {
+            let window = Window::create().unwrap();
+            let path = PathBuf::from(std::env::var_os(REOPEN).unwrap());
+            let profile = tempfile::tempdir().unwrap();
+            MACRO_TEST_PROFILE.set(Some(profile.path().to_owned()));
+            window.state.open_document_path(window.hwnd, path.clone());
+            let view = window.state.preview.borrow();
+            assert_eq!(view.file_path(), Some(path.as_path()));
+            assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: 검토 완료");
+        });
+        return;
+    }
     on_test_desktop("BusinessFormCopy", |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -89,6 +103,7 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
         MacroStore::open(&macros).unwrap().save(workspace, "합성 양식", "PLACEHOLDER", "${term}").unwrap();
 
         let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
         run_menu(&window, None, Some((scratch.path().join("unexpected.hwp"), true)));
         assert!(!scratch.path().join("unexpected.hwp").exists());
@@ -118,6 +133,19 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(std::fs::read(occupied).unwrap(), b"existing target");
             assert!(!target.exists());
             run_menu(&window, Some(true), Some((target.clone(), false)));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(target.as_path()));
+            window.state.close_active_tab(window.hwnd);
+            let again = scratch.path().join(format!("repeat.{ext}"));
+            run_menu(&window, Some(true), Some((again.clone(), false)));
+            assert_eq!(window.state.preview.borrow().file_path(), Some(again.as_path()));
+            window.state.close_active_tab(window.hwnd);
+            if format == DocumentFormat::Hwpx {
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "window::window_form_copy_test::native_business_form_menu_saves_only_approved_new_paths", "--ignored"])
+                    .env(REOPEN, &again)
+                    .status().unwrap();
+                assert!(result.success());
+            }
             let saved = editor.open_file(target).unwrap();
             assert!(editor.encode_document(saved, format).is_ok());
             assert_eq!(editor.paragraph(saved, paragraph).unwrap(), "상태: 검토 완료");
@@ -130,6 +158,12 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: PLACEHOLDER");
             assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
         }
+        let WorkspaceChange::WorkspaceCreated(other) = store.apply(
+            WorkspaceCommand::CreateWorkspace { name: "별도 업무" }
+        ).unwrap() else { panic!("workspace creation") };
+        store.apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+        assert!(MacroStore::open(&macros).unwrap().list(other).unwrap().is_empty());
+        assert_eq!(MacroStore::open(&macros).unwrap().list(workspace).unwrap().len(), 1);
         MACRO_TEST_PROFILE.set(None);
     });
 }

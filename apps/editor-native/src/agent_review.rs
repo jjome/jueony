@@ -1319,6 +1319,47 @@ mod tests {
     }
 
     #[test]
+    fn n018_old_approval_cannot_apply_to_reopened_or_restored_document() {
+        use jueony_editor_native::{DraftRecovery, DraftSnapshot};
+        use std::fs;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let (seed, version) = reopened_fixture(format, BODY_TEXT);
+            let bytes = seed.encode_document(version, format).unwrap();
+            fs::write(&source, &bytes).unwrap();
+            let mut original = open();
+            let before = original.open_file(source.clone()).unwrap();
+            let binding = original.view_source(before).unwrap();
+            let ranges = [selection(BODY_TEXT), range(BODY, BODY_TEXT.len()..BODY_TEXT.len())];
+            let approval = || batch(&original, before, &ranges).unwrap().approve();
+
+            let mut latest = open();
+            let reopened = latest.open_file(source.clone()).unwrap();
+            assert_eq!(reopened, before);
+            assert_eq!(latest.view_source(reopened).unwrap(), binding);
+            assert_eq!(approval().apply(&mut latest, reopened, &ranges), Err(AgentEditError::StaleDocument));
+            assert_eq!(latest.undo(reopened), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(latest.redo(reopened), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(latest.paragraph(reopened, BODY), Ok(BODY_TEXT));
+
+            let recovery = DraftRecovery::open(scratch.path()).unwrap();
+            let id = recovery.publish(None, &DraftSnapshot::capture(&original, before, format).unwrap()).unwrap();
+            let snapshot = recovery.read(&id).unwrap().unwrap();
+            let mut restored_editor = open();
+            let restored = snapshot.restore(&mut restored_editor).unwrap();
+            assert_eq!(restored, before);
+            assert_eq!(restored_editor.view_source(restored), Err(FileError::NoFileBinding));
+            assert_eq!(approval().apply(&mut restored_editor, restored, &ranges), Err(AgentEditError::StaleDocument));
+            assert_eq!(restored_editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(restored_editor.redo(restored), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(restored_editor.paragraph(restored, BODY), Ok(BODY_TEXT));
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn batch_cancel_scope_revision_and_editor_guards_then_one_undo() {
         for format in FORMATS {
             let (mut editor, version) = reopened_fixture(format, BODY_TEXT);

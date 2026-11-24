@@ -1,6 +1,10 @@
 use super::*;
 use windows::{Win32::UI::WindowsAndMessaging::{GetWindowTextW, SetDlgItemTextW}, core::w};
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_candidates_wire_test.rs"]
+mod wire_test;
+
 thread_local! {
     static CASE: Cell<&'static str> = const { Cell::new("") };
     static STEPS: Cell<usize> = const { Cell::new(0) };

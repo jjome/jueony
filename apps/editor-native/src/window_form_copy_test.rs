@@ -785,6 +785,42 @@ fn native_master_position_recording_menu_round_trip() {
     use jueony_editor_native::{PageLength, TextPosition};
     use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
 
+    const REPLAY_SOURCE: &str = "JUEONY_G088_REPLAY_SOURCE";
+    const REPLAY_PROFILE: &str = "JUEONY_G088_REPLAY_PROFILE";
+    if std::env::var_os(REPLAY_SOURCE).is_some() {
+        on_test_desktop("MasterPositionFreshReplay", |_| {
+            let source = PathBuf::from(std::env::var_os(REPLAY_SOURCE).unwrap());
+            let profile = PathBuf::from(std::env::var_os(REPLAY_PROFILE).unwrap());
+            MACRO_TEST_PROFILE.set(Some(profile));
+            let original = std::fs::read(&source).unwrap();
+            let window = Window::create().unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            let current = || window.state.preview.borrow().current_master_position().unwrap();
+            let before = current();
+            assert_eq!(before.1, PageLength(1200));
+            let run = |accepted| run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 638),
+                ("바탕쪽 위치 기록 확인", if accepted { IDOK.0 } else { IDCANCEL.0 } as usize),
+            ]), None, true);
+            run(false);
+            assert_eq!(current(), before);
+            run(true);
+            assert_eq!(current().0.0.revision, before.0.0.revision + 1);
+            assert_eq!(current().1, PageLength(2600));
+            let ext = source.extension().unwrap().to_str().unwrap();
+            let output = source.with_file_name(format!("fresh-replay.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(reader.section_master_position(reopened, 0), Ok(PageLength(2600)));
+            assert_eq!(reader.section_master_position(reopened, 1), Ok(PageLength(1200)));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(current().1, PageLength(1200));
+            assert_eq!(std::fs::read(source).unwrap(), original);
+        });
+        return;
+    }
+
     on_test_desktop("MasterPositionRecording", |_| {
         let scratch = tempfile::tempdir().unwrap();
         MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
@@ -939,8 +975,14 @@ fn native_master_position_recording_menu_round_trip() {
             assert_eq!(editor.section_master_line(saved, 0).unwrap().as_deref(), Some("같은 바탕쪽"));
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
             assert_eq!(current().1, PageLength(1200));
-            assert_eq!(std::fs::read(source).unwrap(), baseline);
-            assert_eq!(std::fs::read(path).unwrap(), recording);
+            assert_eq!(std::fs::read(&source).unwrap(), baseline);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "window::window_form_copy_test::native_master_position_recording_menu_round_trip", "--ignored"])
+                .env(REPLAY_SOURCE, &source)
+                .env(REPLAY_PROFILE, scratch.path())
+                .status().unwrap();
+            assert!(child.success(), "fresh {ext} menu replay");
+            assert_eq!(std::fs::read(&path).unwrap(), recording);
         }
     });
 }

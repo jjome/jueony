@@ -26,9 +26,15 @@ $common = '--release','--offline','--locked','--target','x86_64-pc-windows-gnu',
 & $fixedCargo test @common --all-targets --no-fail-fast -- --test-threads=1
 ```
 
+정규 Windows 릴리스가 종료 0이었다. `jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`가 생성됐다.
+
+전체 오프라인 Cargo도 종료 0이었다. 상위 57개 타깃에서 431건 통과, 실패 0건, 기본 제외 28건이다. 타깃별 최종 요약은 `cargo-targets.json`에 있다.
+
 | 로그 | SHA-256 |
 | --- | --- |
 | `win32-status.log` | `cc37f5094cef75fe3a8d95ae4a47c2f42735fdcf3eb16ac47f0eecc9b89aa436` |
 | `domain.log` | `f6b33390989b67a6dd9d42c17613303cc0cc465d2fce741e6fd4f418116f236d` |
+| `release.log` | `3be11ae3999206505e0ee5cb485dba1e65caee82e9317f6d517badd4f6fd1254` |
+| `cargo-all.log` | `03405d51fa66a8664358d20c3a27ff9714755a2490161e71361502b0f0e17469` |
 
 실제 OS 클립보드는 이전 독립 창 스테이션의 `CreateWindowStationW: 0x80070005 (ACCESS_DENIED)`로 미실행이다. 그림·텍스트와 파일 자료는 합성 게시 및 로컬 HGLOBAL을 사용했다. 실제 사용자 프로필·키, 물리 입력, 실제 외부 공급자는 사용하지 않았다. PDF·DOCX·XLSX 혼합 검사는 작업 03의 별도 재검증 범위다.

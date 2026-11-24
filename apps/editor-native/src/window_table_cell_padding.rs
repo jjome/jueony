@@ -223,8 +223,11 @@ mod tests {
             }
             let input = scratch.path().join("input.hwpx");
             let hwp = scratch.path().join("input.hwp");
-            let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
             let hwp_bytes = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+            let editable_hwpx = editor.open_document(&editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
+            let precise_defaults = [141, 143, 145, 147];
+            let editable_hwpx = editor.set_table_default_padding(editable_hwpx, table, precise_defaults).unwrap();
+            let bytes = editor.encode_document(editable_hwpx, DocumentFormat::Hwpx).unwrap();
             std::fs::write(&input, &bytes).unwrap();
             std::fs::write(&hwp, &hwp_bytes).unwrap();
             let menu = MenuCommand::TableCellPadding;
@@ -243,6 +246,7 @@ mod tests {
             let original = version();
             let selected = || state.preview.borrow().table_cell_padding_target().unwrap().1;
             let initial = selected();
+            assert_eq!(initial.table_default, precise_defaults);
             let x = || state.preview.borrow().page().unwrap().text.iter()
                 .find(|run| run.text == "선택").unwrap().bounds.x;
             let before = x();
@@ -271,6 +275,7 @@ mod tests {
             let applied = selected();
             assert!(applied.custom);
             assert_eq!(applied.stored, custom);
+            assert_eq!(applied.table_default, precise_defaults);
             assert!(!state.preview.borrow().cell_view_overlay().1.is_empty());
             assert!(x() > before);
             command(MenuCommand::Undo);
@@ -289,6 +294,28 @@ mod tests {
             let reopened_x = editor.page_layout(custom_version, 0..1).unwrap().pages[0].text.iter()
                 .find(|run| run.text == "선택").unwrap().bounds.x;
             assert!((reopened_x - x()).abs() < 0.2);
+            let before_one_side = version();
+            let fields = display(applied.stored);
+            drive_single_line_dialog(&window, menu, TITLE, Some(&fields), None);
+            assert_eq!(version(), before_one_side);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            let (_, rest) = fields.split_once(',').unwrap();
+            let left_only = format!("3.007,{rest}");
+            drive_single_line_dialog(&window, menu, TITLE, Some(&left_only), None);
+            assert_eq!(version().revision, before_one_side.revision + 1);
+            let mut adjusted = applied;
+            adjusted.stored[0] = parse_mm("3.007").unwrap().0 as i16;
+            assert_eq!(selected(), adjusted);
+            let one_side_path = scratch.path().join("one-side.hwpx");
+            state.preview.borrow_mut().save_new_file(one_side_path.clone()).unwrap();
+            let one_side = editor.open_file(one_side_path).unwrap();
+            assert_eq!(editor.table_cell_padding(one_side, first), Ok(adjusted));
+            let neighbor = CellParagraph { column: 1, ..first };
+            assert_eq!(editor.table_cell_padding(one_side, neighbor), editor.table_cell_padding(custom_version, neighbor));
+            assert_eq!(editor.cell_paragraph(one_side, first), Ok("선택"));
+            assert_eq!(editor.cell_paragraph(one_side, neighbor), Ok("이웃"));
+            command(MenuCommand::Undo);
+            assert_eq!(selected(), applied);
             drive_single_line_dialog(&window, menu, TITLE, Some(""), None);
             let restored = selected();
             assert!(!restored.custom);

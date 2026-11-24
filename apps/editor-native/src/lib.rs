@@ -60,7 +60,7 @@ pub use rhwp_wrap::PageHideFlags;
 pub use jueony::user_style_shortcuts;
 pub use jueony::{PageHidePreview, PngBodyPageAppendPreview, PngBodyPageTransferPreview};
 
-pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, open};
+pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, BodyPageWeightCopyPreview, Jueony, StoredSumApproval, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
 pub use model::{
     PageBasicRectangle, PageTextBox,

@@ -1113,6 +1113,26 @@ impl Jueony {
         self.host.fill_table_formulas(version, request)
     }
 
+    /// Review the current field and calculated value of a supported stored SUM.
+    pub fn preview_stored_sum_refresh(
+        &self, version: DocumentVersion, source: CellParagraph,
+    ) -> Result<StoredSumApproval, DocumentError> {
+        Ok(StoredSumApproval {
+            editor: self.review_identity(), version, source,
+            plan: self.host.preview_stored_sum_refresh(version, source)?,
+        })
+    }
+
+    /// Apply a reviewed stored SUM refresh as one edit.
+    pub fn apply_stored_sum_refresh(
+        &mut self, version: DocumentVersion, approved: StoredSumApproval,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if approved.version != version || !std::sync::Arc::ptr_eq(&approved.editor, &self.review_identity()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.apply_stored_sum_refresh(version, approved.source, &approved.plan)
+    }
+
     /// Preview the formatted value without changing the destination cell.
     pub fn preview_table_calculation(
         &self, version: DocumentVersion, target: CellParagraph, formula: &str,
@@ -1710,3 +1730,19 @@ pub(crate) struct TableFormulaComparison {
 #[cfg(all(test, windows))]
 #[path = "n009_formula_read_test.rs"]
 mod n009_formula_read_test;
+
+/// A version- and editor-bound preview for one stored SUM field.
+#[derive(Debug)]
+pub struct StoredSumApproval {
+    editor: std::sync::Arc<()>,
+    version: DocumentVersion,
+    source: CellParagraph,
+    plan: rhwp_wrap::StoredSumRefresh,
+}
+
+impl StoredSumApproval {
+    pub fn field_id(&self) -> u32 { self.plan.field_id }
+    pub fn expression(&self) -> &str { &self.plan.expression }
+    pub fn stored(&self) -> &str { &self.plan.stored }
+    pub fn calculated(&self) -> &str { &self.plan.calculated }
+}

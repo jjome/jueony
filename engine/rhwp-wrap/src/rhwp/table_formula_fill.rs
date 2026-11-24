@@ -77,6 +77,94 @@ mod stored_sum_probe {
 }
 
 impl EngineDocument {
+    fn sum_refresh_plan(&self, source: CellParagraph) -> Option<(usize, crate::StoredSumRefresh)> {
+        if self.opened_format != Some(crate::DocumentFormat::Hwpx) || self.core.page_count() != 1 {
+            return None;
+        }
+        let expression = self.stored_table_formula(source)?;
+        let table = body_table(&self.core, source.table)?;
+        let index = table.cell_index_at(source.row, source.column)?;
+        let paragraph = &table.cells.get(index)?.paragraphs[0];
+        let [Control::Field(field)] = paragraph.controls.as_slice() else { return None };
+        let (_, tail) = field.command.rsplit_once("??")?;
+        let (format, stored) = tail.split_once(";;")?;
+        let anchor = source.table.anchor;
+        let response = self.core.preview_table_formula_field(anchor.section, anchor.paragraph, source.table.control,
+            index, field.field_id, &field.command, expression, format).ok()?;
+        let plan: serde_json::Value = serde_json::from_str(&response).ok()?;
+        if !plan["dependentChanges"].as_array()?.is_empty() { return None; }
+        Some((index, crate::StoredSumRefresh {
+            field_id: field.field_id, expression: expression.to_owned(), command: field.command.clone(),
+            stored: stored.to_owned(), calculated: plan["value"].as_str()?.to_owned(),
+        }))
+    }
+
+    pub(crate) fn preview_stored_sum_refresh(&self, source: CellParagraph) -> Option<crate::StoredSumRefresh> {
+        let (_, plan) = self.sum_refresh_plan(source)?;
+        let bytes = self.encode(crate::DocumentFormat::Hwpx).ok()?;
+        let reopened = Self::open(&bytes).ok()?;
+        (reopened.sum_refresh_plan(source)?.1 == plan).then_some(plan)
+    }
+
+    pub(crate) fn apply_stored_sum_refresh(
+        &mut self, source: CellParagraph, approved: &crate::StoredSumRefresh,
+    ) -> Result<bool, EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        let (index, current) = self.sum_refresh_plan(source).ok_or(UnsupportedContent)?;
+        if &current != approved || self.preview_stored_sum_refresh(source).as_ref() != Some(approved) {
+            return Err(InvalidRange);
+        }
+        if current.stored == current.calculated { return Ok(false); }
+        let anchor = source.table.anchor;
+        let document = self.core.document();
+        let section = &document.sections[anchor.section];
+        let mut expected = copy_section_model(section);
+        let mask = [(source, String::new())];
+        if !raw_section_can_rebuild(section, &expected) { return Err(UnsupportedContent); }
+        mask_targets(&mut expected, source.table, &mask).ok_or(EditFailed)?;
+        let expected = section_model_digest(&expected);
+        let neighbors = other_section_state(document, anchor.section);
+        let resources = document_resource_state(document);
+        fn grid(core: &::rhwp::DocumentCore) -> Result<Vec<(f64, f64, f64, f64)>, EditDocumentError> {
+            use ::rhwp::renderer::render_tree::{RenderNode, RenderNodeType};
+            fn scan(node: &RenderNode, bounds: &mut Vec<(f64, f64, f64, f64)>) {
+                if node.visible && matches!(node.node_type, RenderNodeType::Table(_) | RenderNodeType::TableCell(_)) {
+                    let rect = &node.bbox;
+                    bounds.push((rect.x, rect.y, rect.width, rect.height));
+                }
+                for child in &node.children { scan(child, bounds); }
+            }
+            let mut bounds = Vec::new();
+            scan(&core.build_page_render_tree(0).map_err(|_| EditFailed)?.root, &mut bounds);
+            Ok(bounds)
+        }
+        let before_grid = grid(&self.core)?;
+        let (format, _) = current.command.rsplit_once("??").and_then(|(_, tail)| tail.split_once(";;")).ok_or(EditFailed)?;
+        self.atomic_edit(|core| {
+            core.update_table_formula_field(anchor.section, anchor.paragraph, source.table.control, index,
+                current.field_id, &current.command, &current.expression, format).map_err(|_| EditFailed)?;
+            let table = body_table(core, source.table).ok_or(EditFailed)?;
+            let paragraph = table.cells.get(index).and_then(|cell| cell.paragraphs.first()).ok_or(EditFailed)?;
+            let [Control::Field(field)] = paragraph.controls.as_slice() else { return Err(EditFailed); };
+            if field.field_id != current.field_id || paragraph.text != current.calculated
+                || field.command != format!("{}??{format};;{}", current.expression, current.calculated)
+            {
+                return Err(EditFailed);
+            }
+            let document = core.document();
+            let mut section = copy_section_model(&document.sections[anchor.section]);
+            mask_targets(&mut section, source.table, &mask).ok_or(EditFailed)?;
+            if section_model_digest(&section) != expected || other_section_state(document, anchor.section) != neighbors
+                || document_resource_state(document) != resources || core.page_count() != 1
+            {
+                return Err(EditFailed);
+            }
+            if grid(core)? != before_grid {
+                return Err(EditFailed);
+            }
+            Ok(true)
+        })
+    }
     pub(crate) fn stored_table_formula(&self, source: CellParagraph) -> Option<&str> {
         use ::rhwp::model::control::FieldType;
         let table = body_table(&self.core, source.table)?;

@@ -97,6 +97,35 @@ fn n009_formula_read_compares_cells_and_rejects_unsupported_targets() {
         assert_eq!(editor.preview_table_calculation(stored, cell(0, 2), "=SUM(A1:A2)", TablePrecision::Integer, false).unwrap(), "5");
         assert!(editor.encode_document(stored, format).unwrap() == before);
         assert_eq!(editor.undo(stored), Err(DocumentError::HistoryUnavailable));
+        let refresh_target = cell(0, 1);
+        if format == DocumentFormat::Hwp {
+            assert!(matches!(editor.preview_stored_sum_refresh(stored, refresh_target),
+                Err(DocumentError::Unsupported)));
+            assert!(editor.encode_document(stored, format).unwrap() == before);
+        } else {
+            let stale = editor.preview_stored_sum_refresh(stored, refresh_target).unwrap();
+            let edited = editor.replace_cell_text(ReplaceCellText {
+                version: stored, range: CellTextRange { paragraph: cell(1, 0), bytes: 0..1 },
+                replacement: "30",
+            }).unwrap().version;
+            assert_eq!(editor.apply_stored_sum_refresh(edited, stale), Err(DocumentError::StaleVersion));
+            let approval = editor.preview_stored_sum_refresh(edited, refresh_target).unwrap();
+            let field_id = approval.field_id();
+            assert_eq!((approval.expression(), approval.stored(), approval.calculated()), ("=SUM(A1:A2)", "5", "32"));
+            let refreshed = editor.apply_stored_sum_refresh(edited, approval).unwrap();
+            assert_eq!(refreshed.revision, edited.revision + 1);
+            let undone = editor.undo(refreshed).unwrap();
+            assert_eq!(editor.preview_stored_sum_refresh(undone, refresh_target).unwrap().stored(), "5");
+            assert_eq!(editor.cell_paragraph(undone, cell(1, 0)).unwrap(), "30");
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.redo(redone), Err(DocumentError::HistoryUnavailable));
+            let saved = reopen(&mut editor, redone);
+            let preview = editor.preview_stored_sum_refresh(saved, refresh_target).unwrap();
+            assert_eq!((preview.field_id(), preview.expression(), preview.stored(), preview.calculated()),
+                (field_id, "=SUM(A1:A2)", "32", "32"));
+            assert_eq!(editor.apply_stored_sum_refresh(saved, preview), Ok(saved));
+            assert_eq!(editor.undo(saved), Err(DocumentError::HistoryUnavailable));
+        }
         for (name, fixture) in [("protected destination", blocked), ("reverse expression", reversed)] {
             let source = editor.encode_document(fixture, DocumentFormat::Hwpx).unwrap();
             match editor.encode_document(fixture, format) {

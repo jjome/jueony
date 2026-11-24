@@ -1595,6 +1595,16 @@ impl Document {
         self.inner.stored_table_formula(source)
     }
 
+    pub fn preview_stored_sum_refresh(&self, source: CellParagraph) -> Option<StoredSumRefresh> {
+        self.inner.preview_stored_sum_refresh(source)
+    }
+
+    pub fn apply_stored_sum_refresh(&mut self, source: CellParagraph, approved: &StoredSumRefresh)
+        -> Result<bool, EditDocumentError>
+    {
+        self.inner.apply_stored_sum_refresh(source, approved)
+    }
+
     /// Resolve the A1 references for every destination without writing fields.
     pub fn preview_table_formulas(
         &self, first: CellParagraph, through: (u16, u16), template: &str,
@@ -2405,4 +2415,14 @@ pub struct PortablePngBodyPage {
     style: [u8; 32],
     paper: SectionPageSetup,
     projection: Page,
+}
+
+/// The exact stored SUM field and calculated value reviewed before an explicit refresh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredSumRefresh {
+    pub field_id: u32,
+    pub expression: String,
+    pub stored: String,
+    pub calculated: String,
+    command: String,
 }

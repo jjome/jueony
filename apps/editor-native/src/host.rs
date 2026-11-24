@@ -33,14 +33,23 @@ pub(crate) struct Host {
 }
 
 impl Host {
+    pub(crate) fn preview_stored_sum_refresh(
+        &self, version: DocumentVersion, source: CellParagraph,
+    ) -> Result<rhwp_wrap::StoredSumRefresh, DocumentError> {
+        self.current_document(version)?.engine_document().preview_stored_sum_refresh(formula_cell(source))
+            .ok_or(DocumentError::Unsupported)
+    }
+
+    pub(crate) fn apply_stored_sum_refresh(
+        &mut self, version: DocumentVersion, source: CellParagraph, approved: &rhwp_wrap::StoredSumRefresh,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_stored_sum_refresh(doc, formula_cell(source), approved)
+    }
+
     pub(crate) fn stored_table_formula(&self, version: DocumentVersion, source: CellParagraph) -> Option<&str> {
-        self.current_document(version).ok()?.engine_document().stored_table_formula(rhwp_wrap::CellParagraph {
-            table: rhwp_wrap::TableAddress {
-                anchor: rhwp_wrap::BodyParagraph { section: source.table.anchor.section, paragraph: source.table.anchor.index },
-                control: source.table.control,
-            },
-            row: source.row, column: source.column, paragraph: source.paragraph,
-        })
+        self.current_document(version).ok()?.engine_document().stored_table_formula(formula_cell(source))
     }
     #[cfg(windows)]
     pub(crate) fn paragraph_style_owners(
@@ -1474,5 +1483,15 @@ impl Host {
         self.documents.remove(&version.document);
         self.files.remove(&version.document);
         Ok(())
+    }
+}
+
+fn formula_cell(source: CellParagraph) -> rhwp_wrap::CellParagraph {
+    rhwp_wrap::CellParagraph {
+        table: rhwp_wrap::TableAddress {
+            anchor: rhwp_wrap::BodyParagraph { section: source.table.anchor.section, paragraph: source.table.anchor.index },
+            control: source.table.control,
+        },
+        row: source.row, column: source.column, paragraph: source.paragraph,
     }
 }

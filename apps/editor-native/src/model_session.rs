@@ -116,7 +116,7 @@ impl ModelSession {
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
             | PendingDocumentEdit::JoinTables(_)
-            | PendingDocumentEdit::Subdivision(_) => Ok(()),
+            | PendingDocumentEdit::Subdivision(_) | PendingDocumentEdit::LineNumbers(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))
     }

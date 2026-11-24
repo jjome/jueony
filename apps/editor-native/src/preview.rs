@@ -549,7 +549,8 @@ impl Preview {
         -> Result<bool, String> {
         self.check_agent_line_numbers(tab, &target).map_err(|error| error.to_string())?;
         target.preflight(&self.editor).map_err(|error| error.to_string())?;
-        self.apply_section_line_numbers(target.current, target.settings).map_err(|error| error.to_string())
+        self.apply_section_line_numbers(target.current, target.settings)
+            .map_err(|_| "현재 구역에 줄 번호를 적용하지 못했습니다.".to_owned())
     }
 
     pub(crate) fn apply_section_line_numbers(

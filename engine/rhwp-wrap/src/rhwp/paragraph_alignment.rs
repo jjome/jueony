@@ -910,7 +910,7 @@ impl EngineDocument {
     pub(crate) fn set_body_paragraph_style(
         &mut self, target: BodyParagraph, style_id: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {
-        let (shape_id, _) = supported_shape(&self.core, target)?;
+        let (shape_id, current_shape) = supported_shape(&self.core, target)?;
         let paragraph = structurally_editable_paragraph(&self.core, target)?;
         let document = self.core.document();
         let resources = &document.doc_info;
@@ -927,6 +927,19 @@ impl EngineDocument {
         if paragraph.style_id == style_id {
             return Ok(applied(target, false));
         }
+        let declared = &resources.para_shapes[usize::from(style.para_shape_id)];
+        // A matching, already declared outline needs no generated ParaShape.
+        // The generic engine resolver can rewrite the duplicated heading bits,
+        // including the saturated HWP8 legacy field and HWPX parser defaults.
+        let outline_level = style.local_name.strip_prefix("개요 ")
+            .and_then(|level| level.parse::<u8>().ok())
+            .filter(|level| (1..=8).contains(level))
+            .map(|level| level - 1);
+        let use_declared_outline = shape_id == previous_style.para_shape_id
+            && current_shape.head_type == HeadType::None
+            && declared.head_type == HeadType::Outline
+            && Some(declared.para_level) == outline_level
+            && declared.numbering_id == 0;
         let original = &document.sections[target.section];
         let mut expected = copy_section_model(original);
         if !raw_section_can_rebuild(original, &expected) {
@@ -946,8 +959,17 @@ impl EngineDocument {
         let original_doc_info_seal = resources.raw_provenance.clone();
 
         self.atomic_edit(|core| {
-            core.apply_style_native(target.section, target.paragraph, usize::from(style_id))
-                .map_err(|_| EditDocumentError::EditFailed)?;
+            if use_declared_outline {
+                let actual = &mut core.document_mut().sections[target.section].paragraphs[target.paragraph];
+                let planned = &expected.paragraphs[target.paragraph];
+                actual.style_id = planned.style_id;
+                actual.char_shapes.clone_from(&planned.char_shapes);
+                core.set_para_shape_id_native(target.section, target.paragraph, planned.para_shape_id)
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            } else {
+                core.apply_style_native(target.section, target.paragraph, usize::from(style_id))
+                    .map_err(|_| EditDocumentError::EditFailed)?;
+            }
             let document = core.document();
             supported_shape(core, target).map_err(|_| EditDocumentError::EditFailed)?;
             if !matches_section(&mut expected, &document.sections[target.section], target.paragraph, true)

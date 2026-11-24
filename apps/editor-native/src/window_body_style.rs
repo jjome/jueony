@@ -350,7 +350,12 @@ mod tests {
 
     #[test]
     fn g020_default_style_shortcut_roundtrips() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus, VK_F8};
+
+        const KEYS: [(u8, &str); 10] = [
+            (b'1', "바탕글"), (b'2', "본문"), (b'3', "개요 1"), (b'4', "개요 2"), (b'5', "개요 3"),
+            (b'6', "개요 4"), (b'7', "개요 5"), (b'8', "개요 6"), (b'9', "개요 7"), (b'0', "개요 8"),
+        ];
         on_test_desktop("G020Styles", |_| {
             let window = Window::create().unwrap();
             let hwnd = window.hwnd;
@@ -360,54 +365,162 @@ mod tests {
             let mut editor = jueony_editor_native::open();
             let scratch = tempfile::tempdir().unwrap();
             let paragraph = Paragraph { section: 0, index: 0 };
+            let neighbor = Paragraph { index: 1, ..paragraph };
             let blank = editor.create_document().unwrap();
-            let body = editor.paragraph_style_declarations(blank).unwrap().into_iter()
-                .find(|(_, label)| label == "본문").unwrap().0;
+            let (created, custom) = editor.create_paragraph_style(blank, 0, "합성 시작 스타일").unwrap();
             let text = "한🙂글";
-            let range = |bytes| TextRange { paragraph, bytes };
-            let source = editor.replace_text(ReplaceText { version: blank, range: range(0..0), replacement: text }).unwrap();
-            let source = editor.set_body_underline(source, range(3..7), true).unwrap();
-            for (format, ext) in [(DocumentFormat::Hwp,"hwp"), (DocumentFormat::Hwpx,"hwpx")] {
-                let input = scratch.path().join(format!("source.{ext}"));
+            let at = TextPosition { paragraph, byte: 0 };
+            let source = editor.paste_body(created, at, at, "한🙂글\n이웃 원문").unwrap().version;
+            let source = editor.set_paragraph_style(source, paragraph, custom).unwrap();
+            let caption = editor.paragraph_style_declarations(source).unwrap().into_iter()
+                .find(|(_, label)| label == "캡션").unwrap().0;
+            let source = editor.set_paragraph_style(source, neighbor, caption).unwrap();
+            let source = editor.set_body_underline(source, TextRange { paragraph, bytes: 3..7 }, true).unwrap();
+            let revision = || state.preview.borrow().text_snapshot().unwrap().version;
+            let selection = || {
+                let preview = state.preview.borrow();
+                let snapshot = preview.text_snapshot().unwrap();
+                (snapshot.caret, snapshot.anchor)
+            };
+            let press = |key: u8| shortcut(state, hwnd, key.into(), true, false);
+            let hwpx = editor.encode_document(source, DocumentFormat::Hwpx).unwrap();
+            let unusual = [
+                ("missing", replace_default_style_label(&hwpx, "본문", "없는 예약 이름")),
+                ("duplicate", replace_default_style_label(&hwpx, "개요 1", "본문")),
+            ];
+
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let bytes = editor.encode_document(source, format).unwrap();
-                std::fs::write(&input, &bytes).unwrap();
-                state.open_document_path(hwnd, input.clone());
-                let revision = || state.preview.borrow().text_snapshot().unwrap().version;
-                let before = revision();
-                let key = || shortcut(state, hwnd, b'2'.into(), true, false);
-                state.file_prompt.set(true);
-                key();
-                state.file_prompt.set(false);
-                assert_eq!(revision(), before);
-                let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
-                assert!(service.start().unwrap());
-                key();
-                assert_eq!(revision(), before);
-                assert!(state.tsf_is_composing());
-                service.end().unwrap();
-                state.tsf_update(hwnd);
-                key();
-                let applied = revision();
-                assert_eq!(applied.revision, before.revision + 1);
-                key();
-                assert_eq!(revision(), applied);
-                let read = |name, expected| {
-                    let path = scratch.path().join(format!("{name}.{ext}"));
+                let mut source_reader = jueony_editor_native::open();
+                let source_version = source_reader.open_document(&bytes).unwrap();
+                let catalog = source_reader.paragraph_style_declarations(source_version).unwrap();
+                let initial_geometry = source_reader.paragraph_geometry(source_version, paragraph).unwrap();
+                let neighbor_geometry = source_reader.paragraph_geometry(source_version, neighbor).unwrap();
+                for (key, name) in KEYS {
+                    let matching: Vec<_> = catalog.iter().filter(|(_, label)| label == name).collect();
+                    let [(expected, _)] = matching.as_slice() else { panic!("{format:?}: {name}") };
+                    let input = scratch.path().join(format!("source-{key}.{ext}"));
+                    std::fs::write(&input, &bytes).unwrap();
+                    state.open_document_path(hwnd, input.clone());
+                    let before = revision();
+                    let selected = selection();
+                    let mut oracle = jueony_editor_native::open();
+                    let oracle_version = oracle.open_document(&bytes).unwrap();
+                    let oracle_version = oracle.set_paragraph_style(oracle_version, paragraph, *expected).unwrap_or_else(|error| panic!("{format:?} {name}: {error:?}"));
+                    let geometry = oracle.paragraph_geometry(oracle_version, paragraph).unwrap();
+
+                    if key == b'2' {
+                        state.file_prompt.set(true);
+                        press(key);
+                        state.file_prompt.set(false);
+                        assert_eq!(revision(), before);
+                        let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                        assert!(service.start().unwrap());
+                        press(key);
+                        assert_eq!(revision(), before);
+                        assert_eq!(selection(), selected);
+                        assert!(state.tsf_is_composing());
+                        service.end().unwrap();
+                        state.tsf_update(hwnd);
+                    }
+
+                    press(key);
+                    let applied = revision();
+                    assert_eq!(applied.revision, before.revision + 1, "{format:?}: Ctrl+{} {name}", char::from(key));
+                    assert_eq!(selection(), selected);
+                    press(key);
+                    assert_eq!(revision(), applied);
+                    let read = |label, id, geometry| {
+                        let path = scratch.path().join(format!("{key}-{label}.{ext}"));
+                        state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                        let mut probe = jueony_editor_native::open();
+                        let saved = probe.open_file(path).unwrap();
+                        assert_eq!(probe.paragraph_style_declarations(saved).unwrap(), catalog);
+                        assert_eq!(probe.paragraph_style(saved, paragraph), Ok(id));
+                        assert_eq!(probe.paragraph_geometry(saved, paragraph), Ok(geometry));
+                        assert_eq!(probe.paragraph_style(saved, neighbor), Ok(caption));
+                        assert_eq!(probe.paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
+                        assert_eq!(probe.paragraph(saved, neighbor), Ok("이웃 원문"));
+                        assert_eq!(probe.paragraph(saved, paragraph), Ok(text));
+                        assert_eq!(probe.body_underline_at(saved, TextPosition { paragraph, byte: 3 }), Ok(BodyUnderline::Single));
+                    };
+                    read("applied", *expected, geometry);
+                    if key == b'2' {
+                        assert_ne!(geometry.margin_left, initial_geometry.margin_left);
+                        shortcut(state, hwnd, VK_F8.0, true, false);
+                        assert_eq!(revision().revision, applied.revision + 1);
+                        let mut adjusted = geometry;
+                        adjusted.margin_left += 200;
+                        adjusted.margin_right += 200;
+                        read("g021-margin", *expected, adjusted);
+                        send_command(hwnd, MenuCommand::Undo);
+                        read("g021-undo", *expected, geometry);
+                    }
+                    send_command(hwnd, MenuCommand::Undo);
+                    read("undo", custom, initial_geometry);
+                    send_command(hwnd, MenuCommand::Redo);
+                    read("redo", *expected, geometry);
+                    assert_eq!(std::fs::read(input).unwrap(), bytes);
+                }
+
+                for (label, source) in &unusual {
+                    let mut seed = jueony_editor_native::open();
+                    let version = seed.open_document(source).unwrap();
+                    let bytes = seed.encode_document(version, format).unwrap();
+                    let input = scratch.path().join(format!("{label}-input.{ext}"));
+                    std::fs::write(&input, &bytes).unwrap();
+                    state.open_document_path(hwnd, input.clone());
+                    let original = revision();
+                    let selected = selection();
+                    press(b'2');
+                    assert_eq!(revision(), original, "{format:?} {label}");
+                    assert_eq!(selection(), selected);
+                    assert!(state.preview.borrow().notice().unwrap().contains("적용할 수 없습니다"));
+                    send_command(hwnd, MenuCommand::Undo);
+                    assert_eq!(revision(), original);
+                    let path = scratch.path().join(format!("{label}-saved.{ext}"));
                     state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
                     let mut probe = jueony_editor_native::open();
                     let saved = probe.open_file(path).unwrap();
-                    assert_eq!(probe.paragraph_style(saved, paragraph), Ok(expected));
+                    let declarations = probe.paragraph_style_declarations(saved).unwrap();
+                    assert_eq!(declarations.iter().filter(|(_, name)| name == "본문").count(),
+                        if *label == "missing" { 0 } else { 2 });
+                    assert_eq!(probe.paragraph_style(saved, paragraph), Ok(custom));
+                    assert_eq!(probe.paragraph_geometry(saved, paragraph), Ok(initial_geometry));
+                    assert_eq!(probe.paragraph_style(saved, neighbor), Ok(caption));
+                    assert_eq!(probe.paragraph_geometry(saved, neighbor), Ok(neighbor_geometry));
                     assert_eq!(probe.paragraph(saved, paragraph), Ok(text));
-                    assert_eq!(probe.body_underline_at(saved, TextPosition { paragraph, byte: 3 }), Ok(BodyUnderline::Single));
-                };
-                read("applied", body);
-                send_command(hwnd, MenuCommand::Undo);
-                read("undo", 0);
-                send_command(hwnd, MenuCommand::Redo);
-                read("redo", body);
-                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                    assert_eq!(probe.paragraph(saved, neighbor), Ok("이웃 원문"));
+                    assert_eq!(std::fs::read(input).unwrap(), bytes);
+                }
             }
         });
+    }
+
+    fn replace_default_style_label(bytes: &[u8], existing: &str, replacement: &str) -> Vec<u8> {
+        use std::io::{Cursor, Read, Write};
+        use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+        let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
+        let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+        for index in 0..input.len() {
+            let mut entry = input.by_index(index).unwrap();
+            if entry.name() != "Contents/header.xml" {
+                output.raw_copy_file(entry).unwrap();
+                continue;
+            }
+            let mut header = String::new();
+            entry.read_to_string(&mut header).unwrap();
+            let xml = roxmltree::Document::parse(&header).unwrap();
+            let mut names = xml.descendants().filter(|node| node.has_tag_name("style"))
+                .filter_map(|node| node.attribute_node("name"))
+                .filter(|attribute| attribute.value() == existing);
+            let range = names.next().unwrap().range_value();
+            assert!(names.next().is_none());
+            header.replace_range(range, replacement);
+            output.start_file(entry.name(), SimpleFileOptions::default()).unwrap();
+            output.write_all(header.as_bytes()).unwrap();
+        }
+        output.finish().unwrap().into_inner()
     }
 
     #[test]

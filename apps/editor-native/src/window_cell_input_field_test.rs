@@ -37,34 +37,41 @@ fn field_fixture(cell_value: &str, deep: bool) -> Vec<u8> {
         version: note.version, address: note.address, bytes: end..end, replacement: "각😀끝",
     }).unwrap();
     let saved = editor.encode_document(note.version, DocumentFormat::Hwpx).unwrap();
-    let mut input = ZipArchive::new(Cursor::new(saved)).unwrap();
+    rewrite_section_xml(&saved, |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        if deep {
+            let range = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap().range();
+            xml.replace_range(range, &deep_table(cell_value));
+        } else {
+            let cells = tree.descendants().filter(|node| node.tag_name().name() == "tc")
+                .map(|cell| cell.descendants().find(|node| node.tag_name().name() == "run").unwrap().range())
+                .collect::<Vec<_>>();
+            assert_eq!(cells.len(), 2);
+            for (id, span) in cells.into_iter().enumerate().rev() {
+                xml.replace_range(span, &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(id + 10, cell_value)));
+            }
+        }
+        assert_eq!(xml.matches("<hp:t>ROOT_SLOT</hp:t>").count(), 1);
+        xml.replace("<hp:t>ROOT_SLOT</hp:t>", &field_xml(12, VALUE))
+    })
+}
+
+fn rewrite_section_xml(bytes: &[u8], rewrite: impl FnOnce(String) -> String) -> Vec<u8> {
+    let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    let mut rewrite = Some(rewrite);
     for index in 0..input.len() {
         let mut entry = input.by_index(index).unwrap();
         output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
         if entry.name() == "Contents/section0.xml" {
             let mut xml = String::new();
             entry.read_to_string(&mut xml).unwrap();
-            let tree = roxmltree::Document::parse(&xml).unwrap();
-            if deep {
-                let range = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap().range();
-                xml.replace_range(range, &deep_table(cell_value));
-            } else {
-                let cells = tree.descendants().filter(|node| node.tag_name().name() == "tc")
-                    .map(|cell| cell.descendants().find(|node| node.tag_name().name() == "run").unwrap().range())
-                    .collect::<Vec<_>>();
-                assert_eq!(cells.len(), 2);
-                for (id, span) in cells.into_iter().enumerate().rev() {
-                    xml.replace_range(span, &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(id + 10, cell_value)));
-                }
-            }
-            assert_eq!(xml.matches("<hp:t>ROOT_SLOT</hp:t>").count(), 1);
-            xml = xml.replace("<hp:t>ROOT_SLOT</hp:t>", &field_xml(12, VALUE));
-            output.write_all(xml.as_bytes()).unwrap();
+            output.write_all(rewrite.take().unwrap()(xml).as_bytes()).unwrap();
         } else {
             std::io::copy(&mut entry, &mut output).unwrap();
         }
     }
+    assert!(rewrite.is_none());
     output.finish().unwrap().into_inner()
 }
 
@@ -86,9 +93,12 @@ fn deep_table(value: &str) -> String {
     let span = run.range();
     table.replace_range(span.start - root_range.start..span.end - root_range.start,
         &format!("<hp:run charPrIDRef=\"0\">{}</hp:run>", field_xml(10, value)));
-    let caption = format!(r#"<hp:caption side="BOTTOM" fullSz="0" width="0" gap="0" lastWidth="6000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{}</hp:run></hp:p></hp:subList></hp:caption>"#, field_xml(11, value));
-    table.insert_str(table.find('>').unwrap() + 1, &caption);
+    table.insert_str(table.find('>').unwrap() + 1, &caption_xml(11, value));
     table.replace("charPrIDRef=\"7\"", "charPrIDRef=\"0\"")
+}
+
+fn caption_xml(id: usize, value: &str) -> String {
+    format!(r#"<hp:caption side="BOTTOM" fullSz="0" width="0" gap="0" lastWidth="6000"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0"><hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0">{}</hp:run></hp:p></hp:subList></hp:caption>"#, field_xml(id, value))
 }
 
 fn field_xml(id: usize, value: &str) -> String {
@@ -420,5 +430,159 @@ fn deep_input_field_boundary_probe() {
         assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
         assert!(root.file_name().unwrap().to_string_lossy().starts_with("jueony-n016-deep-"));
         exercise_deep_boundary(&root, true);
+    });
+}
+
+const CAPTION_ROOT: &str = "JUEONY_N016_SYNTHETIC_CAPTION_FIELD_ROOT";
+const CAPTION_PROBE: &str = "window::window_input_field_test::cell_input_field_test::caption_input_field_boundary_probe";
+const CAPTION_PREFIX: &str = "jueony-n016-caption-field-";
+const CHANGED_VALUE: &str = "나😀가다";
+
+fn caption_pair_fixture(first_value: &str) -> Vec<u8> {
+    rewrite_section_xml(&fixture(VALUE), |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+        let paragraph = table.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+        let span = paragraph.range();
+        let mut first = xml[span.clone()].to_owned();
+        let open_table = table.range().start - span.start;
+        let end_tag = open_table + first[open_table..].find('>').unwrap() + 1;
+        let id = table.attribute("id").unwrap();
+        let mut second = first.clone();
+        second.replace_range(open_table..end_tag, &first[open_table..end_tag]
+            .replacen(&format!("id=\"{id}\""), "id=\"41000\"", 1));
+        second = second.replace("id=\"10\"", "id=\"40\"").replace("beginIDRef=\"10\"", "beginIDRef=\"40\"")
+            .replace("id=\"11\"", "id=\"41\"").replace("beginIDRef=\"11\"", "beginIDRef=\"41\"");
+        let caption = |id, text| caption_xml(id, text).replace("<hp:t>가😀</hp:t>", "").replace("<hp:t>끝</hp:t>", "");
+        let second_end = open_table + second[open_table..].find('>').unwrap() + 1;
+        first.insert_str(end_tag, &caption(20, first_value));
+        second.insert_str(second_end, &caption(21, VALUE));
+        first.push_str(&second);
+        xml.replace_range(span, &first);
+        xml
+    })
+}
+
+fn exercise_caption_boundary(root: &std::path::Path, restarted: bool) {
+    use jueony_editor_native::{BodyObjectStory, workspaces::WorkspaceCommand};
+    crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.to_owned()));
+    let profile = ProfileDirectory::from_local_app_data(root, ProfileArea::ViewPreferences).unwrap();
+    let mut editor = jueony_editor_native::open();
+    if !restarted {
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "표 캡션 누름틀 경계" }).unwrap();
+        for (name, value) in [("source", VALUE), ("changed", CHANGED_VALUE)] {
+            let hwpx = caption_pair_fixture(value);
+            let version = editor.open_document(&hwpx).unwrap();
+            std::fs::write(root.join(format!("{name}.hwp")), editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
+            std::fs::write(root.join(format!("{name}.hwpx")), hwpx).unwrap();
+        }
+    }
+    let window = Window::create().unwrap();
+    let state = &window.state;
+    let hwnd = window.hwnd;
+    state.enable_document_tabs(hwnd).unwrap();
+    state.load_view_profile(profile);
+    unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+    let command = |command: MenuCommand| unsafe {
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
+    };
+    for ext in ["hwp", "hwpx"] {
+        let path = root.join(format!("source.{ext}"));
+        let bytes = std::fs::read(&path).unwrap();
+        let version = editor.open_document(&bytes).unwrap();
+        let owner_at = |index| editor.body_object_owners(version, Paragraph { index, ..TABLE }, BodyObjectStory::Caption).unwrap()[0];
+        let owners = [owner_at(TABLE.index), owner_at(TABLE.index + 1)];
+        assert_ne!(owners[0], owners[1]);
+        for owner in owners {
+            assert_eq!(editor.body_object_text(version, owner, BodyObjectStory::Caption, 0), Ok(VALUE));
+        }
+        assert_eq!(editor.body_fields(version).unwrap()[0].value, VALUE);
+        state.open_document_path(hwnd, path.clone());
+        assert_eq!(visit_input_field(&window, (!restarted).then_some((3, 0))), (3, 0));
+        let select_caption = |owner: jueony_editor_native::BodyObjectAddress| {
+            state.preview.borrow_mut().return_from_story(TextPosition { paragraph: owner.anchor, byte: 0 });
+            let table = jueony_editor_native::TableAddress { anchor: owner.anchor, control: owner.control };
+            window_tabs_test::click_owned_table_cell(&window, table, 0, 0);
+            let preview = state.preview.borrow();
+            let caption = preview.selected_caption_for_edit().unwrap();
+            assert_eq!((caption.owner(), caption.original.as_str()), (owner, VALUE));
+            assert!(preview.input_field_at_caret().is_err());
+            caption
+        };
+        let first = select_caption(owners[0]);
+        let baseline = state.preview.borrow().page_with_version().unwrap().0;
+        command(MenuCommand::EditBodyInputField);
+        assert_eq!(state.preview.borrow().notice(), Some("편집할 하나의 본문 누름틀에 캐럿을 놓으세요."));
+        let second = select_caption(owners[1]);
+        assert_eq!(state.preview.borrow_mut().apply_selected_caption_text(first, CHANGED_VALUE), Err(DocumentError::StaleVersion));
+        assert!(state.preview.borrow().selected_caption_for_edit().unwrap() == second);
+        super::super::window_footnote_test::drive_edited_story_selection(&window, CHANGED_VALUE, (0, 0), || {
+            command(MenuCommand::EditObjectCaption);
+        });
+        assert_eq!(state.preview.borrow().notice(), Some("개체 캡션의 마지막 문단에 변경을 적용할 수 없습니다."));
+        assert!(state.preview.borrow().selected_caption_for_edit().unwrap() == second);
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        assert!(state.preview.borrow().is_current_version(baseline));
+        position_input_field(&window);
+        super::super::window_footnote_test::drive_edited_story_selection(&window, CHANGED_VALUE, (3, 0), || {
+            command(MenuCommand::EditBodyInputField);
+        });
+        position_input_field(&window);
+        let (dirty, body) = state.preview.borrow().input_field_at_caret().unwrap().unwrap();
+        assert_eq!(body.value, CHANGED_VALUE);
+        assert!(state.open_input_field_view(dirty, &body).is_none());
+        command(MenuCommand::Undo);
+        position_input_field(&window);
+        let (_, undone) = state.preview.borrow().input_field_at_caret().unwrap().unwrap();
+        assert_eq!(undone.value, VALUE);
+        state.open_document_path(hwnd, path.clone());
+        assert_eq!(visit_input_field(&window, None), (3, 0));
+        for owner in owners {
+            select_caption(owner);
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        if restarted {
+            let changed = root.join(format!("changed.{ext}"));
+            let changed_bytes = std::fs::read(&changed).unwrap();
+            let changed_version = editor.open_document(&changed_bytes).unwrap();
+            assert_eq!(editor.body_fields(changed_version).unwrap(), editor.body_fields(version).unwrap());
+            assert_eq!(editor.body_object_text(changed_version, owners[0], BodyObjectStory::Caption, 0), Ok(CHANGED_VALUE));
+            assert_eq!(editor.body_object_text(changed_version, owners[1], BodyObjectStory::Caption, 0), Ok(VALUE));
+            std::fs::write(&path, &changed_bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(visit_input_field(&window, None), (0, 0));
+            assert_eq!(std::fs::read(&path).unwrap(), changed_bytes);
+            eprintln!("{ext}: distinct caption owners, stale owner and controlled edit refused, body Undo restored value, reopen restored range, caption-only replacement rejected range");
+        }
+    }
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+    crate::profile_directory::MACRO_TEST_PROFILE.set(None);
+}
+
+#[test]
+fn native_caption_input_field_boundary_survives_restart() {
+    window_tabs_test::on_worker_desktop("native_caption_input_field_boundary_survives_restart", || {
+        let scratch = tempfile::Builder::new().prefix(CAPTION_PREFIX).tempdir().unwrap();
+        exercise_caption_boundary(scratch.path(), false);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CAPTION_PROBE, "--nocapture"])
+            .env(CAPTION_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success() && stdout.contains("1 passed"), "{stdout} {stderr}");
+        eprint!("{stderr}");
+    });
+}
+
+#[test]
+fn caption_input_field_boundary_probe() {
+    if std::env::var_os(CAPTION_ROOT).is_none() { return; }
+    window_tabs_test::on_worker_desktop(CAPTION_PROBE, || {
+        let root = PathBuf::from(std::env::var_os(CAPTION_ROOT).unwrap()).canonicalize().unwrap();
+        assert_eq!(root.parent(), Some(std::env::temp_dir().canonicalize().unwrap().as_path()));
+        assert!(root.file_name().unwrap().to_string_lossy().starts_with(CAPTION_PREFIX));
+        exercise_caption_boundary(&root, true);
     });
 }

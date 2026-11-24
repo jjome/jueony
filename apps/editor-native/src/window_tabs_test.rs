@@ -2917,6 +2917,15 @@ fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answe
 
 pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
     let point = table_cell_pointer(window, row, column, merged);
+    click_cell_at(window, point);
+}
+
+pub(super) fn click_owned_table_cell(window: &Window, table: jueony_editor_native::TableAddress, row: u16, column: u16) {
+    let point = table_cell_pointer_for(window, Some(table), row, column, false);
+    click_cell_at(window, point);
+}
+
+fn click_cell_at(window: &Window, point: LPARAM) {
     unsafe {
         SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
         SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));

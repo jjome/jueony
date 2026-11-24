@@ -1684,6 +1684,13 @@ impl Document {
         self.inner.discard_checkpoint(&checkpoint.inner)
     }
 
+    /// Resolve a body caret and project its page in one immutable document read.
+    pub fn page_after_caret(
+        &self, position: TextPosition, displayed: u32,
+    ) -> Result<(Option<CaretRect>, PageLayout), LayoutDocumentError> {
+        self.inner.page_after_caret(position, displayed)
+    }
+
     pub fn layout(&self, range: PageRange) -> Result<PageLayout, LayoutDocumentError> {
         self.inner.layout(range)
     }

@@ -36,6 +36,8 @@ pub(crate) struct OpenDocument<D, C> {
 }
 
 impl<D, C> OpenDocument<D, C> {
+    pub(crate) fn document(&self) -> &D { &self.document }
+
     pub(crate) fn version(&self) -> DocumentVersion {
         self.version
     }

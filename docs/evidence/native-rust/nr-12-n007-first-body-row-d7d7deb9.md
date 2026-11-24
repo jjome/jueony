@@ -20,4 +20,13 @@ $o = 'build/rhwp-wrap/nr12-n007'
 & "$o/run-isolated-agent.ps1"
 ```
 
-전체 앱 테스트 바이너리 컴파일은 기준 자체의 메뉴 ID 중복에서 중단됐다. `document_menu.rs`의 `UserStyleShortcuts`와 `ReadSelection`에 모두 `1637`이 지정돼 Rust `E0081`이 발생했다. 해당 공용 파일은 수정하지 않았다. 격리 하니스는 실제 `agent_review.rs`와 에디터 라이브러리를 링크하고, 관련 없는 기존 검토 코드가 참조하는 `preview::validate_page` 본문만 그대로 가져왔다. 전체 앱 실행과 외부 공급자 검사는 수행하지 않았다.
+고정 기준의 첫 전체 앱 테스트 바이너리 컴파일은 `document_menu.rs`의 `UserStyleShortcuts`와 `ReadSelection`에 모두 `1637`이 지정돼 Rust `E0081`에서 중단됐다. 독립 하니스는 실제 `agent_review.rs`와 에디터 라이브러리를 링크하고, 기존 검토 코드가 참조하는 `preview::validate_page` 본문만 그대로 가져왔다.
+
+검수 사본 `build/rhwp-wrap/nr12-n007/review-ff477bdc`에는 고정 기준에서 추출한 앱 소스와 테스트 시료, N007 변경, 확인된 메뉴 보정 `ff477bdc65f9fa9b0dd056b67cb1cdee18892417`을 사용했다. 보정 적용 및 역적용 검사를 통과했고, 이 사본에서 `run-review-agent.ps1`로 전체 Windows 앱 테스트 바이너리를 컴파일했다. 실제 앱 모듈을 사용한 N007 표적 1건에서 HWP/HWPX 모두 통과했다. 제출 브랜치의 메뉴 파일은 기준과 동일하다. 전체 테스트 실행, 사용자 메뉴 연결과 외부 공급자 검사는 이번 범위 밖이다.
+
+| 로그 | SHA-256 |
+| --- | --- |
+| `wrapper-final.log` | `5365f175bb9b89dbcb789930271ea1ec6fcc671dfc3b3f6aeaf0d8ea97cfb6e8` |
+| `wrapper-unit.log` | `81a5b7d77214531669d1ee9ad17464608db7f0154943a9894b6c80910844b144` |
+| `agent-final.log` | `dbae22244311b466d751c5f0e0e8f3fde20d54f0aac0ca5fa414e2d90322fa2f` |
+| `review-final.log` | `dcb0a624ae8f03f95a8031a8d70125902bf02c1c49194002f08d39c77ad1910f` |

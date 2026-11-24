@@ -31,13 +31,14 @@ fn select_middle(state: &WindowState) {
 
 fn candidate_menu_roundtrip<const IDENTITY_ONLY: bool, const BOUNDED: bool>() {
     on_test_desktop("AgentCandidateWinHttp", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
         state.enable_document_tabs(owner).unwrap();
         unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
         let model = jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL;
         let provider = ProviderId::OpenAiResponses;
         let selection = ModelSelection::openai(model.into()).unwrap();

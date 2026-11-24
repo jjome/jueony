@@ -13,6 +13,12 @@ Git 아카이브 SHA-256은 `ec80ac6be86cc7d344ab1f97be4745045caf9574d82512af54c
 
 `build/task17/release-69bee461/memo-results/agent-children.json`의 SHA-256은 `d36ea92bb9e0464b9b02cabcc75821cf9ef7222c09734017a2b9178c767958cf`다. 검수용 사본에는 메모 편집본·Undo본의 별도 저장과 추가 바이트 단언을 적용했다.
 
+## 정규 비테스트 릴리스
+
+기본 기능 Cargo 최적화 빌드가 종료 코드 0으로 통과했다. 독립 출력 경로에 이전 `2a7a4bae` 의존성 캐시를 복사했으며 고정 엔진·래퍼와 앱을 새 기준에서 컴파일했다. 편집기·문서 CLI·업무 프로그램을 생성했으며 편집기 경고 18개를 기록했다.
+
+`build/task17/release-69bee461/release-results.json`의 SHA-256은 `295fbd36ae5aa4b137eff20161c0f965897e872b8637cfa8773a016e2468c87f`다. 세 실행 파일의 해시가 포함돼 있다. `release-build.log`의 SHA-256은 `f48b7dec9aab30d30715246730e3a008c37144c1d1e0cc6686ba60d8415c7b7a`다.
+
 ## 재현
 
 `$tools`, `$rustToolchain`, `$mingwBin`은 기존 고정 도구 경로다. [오프라인 도구와 엔진 준비](nr-26-release-checkpoint-probe.md)

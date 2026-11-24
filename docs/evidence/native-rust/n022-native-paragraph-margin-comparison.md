@@ -1,0 +1,36 @@
+# N022 네이티브 문단 여백 복합키 비교 입력
+
+기준 `4aa5ec852bf71b413365c82cd7752783603e024d`. 정규 Win32 메시지는 `window.rs`에서 `measure_shortcut`과 본문 서식 대상 보호를 거친다. 좌우 여백의 한 단계는 200 저장 단위(1pt)다. 셀 포커스나 셀 보기 상태에서는 일반 본문 조절 포트가 편집을 거절한다.
+
+| 네이티브 키 | 현재 동작 |
+| --- | --- |
+| Ctrl+F7 / Ctrl+F8 | 양쪽 −1pt / +1pt |
+| Ctrl+Alt+F5 / F6 | 왼쪽 −1pt / +1pt |
+| Ctrl+Alt+F7 / F8 | 오른쪽 +1pt / −1pt |
+| Ctrl+Shift+G / D / F | 왼쪽 +1pt / 오른쪽 +1pt / 오른쪽 −1pt |
+| Ctrl+F5 / F6, Ctrl+Shift+I | 첫 줄 −1pt / +1pt, +1pt |
+
+기존 N022 WebView 근거는 Ctrl+F7 증가와 Ctrl+F8 감소를 기록한다. 네이티브의 방향은 G021에서 검증한 계약을 유지했다. 한글 2024를 실행할 수 없어 물리 키 전달, 표 셀에서의 동작, 두 환경의 차이는 확인하지 않았다.
+
+## 재현
+
+Windows GNU Rust 1.93.1, 동일 래퍼와 공식 255패치 엔진 `14adbbf83c779371`의 기존 오프라인 캐시를 사용한다. 앱 라이브러리와 Win32 하니스만 순차 링크한다. 시험 데스크톱 권한 및 폐기용 TEMP·TMP·APPDATA·LOCALAPPDATA가 필요하다.
+
+```powershell
+& ./build/n022-paragraph-margin/build-targeted.ps1
+& ./build/n022-paragraph-margin/harness.exe g021_paragraph_measure_keys_roundtrip --nocapture --test-threads=1
+& ./build/n022-paragraph-margin/harness.exe n022_margin_chords_preserve_table_cell_and_body --nocapture --test-threads=1
+```
+
+고정 입력은 첫 문단 `한🙂글`, 다음 문단 `옆 원문`, 초기 여백·첫 줄 0, 문단 뒤 간격 800 단위다. 각 형식의 재열기 뒤 첫 문단 UTF-8 바이트 0의 0기준 쪽 번호, 문단 스타일 ID, 페이지 좌표계의 캐럿 x·y와 좌우 여백·첫 줄 저장값을 기록한다. 표 검사는 별도 입력의 다음 문단에 삽입한 2×2 표의 첫 셀을 실제 창에서 클릭하고, 키 후 포커스·버전·Undo, 사본 재열기와 원본 바이트를 대조한다.
+
+Win32 표적 2건 통과. HWP·HWPX 모두 첫 문단의 쪽 번호는 0, 스타일 ID는 0이다.
+
+| 저장·재열기 단계 | 왼쪽·오른쪽·첫 줄 저장 단위 | 캐럿 x·y |
+| --- | --- | --- |
+| 초기 | 0 / 0 / 0 | 113.400 / 132.900 |
+| 적용 | 400 / 200 / 200 | 117.400 / 132.900 |
+| Undo | 600 / 400 / 200 | 118.700 / 132.900 |
+| Redo | 400 / 200 / 200 | 117.400 / 132.900 |
+
+표 셀 포커스에서 네 조합을 보내도 두 형식의 버전, 셀 캐럿, Undo 상태와 원본 바이트가 유지됐다. 재열기에서 본문 여백과 스타일 ID, 표 주소도 일치했다. 로그는 `build/n022-paragraph-margin/body.log`, `table.log`, `build.log`에 있다. 최초 표적 빌드 전 여유 물리 메모리는 3,849,792 KiB였다.

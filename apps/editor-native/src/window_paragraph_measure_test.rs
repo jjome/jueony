@@ -72,6 +72,10 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
 
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
             let bytes = seed.encode_document(source, format).unwrap();
+            let baseline = seed.open_document(&bytes).unwrap();
+            let at = TextPosition { paragraph: BODY, byte: 0 };
+            let baseline_caret = seed.caret_rect(baseline, at).unwrap();
+            let style = seed.paragraph_style(baseline, BODY).unwrap();
             let input = scratch.path().join(format!("input.{ext}"));
             std::fs::write(&input, &bytes).unwrap();
             state.open_document_path(hwnd, input.clone());
@@ -136,6 +140,14 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
                 expected.indent = indent;
                 assert_eq!(readback.paragraph_geometry(saved, BODY), Ok(expected));
                 assert_eq!(readback.paragraph_geometry(saved, NEXT), Ok(neighbor));
+                assert_eq!(readback.paragraph_style(saved, BODY), Ok(style));
+                let caret = readback.caret_rect(saved, at).unwrap();
+                assert_eq!(caret.page_index, baseline_caret.page_index);
+                assert!(caret.x > baseline_caret.x);
+                println!(
+                    "N022 {ext} {name}: page_index={} style_id={style} caret_before=({:.3},{:.3}) caret_after=({:.3},{:.3}) geometry=({left},{right},{indent})",
+                    caret.page_index, baseline_caret.x, baseline_caret.y, caret.x, caret.y,
+                );
                 assert_eq!(readback.paragraph(saved, BODY), Ok(TEXT));
                 assert_eq!(readback.paragraph(saved, NEXT), Ok("옆 원문"));
                 assert_eq!(readback.body_underline_at(saved, TextPosition { paragraph: BODY, byte: 3 }),
@@ -174,6 +186,57 @@ fn g021_paragraph_measure_keys_roundtrip_and_preserve_input_target() {
             let saved = readback.open_file(path).unwrap();
             assert_eq!(readback.paragraph_geometry(saved, BODY), Ok(initial));
             assert_eq!(readback.paragraph_geometry(saved, NEXT), Ok(neighbor));
+        }
+    });
+}
+
+#[test]
+fn n022_margin_chords_preserve_table_cell_and_body() {
+    use super::super::window_tabs_test::click_table_cell;
+    on_test_desktop("N022TableMargin", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let text = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: BODY, bytes: 0..0 }, replacement: TEXT,
+        }).unwrap();
+        let split = editor.split_paragraph(text, TextPosition { paragraph: BODY, byte: TEXT.len() }).unwrap();
+        let source = editor.insert_table(split.version, TextPosition { paragraph: NEXT, byte: 0 }, 2, 2).unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(source, format).unwrap();
+            let baseline = editor.open_document(&bytes).unwrap();
+            let input = scratch.path().join(format!("table.{ext}"));
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            click_table_cell(&window, 0, 0, false);
+            assert!(state.preview.borrow().cell_has_focus() || state.preview.borrow().cell_view_active());
+            let before = state.preview.borrow().page_with_version().unwrap().0;
+            let caret = state.preview.borrow().cell_view_overlay().0;
+            for (key, alt, shift) in [
+                (VK_F6.0, true, false), (VK_F7.0, false, false), (VK_F8.0, false, false), (VK_D.0, false, true),
+            ] {
+                assert!(chord(hwnd, key, alt, shift, false, true));
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                assert_eq!(state.preview.borrow().cell_view_overlay().0, caret);
+            }
+            send_command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+            let output = scratch.path().join(format!("table-copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_geometry(saved, BODY), editor.paragraph_geometry(baseline, BODY));
+            assert_eq!(editor.paragraph_style(saved, BODY), editor.paragraph_style(baseline, BODY));
+            assert_eq!(editor.paragraph(saved, BODY), Ok(TEXT));
+            let tables = editor.tables(baseline, NEXT).unwrap();
+            assert_eq!(tables.len(), 1);
+            assert_eq!(editor.tables(saved, NEXT).unwrap(), tables);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            println!("N022 {ext}: cell focus preserved, no edit or undo, source bytes unchanged");
         }
     });
 }

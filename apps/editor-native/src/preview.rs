@@ -2263,16 +2263,25 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn paragraph_background_target(&self) -> Result<(Paragraph, Option<[u8; 3]>), DocumentError> {
+    pub(crate) fn paragraph_decoration_target(&self, border: bool) -> Result<(Paragraph, Option<[u8; 3]>), DocumentError> {
         if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
             return Err(DocumentError::Unsupported);
         }
         let paragraph = self.caret.paragraph;
-        Ok((paragraph, self.editor.paragraph_solid_background(self.version, paragraph)?))
+        let color = if border {
+            self.editor.paragraph_solid_border(self.version, paragraph)?
+        } else {
+            self.editor.paragraph_solid_background(self.version, paragraph)?
+        };
+        Ok((paragraph, color))
     }
 
-    pub(crate) fn set_paragraph_solid_background(&mut self, paragraph: Paragraph, color: [u8; 3]) -> Result<(), DocumentError> {
-        let updated = self.editor.set_paragraph_solid_background(self.version, paragraph, color)?;
+    pub(crate) fn set_paragraph_decoration(&mut self, paragraph: Paragraph, color: [u8; 3], border: bool) -> Result<(), DocumentError> {
+        let updated = if border {
+            self.editor.set_paragraph_solid_border(self.version, paragraph, color)?
+        } else {
+            self.editor.set_paragraph_solid_background(self.version, paragraph, color)?
+        };
         if updated != self.version {
             self.refresh_formatted_body(updated);
         }

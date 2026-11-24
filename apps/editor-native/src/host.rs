@@ -175,6 +175,17 @@ impl Host {
         self.editing.create_basic_bullet(document, version, paragraph, character)
     }
 
+    pub(crate) fn paragraph_solid_border(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.paragraph_solid_border(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_solid_border(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, color: [u8; 3],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_solid_border(document, version, paragraph, color)
+    }
+
     pub(crate) fn paragraph_solid_background(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         self.editing.paragraph_solid_background(self.current_document(version)?, paragraph)
     }

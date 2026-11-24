@@ -658,6 +658,7 @@ impl EngineDocument {
             }),
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
             paragraph_backgrounds: Vec::new(),
+            paragraph_borders: Vec::new(),
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
@@ -1337,12 +1338,18 @@ fn collect_preview(
                     let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
                     if !child.visible || child.editor_only || rectangle.section_index.is_some()
                         || child.layer.is_some() || rectangle.gradient.is_some()
-                        || rectangle.corner_radius != 0.0 || rectangle.style.stroke_color.is_some()
+                        || rectangle.corner_radius != 0.0
                     {
                         continue;
                     }
                     if let (Some(color), Some(bounds)) = (rectangle.style.fill_color, intersect_rects(clip, page_rect(child.bbox))) {
                         page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+                    }
+                    let bounds = page_rect(child.bbox);
+                    if let Some(color) = rectangle.style.stroke_color.filter(|_| {
+                        rectangle.style.stroke_width > 0.0 && intersect_rects(clip, bounds) == Some(bounds)
+                    }) {
+                        page.paragraph_borders.push((bounds, page_background::rgb(color), rectangle.style.stroke_width));
                     }
                 }
             }

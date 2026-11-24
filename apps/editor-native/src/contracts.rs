@@ -264,6 +264,14 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_solid_border(&self, _: &Self::Document, _: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_solid_border(&self, _: &mut Self::Document, _: Paragraph, _: [u8; 3]) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_solid_background(&self, _: &Self::Document, _: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
         Err(DocumentError::Unsupported)
     }

@@ -525,6 +525,7 @@ pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
     pub paragraph_backgrounds: Vec<(Rect, [u8; 3])>,
+    pub paragraph_borders: Vec<(Rect, [u8; 3], f64)>,
     pub gradient_background: Option<PageGradientPaint>,
     pub png_background: Option<PagePngBackground>,
     pub size: Rect,
@@ -1416,6 +1417,16 @@ impl Document {
 
     pub fn body_paragraph_solid_background(&self, paragraph: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
         self.inner.body_paragraph_solid_background(paragraph)
+    }
+
+    pub fn body_paragraph_solid_border(&self, paragraph: BodyParagraph) -> Result<Option<[u8; 3]>, EditDocumentError> {
+        self.inner.body_paragraph_solid_border(paragraph)
+    }
+
+    pub fn set_body_paragraph_solid_border(
+        &mut self, paragraph: BodyParagraph, color: [u8; 3],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_solid_border(paragraph, color)
     }
 
     pub fn set_body_paragraph_solid_background(

@@ -1,3 +1,7 @@
+#[allow(dead_code)] // Internal typed Agent port, without production provider registration.
+#[path = "preview_agent_master_line.rs"]
+mod agent_master_line;
+
 #[allow(dead_code)] // The typed Agent port has no provider or menu registration.
 #[path = "preview_agent_solid_background.rs"]
 mod agent_solid_background;
@@ -4683,6 +4687,55 @@ mod tests {
                 assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
                 println!("A044 {ext}: typed solid color review, Win32 cancel and approval, stale rejection, reopen, one Undo");
+            }
+            {
+                let mut source = jueony_editor_native::open();
+                let original = source.create_document().unwrap();
+                let old = "이전 바탕쪽";
+                let new = "새 바탕쪽";
+                let original = source.set_section_master_line(original, 0, Some(old)).unwrap();
+                let input = scratch.path().join(format!("agent-master-source.{ext}"));
+                source.save_new_file(original, input.clone()).unwrap();
+                let bytes = std::fs::read(&input).unwrap();
+                let mut view = Preview::new().unwrap();
+                view.open_file(input.clone()).unwrap();
+                let review = view.review_agent_master_line(new.into()).unwrap();
+                assert_eq!(review.comparison(), (Some(old), new));
+                let accept = modal(owner.0, "바탕쪽 텍스트 변경 확인", IDCANCEL.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                assert!(review.respond(accept).is_none());
+                let before = view.version;
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(old));
+                assert_eq!(view.editor.undo(before), Err(DocumentError::HistoryUnavailable));
+
+                let foreign = view.review_agent_master_line(new.into()).unwrap().respond(true).unwrap();
+                let mut other = Preview::new().unwrap();
+                other.open_file(input.clone()).unwrap();
+                assert_eq!(other.apply_agent_master_line(foreign), Err(DocumentError::StaleVersion));
+                assert_eq!(other.current_master_line().unwrap().1.as_deref(), Some(old));
+                let switched = other.review_agent_master_line(new.into()).unwrap().respond(true).unwrap();
+                other.open_file(section_file.clone()).unwrap();
+                assert_eq!(other.apply_agent_master_line(switched), Err(DocumentError::StaleVersion));
+                assert!(view.review_agent_master_line(String::new()).is_err());
+                let stale = view.review_agent_master_line(new.into()).unwrap().respond(true).unwrap();
+                let review = view.review_agent_master_line(new.into()).unwrap();
+                let accept = modal(owner.0, "바탕쪽 텍스트 변경 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                view.apply_agent_master_line(review.respond(accept).unwrap()).unwrap();
+                assert_eq!(view.version.revision, before.revision + 1);
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(new));
+                assert_eq!(view.apply_agent_master_line(stale), Err(DocumentError::StaleVersion));
+                assert_eq!(view.version.revision, before.revision + 1);
+                let output = scratch.path().join(format!("agent-master-copy.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reopened = Preview::new().unwrap();
+                reopened.open_file(output).unwrap();
+                assert_eq!(reopened.current_master_line().unwrap().1.as_deref(), Some(new));
+                view.restore_history(false);
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(old));
+                assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                println!("A045 {ext}: typed master text comparison, cancel, foreign view and stale approval, reopen, one Undo");
             }
             let mut background = Preview::new().unwrap();
             background.open_file(section_file.clone()).unwrap();

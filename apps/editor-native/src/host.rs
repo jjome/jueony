@@ -34,6 +34,16 @@ pub(crate) struct Host {
 
 impl Host {
     #[cfg(windows)]
+    pub(crate) fn paragraph_style_owners(
+        &self, version: DocumentVersion, id: u8,
+    ) -> Result<rhwp_wrap::ParagraphStyleOwners, DocumentError> {
+        self.current_document(version)?.engine_document().paragraph_style_owners(id)
+            .map_err(|error| match error {
+                rhwp_wrap::EditDocumentError::InvalidRange => DocumentError::InvalidRange,
+                _ => DocumentError::Unsupported,
+            })
+    }
+    #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
         Ok(self.current_document(version)?.engine_document())
     }

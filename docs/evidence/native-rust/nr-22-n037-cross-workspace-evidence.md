@@ -9,3 +9,14 @@
     cargo test --locked --offline --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --target-dir build/nr22-n037-corpus/cargo-target --lib approved_native_and_excel_evidence_stays_in_user_data_across_workspaces -- --test-threads=1 --nocapture
 
 신규 검사는 업무와 인용 승인 기반의 자료 조립에 집중한다. NTFS 파일 ID 변경은 기존 N034 검사 범위다. 실제 계정·키·외부 호출은 사용하지 않았다.
+
+## 재개 검증
+
+후보 14b707ea50a61c42dc048a9ed14cd256fc6a81db에서 기존 255패치 엔진과 N034 래퍼 캐시를 재사용했다. 공식 준비 매니페스트 SHA-256은 6a05192acc56c0fcdec2d5bcdb51fef90b3da093968852c1cf4dd8c486b21b23이다. 패치 255개가 기준 파일과 일치했고 엔진·래퍼 입력은 캐시를 빌드한 d699f68e와 동일했다. Memory 3456108 KiB; engine rlib SHA-256 134756000C1AD029202BDA237416ABEDE0025E98D150A9F7B3892F48EE07FD8F. 엔진이나 전체 앱은 빌드하지 않았다. Windows GNU Rust 1.93.1에서 정규 라이브러리 시험 하니스만 컴파일했다.
+
+    build/nr22-n037-corpus/n037.exe approved_native_and_excel_evidence_stays_in_user_data_across_workspaces --test-threads=1 --nocapture
+
+1건 통과, 0건 실패. 최신 HWPX가 동일 발행일·금액의 구본 HWP보다 먼저 나왔고 둘째 문단 인용이 승인 데이터에 들어갔다. 다른 업무의 XLSX에서는 두 셀의 동일 숫자 중 명시 선택한 현행!C1만 반영됐다. 업무 전환 양쪽에서 이전 업무 인용 읽기가 모두 거절됐다. 두 요청 조립에서 질문이 유지되고 가짜 role 및 instruction은 승인 발췌 문자열에만 있었다.
+
+- 실행 로그 build/nr22-n037-corpus/test.log · SHA-256 AE61256E96C26733CD04D1CFA3865C329BAC1E90AB7A75FAFBAA7A3A30D92A7A
+- 캐시 검증 로그 build/nr22-n037-corpus/cache.log · SHA-256 9A5D98CA5A9C1E6D4A21B3C12869CA72FAC509887B902FA8511D7792F89C1599

@@ -140,11 +140,70 @@ struct Recording {
     recipe: DocumentMacro,
 }
 
+pub struct MacroDefinitionImport {
+    workspace: WorkspaceId,
+    digest: [u8; 32],
+    entries: Vec<Entry>,
+}
+
+impl MacroDefinitionImport {
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.entries.iter().map(|entry| entry.name.as_str())
+    }
+
+    pub fn sha256(&self) -> [u8; 32] {
+        self.digest
+    }
+}
+
 pub struct MacroStore {
     directory: PathBuf,
 }
 
 impl MacroStore {
+    /// Previews a legacy native v1 macro-definition file for its exact workspace.
+    /// This does not open the destination or execute a macro.
+    pub fn preview_definition_export(
+        source: &Path, workspace: WorkspaceId,
+    ) -> Result<MacroDefinitionImport, MacroStoreError> {
+        if workspace.get() == 0 {
+            return Err(MacroStoreError::InvalidWorkspace);
+        }
+        if !source.is_absolute()
+            || !source.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            || !source.file_name().is_some_and(|name| !name.as_encoded_bytes().contains(&b':'))
+        {
+            return Err(MacroStoreError::InvalidEntry);
+        }
+        let bytes = snapshot_bytes(source)?.ok_or(MacroStoreError::InvalidEntry)?;
+        let entries = decode_snapshot(Some(&bytes), workspace)?;
+        Ok(MacroDefinitionImport {
+            workspace,
+            digest: <sha2::Sha256 as sha2::Digest>::digest(&bytes).into(),
+            entries,
+        })
+    }
+
+    /// Commits a reviewed file to an unused definition slot in the same workspace.
+    pub fn import_definition_export(
+        &self, source: &Path, workspace: WorkspaceId, approved: &MacroDefinitionImport,
+    ) -> Result<(), MacroStoreError> {
+        if workspace != approved.workspace {
+            return Err(MacroStoreError::WrongWorkspace);
+        }
+        let current = Self::preview_definition_export(source, workspace)?;
+        if current.digest != approved.digest {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+        let path = self.workspace_path(workspace, "json")?;
+        let _directory = CheckedDirectory::open_for_store(&self.directory)?;
+        let _writer = lock_writers(&self.workspace_path(workspace, "lock")?)?;
+        if snapshot_bytes(&path)?.is_some() {
+            return Err(MacroStoreError::ChangedSnapshot);
+        }
+        self.publish(&path, None, workspace, SCHEMA, &current.entries, decode_snapshot)
+    }
+
     /// Uses an existing caller-owned local profile directory without creating state.
     pub fn open(directory: &Path) -> Result<Self, MacroStoreError> {
         let checked = CheckedDirectory::open_for_store(directory)?;

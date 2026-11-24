@@ -1,0 +1,9 @@
+# NR-18 R14 · 구형 반복 치환 정의 호환
+
+기준은 `ad0da2bb`다. `MacroStore::preview_definition_export`는 사용자가 지정한 절대 `.json` 경로에서 네이티브 v1 업무별 반복 치환 정의 스냅샷을 읽고 정의 이름과 SHA-256을 반환한다. 미리 보기에 대상 저장소나 자격증명이 필요하지 않으며 매크로를 실행하지 않는다.
+
+`import_definition_export`는 승인된 업무와 SHA-256을 다시 확인한다. 기존 정의 스냅샷이 없는 동일 업무에만 잠금 및 원자적 게시를 사용해 저장한다. 다른 업무, 미지원 스키마, 손상된 정의, 미리 보기 후 바뀐 원본, 기존 대상은 거절한다. 원본은 읽기 전용으로 연다. 기록형 매크로, 구형 브라우저 데이터베이스 및 자격증명 이전은 별도다.
+
+합성 프로필에서 다른 업무의 매크로, 업무 스냅샷, 시작 보기 설정 및 익스포트 원본의 바이트 보존을 비교한다. 업무·보기 검사와 양형식 문서 회귀는 별도 테스트 명령으로 실행한다.
+
+Windows GNU 대상에서 `cargo test --offline --locked --lib -- macro_store:: view_preferences::tests workspaces::store::tests`가 28건 통과했다. `cargo test --offline --locked --test native_workspace_import --test native_file_flow`는 5건 통과했다. HWP·HWPX 저장·재열기와 구형 업무 CLI를 포함한다. 로컬 로그는 `build/rhwp-wrap/nr18-r14-store.log`와 `build/rhwp-wrap/nr18-r14-formats.log`에 있다.

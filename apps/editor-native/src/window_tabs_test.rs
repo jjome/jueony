@@ -3662,6 +3662,102 @@ fn picture_boundary_restart_probe() {
 }
 
 #[test]
+fn g105_captioned_overlap_shell_save_keeps_origins_and_one_undo() {
+    use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
+    use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, DocumentError, Paragraph, TextPosition};
+    use sha2::{Digest, Sha256};
+    use std::{fs, os::windows::io::{AsRawHandle, RawHandle}};
+
+    on_worker_desktop("g105_captioned_overlap_shell_save_keeps_origins_and_one_undo", || {
+        #[repr(C)]
+        #[derive(Debug, Default, Eq, PartialEq)]
+        struct FileId { volume: u64, id: [u8; 16] }
+        windows::core::link!("kernel32.dll" "system" fn GetFileInformationByHandleEx(
+            file: RawHandle, class: i32, info: *mut FileId, size: u32,
+        ) -> windows::core::BOOL);
+        let identity = |path: &std::path::Path| {
+            let file = fs::File::open(path).unwrap();
+            let mut id = FileId::default();
+            assert!(unsafe { GetFileInformationByHandleEx(file.as_raw_handle(), 18, &mut id, size_of::<FileId>() as u32) }.as_bool());
+            id
+        };
+        let tail = Paragraph { section: 0, index: 3 };
+        let caption = BodyObjectAddress { anchor: Paragraph { section: 0, index: 2 }, control: 0 };
+        let geometry = |editor: &jueony_editor_native::Jueony, version| {
+            let text = editor.paragraph(version, tail).unwrap();
+            let mut rows: Vec<(usize, usize, u32, f64)> = Vec::new();
+            for (scalar, (byte, _)) in text.char_indices().enumerate() {
+                let caret = editor.caret_rect(version, TextPosition { paragraph: tail, byte }).unwrap();
+                if rows.last().is_none_or(|&(_, _, page, y)| page != caret.page_index || (y - caret.y).abs() > 0.2) {
+                    rows.push((scalar, text[..byte].encode_utf16().count(), caret.page_index, caret.y));
+                }
+            }
+            assert_eq!(rows.len(), 7);
+            assert_eq!(editor.body_object_text(version, caption, BodyObjectStory::Caption, 0), Ok("표  "));
+            let layout = editor.page_layout(version, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            let page = &layout.pages[0];
+            assert_eq!(page.tables.len(), 2);
+            (rows, page.tables.clone())
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        for (name, bytes, table_y, saved_hash) in [
+            ("plus", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-positive.hwp").as_slice(),
+                247.33, "4cbbf05b59f363fdd39671c1bdbc6ffb3dd78bd435abebdc32406c5f52e5109e"),
+            ("minus", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-negative.hwp").as_slice(),
+                238.23, "fdd33ba0d1ac730cc14bf538533ea15b102efa58dff9b54371818d3d69371835"),
+        ] {
+            let source = scratch.path().join(format!("{name}-source.hwp"));
+            let target = scratch.path().join(format!("{name}-saved.hwp"));
+            fs::write(&source, bytes).unwrap();
+            let source_id = identity(&source);
+            let mut reader = jueony_editor_native::open();
+            let opened = reader.open_file(source.clone()).unwrap();
+            let expected = geometry(&reader, opened);
+            assert!((expected.1[1].y - table_y).abs() < 0.2, "{name}: {:?}", expected.1);
+            state.open_document_path(hwnd, source.clone());
+            {
+                let mut preview = state.preview.borrow_mut();
+                assert!(preview.replace_search_match("앞", "가").is_some());
+                preview.replace_search_match("앞", "가");
+                assert_eq!(preview.paragraph_snapshot().unwrap().text, "가 본문");
+            }
+            let dirty = state.preview.borrow().dirty_version().unwrap();
+            let edited = state.preview.borrow().page().unwrap().clone();
+            FORM_SAVE_REQUEST.set(Some((target.clone(), true)));
+            command(hwnd, MenuCommand::SaveAs);
+            assert!(!target.exists());
+            assert_eq!(state.preview.borrow().dirty_version(), Some(dirty));
+            assert_eq!(state.preview.borrow().file_path(), Some(source.as_path()));
+            assert_eq!(identity(&source), source_id);
+            assert_eq!(fs::read(&source).unwrap(), bytes);
+            FORM_SAVE_REQUEST.set(Some((target.clone(), false)));
+            command(hwnd, MenuCommand::SaveAs);
+            assert!(FORM_SAVE_REQUEST.take().is_none());
+            assert_eq!(state.preview.borrow().file_path(), Some(target.as_path()));
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            assert_eq!(format!("{:x}", Sha256::digest(fs::read(&target).unwrap())), saved_hash);
+            let saved = reader.open_file(target.clone()).unwrap();
+            assert_eq!(&reader.page_layout(saved, 0..1).unwrap().pages[0], &edited);
+            assert_eq!(geometry(&reader, saved), expected);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "앞 본문");
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+            command(hwnd, MenuCommand::Save);
+            assert_eq!(fs::read(&target).unwrap(), bytes);
+            assert_eq!(identity(&source), source_id);
+            assert_eq!(fs::read(source).unwrap(), bytes);
+            assert_eq!(reader.undo(saved), Err(DocumentError::HistoryUnavailable));
+        }
+    });
+}
+
+#[test]
 #[ignore = "requires the controlled G097_SYNTHETIC_HWP overlap fixture"]
 fn g097_hwp_overlap_save_failures_preserve_files_and_live_history() {
     on_test_desktop("G097OverlapSave", |_| {

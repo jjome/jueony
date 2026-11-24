@@ -103,6 +103,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.record_change(document, |engine, doc| engine.import_paragraph_style(doc, &source, style, name))
     }
 
+    pub(crate) fn paragraph_style_copy(
+        &self, source: &EngineDocument<E>, style: u8, name: &str,
+    ) -> Result<(Vec<u8>, u8), DocumentError> {
+        let blank = self.engine.create()?;
+        let blank_bytes = self.engine.encode(&blank, DocumentFormat::Hwpx)?;
+        let mut copy = self.engine.open(&blank_bytes)?;
+        let id = self.engine.import_paragraph_style(&mut copy, &source.document, style, name)?;
+        let bytes = self.engine.encode(&copy, DocumentFormat::Hwpx)?;
+        let reopened = self.engine.open(&bytes)?;
+        if !self.engine.paragraph_style_declarations(&reopened)?.iter()
+            .any(|(candidate, label)| *candidate == id && label == name)
+        {
+            return Err(DocumentError::EngineFailure);
+        }
+        Ok((bytes, id))
+    }
+
     pub(crate) fn set_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         style_id: u8,

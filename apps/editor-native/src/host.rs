@@ -815,6 +815,18 @@ impl Host {
         Ok(PdfReceipt { version, path })
     }
 
+    pub(crate) fn export_paragraph_style_copy(
+        &self, version: DocumentVersion, style: u8, name: &str, path: PathBuf,
+    ) -> Result<(SaveReceipt, u8), FileError> {
+        let source = self.current_document(version).map_err(FileError::Document)?;
+        let mut target = FileBinding::new_target(path)?;
+        if target.format() != DocumentFormat::Hwpx {
+            return Err(FileError::FormatMismatch);
+        }
+        let (bytes, id) = self.editing.paragraph_style_copy(source, style, name).map_err(FileError::Document)?;
+        Ok((target.save(version, &bytes)?, id))
+    }
+
     pub(crate) fn save_document(&mut self, version: DocumentVersion) -> Result<SaveReceipt, FileError> {
         let document = self.current_document(version).map_err(FileError::Document)?;
         let format = self.files.get(&version.document).ok_or(FileError::NoFileBinding)?.format();

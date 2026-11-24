@@ -32,3 +32,43 @@ Windows에서 명령을 실행해 준비 매니페스트의 패치 254개 해시
 가장 작은 후속 후보는 일반 본문의 한 단, 제어 개체가 없는 한 문단과 최대 8스칼라 경계 선택에서만 기존 local API를 대조하는 것이다. 결정적 검사는 재조판 타이머 대신 실제 삭제·삽입, 리플로·재조판, `paginate` 호출과 각 수렴 횟수, 캐럿 조회 및 쪽 트리 생성 횟수를 같은 입력에서 센다. 단일 초회 리플로·재조판과 흐름 변경 시 단일 초회 페이지 나누기는 후보의 기대값이며, 실제 총횟수에는 수렴을 별도로 기록한다. 기본 경로는 앞뒤 스냅샷과 Undo 하나를 유지한다. 후보에서는 양형식의 치환/Undo/Redo 저장 바이트와 재열기, 원본 바이트, 대상과 이웃 쪽의 배치 및 캐럿 좌표가 대조군과 같아야 한다. 16스칼라 원래 시나리오에는 기존 경로를 유지한다.
 
 재현은 고정 엔진 매니페스트를 읽고 `engine/patches`를 이름순으로 정렬해 SHA-256을 대조한 뒤, 위 래퍼 함수와 준비 소스의 `text_editing.rs`, `search_query.rs`, `rendering.rs`에서 각 호출을 읽는 순서다. 이번 후속은 소스 검토다. Rust 빌드, 새 시간 측정, 제품 패치는 수행하지 않았다.
+
+## e1a59164 판정용 8스칼라 프로브
+
+[준비 스크립트](nr-09-e1a59164-local-replace-probe.ps1)는 기준 `e1a591643c843ee4d4ec03115702c30ee8fd9ca2`을 무시 경로에 내보내고 준비 엔진 `14adbbf83c779371`의 패치 255개를 확인한다. 기존 73쪽 합성 검증기의 문서 생성 및 37→38쪽 경계 조회를 재사용한다. 선택을 양쪽 4스칼라씩 총 8스칼라로 줄인다. 실험에서만 환경 변수로 일반 삭제·삽입과 local API를 바꾼다. 두 경로는 같은 래퍼 원자 편집, Undo/Redo, 저장 및 재열기 경로를 사용한다.
+
+```powershell
+$root = Join-Path (Get-Location) 'build/rhwp-wrap/nr09-local-fixture'
+$source = ./docs/evidence/native-rust/nr-09-e1a59164-local-replace-probe.ps1 -Scratch $root -PreparedEngine $verifiedPreparedEngine
+cargo build --offline --locked --jobs 1 --manifest-path "$source/apps/editor-native/Cargo.toml" --target-dir $isolatedCargoTarget --target x86_64-pc-windows-gnu --example nr09_local_replace
+$exe = Join-Path $isolatedCargoTarget 'x86_64-pc-windows-gnu/debug/examples/nr09_local_replace.exe'
+Remove-Item Env:JUEONY_NR09_LOCAL_REPLACE -ErrorAction SilentlyContinue
+& $exe "$root/baseline" 2> "$root/baseline.log"
+if ($LASTEXITCODE) { throw 'Baseline failed' }
+$env:JUEONY_NR09_LOCAL_REPLACE = '1'
+try {
+    & $exe "$root/local" 2> "$root/local.log"
+    if ($LASTEXITCODE) { throw 'Local candidate failed' }
+} finally {
+    Remove-Item Env:JUEONY_NR09_LOCAL_REPLACE
+}
+foreach ($file in Get-ChildItem "$root/baseline" -File) {
+    if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "$root/local/$($file.Name)").Hash) {
+        throw "Output differs: $($file.Name)"
+    }
+}
+foreach ($mode in 'baseline', 'local') {
+    $log = Get-Content "$root/$mode.log" -Raw
+    foreach ($format in 'hwp', 'hwpx') {
+        $region = [regex]::Match($log, "(?ms)^nr09_begin $format\r?\n(.*?)^nr09_end $format\r?$")
+        if (!$region.Success) { throw "Missing count region: $mode $format" }
+        "$mode $format"
+        [regex]::Matches($region.Groups[1].Value, '(?m)^nr09_count (reflow|recompose|paginate|caret)\r?$') |
+            ForEach-Object { $_.Groups[1].Value } | Group-Object | Select-Object Name, Count
+    }
+}
+```
+
+두 형식의 원본·치환·Undo·Redo 저장 바이트, 저장 전후 전체 쪽 투영, 캐럿 좌표를 대조한다. 카운트는 치환과 직후 캐럿·표시 쪽 산출 사이만 포함한다. 생성·재열기·검증 조회는 제외한다. 리플로·재조판·페이지 나누기 또는 캐럿 수가 줄어도 바이트·배치·좌표가 하나라도 다르면 적용 후보에서 제외한다. 독립적인 내부 숨은 레코드 검사와 실제 HWND·IME는 이 프로브의 범위 밖이다. 바이트 비교는 숨은 레코드까지 포함한 직렬화의 보수적인 판정으로 사용한다.
+
+이번 작업은 가용 물리 메모리 약 1.8 GiB에서 프로브 준비만 수행했다. Rust 빌드, 실행, 동치 및 카운트 차이 판정은 보류했다. 시간 개선률은 산정하지 않았다.

@@ -262,7 +262,7 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
     let mut input = fixture("앞쪽그림본문뒤쪽", &["앞쪽".len(), "그림본문".len()]);
     let size = (rhwp_wrap::PageLength(1800), rhwp_wrap::PageLength(1200));
     let address = input.insert_inline_png(
-        rhwp_wrap::TextPosition { paragraph: first, byte: "그림".len() },
+        rhwp_wrap::TextPosition { paragraph: first, byte: "그림본문".len() },
         size.0, size.1, &png_bytes,
     ).unwrap();
     let picture = input.body_png_picture(address).unwrap();
@@ -296,5 +296,24 @@ fn picture_page_copy_is_rejected_and_original_png_reopens_exactly() {
         assert_eq!(layout.total_pages, 3);
         assert!(layout.pages[0].pictures.is_empty() && layout.pages[2].pictures.is_empty());
         assert_eq!(layout.pages[1].pictures[0].address, address);
+        let owner = editor.page_layout(source, 1..2).unwrap().pages[0].pictures[0].owner.unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 2 }, byte: 0 };
+        assert_eq!(editor.duplicate_inline_png(source, 0, owner, at), Err(DocumentError::Unsupported));
+        let copied = editor.duplicate_inline_png(source, 1, owner, at).unwrap();
+        assert_eq!(copied.revision, source.revision + 1);
+        let out = scratch.path().join(format!("png-duplicate.{ext}"));
+        editor.save_new_file(copied, out.clone()).unwrap();
+        let reopened = rhwp_wrap::open_document(&std::fs::read(out).unwrap()).unwrap();
+        assert_eq!(reopened.body_png_picture(address).unwrap(), picture);
+        let destination = BodyParagraph { section: 0, paragraph: 2 };
+        let addresses = reopened.pictures_in_paragraph(destination).unwrap();
+        assert_eq!(addresses.len(), 1);
+        let duplicate = addresses[0];
+        assert_eq!(reopened.body_png_picture(duplicate).unwrap(), picture);
+        assert_eq!(reopened.body_picture_anchor(duplicate).unwrap().byte, 0);
+        assert_eq!(reopened.layout(rhwp_wrap::PageRange(0..3)).unwrap().total_pages, 3);
+        let restored = editor.undo(copied).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), before);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
     }
 }

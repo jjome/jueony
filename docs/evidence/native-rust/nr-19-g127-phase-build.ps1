@@ -17,7 +17,7 @@ $debug = "$target/x86_64-pc-windows-gnu/debug"
 $lib = "$debug/deps/libjueony_editor_native-4ea91d0291505687.rlib"
 $manifest = Get-Content "$debug/.fingerprint/jueony-editor-native-4ea91d0291505687/lib-jueony_editor_native.json" -Raw | ConvertFrom-Json
 $fingerprints = Get-ChildItem "$debug/.fingerprint" -Directory
-$externs = foreach ($name in 'windows','pdf_writer','miniz_oxide') {
+$externs = foreach ($name in 'windows','pdf_writer','miniz_oxide','tempfile') {
     $dependency = @($manifest.deps | Where-Object { $_[1] -ceq $name })
     if ($dependency.Count -ne 1) { throw "Missing fingerprint for $name" }
     $hash = [Convert]::ToHexString([BitConverter]::GetBytes([uint64]$dependency[0][3])).ToLowerInvariant()
@@ -49,7 +49,10 @@ Configure-Probe 'print_preview_pdf.rs' {
     param($code)
     $code = Replace-One $code '    write_new_pdf(path, &bytes).map_err(|error| match error {' "    let write_start = std::time::Instant::now();`n    write_new_pdf(path, &bytes).map_err(|error| match error {"
     $code = Replace-One $code '    }.to_owned())?;' "    }.to_owned())?;`n    eprintln!(`"file_write_verify_us={}`", write_start.elapsed().as_micros());"
-    $code = Replace-One $code '        let rgb: Vec<_> = ' "        let convert_start = std::time::Instant::now();`n        let rgb: Vec<_> = "
+    $rgb = if ($code.Contains('        let rgb = compact_bgrx(raster.bgrx);')) {
+        '        let rgb = compact_bgrx(raster.bgrx);'
+    } else { '        let rgb: Vec<_> = ' }
+    $code = Replace-One $code $rgb "        let convert_start = std::time::Instant::now();`n$rgb"
     if ($CompactRgb) {
         $code = Replace-One $code '        let rgb: Vec<_> = raster.bgrx.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();' @'
         let mut rgb = raster.bgrx;
@@ -97,6 +100,9 @@ $mingw = "$tools/downloads/llvm-mingw-20261117-ucrt-x86_64/bin"
 $env:PATH = "$mingw;$env:PATH"
 $env:LIBRARY_PATH = "$rust/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained"
 $binary = if ($CompactRgb) { "$out/phases-compact.exe" } else { "$out/phases.exe" }
+if ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory -lt 2097152) {
+    throw 'Less than 2 GiB of physical memory available; no link started'
+}
 & "$rust/bin/rustc.exe" --edition 2024 --target x86_64-pc-windows-gnu --test -C "linker=$mingw/x86_64-w64-mingw32-gcc.exe" `
     -L "dependency=$debug/deps" -L "dependency=$target/debug/deps" --extern "jueony_editor_native=$lib" @externs "$out/main.rs" -o $binary
 if ($LASTEXITCODE) { throw 'Targeted probe build failed' }

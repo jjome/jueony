@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$CachedTarget, [Parameter(Mandatory)][string]$OriginalWorkspace)
+param([Parameter(Mandatory)][string]$CachedTarget, [Parameter(Mandatory)][string]$OriginalWorkspace, [switch]$CompactRgb)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 Set-Location $repo
@@ -50,6 +50,18 @@ Configure-Probe 'print_preview_pdf.rs' {
     $code = Replace-One $code '    write_new_pdf(path, &bytes).map_err(|error| match error {' "    let write_start = std::time::Instant::now();`n    write_new_pdf(path, &bytes).map_err(|error| match error {"
     $code = Replace-One $code '    }.to_owned())?;' "    }.to_owned())?;`n    eprintln!(`"file_write_verify_us={}`", write_start.elapsed().as_micros());"
     $code = Replace-One $code '        let rgb: Vec<_> = ' "        let convert_start = std::time::Instant::now();`n        let rgb: Vec<_> = "
+    if ($CompactRgb) {
+        $code = Replace-One $code '        let rgb: Vec<_> = raster.bgrx.chunks_exact(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0]]).collect();' @'
+        let mut rgb = raster.bgrx;
+        let pixels = rgb.len() / 4;
+        for index in 0..pixels {
+            let at = 4 * index;
+            let channels = [rgb[at + 2], rgb[at + 1], rgb[at]];
+            rgb[3 * index..3 * index + 3].copy_from_slice(&channels);
+        }
+        rgb.truncate(3 * pixels);
+'@
+    }
     $code = Replace-One $code '        let encoded = miniz_oxide::deflate::compress_to_vec_zlib(&rgb, 6);' @'
         eprintln!("rgb_convert index={} us={}", raster.index, convert_start.elapsed().as_micros());
         let compress_start = std::time::Instant::now();
@@ -84,7 +96,8 @@ $rust = "$tools/rustup/toolchains/1.93.1-x86_64-pc-windows-gnu"
 $mingw = "$tools/downloads/llvm-mingw-20261117-ucrt-x86_64/bin"
 $env:PATH = "$mingw;$env:PATH"
 $env:LIBRARY_PATH = "$rust/lib/rustlib/x86_64-pc-windows-gnu/lib/self-contained"
+$binary = if ($CompactRgb) { "$out/phases-compact.exe" } else { "$out/phases.exe" }
 & "$rust/bin/rustc.exe" --edition 2024 --target x86_64-pc-windows-gnu --test -C "linker=$mingw/x86_64-w64-mingw32-gcc.exe" `
-    -L "dependency=$debug/deps" -L "dependency=$target/debug/deps" --extern "jueony_editor_native=$lib" @externs "$out/main.rs" -o "$out/phases.exe"
+    -L "dependency=$debug/deps" -L "dependency=$target/debug/deps" --extern "jueony_editor_native=$lib" @externs "$out/main.rs" -o $binary
 if ($LASTEXITCODE) { throw 'Targeted probe build failed' }
-Get-FileHash $lib,"$out/phases.exe"
+Get-FileHash $lib,$binary

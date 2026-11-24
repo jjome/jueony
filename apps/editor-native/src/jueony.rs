@@ -1,3 +1,4 @@
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
@@ -293,6 +294,28 @@ impl Jueony {
         &mut self, request: crate::note_editing::ReplaceBodyNoteText<'_>,
     ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
         self.host.replace_body_note_text(request)
+    }
+
+    pub fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
+        self.host.body_bookmarks(version)
+    }
+
+    pub fn add_body_bookmark(
+        &mut self, version: DocumentVersion, at: TextPosition, name: &str,
+    ) -> Result<BodyBookmarkReceipt, DocumentError> {
+        self.host.add_body_bookmark(version, at, name)
+    }
+
+    pub fn rename_body_bookmark(
+        &mut self, version: DocumentVersion, address: BodyBookmarkAddress, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.rename_body_bookmark(version, address, name)
+    }
+
+    pub fn delete_body_bookmark(
+        &mut self, version: DocumentVersion, address: BodyBookmarkAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_body_bookmark(version, address)
     }
 
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

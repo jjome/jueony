@@ -851,6 +851,40 @@ document_error!(BodyNoteError,
     BodyNoteError::RecoveryFailed => "Could not restore the note after a failed edit",
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyBookmarkAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyBookmark {
+    pub address: BodyBookmarkAddress,
+    pub position: TextPosition,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyBookmarkError {
+    NotFound,
+    InvalidName,
+    DuplicateName,
+    InvalidPosition,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+document_error!(BodyBookmarkError,
+    BodyBookmarkError::NotFound => "Body paragraph or bookmark not found",
+    BodyBookmarkError::InvalidName => "Invalid bookmark name",
+    BodyBookmarkError::DuplicateName => "Bookmark name is already in use",
+    BodyBookmarkError::InvalidPosition => "Invalid bookmark position",
+    BodyBookmarkError::UnsupportedContent => "This document requires a different bookmark edit",
+    BodyBookmarkError::UpdateFailed => "Could not apply and verify the bookmark edit",
+    BodyBookmarkError::RecoveryFailed => "Could not restore the bookmark after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -1013,6 +1047,22 @@ impl Document {
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
+    pub fn body_bookmarks(&self) -> Result<Vec<BodyBookmark>, BodyBookmarkError> {
+        self.inner.body_bookmarks()
+    }
+
+    pub fn add_body_bookmark(&mut self, position: TextPosition, name: &str) -> Result<BodyBookmarkAddress, BodyBookmarkError> {
+        self.inner.add_body_bookmark(position, name)
+    }
+
+    pub fn rename_body_bookmark(&mut self, address: BodyBookmarkAddress, name: &str) -> Result<bool, BodyBookmarkError> {
+        self.inner.rename_body_bookmark(address, name)
+    }
+
+    pub fn delete_body_bookmark(&mut self, address: BodyBookmarkAddress) -> Result<(), BodyBookmarkError> {
+        self.inner.delete_body_bookmark(address)
+    }
+
     pub fn replace_header_footer_text(
         &mut self,
         address: HeaderFooterAddress,

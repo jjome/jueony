@@ -1,0 +1,64 @@
+use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition, open};
+use std::io::{Cursor, Read, Write};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+pub const BODY: Paragraph = Paragraph { section: 0, index: 0 };
+
+pub fn fixture(height: u32, with_zone: bool) -> Vec<u8> {
+    let mut editor = open();
+    let version = editor.create_document().unwrap();
+    let version = editor.insert_table(version, TextPosition { paragraph: BODY, byte: 0 }, 2, 2).unwrap();
+    let table = editor.tables(version, BODY).unwrap()[0];
+    let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+    let version = editor.replace_cell_text(ReplaceCellText {
+        version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한😀",
+    }).unwrap().version;
+    let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
+    let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let table = tree.descendants().find(|node| node.tag_name().name() == "tbl").unwrap();
+            let mut updates = table.descendants().filter_map(|node| {
+                let value = match node.tag_name().name() {
+                    "cellSz" => height,
+                    "sz" if node.parent() == Some(table) => height * 2,
+                    _ => return None,
+                };
+                let attribute = node.attributes().find(|attr| attr.name() == "height").unwrap();
+                Some((attribute.range_value(), value.to_string()))
+            }).collect::<Vec<_>>();
+            assert_eq!(updates.len(), 5);
+            if with_zone {
+                let first_row = table.children().find(|node| node.tag_name().name() == "tr").unwrap().range().start;
+                let border = table.attribute("borderFillIDRef").unwrap();
+                updates.push((first_row..first_row, format!(
+                    r#"<hp:cellzoneList><hp:cellzone startRowAddr="0" startColAddr="0" endRowAddr="0" endColAddr="0" borderFillIDRef="{border}"/></hp:cellzoneList>"#
+                )));
+            }
+            updates.sort_by_key(|(range, _)| range.start);
+            for (range, value) in updates.into_iter().rev() {
+                xml.replace_range(range, &value);
+            }
+            output.write_all(xml.as_bytes()).unwrap();
+        } else if entry.name() == "Contents/header.xml" && !with_zone {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let style = tree.descendants().find(|node| node.tag_name().name() == "charPr" && node.attribute("id") == Some("0")).unwrap();
+            let end = style.range().end;
+            let tag = "</hh:charPr>";
+            assert!(xml[..end].ends_with(tag));
+            xml.insert_str(end - tag.len(), "<hh:bold/>");
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
+}

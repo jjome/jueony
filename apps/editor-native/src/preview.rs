@@ -2199,6 +2199,25 @@ impl Preview {
         self.table_span_request(split).is_some_and(|(table, edit)| self.editor.can_edit_table_span(self.version, table, edit))
     }
 
+    pub(crate) fn body_cell_subdivision_target(&self) -> Option<(DocumentVersion, CellTextPosition)> {
+        let focus = self.cell_focus?;
+        (self.preferred_format() == DocumentFormat::Hwpx && focus.anchor.is_none()
+            && focus.caret.paragraph.paragraph == 0)
+            .then_some((self.version, focus.caret))
+    }
+
+    pub(crate) fn subdivide_selected_body_cell(
+        &mut self, target: (DocumentVersion, CellTextPosition), rows: u16, columns: u16,
+    ) -> Result<(), DocumentError> {
+        if self.body_cell_subdivision_target() != Some(target) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.subdivide_body_cell(target.0, target.1.paragraph, rows, columns)?;
+        let caret = TextPosition { paragraph: target.1.paragraph.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(())
+    }
+
     pub(crate) fn edit_table_span(&mut self, split: bool) {
         if let Some((path, edit)) = self.nested_table_span_request(split) {
             let path = path.clone();

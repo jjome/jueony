@@ -730,6 +730,7 @@ impl WindowState {
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
+            MenuCommand::SubdivideBodyCell => self.run_body_cell_subdivision(hwnd),
             MenuCommand::ConvertTabularText => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Tab)),
             MenuCommand::ConvertCommaTextToTable => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Comma)),
             MenuCommand::ConvertSemicolonTextToTable => self.run_table_span_command(hwnd, |preview| preview.convert_tabular_text(jueony_editor_native::TableDelimiter::Semicolon)),

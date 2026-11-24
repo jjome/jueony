@@ -817,11 +817,25 @@ impl Jueony {
         self.host.section_master_line(version, section)
     }
 
+    /// Reads the horizontal offset of a supported shared master-page line.
+    pub fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_master_position(version, section)
+    }
+
     /// Changes or clears a basic one-line master as one undoable edit.
     pub fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_master_line(version, section, text)
+    }
+
+    /// Moves a supported shared master-page line horizontally in one edit.
+    pub fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_master_position(version, section, position)
     }
 
     pub fn section_page_setup(

@@ -266,6 +266,28 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_master_position(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), PageLength), DocumentError> {
+        let target = self.body_insertion()?;
+        let position = self.editor.section_master_position(target.0, target.1.paragraph.section)?;
+        Ok((target, position))
+    }
+
+    pub(crate) fn apply_master_position(
+        &mut self, target: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_position(target.0, target.1.paragraph.section, position)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
         let section = target.1.paragraph.section;

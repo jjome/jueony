@@ -1107,6 +1107,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_master_line(&document.document, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, document: &EngineDocument<E>, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.engine.section_master_position(&document.document, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1115,6 +1121,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_master_line(document, section, text)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_master_position(document, section, position)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1350,7 +1368,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_master_position(&self, _: &String, _: usize) -> Result<crate::PageLength, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_master_line(&self, _: &mut String, _: usize, _: Option<&str>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_master_position(&self, _: &mut String, _: usize, _: crate::PageLength) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

@@ -555,8 +555,14 @@ pub(crate) trait DocumentEngine {
 
     fn section_master_line(&self, document: &Self::Document, section: usize) -> Result<Option<String>, DocumentError>;
 
+    fn section_master_position(&self, document: &Self::Document, section: usize) -> Result<crate::PageLength, DocumentError>;
+
     fn set_section_master_line(
         &self, document: &mut Self::Document, section: usize, text: Option<&str>,
+    ) -> Result<bool, DocumentError>;
+
+    fn set_section_master_position(
+        &self, document: &mut Self::Document, section: usize, position: crate::PageLength,
     ) -> Result<bool, DocumentError>;
 
     fn section_solid_background(&self, document: &Self::Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError>;

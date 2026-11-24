@@ -432,6 +432,12 @@ fn nested_span_request(
     Some((address, row, column, last_column))
 }
 
+fn read_positionable_master(document: &Document, section: usize) -> Result<rhwp_wrap::MasterPageText, DocumentError> {
+    document.section_master_text(section).map_err(page_setup_error)?
+        .filter(|master| !master.text.is_empty() && !master.text.chars().any(char::is_control))
+        .ok_or(DocumentError::Unsupported)
+}
+
 impl DocumentEngine for RhwpWrap {
     type Document = Document;
     type Checkpoint = DocumentCheckpoint;
@@ -835,6 +841,21 @@ impl DocumentEngine for RhwpWrap {
             })
         });
         document.set_section_master_text(section, next.as_ref()).map_err(page_setup_error)
+    }
+
+    fn section_master_position(
+        &self, document: &Document, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        let master = read_positionable_master(document, section)?;
+        Ok(crate::PageLength(master.x.0))
+    }
+
+    fn set_section_master_position(
+        &self, document: &mut Document, section: usize, position: crate::PageLength,
+    ) -> Result<bool, DocumentError> {
+        let mut master = read_positionable_master(document, section)?;
+        master.x = rhwp_wrap::PageLength(position.0);
+        document.set_section_master_text(section, Some(&master)).map_err(page_setup_error)
     }
 
     fn section_solid_background(&self, doc: &Document, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {

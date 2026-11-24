@@ -1,11 +1,11 @@
 use super::*;
-use jueony_editor_native::open;
+use jueony_editor_native::{PageLength, open};
 use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextRange};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::UI::WindowsAndMessaging::{GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, SendMessageW};
 
 #[test]
-fn master_page_menu_edits_and_removes_one_line_in_both_formats() {
+fn master_page_menu_edits_moves_and_removes_one_line_in_both_formats() {
     on_test_desktop("MasterLine", |desktop| {
         windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
         windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
@@ -61,12 +61,40 @@ fn exercise_master_line() {
         assert_eq!(added.0.revision, base.0.revision + 1);
         assert_eq!(added.1, base.1);
         assert!(window.state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "바탕🙂"));
+        let master = |window: &Window| window.state.preview.borrow().page().unwrap().text.iter()
+            .find(|run| run.text == "바탕🙂").unwrap().clone();
+        let previous = master(&window);
+        let try_position = |value, accept| submit_dialog(
+            &window, MenuCommand::SectionMasterPosition, "1200", value, accept,
+        );
+        try_position("2600", false);
+        assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), added);
+        try_position("999999", true);
+        assert_eq!(window.state.preview.borrow().body_insertion().unwrap(), added);
+        try_position("2600", true);
+        let moved = window.state.preview.borrow().body_insertion().unwrap();
+        assert_eq!(moved.0.revision, added.0.revision + 1);
+        assert_eq!(moved.1, added.1);
+        let after = master(&window);
+        assert!(after.bounds.x > previous.bounds.x);
+        assert!(after.baseline_y == previous.baseline_y);
+        assert_eq!(after.font_size, previous.font_size);
+        assert_eq!(after.font_weight, previous.font_weight);
+        command(MenuCommand::Undo);
+        assert_eq!(master(&window), previous);
+        command(MenuCommand::Redo);
+        assert_eq!(master(&window), after);
         submit_master_dialog(&window, "바탕🙂", "새 문구", true);
         let output = scratch.path().join(format!("master-updated.{suffix}"));
         window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
         let reopened = editor.open_file(output).unwrap();
         assert_eq!(editor.section_master_line(reopened, 0).unwrap().as_deref(), Some("새 문구"));
         assert_eq!(editor.section_master_line(reopened, 1), Ok(None));
+        assert_eq!(editor.section_master_position(reopened, 0), Ok(PageLength(2600)));
+        let text = editor.page_layout(reopened, 0..1).unwrap().pages[0].text.iter()
+            .find(|run| run.text == "새 문구").unwrap().clone();
+        assert_eq!(text.bounds.x, after.bounds.x);
+        assert_eq!(text.baseline_y, after.baseline_y);
         assert_eq!(editor.page_layout(reopened, 1..2).unwrap().pages[0], before.pages[1]);
         assert_eq!(editor.section_page_setup(reopened, 1), editor.section_page_setup(original, 1));
         submit_master_dialog(&window, "새 문구", "", true);
@@ -84,8 +112,12 @@ fn exercise_master_line() {
 }
 
 fn submit_master_dialog(window: &Window, initial: &'static str, input: &'static str, accept: bool) {
+    submit_dialog(window, MenuCommand::SectionMasterLine, initial, input, accept);
+}
+
+fn submit_dialog(window: &Window, menu: MenuCommand, initial: &'static str, input: &'static str, accept: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowExW, GetDlgItemTextW, IDCANCEL, IDOK, KillTimer, SetDlgItemTextW, SetTimer,
+        GW_ENABLEDPOPUP, GetWindow, GetDlgItemTextW, IDCANCEL, IDOK, KillTimer, SetDlgItemTextW, SetTimer,
     };
     thread_local! {
         static ENTRY: Cell<Option<(&'static str, &'static str, bool)>> = const { Cell::new(None) };
@@ -93,7 +125,8 @@ fn submit_master_dialog(window: &Window, initial: &'static str, input: &'static 
     }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
         let Some((initial, input, accept)) = ENTRY.get() else { return };
-        let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("양쪽 공통 바탕쪽 문구")) }) else { return };
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner { return; }
         let mut original = [0; 32];
         let size = unsafe { GetDlgItemTextW(dialog, 610, &mut original) } as usize;
         let input: Vec<_> = input.encode_utf16().chain([0]).collect();
@@ -107,7 +140,7 @@ fn submit_master_dialog(window: &Window, initial: &'static str, input: &'static 
     ENTRY.set(Some((initial, input, accept)));
     PASSED.set(false);
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 194, 10, Some(submit)) }, 0);
-    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionMasterLine as usize)), None) };
+    unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None) };
     let _ = unsafe { KillTimer(Some(window.hwnd), 194) };
     assert!(PASSED.get(), "the registered dialog displayed and accepted its expected fields");
 }

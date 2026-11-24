@@ -835,11 +835,24 @@ impl Host {
         self.editing.section_master_line(self.current_document(version)?, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.editing.section_master_position(self.current_document(version)?, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_master_line(document, version, section, text)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_master_position(document, version, section, position)
     }
 
     pub(crate) fn section_solid_background(

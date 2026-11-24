@@ -193,6 +193,7 @@ enum FileCommand {
     SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
+    SectionMasterPosition,
     SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     InsertPng,
     InsertSymbol,
@@ -631,6 +632,7 @@ impl WindowState {
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionMasterPosition => self.run_file_command(hwnd, FileCommand::SectionMasterPosition),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
             MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
@@ -1937,6 +1939,7 @@ impl WindowState {
 
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
+            FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
             FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::InsertPng => self.insert_png(hwnd),
@@ -4474,3 +4477,6 @@ mod window_page_setup_scope;
 
 #[path = "window_page_border_policy.rs"]
 mod window_page_border_policy;
+
+#[path = "window_master_position.rs"]
+mod window_master_position;

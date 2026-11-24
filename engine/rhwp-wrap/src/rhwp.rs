@@ -8,6 +8,7 @@ mod cell_find;
 mod cell_search_geometry;
 mod nested_cell;
 mod body_fonts;
+mod character_style;
 mod columns;
 mod header_footer;
 mod master_page;

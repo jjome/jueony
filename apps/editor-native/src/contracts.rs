@@ -170,6 +170,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn character_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn apply_character_style(
+        &self, _: &mut Self::Document, _: crate::CharacterStyleSelection, _: u8,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<u8, DocumentError> {
         Err(DocumentError::Unsupported)
     }

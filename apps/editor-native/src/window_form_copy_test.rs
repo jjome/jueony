@@ -42,9 +42,11 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if command == 622 {
+            if matches!(command, 622 | 630 | 631) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
+            } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok() {
+                SetDlgItemTextW(popup, 610, w!("#CFE5FA")).unwrap();
             } else if GetDlgItem(Some(popup), 592).is_ok() {
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
@@ -66,11 +68,14 @@ fn run_draft_menu(window: &Window, button: usize, approval: Option<bool>, output
         steps.push_back((if button == 622 { "본문 반복 치환" } else { "기본 초안 변수" }, IDOK.0 as usize));
         steps.push_back(("업무 양식 사본 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
     }
+    run_macro_steps(window, steps, output, approval == Some(true));
+}
+
+fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, output: Option<(PathBuf, bool)>, pick_expected: bool) {
     STEPS.set(Some(ModalSteps {
         steps: steps.into_iter().map(|(title, command)| (title.encode_utf16().chain([0]).collect(), command)).collect(),
         deadline: Instant::now() + Duration::from_secs(10),
     }));
-    let pick_expected = approval == Some(true);
     FORM_SAVE_REQUEST.set(output);
     let timer = unsafe { SetTimer(Some(window.hwnd), 1, 20, Some(drive)) };
     assert_ne!(timer, 0);
@@ -243,5 +248,98 @@ fn native_basic_drafts_review_save_and_reopen_hwpx() {
         assert_eq!(definitions[0].name(), "기존 정의");
         assert_eq!(definitions[0].needle_template(), "전");
         assert_eq!(definitions[0].replacement_template(), "후");
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_background_recording_menu_round_trip() {
+    use crate::find_dialog::FindDirection;
+    use jueony_editor_native::{TextPosition, macro_replay::DocumentMacro};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+
+    on_test_desktop("BackgroundRecording", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let workspaces = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macros = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&workspaces).unwrap();
+        let macros = MacroStore::open(&macros).unwrap();
+        let window = Window::create().unwrap();
+        let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
+        let current = || window.state.preview.borrow().current_solid_background(None).unwrap();
+        let run = |command: usize, approval: Option<bool>| {
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if let Some(approved) = approval {
+                if command == 630 {
+                    steps.push_back(("구역 단색 배경 기록", IDOK.0 as usize));
+                }
+                steps.push_back(("구역 단색 배경 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, Some((scratch.path().join("unexpected.hwpx"), true)), false);
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(workspace, "a-background", "old", "new").unwrap();
+            let mut legacy = DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "z-legacy", &legacy).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let version = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 },
+                replacement: "첫 구역둘째 구역",
+            }).unwrap();
+            let split = editor.insert_section_break(version, TextPosition { paragraph, byte: "첫 구역".len() }).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            editor.save_new_file(split.version, source.clone()).unwrap();
+            let baseline = Sha256::digest(std::fs::read(&source).unwrap());
+            open(&source);
+            let initial = current();
+            run(630, Some(false));
+            assert_eq!(current(), initial);
+            assert!(macros.load_recording(workspace, "a-background").unwrap().is_none());
+            run(630, Some(true));
+            let recorded = current();
+            let color = Some([207, 229, 250]);
+            assert_eq!(recorded.1, color);
+            assert_eq!(recorded.0.0.revision, initial.0.0.revision + 1);
+            assert!(macros.load_recording(workspace, "a-background").unwrap().is_some());
+            run(631, None);
+            assert_eq!(current(), recorded);
+
+            let undo = || unsafe {
+                SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), Some(LPARAM(0)));
+            };
+            undo();
+            assert_eq!(current().1, initial.1);
+            window.state.preview.borrow_mut().find_body("둘째 구역", FindDirection::Forward).unwrap();
+            super::window_tabs_test::shortcut(&window.state, window.hwnd, VK_RIGHT.0, false, false);
+            let other = current();
+            assert_eq!(other.0.1.paragraph.section, 1);
+            run(631, None);
+            assert_eq!(current(), other);
+            assert_eq!(window.state.preview.borrow().notice(), Some("현재 구역과 변경 전 단색 배경을 확인하세요."));
+
+            open(&source);
+            let untouched = current();
+            run(631, Some(false));
+            assert_eq!(current(), untouched);
+            run(631, Some(true));
+            assert_eq!(current().1, color);
+            let output = scratch.path().join(format!("replayed.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert!(editor.encode_document(saved, format).is_ok());
+            assert_eq!(editor.section_solid_background(saved, 0).unwrap(), color);
+            assert_eq!(editor.section_solid_background(saved, 1).unwrap(), other.1);
+            undo();
+            assert_eq!(current().1, untouched.1);
+            assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
+            assert_eq!(macros.load_recording(workspace, "z-legacy").unwrap(), Some(legacy));
+        }
     });
 }

@@ -12,10 +12,19 @@ use super::{body_paragraph, body_table, has_unmapped_annotations, intersect_rect
 use crate::{AppliedTableRowInsertion, EditDocumentError, Rect, TableAddress, TableStructureError};
 
 impl EngineDocument {
-    // Only the covered second row of this exact two-row HWPX shape is supported.
+    // Only the covered second row of this exact two-row shape is supported.
     fn exact_vertical_delete(&self, address: TableAddress, index: u16, table: &Table) -> Result<bool, EditDocumentError> {
-        if self.opened_format != Some(crate::DocumentFormat::Hwpx) || index != 1
+        if !matches!(self.opened_format, Some(crate::DocumentFormat::Hwpx | crate::DocumentFormat::Hwp)) || index != 1
             || self.core.page_count() != 1 || table.row_count != 2 || table.col_count != 2
+            || (self.opened_format == Some(crate::DocumentFormat::Hwp)
+                && (self.core.document().sections.len() != 1
+                    || self.core.document().sections[0].paragraphs.iter().enumerate().any(|(index, paragraph)| {
+                        index != address.anchor.paragraph
+                            && (!paragraph.text.is_empty() || !paragraph.controls.is_empty())
+                    })
+                    || !self.core.document().bin_data_content.is_empty()
+                    || !self.core.document().doc_info.bin_data_list.is_empty()
+                    || table.common.horizontal_offset != 0 || table.common.vertical_offset != 0))
             || table.cells.len() != 3 || !table.zones.is_empty()
             || self.core.document().sections.iter().flat_map(|section| &section.paragraphs)
                 .flat_map(|paragraph| &paragraph.controls)
@@ -397,10 +406,19 @@ mod tests {
     }
 
     #[test]
-    fn exact_vertical_delete_preserves_hwpx_heights_and_checkpoints() {
+    fn exact_vertical_delete_preserves_heights_and_checkpoints() {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            check_exact_vertical_delete(format);
+        }
+    }
+
+    fn check_exact_vertical_delete(format: DocumentFormat) {
         let mut sample = EngineDocument::create(NewDocument::default()).unwrap();
         let address = create_table(&mut sample);
         sample.core.merge_table_cells_native(0, 0, address.control, 0, 0, 1, 0).unwrap();
+        for (cell, text) in ["병합🙂", "위🦀", "아래🗑"].into_iter().enumerate() {
+            sample.core.insert_text_in_cell_native(0, 0, address.control, cell, 0, 0, text).unwrap();
+        }
         let section = &mut sample.core.document_mut().sections[0];
         section.raw_stream = None;
         let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
@@ -411,20 +429,30 @@ mod tests {
         for cell in &mut table.cells {
             cell.height = if cell.row_span == 2 { 4800 } else if cell.row == 0 { 2000 } else { 2800 };
         }
-        let mut document = EngineDocument::open(&sample.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        let mut document = EngineDocument::open(&sample.encode(format).unwrap()).unwrap();
         let address = document.tables_in_paragraph(FIRST).unwrap()[0];
         let before = body_table(&document.core, address).unwrap().clone();
         println!("before: height={} rows={:?} cells={:?}", before.common.height, before.get_raw_row_heights(),
             before.cells.iter().map(|c| (c.row,c.col,c.row_span,c.height)).collect::<Vec<_>>());
         assert_eq!(before.get_raw_row_heights(), [2000, 2800]);
         assert_eq!(before.common.height, 4800);
-        let original = document.encode(DocumentFormat::Hwpx).unwrap();
+        let original = document.encode(format).unwrap();
+        if format == DocumentFormat::Hwp {
+            let section = &mut document.core.document_mut().sections[0];
+            let Control::Table(table) = &mut section.paragraphs[0].controls[address.control] else { panic!() };
+            table.common.vertical_offset = 1;
+            let displaced = document.encode(format).unwrap();
+            assert_eq!(document.delete_table_strip(address, 1, true), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), displaced);
+            document = EngineDocument::open(&original).unwrap();
+        }
+        let before_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
         let undo = document.checkpoint().unwrap();
         assert_eq!(document.delete_table_strip(address, 0, true), Err(EditDocumentError::UnsupportedContent));
-        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), original);
+        assert_eq!(document.encode(format).unwrap(), original);
         assert!(document.can_delete_table_strip(address, 1, true));
         assert_eq!(document.delete_table_strip(address, 1, true), Ok((1, 2)));
-        let bytes = document.encode(DocumentFormat::Hwpx).unwrap();
+        let bytes = document.encode(format).unwrap();
         let reopened = EngineDocument::open(&bytes).unwrap();
         let reopened_address = reopened.tables_in_paragraph(FIRST).unwrap()[0];
         let table = body_table(&reopened.core, reopened_address).unwrap();
@@ -433,11 +461,25 @@ mod tests {
         assert_eq!(table.common.height, 2000);
         assert_eq!(table.get_raw_row_heights(), [2000]);
         assert!(table.cells.iter().all(|c| c.row_span == 1 && c.height == 2000));
+        let edited_page = document.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        let saved_page = reopened.layout(PageRange(0..1)).unwrap().pages.remove(0);
+        assert_eq!(saved_page, edited_page);
+        let (original_bounds, saved_bounds) = (before_page.tables[0], saved_page.tables[0]);
+        println!("{format:?}: original frame {original_bounds:?}, saved frame {saved_bounds:?}");
+        assert_eq!((original_bounds.x, original_bounds.y, original_bounds.width),
+                   (saved_bounds.x, saved_bounds.y, saved_bounds.width));
+        assert!((original_bounds.height - 64.0).abs() < 0.02);
+        assert!((saved_bounds.height - 2000.0 * 96.0 / 7200.0).abs() < 0.02);
+        assert_eq!(saved_page.table_cells.len(), 2);
+        for (column, expected) in ["병합🙂", "위🦀"].into_iter().enumerate() {
+            let owner = CellParagraph { table: reopened_address, row: 0, column: column as u16, paragraph: 0 };
+            assert_eq!(reopened.cell_paragraph_text(owner).unwrap(), expected);
+        }
         let redo = document.checkpoint().unwrap();
         document.restore_checkpoint(&undo).unwrap();
-        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), original);
+        assert_eq!(document.encode(format).unwrap(), original);
         document.restore_checkpoint(&redo).unwrap();
-        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), bytes);
+        assert_eq!(document.encode(format).unwrap(), bytes);
     }
 
     #[test]

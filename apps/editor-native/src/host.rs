@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
@@ -336,6 +337,17 @@ impl Host {
     pub(crate) fn replace_body_note_text(&mut self, request: ReplaceBodyNoteText<'_>) -> Result<BodyNoteEditReceipt, DocumentError> {
         let document = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_body_note_text(document, request)
+    }
+
+    pub(crate) fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.editing.body_fields(self.current_document(version)?)
+    }
+
+    pub(crate) fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_field_value(document, version, address, value)
     }
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

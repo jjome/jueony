@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
 use crate::file_storage::{FileError, PdfReceipt, SaveReceipt};
@@ -300,6 +301,16 @@ impl Jueony {
         &mut self, request: crate::note_editing::ReplaceBodyNoteText<'_>,
     ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
         self.host.replace_body_note_text(request)
+    }
+
+    pub fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.host.body_fields(version)
+    }
+
+    pub fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_field_value(version, address, value)
     }
 
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

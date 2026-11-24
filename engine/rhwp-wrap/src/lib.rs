@@ -859,6 +859,38 @@ document_error!(BodyNoteError,
     BodyNoteError::RecoveryFailed => "Could not restore the note after a failed edit",
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyFieldAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub field_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyField {
+    pub address: BodyFieldAddress,
+    pub range: TextRange,
+    pub name: Option<String>,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyFieldError {
+    NotFound,
+    InvalidText,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+document_error!(BodyFieldError,
+    BodyFieldError::NotFound => "Body input field not found",
+    BodyFieldError::InvalidText => "Invalid body field text",
+    BodyFieldError::UnsupportedContent => "This field requires a different edit",
+    BodyFieldError::UpdateFailed => "Could not apply and verify the field edit",
+    BodyFieldError::RecoveryFailed => "Could not restore the field after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -1018,6 +1050,14 @@ impl Document {
         replacement: &str,
     ) -> Result<AppliedBodyNoteEdit, BodyNoteError> {
         self.inner.replace_body_note_text(address, bytes, replacement)
+    }
+
+    pub fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
+        self.inner.body_fields()
+    }
+
+    pub fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
+        self.inner.replace_body_field_value(address, value)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.

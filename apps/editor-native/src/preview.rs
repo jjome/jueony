@@ -684,6 +684,36 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn input_field_at_caret(
+        &self,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::field_editing::BodyField)>, DocumentError> {
+        let (version, position) = self.body_insertion()?;
+        let mut fields = self.editor.body_fields(version)?.into_iter().filter(|field| {
+            field.range.paragraph == position.paragraph
+                && field.range.bytes.start <= position.byte && position.byte <= field.range.bytes.end
+        });
+        let target = fields.next();
+        if fields.next().is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(target.map(|field| (version, field)))
+    }
+
+    pub(crate) fn replace_input_field_value(
+        &mut self, version: DocumentVersion, field: jueony_editor_native::field_editing::BodyField, value: &str,
+    ) -> Result<bool, DocumentError> {
+        if !self.input_field_at_caret()?.is_some_and(|(current, target)| current == version && target == field) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.replace_body_field_value(version, field.address, value)?;
+        if updated == version {
+            return Ok(false);
+        }
+        let caret = TextPosition { paragraph: field.range.paragraph, byte: field.range.bytes.start };
+        self.apply_edit(Ok(EditReceipt { version: updated, caret }));
+        Ok(true)
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

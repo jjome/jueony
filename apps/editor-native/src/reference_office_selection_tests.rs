@@ -104,3 +104,95 @@ fn office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits() {
         assert_eq!(std::fs::read(linked.join(name)).unwrap(), bytes);
     }
 }
+
+#[test]
+fn excel_same_values_keep_the_selected_sheet_cell_through_approval() {
+    use std::io::{Cursor, Write};
+
+    let workbook = |sheet_name: &str| {
+        let ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let pkg = "http://schemas.openxmlformats.org/package/2006/relationships";
+        let root = format!(r#"<Relationships xmlns="{pkg}"><Relationship Id="r" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#);
+        let book = format!(r#"<workbook xmlns="{ns}" xmlns:r="{rel}"><sheets><sheet name="이전" sheetId="1" r:id="r1"/><sheet name="{sheet_name}" sheetId="2" r:id="r2"/></sheets></workbook>"#);
+        let links = format!(r#"<Relationships xmlns="{pkg}"><Relationship Id="r1" Type="{rel}/worksheet" Target="worksheets/old.xml"/><Relationship Id="r2" Type="{rel}/worksheet" Target="worksheets/current.xml"/></Relationships>"#);
+        let row = |number| format!(r#"<row r="{number}"><c r="B{number}"><v>48760.25</v></c><c r="C{number}" t="d"><v>2026-11-25</v></c><c r="D{number}" t="inlineStr"><is><t>원/명</t></is></c></row>"#);
+        let old = format!(r#"<worksheet xmlns="{ns}"><sheetData>{}</sheetData></worksheet>"#, row(12));
+        let current = format!(r#"<worksheet xmlns="{ns}"><sheetData>{}{}</sheetData></worksheet>"#, row(11), row(12));
+        let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+            <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+            <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+            <Override PartName="/xl/worksheets/old.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+            <Override PartName="/xl/worksheets/current.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+        </Types>"#;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for (part, contents) in [
+            ("[Content_Types].xml", types), ("_rels/.rels", &root),
+            ("xl/workbook.xml", &book), ("xl/_rels/workbook.xml.rels", &links),
+            ("xl/worksheets/old.xml", &old), ("xl/worksheets/current.xml", &current),
+        ] {
+            zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(contents.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let file = linked.join("rates.xlsx");
+    let original = workbook("현행 기준");
+    std::fs::write(&file, &original).unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 XLSX 근거" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let revision = store.state().revision();
+    let path = FolderRelativePath::parse(Path::new("rates.xlsx")).unwrap();
+    let model = ModelSelection::gemini("gemini-xlsx-synthetic".into()).unwrap();
+
+    let mut sources = Sources::attach(&mut store, folder, vec![path.clone()], None, revision).unwrap();
+    for (query, column) in [("48760.25", 'B'), ("2026-11-25", 'C'), ("원/명", 'D')] {
+        let (rows, more) = sources.search(&mut store, query, folder, None, revision).unwrap();
+        assert!(!more);
+        assert_eq!(rows.len(), 3);
+        let mut chosen = None;
+        for (sheet, row) in [("이전", 12), ("현행 기준", 11), ("현행 기준", 12)] {
+            let cell = format!("{column}{row}");
+            let location = format!("rates.xlsx · {sheet}!{cell}");
+            let (_, SearchCitation::Office(hit)) = rows.iter().find(|(label, _)| *label == location).unwrap()
+            else { panic!("office hit") };
+            let Hit::Excel(citation) = &hit.hit else { panic!("excel hit") };
+            assert_eq!((citation.sheet(), citation.cell(), citation.bytes()), (sheet, cell.as_str(), 0..query.len()));
+            assert_eq!(sources.preview(&mut store, hit).unwrap(), query);
+            if sheet == "현행 기준" && row == 12 {
+                chosen = Some(hit.clone());
+            }
+        }
+
+        let selected = chosen.unwrap();
+        let replacement = Sources::attach(&mut store, folder, vec![path.clone()], None, revision).unwrap();
+        let prior = std::mem::replace(&mut sources, replacement);
+        let SelectedReference::Excel { reference, citation } = prior.selected(selected.clone()).unwrap()
+        else { panic!("excel selection") };
+        assert_eq!((citation.sheet(), citation.cell()), ("현행 기준", format!("{column}12").as_str()));
+        let review = reference.capture_review(&mut store, &model, &citation).unwrap();
+        assert_eq!(review.citation(), &citation);
+        assert_eq!((review.label(), review.excerpt()), ("rates.xlsx", query));
+        reference.consume_approval(&mut store, &model, review.approve()).unwrap();
+
+        let (_, Document::Excel(other_index)) = &sources.documents[0] else { panic!("excel index") };
+        assert!(matches!(other_index.capture_review(&mut store, &model, &citation),
+            Err(TemporaryReferenceError::Index(ReferenceError::StaleCitation))));
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+
+        let approval = reference.capture_review(&mut store, &model, &citation).unwrap().approve();
+        let changed = workbook("교체 기준");
+        std::fs::write(&file, &changed).unwrap();
+        assert!(matches!(reference.consume_approval(&mut store, &model, approval),
+            Err(TemporaryReferenceError::SourceChanged)));
+        assert_eq!(std::fs::read(&file).unwrap(), changed);
+        std::fs::write(&file, &original).unwrap();
+    }
+}

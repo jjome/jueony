@@ -2305,15 +2305,26 @@ impl WindowState {
         let Ok(capture) = capture else {
             return self.set_notice(hwnd, "편집할 본문 글상자를 선택하세요.");
         };
-        let edited = match crate::story_dialog::edit_single_line(
+        let owner = self.preview.borrow().story_view_owner();
+        let can_restore = self.preview.borrow().text_box_view_matches(&capture);
+        let opened = can_restore.then(|| self.open_text_box_view(capture.owner(), &capture.original)).flatten();
+        let (edited, range) = match crate::story_dialog::edit_tracked_single_line(
             hwnd, "글상자 마지막 문단 편집", "선택한 본문 글상자에 적용", &capture.original,
+            opened.as_ref().map(|view| view.range),
         ) {
-            Ok(Some(edited)) => edited,
-            Ok(None) => return,
+            Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
-        if tab != self.active_document_tab() {
+        if tab != self.active_document_tab() || !Arc::ptr_eq(&owner, &self.preview.borrow().story_view_owner()) {
             return self.set_notice(hwnd, "선택한 문서 탭이 바뀌어 글상자 편집을 적용하지 않았습니다.");
+        }
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let Some(edited) = edited else { return };
+        if edited == capture.original
+            && let (Some(opened), Some(range)) = (opened, range)
+            && self.preview.borrow().text_box_view_matches(&capture)
+        {
+            self.persist_text_box_view(opened, capture.owner(), &capture.original, range);
         }
         let result = self.preview.borrow_mut().apply_selected_text_box_text(capture, &edited);
         match result {

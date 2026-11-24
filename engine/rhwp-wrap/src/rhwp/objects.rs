@@ -120,9 +120,24 @@ pub(super) fn preview_text_box(
     let host = body_paragraph(core, anchor)?;
     let Control::Shape(shape) = host.controls.get(control)? else { return None };
     let ShapeObject::Rectangle(rectangle) = shape.as_ref() else { return None };
-    rectangle.drawing.text_box.as_ref()?;
+    let drawing = &rectangle.drawing;
+    let text_box = drawing.text_box.as_ref()?;
+    let component = &drawing.shape_attr;
+    let restorable_selection = matches!(node.control_code, ControlCode::Rectangle(RectangleControlKind::TextBox))
+        && !rectangle.common.locked && drawing.caption.is_none()
+        && component.group_level == 0 && component.rotation_angle == 0
+        && !component.horz_flip && !component.vert_flip
+        && component.render_sx == 1.0 && component.render_sy == 1.0
+        && [component.render_tx, component.render_ty, component.render_b, component.render_c] == [0.0; 4]
+        && matches!(text_box.paragraphs.as_slice(), [paragraph] if plain_text_box_paragraph(paragraph));
     let bounds = intersect_rects(page_rect(node.bbox), clip)?;
-    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds })
+    Some(PageTextBox { owner: BodyObjectAddress { anchor, control }, bounds, restorable_selection })
+}
+
+fn plain_text_box_paragraph(paragraph: &Paragraph) -> bool {
+    paragraph.controls.is_empty() && !has_unmapped_annotations(paragraph)
+        && !paragraph.text.chars().any(char::is_control)
+        && character_shapes(paragraph).is_some_and(|styles| styles.windows(2).all(|pair| pair[0] == pair[1]))
 }
 
 pub(super) fn preview_equation(

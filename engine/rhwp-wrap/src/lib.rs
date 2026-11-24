@@ -554,6 +554,7 @@ pub struct PageBasicRectangle {
 pub struct PageTextBox {
     pub owner: BodyObjectAddress,
     pub bounds: Rect,
+    pub restorable_selection: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

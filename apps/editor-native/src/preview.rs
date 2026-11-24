@@ -116,11 +116,18 @@ pub struct Preview {
 #[path = "preview_cell_search.rs"]
 mod cell_search;
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct SelectedCaptionEdit {
     version: DocumentVersion,
     owner: BodyObjectAddress,
     paragraph: usize,
     pub(crate) original: String,
+}
+
+impl SelectedCaptionEdit {
+    pub(crate) fn owner(&self) -> BodyObjectAddress {
+        self.owner
+    }
 }
 
 pub(crate) struct HeaderFooterSelection {
@@ -770,6 +777,13 @@ impl Preview {
                 .then_some(owner);
         }
         self.selected_direct_table()
+    }
+
+    pub(crate) fn text_box_view_matches(&self, captured: &SelectedCaptionEdit) -> bool {
+        captured.paragraph == 0
+            && self.page().is_some_and(|page| matches!(page.text_boxes.as_slice(), [text_box]
+                if text_box.owner == captured.owner && text_box.restorable_selection))
+            && self.selected_text_box_for_edit().is_ok_and(|current| current == *captured)
     }
 
     pub(crate) fn selected_text_box_for_edit(&self) -> Result<SelectedCaptionEdit, DocumentError> {

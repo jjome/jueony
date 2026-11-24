@@ -1714,6 +1714,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
                     control: item.owner.control,
                 },
                 bounds: page_rect(item.bounds),
+                restorable_selection: item.restorable_selection,
             }).collect(),
             equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
                 owner: BodyObjectAddress {

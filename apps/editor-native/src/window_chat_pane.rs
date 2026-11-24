@@ -825,4 +825,108 @@ mod tests {
             assert_eq!(unsafe { GetFocus() }, owner);
         });
     }
+
+    #[test]
+    fn native_document_focus_view_keeps_workspace_views_and_pdf_separate() {
+        use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore, ZoomPercent};
+
+        window_tabs_test::on_worker_desktop("native_document_focus_view_keeps_workspace_views_and_pdf_separate", || {
+            let scratch = tempfile::tempdir().unwrap();
+            let root = scratch.path();
+            crate::profile_directory::MACRO_TEST_PROFILE.replace(Some(root.to_owned()));
+            let profile = ProfileDirectory::for_current_user(ProfileArea::ViewPreferences).unwrap();
+            let workspace_path = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            let mut workspaces = WorkspaceStore::open(&workspace_path).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "첫 업무".into() }).unwrap();
+            let first_workspace = workspaces.state().active_workspace().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "둘째 업무".into() }).unwrap();
+            let second_workspace = workspaces.state().active_workspace().unwrap();
+            let profile_dir = profile.ensure().unwrap();
+            let pane_file = profile_dir.join(VIEW_FILE);
+            let width_file = profile_dir.join(WIDTH_FILE);
+            let startup = ViewPreferencesStore::open(&profile_dir).unwrap();
+            let never_saved = startup.load().unwrap();
+            assert!(never_saved.value().is_none());
+            let files = [
+                ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
+                ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+            ].map(|(extension, bytes)| {
+                let path = root.join(format!("views.{extension}"));
+                std::fs::write(&path, bytes).unwrap();
+                (path, bytes)
+            });
+            let switch = |workspaces: &mut WorkspaceStore, workspace| {
+                workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+            };
+            let preference = |value| ViewPreferences::Percent(ZoomPercent::new(value).unwrap());
+            let cases = [
+                (first_workspace, [ViewPreferences::FitWidth, preference(175)]),
+                (second_workspace, [preference(85), ViewPreferences::ActualSize]),
+            ];
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let owner = window.hwnd;
+            state.load_view_profile(profile.clone());
+            state.restore_chat_pane_view(owner);
+            resize(owner, 1050);
+            assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+            assert_eq!(state.chat_pane.view.get().setting(), "hidden");
+            assert!(!pane_file.exists());
+            for (workspace, preferences) in cases {
+                switch(&mut workspaces, workspace);
+                for (index, (path, _)) in files.iter().enumerate() {
+                    state.open_document_path(owner, path.clone());
+                    assert_eq!(state.view.get().preference(), ViewPreferences::FitPage);
+                    state.view.set(crate::page::View::from_preference(preferences[index]));
+                    state.persist_document_view();
+                }
+            }
+            assert!(startup.load().unwrap().value().is_none());
+            unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::SaveStartupView as usize)), None); }
+            assert_eq!(startup.load().unwrap().value(), Some(ViewPreferences::ActualSize));
+            menu(owner);
+            focus_menu(owner);
+            assert!(focused_menu(owner));
+            assert_eq!(std::fs::read_to_string(&pane_file).unwrap().trim(), "focus-and-restore");
+            assert!(!width_file.exists());
+            drop(window);
+
+            let fresh = Window::create().unwrap();
+            let state = &fresh.state;
+            let owner = fresh.hwnd;
+            state.load_view_profile(profile.clone());
+            state.restore_chat_pane_view(owner);
+            assert!(focused_menu(owner));
+            assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+            for (workspace, preferences) in cases {
+                switch(&mut workspaces, workspace);
+                for (index, (path, bytes)) in files.iter().enumerate() {
+                    state.open_document_path(owner, path.clone());
+                    assert_eq!(state.view.get().preference(), preferences[index]);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
+                    if workspace == first_workspace {
+                        let focused = root.join(format!("focused-{index}.pdf"));
+                        let shown = root.join(format!("shown-{index}.pdf"));
+                        state.preview.borrow_mut().export_pdf(focused.clone()).unwrap();
+                        focus_menu(owner);
+                        assert!(!focused_menu(owner));
+                        assert_eq!(state.chat_pane.view.get().setting(), "shown");
+                        state.preview.borrow_mut().export_pdf(shown.clone()).unwrap();
+                        let pdf = std::fs::read(focused).unwrap();
+                        assert!(pdf.starts_with(b"%PDF-"));
+                        assert_eq!(std::fs::read(shown).unwrap(), pdf);
+                        focus_menu(owner);
+                    }
+                    assert_eq!(std::fs::read(path).unwrap(), *bytes);
+                }
+            }
+            std::fs::remove_file(&pane_file).unwrap();
+            state.restore_chat_pane_view(owner);
+            assert!(!focused_menu(owner));
+            assert_eq!(state.chat_pane.view.get().setting(), "hidden");
+            assert!(!pane_file.exists() && !width_file.exists());
+            assert_eq!(state.view.get().preference(), ViewPreferences::ActualSize);
+            assert_eq!(startup.load().unwrap().value(), Some(ViewPreferences::ActualSize));
+        });
+    }
 }

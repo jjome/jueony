@@ -2419,19 +2419,48 @@ impl WindowState {
     }
 
     fn open_macro_library(&self, hwnd: HWND) {
+        self.open_macro_library_in(hwnd, ProfileDirectory::for_current_user(ProfileArea::Workspaces));
+    }
+
+    fn open_macro_library_in(&self, hwnd: HWND, profile: std::result::Result<ProfileDirectory, ProfileError>) {
         let result = (|| -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
-            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
+            let profile = profile?;
             let directory = profile.existing()?.ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
             let mut workspaces = WorkspaceStore::open(&directory)?;
             let revision = workspaces.state().revision();
             let active = workspaces.state().active_workspace().and_then(|id| workspaces.state().workspace(id))
                 .ok_or("반복 치환 정의를 관리할 업무를 먼저 선택하세요.")?;
             let workspace = active.id();
-            let location = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions)?;
+            let location = profile.with_area(ProfileArea::MacroDefinitions);
             let store = location.existing()?.map(|path| MacroStore::open(&path)).transpose()?;
             let definitions = store.as_ref().map(|store| store.list(workspace)).transpose()?.unwrap_or_default();
             let Some(action) = show_macro_library(hwnd, active.name(), &definitions)? else { return Ok(None) };
             match action {
+                MacroLibraryAction::ImportDefinition => {
+                    use windows::Win32::UI::WindowsAndMessaging::{IDOK, MB_DEFBUTTON2, MB_OKCANCEL};
+                    let Some(source) = file_dialog::open_macro_export(hwnd).map_err(|error| error.to_string())?
+                        else { return Ok(None) };
+                    let preview = MacroStore::preview_definition_export(&source, workspace)?;
+                    let count = preview.names().count();
+                    let mut summary = format!("업무: {}\n가져올 정의: {count}개", active.name());
+                    for name in preview.names().take(8) {
+                        summary.push_str("\n");
+                        summary.extend(name.chars().take(60));
+                    }
+                    summary.push_str("\n\n기존 정의 파일이 없는 경우에만 가져옵니다.");
+                    let summary: Vec<_> = summary.encode_utf16().chain([0]).collect();
+                    let choice = unsafe { MessageBoxW(Some(hwnd), PCWSTR(summary.as_ptr()),
+                        w!("이전 반복 치환 정의 미리 보기"), MB_OKCANCEL | MB_DEFBUTTON2) };
+                    if choice.0 == 0 {
+                        return Err(Error::from_thread().into());
+                    }
+                    if choice != IDOK {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    MacroStore::open(&location.ensure()?)?.import_definition_export(&source, workspace, &preview)?;
+                    Ok(Some("이 업무의 이전 반복 치환 정의를 가져왔습니다."))
+                }
                 MacroLibraryAction::NewDefinition => {
                     let Some(definition) = read_macro_definition(hwnd)? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;

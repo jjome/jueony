@@ -71,6 +71,18 @@ pub(crate) fn open_workspace_export(owner: HWND) -> Result<Option<PathBuf>, File
     selected_filesystem_path(&dialog, owner)
 }
 
+pub(crate) fn open_macro_export(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
+    let _apartment = DialogApartment::enter()?;
+    let dialog = configured_input_dialog("이전 반복 치환 정의 선택", &[COMDLG_FILTERSPEC {
+        pszName: w!("반복 치환 정의 (*.json)"), pszSpec: w!("*.json"),
+    }])?;
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    if let Some((path, cancel)) = VIEW_BACKUP_REQUEST.take() {
+        return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
+    }
+    selected_filesystem_path(&dialog, owner)
+}
+
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use modal_test::VIEW_BACKUP_REQUEST;
 

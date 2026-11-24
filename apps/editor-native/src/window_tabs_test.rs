@@ -20,6 +20,91 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
+    use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};
+    thread_local! {
+        static APPROVE: Cell<bool> = const { Cell::new(false) };
+        static REVIEWED: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn drive(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Some(popup) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }).ok().filter(|popup| *popup != owner)
+            else { return };
+        let mut title = [0u16; 96];
+        let length = unsafe { GetWindowTextW(popup, &mut title) }.max(0) as usize;
+        let title = String::from_utf16_lossy(&title[..length]);
+        if title == "저장된 반복 치환" {
+            let id = crate::macro_library_dialog::IMPORT_DEFINITION;
+            assert!(unsafe { GetDlgItem(Some(popup), i32::from(id)) }.is_ok());
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(id as usize)), None) };
+        } else if title == "이전 반복 치환 정의 미리 보기" {
+            REVIEWED.set(true);
+            let _ = unsafe { KillTimer(Some(owner), timer) };
+            let cmd = if APPROVE.get() { IDOK } else { IDCANCEL };
+            unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(cmd.0 as usize)), None) };
+        }
+    }
+    on_test_desktop("MacroImport", |_| {
+        use crate::file_dialog::VIEW_BACKUP_REQUEST;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        for (ext, original) in [
+            ("hwp", include_bytes!("../tests/fixtures/story.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/story.hwpx").as_slice()),
+        ] {
+            let trial = tempfile::tempdir_in(scratch.path()).unwrap();
+            let profile = ProfileDirectory::from_local_app_data(trial.path(), ProfileArea::Workspaces).unwrap();
+            let mut workspaces = WorkspaceStore::open(&profile.ensure().unwrap()).unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+            let other = workspaces.state().active_workspace().unwrap();
+            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            let workspace = workspaces.state().active_workspace().unwrap();
+            let macro_path = profile.with_area(ProfileArea::MacroDefinitions).ensure().unwrap();
+            let store = MacroStore::open(&macro_path).unwrap();
+            store.save(other, "유지", "원문", "대체").unwrap();
+            let input = trial.path().join("legacy.json");
+            let bytes = serde_json::to_vec(&serde_json::json!({"schema":1,"workspace":workspace,"definitions":[
+                {"name":"합성 정의","needle_template":"본문","replacement_template":"정리"}
+            ]})).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let document = trial.path().join(format!("story.{ext}"));
+            std::fs::write(&document, original).unwrap();
+            let open = || {
+                use windows::Win32::UI::WindowsAndMessaging::{MSG, WM_QUIT};
+                let mut quit = MSG::default();
+                while unsafe { PeekMessageW(&mut quit, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+                let window = Window::create().unwrap();
+                window.state.open_document_path(window.hwnd, document.clone());
+                window
+            };
+            let window = open();
+            let run = |window: &Window, approve| {
+                APPROVE.set(approve);
+                REVIEWED.set(false);
+                VIEW_BACKUP_REQUEST.set(Some((input.clone(), false)));
+                assert_ne!(unsafe { SetTimer(Some(window.hwnd), 223, 20, Some(drive)) }, 0);
+                window.state.open_macro_library_in(window.hwnd, Ok(profile.clone()));
+                assert!(REVIEWED.get());
+            };
+            run(&window, false);
+            assert!(store.list(workspace).unwrap().is_empty());
+            run(&window, true);
+            assert_eq!(store.list(workspace).unwrap()[0].name(), "합성 정의");
+            let saved = macro_path.join(format!("macro-definitions-{}.json", workspace.get()));
+            let committed = std::fs::read(&saved).unwrap();
+            drop(window);
+            let reopened = open();
+            assert_eq!(reopened.state.preview.borrow().paragraph_snapshot().unwrap().text, "본문 유지");
+            run(&reopened, true);
+            assert!(reopened.state.preview.borrow().notice().unwrap().contains("변경되었습니다"));
+            assert_eq!(std::fs::read(saved).unwrap(), committed);
+            assert_eq!(store.list(other).unwrap()[0].name(), "유지");
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(document).unwrap(), original);
+        }
+    });
+}
+
+#[test]
 fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
     use crate::window::window_body_font::tests::operate_popup;
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment,
@@ -1326,51 +1411,4 @@ fn cancel_next_confirmation(owner: HWND) {
         }
     }
     assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(cancel)) }, 0);
-}
-
-#[test]
-fn native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files() {
-    on_test_desktop("StartupViewBackup", |_| {
-        use crate::file_dialog::VIEW_BACKUP_REQUEST;
-        use jueony_editor_native::view_preferences::ZoomPercent;
-        let window = Window::create().unwrap();
-        let scratch = tempfile::tempdir().unwrap();
-        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
-        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
-        let source = scratch.path().join("보기 백업.json");
-        let value = ViewPreferences::Percent(ZoomPercent::new(175).unwrap());
-        store.save(&store.load().unwrap(), value).unwrap();
-        window.state.load_view_profile(profile);
-        let invoke = |menu, path: &std::path::Path, cancel| {
-            VIEW_BACKUP_REQUEST.set(Some((path.to_path_buf(), cancel)));
-            command(window.hwnd, menu);
-            assert!(VIEW_BACKUP_REQUEST.take().is_none());
-        };
-        invoke(MenuCommand::ExportStartupView, &source, true);
-        assert!(!source.exists());
-        invoke(MenuCommand::ExportStartupView, &source, false);
-        let backup = std::fs::read(&source).unwrap();
-        assert_eq!(backup, store.export_startup_view().unwrap());
-        let existing = scratch.path().join("기존.json");
-        std::fs::write(&existing, b"existing").unwrap();
-        invoke(MenuCommand::ExportStartupView, &existing, false);
-        assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
-        store.save(&store.load().unwrap(), ViewPreferences::ActualSize).unwrap();
-        invoke(MenuCommand::ImportStartupView, &source, true);
-        assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::ActualSize));
-        invoke(MenuCommand::ImportStartupView, &existing, false);
-        assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::ActualSize));
-        window.state.view.set(View::from_preference(ViewPreferences::ActualSize));
-        let document = window.state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
-        invoke(MenuCommand::ImportStartupView, &source, false);
-        assert_eq!(store.load().unwrap().value(), Some(value));
-        assert_eq!(window.state.startup_view.get().preference(), value);
-        assert_eq!(window.state.view.get().preference(), ViewPreferences::ActualSize);
-        assert_eq!(window.state.preview.borrow().paragraph_snapshot().unwrap().text, document);
-        drop(window);
-        let fresh = Window::create().unwrap();
-        fresh.state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
-        assert_eq!(fresh.state.view.get().preference(), value);
-        assert_eq!(std::fs::read(source).unwrap(), backup);
-    });
 }

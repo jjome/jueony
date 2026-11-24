@@ -4702,7 +4702,7 @@ mod tests {
                 let mut view = Preview::new().unwrap();
                 view.open_file(input.clone()).unwrap();
                 let review = view.review_agent_master_line(new.into()).unwrap();
-                assert_eq!(review.comparison(), (Some(old), new));
+                assert_eq!(review.comparison(), (Some(old), Some(new)));
                 let accept = modal(owner.0, "바탕쪽 텍스트 변경 확인", IDCANCEL.0 as usize, ||
                     crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
                 assert!(review.respond(accept).is_none());
@@ -4736,8 +4736,64 @@ mod tests {
                 view.restore_history(false);
                 assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(old));
                 assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
-                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
                 println!("A045 {ext}: typed master text comparison, cancel, foreign view and stale approval, reopen, one Undo");
+
+                let mut view = Preview::new().unwrap();
+                view.open_file(input.clone()).unwrap();
+                let before = view.version;
+                let review = view.review_agent_master_line_deletion().unwrap();
+                assert_eq!(review.comparison(), (Some(old), None));
+                let accept = modal(owner.0, "바탕쪽 텍스트 삭제 확인", IDCANCEL.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                assert!(review.respond(accept).is_none());
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(old));
+                assert_eq!(view.editor.undo(before), Err(DocumentError::HistoryUnavailable));
+
+                let foreign = view.review_agent_master_line_deletion().unwrap().respond(true).unwrap();
+                let mut other = Preview::new().unwrap();
+                other.open_file(input.clone()).unwrap();
+                assert_eq!(other.apply_agent_master_line(foreign), Err(DocumentError::StaleVersion));
+                let switched = other.review_agent_master_line_deletion().unwrap().respond(true).unwrap();
+                other.open_file(section_file.clone()).unwrap();
+                assert_eq!(other.apply_agent_master_line(switched), Err(DocumentError::StaleVersion));
+                assert!(other.review_agent_master_line_deletion().is_err());
+
+                let stale = view.review_agent_master_line_deletion().unwrap().respond(true).unwrap();
+                let review = view.review_agent_master_line_deletion().unwrap();
+                let accept = modal(owner.0, "바탕쪽 텍스트 삭제 확인", IDOK.0 as usize, ||
+                    crate::model_dialog::confirm_agent_master_line(owner.0, review.comparison())).unwrap();
+                view.apply_agent_master_line(review.respond(accept).unwrap()).unwrap();
+                assert_eq!(view.version.revision, before.revision + 1);
+                assert_eq!(view.current_master_line().unwrap().1, None);
+                assert_eq!(view.apply_agent_master_line(stale), Err(DocumentError::StaleVersion));
+                let output = scratch.path().join(format!("agent-master-deleted.{ext}"));
+                view.save_new_file(output.clone()).unwrap();
+                let mut reopened = Preview::new().unwrap();
+                reopened.open_file(output).unwrap();
+                assert_eq!(reopened.current_master_line().unwrap().1, None);
+                view.restore_history(false);
+                assert_eq!(view.current_master_line().unwrap().1.as_deref(), Some(old));
+                assert_eq!(view.editor.undo(view.version), Err(DocumentError::HistoryUnavailable));
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+
+                let mut multi = rhwp_wrap::new_document(rhwp_wrap::NewDocument::default()).unwrap();
+                let text = rhwp_wrap::MasterPageText {
+                    text: "첫 줄\n둘째 줄".into(), x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+                    font_size: 1000, color: [0; 3], bold: false,
+                };
+                multi.set_section_master_text(0, Some(&text)).unwrap();
+                let wire_format = match format {
+                    DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+                    DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+                };
+                let multi_path = scratch.path().join(format!("agent-master-multiline.{ext}"));
+                let multi_bytes = multi.encode(wire_format).unwrap();
+                std::fs::write(&multi_path, &multi_bytes).unwrap();
+                reopened.open_file(multi_path.clone()).unwrap();
+                assert!(matches!(reopened.review_agent_master_line_deletion(), Err(DocumentError::Unsupported)));
+                assert_eq!(std::fs::read(multi_path).unwrap(), multi_bytes);
+                println!("A046 {ext}: cancel, one-line deletion, wrong owner/document/revision, multiline rejection, reopen and single Undo");
             }
             let mut background = Preview::new().unwrap();
             background.open_file(section_file.clone()).unwrap();

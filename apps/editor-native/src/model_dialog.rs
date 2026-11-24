@@ -197,9 +197,10 @@ pub(crate) fn confirm_center_paragraph(owner: HWND, before: &str, after: &str) -
 }
 
 #[allow(dead_code)] // Used by the internal Agent review until its caller is registered.
-pub(crate) fn confirm_agent_master_line(owner: HWND, comparison: (Option<&str>, &str)) -> Result<bool, ModelDialogError> {
-    confirm_text_change(owner, "바탕쪽 텍스트 변경 확인", comparison.0.unwrap_or("바탕쪽 없음"),
-        comparison.1, &POSITION_AND_ROW_BREAK_CONTROLS)
+pub(crate) fn confirm_agent_master_line(owner: HWND, comparison: (Option<&str>, Option<&str>)) -> Result<bool, ModelDialogError> {
+    let title = if comparison.1.is_none() { "바탕쪽 텍스트 삭제 확인" } else { "바탕쪽 텍스트 변경 확인" };
+    confirm_text_change(owner, title, comparison.0.unwrap_or("바탕쪽 없음"),
+        comparison.1.unwrap_or("바탕쪽 없음"), &POSITION_AND_ROW_BREAK_CONTROLS)
 }
 
 pub(crate) fn confirm_master_position_macro(

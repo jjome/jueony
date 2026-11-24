@@ -126,10 +126,10 @@ struct StyleMove<'a> {
 }
 
 pub(crate) fn edit_style_name(
-    owner: HWND, title: &str, original: &str, available: [bool; 2],
+    owner: HWND, title: &str, label: &str, original: &str, available: [bool; 2],
     apply: &dyn Fn(usize) -> Result<(), &'static str>,
 ) -> Result<Option<String>, StoryDialogError> {
-    show_native_text(owner, title, "새 표시 이름 또는 이동 방향", original, false, None,
+    show_native_text(owner, title, label, original, false, None,
         SelectionCapture::Off, Some(StyleMove { available, apply })).map(|(text, _)| text)
 }
 
@@ -429,7 +429,7 @@ fn native_template(title: &str, label: &str, read_only: bool, moves: Option<[boo
     } else {
         (100, vec![
             (CANCEL, BUTTON, [230, 75, 62, 16], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "취소"),
-            (u16::MAX, STATIC, [10, 12, 282, 12], 0, label),
+            (if moves.is_some() { 609 } else { u16::MAX }, STATIC, [10, 12, 282, 12], 0, label),
             (EDIT, FIELD, [10, 29, 282, 17], WS_TABSTOP.0 | WS_BORDER.0 | (ES_AUTOHSCROLL | ES_NOHIDESEL) as u32, ""),
             (MESSAGE, STATIC, [10, 53, 282, 14], 0, ""),
             (APPLY, BUTTON, [160, 75, 62, 16], WS_TABSTOP.0, "적용"),

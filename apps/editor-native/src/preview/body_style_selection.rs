@@ -179,6 +179,10 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn next_body_style_for_rename(&self, version: DocumentVersion, id: u8) -> Result<Option<u8>, DocumentError> {
+        self.editor.next_paragraph_style(version, id)
+    }
+
     pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
         let version = self.editor.rename_paragraph_style(self.version, id, name)?;
         self.refresh_formatted_body(version);

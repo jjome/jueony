@@ -47,14 +47,21 @@ impl PictureCache {
         viewport: D2D_RECT_F,
         pictures: &[PagePicture],
     ) -> Result<Vec<DrawPicture>> {
+        self.prepare_sources(target, page, viewport, pictures.iter().map(|picture| (picture.bounds, picture.png.as_slice())))
+    }
+
+    pub(super) fn prepare_sources<'a>(
+        &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
+        sources: impl IntoIterator<Item = (PageRect, &'a [u8])>,
+    ) -> Result<Vec<DrawPicture>> {
         let mut previous = mem::take(&mut self.entries);
         let mut drawn = Vec::new();
         let mut png_left = MAX_FRAME_PNG_BYTES;
         let mut bitmap_left = MAX_FRAME_BITMAP_BYTES;
         let mut decode_left = MAX_FRAME_DECODE_BYTES;
         let max_side = unsafe { target.GetMaximumBitmapSize() }.min(MAX_SIDE);
-        let visible = pictures.iter().filter_map(|picture| {
-            visible_destination(picture.bounds, page, viewport).map(|bounds| (bounds, &picture.png))
+        let visible = sources.into_iter().filter_map(|(bounds, png)| {
+            visible_destination(bounds, page, viewport).map(|bounds| (bounds, png))
         });
         for (destination, png) in visible.take(MAX_FRAME_PICTURES) {
             if png.is_empty() || png.len() > MAX_PNG_BYTES || png.len() > png_left {

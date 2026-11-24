@@ -159,6 +159,7 @@ pub(crate) enum MenuCommand {
     BoldHeader = 1588,
     DocumentFocusView = 1589,
     SectionRangePageSetup = 1590,
+    SectionPngBackground = 1591,
     EqualTableColumns = 1596,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
@@ -206,6 +207,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
         (MenuCommand::SectionOddBackground, w!("홀수 쪽 단색 배경...")),
         (MenuCommand::SectionEvenBackground, w!("짝수 쪽 단색 배경...")),
+        (MenuCommand::SectionPngBackground, w!("구역 첫 쪽 PNG 배경...")),
         (MenuCommand::SectionPageGradient, w!("구역 두 색 그러데이션...")),
         (MenuCommand::SectionOddGradient, w!("홀수 쪽 두 색 그러데이션...")),
         (MenuCommand::SectionEvenGradient, w!("짝수 쪽 두 색 그러데이션...")),
@@ -526,6 +528,7 @@ mod tests {
             (1588, MenuCommand::BoldHeader),
             (1589, MenuCommand::DocumentFocusView),
             (1590, MenuCommand::SectionRangePageSetup),
+            (1591, MenuCommand::SectionPngBackground),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

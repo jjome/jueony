@@ -437,6 +437,7 @@ pub struct DocumentPage {
     pub index: u32,
     pub solid_background: Option<(PageRect, [u8; 3])>,
     pub gradient_background: Option<crate::PageGradientPaint>,
+    pub png_background: Option<crate::PagePngBackground>,
     /// Coordinates in device-independent pixels, measured from the upper left of the page.
     pub size: PageRect,
     pub text: Vec<PageTextRun>,

@@ -907,6 +907,19 @@ impl Jueony {
     }
 
     /// Reads a section's uniform solid background as RGB.
+    /// Applies pre-read, approved PNG bytes as the first page's background.
+    pub fn set_section_png_background(
+        &mut self, version: DocumentVersion, section: usize, bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_png_background(version, section, bytes, sha256)
+    }
+
+    pub fn section_png_background_sha256(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<Option<[u8; 32]>, DocumentError> {
+        self.host.section_png_background_sha256(version, section)
+    }
+
     pub fn section_solid_background(&self, version: DocumentVersion, section: usize) -> Result<Option<[u8; 3]>, DocumentError> {
         self.host.section_solid_background(version, section)
     }

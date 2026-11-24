@@ -204,7 +204,7 @@ impl EngineDocument {
     }
 }
 
-fn validate_static_png(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
+pub(super) fn validate_static_png(bytes: &[u8]) -> Result<(u32, u32), PictureError> {
     if bytes.len() > MAX_PNG_BYTES {
         return Err(PictureError::ImageLimit);
     }

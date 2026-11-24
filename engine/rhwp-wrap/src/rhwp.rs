@@ -13,6 +13,7 @@ mod columns;
 mod header_footer;
 mod master_page;
 mod page_background;
+mod page_background_png;
 pub(super) mod page_border_policy;
 mod page_break;
 mod notes;
@@ -627,6 +628,7 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
+            png_background: self.project_png_background(index, &tree.root),
             gradient_background: tree.root.children.iter().find_map(|node| {
                 let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
                 let gradient = background.gradient.as_ref()?;

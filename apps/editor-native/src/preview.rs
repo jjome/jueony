@@ -910,6 +910,47 @@ impl Preview {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn capture_later_text_box_evidence(
+        &self, captured: &SelectedCaptionEdit, range: (usize, usize),
+    ) -> Option<(DraftSnapshot, u32, DraftTextBoxSelection)> {
+        let displayed = self.page()?;
+        let page = displayed.index;
+        if !self.has_unsaved_changes() || page < 2
+            || !matches!(displayed.text_boxes.as_slice(), [item]
+                if item.owner == captured.owner && item.restorable_selection)
+            || !self.text_box_view_matches(captured)
+        {
+            return None;
+        }
+        let selection = DraftTextBoxSelection::capture(captured.owner, &captured.original, range)?;
+        let snapshot = DraftSnapshot::capture(&self.editor, captured.version, self.preferred_format()).ok()?;
+        Self::check_later_text_box_evidence(&snapshot, page, selection)
+            .then_some((snapshot, page, selection))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_later_text_box_evidence(
+        snapshot: &DraftSnapshot, page: u32, selection: DraftTextBoxSelection,
+    ) -> bool {
+        let mut editor = jueony_editor_native::open();
+        let Ok(version) = snapshot.restore(&mut editor) else { return false };
+        let owner = selection.owner();
+        let Ok(layout) = document_page(&editor, version, page) else { return false };
+        if page < 2 || !matches!(layout.text_boxes.as_slice(), [item]
+            if item.owner == owner && item.restorable_selection)
+        {
+            return false;
+        }
+        let Some(index) = owner.anchor.index.checked_add(1) else { return false };
+        let following = Paragraph { index, ..owner.anchor };
+        [owner.anchor, following].into_iter().any(|paragraph| {
+            editor.caret_rect(version, TextPosition { paragraph, byte: 0 })
+                .is_ok_and(|caret| caret.page_index == page)
+        }) && editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
+            .is_ok_and(|text| selection.restore(owner, text).is_some())
+    }
+
     fn draft_text_box_second_page(&self, owner: BodyObjectAddress) -> Option<(DocumentPage, TextPosition)> {
         let version = self.version;
         let mut layout = self.editor.page_layout(version, 0..2).ok()?;

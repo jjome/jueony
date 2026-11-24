@@ -1381,10 +1381,10 @@ impl Preview {
         Ok((version, at))
     }
 
-    pub(crate) fn capture_body_page_text_source(&self) -> Result<(DocumentVersion, u32), DocumentError> {
+    pub(crate) fn capture_body_page_text_source(&self) -> Result<(DocumentVersion, u32, usize), DocumentError> {
         self.body_page_text_insertion()?;
         let ((version, _), plan) = self.capture_body_page_removal()?;
-        Ok((version, plan.page()))
+        Ok((version, plan.page(), plan.text().len()))
     }
 
     pub(crate) fn review_body_page_text_paste(
@@ -1404,6 +1404,28 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let receipt = self.editor.paste_body_page_text(approval)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
+    pub(crate) fn review_body_page_weight_paste(
+        &self, source: DocumentVersion, page: u32, len: usize,
+    ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageWeightCopyPreview), DocumentError> {
+        let target = self.body_page_text_insertion()?;
+        if source != target.0 {
+            return Err(DocumentError::StaleVersion);
+        }
+        let approval = self.editor.preview_body_page_weight_copy(source, page, 0..len, target.1)?;
+        Ok((target, approval))
+    }
+
+    pub(crate) fn paste_reviewed_body_page_weight(
+        &mut self, target: (DocumentVersion, TextPosition), approval: jueony_editor_native::BodyPageWeightCopyPreview,
+    ) -> Result<(), DocumentError> {
+        if target != self.body_page_text_insertion()? {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.paste_body_page_weight(approval)?;
         self.apply_edit(Ok(receipt));
         Ok(())
     }

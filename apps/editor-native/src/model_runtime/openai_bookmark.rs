@@ -189,6 +189,18 @@ impl OpenAiResponses {
         )
     }
 
+    pub const SOLID_BACKGROUND_PROMPT: &str = "로컬에서 지정한 구역 단색 배경을 적용하는 도구를 제안하세요.";
+
+    pub fn generate_solid_background(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::SOLID_BACKGROUND_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(request, key, cancellation, timeout, "set_section_solid_background",
+            "Propose the locally selected solid page background at slot 0.")
+    }
+
     fn send_single_slot_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,

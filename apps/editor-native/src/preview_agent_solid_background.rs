@@ -9,6 +9,7 @@ use super::Preview;
 pub(crate) struct SolidBackgroundAgentReview {
     captured: (DocumentVersion, TextPosition),
     proposal: SectionBackgroundProposal,
+    owner: std::sync::Arc<()>,
 }
 
 pub(crate) struct ApprovedSolidBackgroundAgentReview {
@@ -35,7 +36,12 @@ impl Preview {
         let (captured, _) = self.current_solid_background(None)
             .map_err(|_| ReplayError::ChangedSectionBackground)?;
         let proposal = self.preview_background_recording(captured, Some(color))?;
-        Ok(SolidBackgroundAgentReview { captured, proposal })
+        Ok(SolidBackgroundAgentReview { captured, proposal, owner: self.editor.review_identity() })
+    }
+
+    pub(crate) fn check_agent_solid_background(&self, review: &SolidBackgroundAgentReview) -> bool {
+        std::sync::Arc::ptr_eq(&review.owner, &self.editor.review_identity())
+            && self.current_solid_background(None).ok() == Some((review.captured, review.review().before))
     }
 
     pub(crate) fn apply_agent_solid_background(

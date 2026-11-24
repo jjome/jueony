@@ -1362,6 +1362,12 @@ impl Document {
         self.inner.paragraph_style_declarations()
     }
 
+    /// Move an existing paragraph style to a new positional ID in a plain body
+    /// document. The fallback style (ID 0) is fixed.
+    pub fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
+        self.inner.move_paragraph_style(from, to)
+    }
+
     pub fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
         self.inner.rename_paragraph_style(id, name)
     }

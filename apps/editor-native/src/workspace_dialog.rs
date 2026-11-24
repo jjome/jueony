@@ -925,7 +925,11 @@ mod tests {
             for (workspace, prefix) in [(first, "A"), (second, "B")] {
                 for (index, thread) in workspace.threads()[..2].iter().enumerate() {
                     let messages: Vec<_> = thread.messages().iter().map(|message| message.text()).collect();
-                    assert_eq!(messages, [format!("{prefix}{index} question"), format!("{prefix}{index} answer")]);
+                    let mut expected = vec![format!("{prefix}{index} question"), format!("{prefix}{index} answer")];
+                    if prefix == "A" && index == 0 {
+                        expected.extend(["new question".to_owned(), "new answer".to_owned()]);
+                    }
+                    assert_eq!(messages, expected);
                 }
             }
             assert_eq!(first.threads()[1].title(), "검토 📝");
@@ -951,7 +955,12 @@ mod tests {
         }
 
         show(&mut store, drive_dialog);
-        let before = std::fs::read(scratch.path().join("workspaces.json")).unwrap();
+        let stale = store.state().clone();
+        STALE_CHAT_PROFILE.set(scratch.path().to_owned());
+        show(&mut store, drive_stale_chat_rename);
+        let before = STALE_CHAT_BYTES.take();
+        assert_eq!(store.state(), &stale);
+        assert_eq!(std::fs::read(scratch.path().join("workspaces.json")).unwrap(), before);
         let child = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "workspace_dialog::tests::modal_commands_restore_and_edit_exact_workspace_and_thread_ids"])
             .env(REOPEN, scratch.path()).output().unwrap();
@@ -1446,6 +1455,43 @@ mod tests {
         choose(WORKSPACES, 0)?;
         send(SWITCH_WORKSPACE);
         expect(THREADS, 0, 3, "첫 채팅 · 현재")
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    thread_local! {
+        static STALE_CHAT_PROFILE: Cell<PathBuf> = const { Cell::new(PathBuf::new()) };
+        static STALE_CHAT_BYTES: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_stale_chat_rename(dialog: HWND) -> Result<(), String> {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+        check_list(dialog, THREADS, 0, 3, "첫 채팅 · 현재")?;
+        let list = control(dialog, THREADS).map_err(|error| error.to_string())?;
+        let rename = control(dialog, RENAME_THREAD).map_err(|error| error.to_string())?;
+        unsafe {
+            SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None);
+            let _ = SetFocus(Some(rename));
+        }
+        let profile = STALE_CHAT_PROFILE.take();
+        let mut writer = WorkspaceStore::open(&profile).map_err(|error| error.to_string())?;
+        let workspace = writer.state().active_workspace().ok_or("missing test workspace")?;
+        let thread = writer.state().workspace(workspace).ok_or("missing active workspace")?.active_thread();
+        writer.append_exchange(workspace, thread, writer.state().revision(), "new question", "new answer")
+            .map_err(|error| error.to_string())?;
+        STALE_CHAT_BYTES.set(std::fs::read(profile.join("workspaces.json")).map_err(|error| error.to_string())?);
+        set_text(dialog, THREAD_NAME, "오래된 요청").map_err(|error| error.to_string())?;
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(RENAME_THREAD.into())), None); }
+        check_list(dialog, THREADS, 1, 3, "검토 📝")?;
+        let mut buffer = [0; 128];
+        let units = unsafe { GetDlgItemTextW(dialog, i32::from(STATUS), &mut buffer) } as usize;
+        if String::from_utf16_lossy(&buffer[..units]) != WorkspaceStoreError::StaleState.to_string() {
+            return Err("rename did not report stale workspace state".to_owned());
+        }
+        if unsafe { GetFocus() } != rename {
+            return Err("rejected rename moved focus".to_owned());
+        }
+        Ok(())
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

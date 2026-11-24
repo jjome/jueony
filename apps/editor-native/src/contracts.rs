@@ -178,6 +178,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn basic_numbering_is_supported(&self, _: &Self::Document, _: Paragraph) -> bool {
+        false
+    }
+
+    fn create_basic_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: crate::BasicNumbering,
+    ) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn set_paragraph_outline(
         &self, _: &mut Self::Document, _: Paragraph, _: Option<u8>,
     ) -> Result<bool, DocumentError> {

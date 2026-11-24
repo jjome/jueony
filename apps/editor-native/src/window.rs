@@ -757,6 +757,7 @@ impl WindowState {
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
             MenuCommand::ParagraphNumbering => self.change_paragraph_numbering(hwnd),
+            MenuCommand::CreateBasicNumbering => self.create_basic_numbering(hwnd),
             MenuCommand::ParagraphOutline => self.change_paragraph_outline(hwnd),
             MenuCommand::ParagraphBullet => self.change_paragraph_bullet(hwnd),
             MenuCommand::ParagraphFirstLineIndent => {
@@ -2561,12 +2562,23 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, "현재 쪽에는 편집할 머리말 또는 꼬리말이 없습니다."),
             Err(_) => return self.set_notice(hwnd, "현재 머리말·꼬리말의 구조를 편집할 수 없습니다."),
         };
+        let owner = self.preview.borrow().story_view_owner();
         let restored = self.restored_story_selection(address);
         let (edited, range) = match edit_story_text(hwnd, kind, address.pages, &original,
             restored.map(|selection| (selection.anchor, selection.focus))) {
             Ok(result) => result,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
+        let current = self.preview.borrow();
+        let same_target = Arc::ptr_eq(&owner, &current.story_view_owner())
+            && current.header_footer_for_edit(kind).ok().flatten().is_some_and(|(found_version, found_owner, found_text)| {
+                found_version == version && found_owner == address && found_text == original
+            });
+        drop(current);
+        if !same_target {
+            return self.set_notice(hwnd, "머리말·꼬리말 편집 대상이 변경되었습니다.");
+        }
+        let restored = restored.filter(|selection| self.restored_story_selection(address) == Some(*selection));
         if edited.as_ref() == Some(&original) {
             if let Some(range) = range {
                 self.persist_story_selection(address, range, restored.map(|selection| selection.body_return));
@@ -2844,6 +2856,45 @@ impl WindowState {
                     self.sync_active_tsf(&mut self.preview.borrow_mut());
                     self.refresh_file_view(hwnd);
                     Ok(Some("저장된 셀 기록을 실행했습니다."))
+                }
+                MacroLibraryAction::RecordCenter(index) | MacroLibraryAction::RunCenter(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordCenter(_));
+                    let recipe = if record {
+                        self.preview.borrow().capture_center_paragraph()
+                            .map_err(|_| "가운데 정렬할 일반 본문 문단에 캐럿을 놓으세요.")?
+                    } else {
+                        store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 문단 정렬 기록이 없습니다.")?
+                    };
+                    let proposal = self.preview.borrow().preview_center_paragraph(&recipe)
+                        .map_err(|_| "기록과 같은 본문 문단·원문·기존 정렬을 확인하세요.")?;
+                    let (paragraph, text, old) = proposal.review();
+                    let alignment = match old {
+                        ParagraphAlignment::Justify => "양쪽",
+                        ParagraphAlignment::Left => "왼쪽",
+                        ParagraphAlignment::Right => "오른쪽",
+                        ParagraphAlignment::Center => "가운데",
+                        ParagraphAlignment::Distribute => "배분",
+                        ParagraphAlignment::Split => "나눔",
+                    };
+                    let location = format!("구역 {} · 문단 {}", paragraph.section.saturating_add(1), paragraph.index.saturating_add(1));
+                    if !crate::model_dialog::confirm_center_paragraph(hwnd,
+                        &format!("{location} · {alignment} 정렬\n{text}"), &format!("{location} · 가운데 정렬\n{text}"))?
+                    {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if record {
+                        store.save_recording(workspace, definition.name(), &recipe)?;
+                        return Ok(Some("가운데 정렬 기록을 저장했습니다. 목록에서 실행할 수 있습니다."));
+                    }
+                    self.preview.borrow_mut().apply_center_paragraph(proposal.approve())
+                        .map_err(|_| "문서 또는 문단이 바뀌었거나 정렬을 적용할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("가운데 정렬 기록을 실행했습니다."))
                 }
                 MacroLibraryAction::SaveBlankTable(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

@@ -37,7 +37,7 @@ use jueony_editor_native::macro_replay::{ApprovedCellParagraph, CellParagraphPro
 use jueony_editor_native::macro_replay::{ApprovedSectionPageSetup, SectionPageSetupProposal};
 use jueony_editor_native::macro_recipe::{ApprovedMacro, BodyReplacementRecipe, MacroProposal, MacroRecipeError};
 use jueony_editor_native::document_compare::{DocumentCompareError, DocumentComparison, compare_documents};
-use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph};
+use crate::clipboard::{ClipboardCommand, ClipboardError, TextClipboard, copy_selection, read_paragraph, read_text};
 use crate::file_dialog::document_format;
 use crate::find_dialog::FindDirection;
 use crate::page::{PageDirection, Sheet};
@@ -922,7 +922,7 @@ impl Preview {
         Ok(true)
     }
 
-    pub(crate) fn footnote_view_owner(&self) -> Arc<()> {
+    pub(crate) fn story_view_owner(&self) -> Arc<()> {
         self.formatting_owner.clone()
     }
 
@@ -1252,6 +1252,30 @@ impl Preview {
         let (version, caret) = self.body_insertion()?;
         let setup = self.editor.section_page_setup(self.version, self.caret.paragraph.section)?;
         Ok((version, caret, setup))
+    }
+
+    pub(crate) fn capture_center_paragraph(&self) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn preview_center_paragraph(
+        &self, recipe: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::CenterParagraphProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        recipe.preview_center_paragraph(&self.editor, version, at.paragraph)
+    }
+
+    pub(crate) fn apply_center_paragraph(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedCenterParagraph,
+    ) -> Result<(), ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedAlignmentTarget)?;
+        let updated = approved.apply(&mut self.editor, version, at.paragraph)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
     }
 
     pub(crate) fn blank_table_recipe(
@@ -2176,6 +2200,22 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn basic_numbering_target(&self) -> Option<Paragraph> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return None;
+        }
+        let paragraph = self.caret.paragraph;
+        self.editor.basic_numbering_is_supported(self.version, paragraph).ok()?.then_some(paragraph)
+    }
+
+    pub(crate) fn create_basic_numbering(
+        &mut self, paragraph: Paragraph, numbering: jueony_editor_native::BasicNumbering,
+    ) -> Result<(), DocumentError> {
+        let (updated, _) = self.editor.create_basic_numbering(self.version, paragraph, numbering)?;
+        self.refresh_formatted_body(updated);
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_outline(
         &self,
     ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {
@@ -2450,6 +2490,9 @@ impl Preview {
                 ClipboardError::Busy => "다른 프로그램에서 클립보드를 사용 중입니다.",
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
+                ClipboardError::UnsupportedFormat => "클립보드에 붙여넣을 일반 텍스트가 없습니다.",
+                ClipboardError::UnsupportedTarget => "현재 선택에는 일반 텍스트를 붙여넣을 수 없습니다.",
+                ClipboardError::TooLarge => "클립보드 텍스트가 붙여넣기 크기 제한을 초과했습니다.",
                 ClipboardError::UnsupportedMultiline => "표 셀에는 한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
             });
         }
@@ -2471,6 +2514,11 @@ impl Preview {
     }
 
     fn paste(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         if self.cell_focus.is_some() {
             if let Some(text) = read_paragraph(clipboard)? {
                 let at = self.active_byte();
@@ -2480,10 +2528,7 @@ impl Preview {
             }
             return Ok(());
         }
-        if let Some(text) = clipboard.read()?.filter(|text| !text.is_empty()) {
-            if text.contains('\0') {
-                return Err(ClipboardError::InvalidText);
-            }
+        if let Some(text) = read_text(clipboard)? {
             let anchor = self.selection.anchor().unwrap_or(self.caret);
             let result = self.editor.paste_body(self.version, anchor, self.caret, &text);
             if result.is_ok() {

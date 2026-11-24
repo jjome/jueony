@@ -369,6 +369,91 @@ fn bullet_fixture(
 }
 
 #[test]
+fn native_basic_numbering_creates_one_definition_and_applies_it_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
+
+    fn change_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("BasicNumbering", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let at = TextPosition { paragraph, byte: 0 };
+        let blank = editor.create_document().unwrap();
+        let style = editor.paragraph_style_declarations(blank).unwrap().into_iter()
+            .find(|(_, name)| name == "본문").unwrap().0;
+        let text = editor.paste_body(blank, at, at, "한🙂글\n기존 목록").unwrap().version;
+        let text = editor.set_paragraph_style(text, neighbor, style).unwrap();
+        let text = editor.set_paragraph_alignment(text, paragraph, ParagraphAlignment::Center).unwrap();
+        let old_number = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let fixture = editor.set_paragraph_numbering(text, neighbor, old_number).unwrap();
+        let submit = |value| answer_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", value);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("basic-number-source.{ext}"));
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let count = editor.paragraph_numbering_definition_count(source).unwrap();
+            let current_style = editor.paragraph_style(source, paragraph).unwrap();
+            let new_number = Some(ParagraphNumbering { definition_id: count + 1, level: 0 });
+            assert_eq!(editor.basic_numbering_is_supported(source, neighbor), Ok(false));
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            submit(None);
+            submit(Some("2:1:0"));
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            drive_single_line_dialog(&window, MenuCommand::CreateBasicNumbering, "새 기본 문단 번호", Some("2:1:23"), Some(change_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            submit(Some("2:1:23"));
+            let applied = version();
+            assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            command(hwnd, MenuCommand::CreateBasicNumbering);
+            assert_eq!(version(), applied);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected, definition_count| {
+                let output = scratch.path().join(format!("basic-number-{label}.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let saved = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph_numbering_definition_count(saved), Ok(definition_count));
+                assert_eq!(editor.paragraph_numbering(saved, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_numbering(saved, neighbor), Ok(old_number));
+                assert_eq!(editor.paragraph_style(saved, paragraph), Ok(current_style));
+                assert_eq!(editor.paragraph_style(saved, neighbor), Ok(style));
+                assert_eq!(editor.paragraph_alignment(saved, paragraph), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(saved, paragraph), Ok("한🙂글"));
+                assert_eq!(editor.paragraph(saved, neighbor), Ok("기존 목록"));
+            };
+            verify(&mut editor, "applied", new_number, count + 1);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None, count);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo", new_number, count + 1);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+#[test]
 fn native_paragraph_outline_uses_saved_section_definition_in_both_formats() {
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, TextPosition};
 
@@ -723,7 +808,10 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
         }
         let _ = unsafe { KillTimer(Some(owner), timer) };
         if STORY_RANGE.get().is_none() {
-            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1))) };
+            unsafe {
+                let _ = SetFocus(Some(edit));
+                SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1)));
+            }
         }
         STORY_RANGE.set(Some(range));
         unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None) };
@@ -773,6 +861,101 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
                 assert_eq!(second.state.preview.borrow().text_snapshot().unwrap().caret, body.byte);
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
+        }
+    });
+}
+
+const STORY_RESTART_ROOT: &str = "JUEONY_G099_SYNTHETIC_ROOT";
+const STORY_RESTART_PROBE: &str = "window::window_tabs_test::story_selection_restart_probe";
+
+fn story_selection_cases() -> [(MenuCommand, HeaderFooterKind, (usize, usize), (usize, usize), &'static str, &'static [u8]); 6] {
+    let hwp = include_bytes!("../tests/fixtures/story.hwp");
+    let hwpx = include_bytes!("../tests/fixtures/story.hwpx");
+    [
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwp", hwp),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwpx", hwpx),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwpx", hwpx),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (1, 1), (3, 3), "header-caret.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 2), (6, 6), "footer-caret.hwpx", hwpx),
+    ]
+}
+
+#[test]
+fn story_selection_restarts_with_original_owner_and_preserves_cancelled_changes() {
+    on_worker_desktop("story_selection_restarts_with_original_owner_and_preserves_cancelled_changes", || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "머리말·꼬리말 선택 검사" }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        for (menu, kind, range, bytes_range, name, bytes) in story_selection_cases() {
+            let path = scratch.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(window.hwnd, path.clone());
+            let (version, address, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some(range), true), range);
+            let saved = state.restored_story_selection(address).unwrap();
+            assert_eq!((saved.anchor, saved.focus), bytes_range);
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some((0, 0)), false), (0, 0));
+            assert_eq!(state.restored_story_selection(address), Some(saved));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", STORY_RESTART_PROBE, "--nocapture"])
+            .env(STORY_RESTART_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn story_selection_restart_probe() {
+    if std::env::var_os(STORY_RESTART_ROOT).is_none() { return; }
+    on_worker_desktop(STORY_RESTART_PROBE, || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::{DocumentFormat, ReplaceHeaderFooterText};
+        let root = PathBuf::from(std::env::var_os(STORY_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        for (menu, kind, range, _, name, bytes) in story_selection_cases() {
+            let path = root.join(name);
+            state.open_document_path(window.hwnd, path.clone());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), range);
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            let opposite = match kind { HeaderFooterKind::Header => HeaderFooterKind::Footer, HeaderFooterKind::Footer => HeaderFooterKind::Header };
+            let (_, other, _) = state.preview.borrow().header_footer_for_edit(opposite).unwrap().unwrap();
+            assert!(state.restored_story_selection(other).is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let version = editor.open_document(bytes).unwrap();
+            let address = editor.page_header_footer(version, 0, kind).unwrap().unwrap();
+            let changed = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version, address, bytes: 0..0, replacement: "새",
+            }).unwrap();
+            let format = if name.ends_with(".hwpx") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            let changed = editor.encode_document(changed, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            state.open_document_path(window.hwnd, path.clone());
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
+            assert_eq!(std::fs::read(path).unwrap(), changed);
         }
     });
 }

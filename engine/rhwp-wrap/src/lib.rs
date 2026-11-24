@@ -150,6 +150,21 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasicNumberingPattern {
+    Decimal,
+    Parenthesized,
+    ClosingParenthesis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BasicNumbering {
+    pub pattern: BasicNumberingPattern,
+    /// Zero-based numbering level, from 0 through 6.
+    pub level: u8,
+    pub start: u16,
+}
+
 /// Outline levels are zero-based and use the stored definition of the paragraph's section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParagraphOutline {
@@ -1369,6 +1384,16 @@ impl Document {
 
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn create_basic_numbering(
+        &mut self, paragraph: BodyParagraph, numbering: BasicNumbering,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.create_basic_numbering(paragraph, numbering)
+    }
+
+    pub fn basic_numbering_is_supported(&self, paragraph: BodyParagraph) -> bool {
+        self.inner.basic_numbering_source(paragraph).is_ok()
     }
 
     pub fn body_paragraph_outline(&self, paragraph: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {

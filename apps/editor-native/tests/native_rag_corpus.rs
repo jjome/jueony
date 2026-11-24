@@ -488,3 +488,69 @@ fn question_search_completion_date_generalization() {
     assert_eq!(rows, [("collection-a.md","완료 예정일"), ("collection-b.txt","완료 예정일"),
         ("collection-c.md","완료 예정일")]);
 }
+
+
+#[test]
+fn question_search_quantity_evidence_variants() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText, TextPosition};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 운영 수량" }).unwrap();
+    let body = scratch.path().join("operations.md");
+    fs::write(&body, "행사 안전 지원 인력 1명 수당은 22,000원이다.\n행사 안전 지원 인력 1명 수당 문의 코드 90201").unwrap();
+
+    let mut editor = jueony_editor_native::open();
+    let blank = editor.create_document().unwrap();
+    let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+    let title = "운영 기준";
+    let version = editor.paste_body(blank, at, at, title).unwrap().version;
+    let mut version = editor.insert_table(version, TextPosition { byte: title.len(), ..at }, 2, 2).unwrap();
+    let anchor = Paragraph { section: 0, index: 1 };
+    let table = editor.tables(version, anchor).unwrap()[0];
+    for (row, column, text) in [
+        (0, 0, "이동 장비 대여 1일 한도"), (0, 1, "8,000원"),
+        (1, 0, "이동 장비 대여 1일 한도 검토 코드"), (1, 1, "90201"),
+    ] {
+        version = editor.replace_cell_text(ReplaceCellText {
+            version, range: CellTextRange { paragraph: CellParagraph { table, row, column, paragraph: 0 }, bytes: 0..0 },
+            replacement: text,
+        }).unwrap().version;
+    }
+    let grid = scratch.path().join("schedule.hwpx");
+    fs::write(&grid, editor.encode_document(version, DocumentFormat::Hwpx).unwrap()).unwrap();
+    let mut refs = TemporaryReferences::new(&mut store).unwrap();
+    let ids = [refs.attach(&mut store, &body).unwrap(), refs.attach(&mut store, &grid).unwrap()];
+    let cases = [
+        ("행사 안전 지원 인력 1명당 수당", Some(("operations.md", "22,000원", false))),
+        ("이동 장비 대여 1일당 한도", Some(("schedule.hwpx", "8,000원", true))),
+        ("이동 장비 대여 2일당 한도", None),
+        ("행사 안전 지원 인력 1명당 연락처 번호", None),
+    ];
+    let mut top1 = 0;
+    let mut evidence = 0;
+    let mut false_positives = 0;
+    let mut unrelated_code_hits = 0;
+    for (query, expected) in cases {
+        let result = refs.find_question(&mut store, &ids, query).unwrap();
+        let rows: Vec<_> = result.citations.iter().map(|citation| {
+            let (label, excerpt) = refs.read_citation(&mut store, citation).unwrap();
+            (label, excerpt, matches!(citation.location(), DocumentSourceLocation::Cell(_)))
+        }).collect();
+        unrelated_code_hits += rows.iter().filter(|row| row.1.contains("90201")).count();
+        if let Some((label, amount, cell)) = expected {
+            top1 += usize::from(rows.first().is_some_and(|row| row.0 == label));
+            evidence += usize::from(rows.iter().any(|row| row.0 == label && row.1.contains(amount) && row.2 == cell));
+        } else {
+            false_positives += usize::from(!rows.is_empty());
+        }
+        println!("{}", json!({"quantity_case":query, "rows":rows}));
+    }
+    let exact = refs.find(&mut store, &[ids[1]], "8,000원").unwrap();
+    assert_eq!(exact.citations.len(), 1);
+    assert_eq!(refs.read_citation(&mut store, &exact.citations[0]).unwrap(), ("schedule.hwpx", "8,000원"));
+    assert!(matches!(exact.citations[0].location(), DocumentSourceLocation::Cell(_)));
+    assert!(refs.find(&mut store, &[ids[0]], "8,000원").unwrap().citations.is_empty());
+    assert_eq!((top1, evidence, false_positives, unrelated_code_hits), (2, 2, 0, 0));
+    println!("{}", json!({"quantity_top1":top1, "quantity_evidence":evidence, "quantity_false_positives":false_positives, "quantity_code_hits":unrelated_code_hits}));
+}

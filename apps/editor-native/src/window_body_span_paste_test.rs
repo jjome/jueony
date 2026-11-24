@@ -640,3 +640,64 @@ fn native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats() {
         }
     });
 }
+
+#[test]
+fn native_final_paragraph_two_line_paste_is_not_a_single_range_recording() {
+    use jueony_editor_native::{CharacterFormat, DocumentError, FontWeight, FormatBodyText, ReplaceText, TextRange};
+    use jueony_editor_native::{macro_recipe::BodyReplacementRecipe, macro_replay::DocumentMacro};
+
+    on_test_desktop("FinalParagraphPaste", |_| {
+        let window = Window::create().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let original = editor.paste_body(blank, at(0, 0), at(0, 0), "이전 문단\n굵은 끝").unwrap().version;
+        let position = at(1, "굵은 끝".len());
+        let original = editor.set_body_character_format(FormatBodyText {
+            version: original, range: TextRange { paragraph: position.paragraph, bytes: 0..position.byte },
+            format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let inserted = "첫 줄\r\n둘째 줄";
+        assert!(BodyReplacementRecipe::new("끝", inserted).is_err());
+        for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let source = scratch.path().join(format!("source.{ext}"));
+            let bytes = editor.encode_document(original, format).unwrap();
+            std::fs::write(&source, &bytes).unwrap();
+            let opened = editor.open_file(source.clone()).unwrap();
+            let mut recipe = DocumentMacro::default();
+            assert!(recipe.record_replace(&mut editor, ReplaceText {
+                version: opened, range: TextRange { paragraph: position.paragraph, bytes: position.byte..position.byte },
+                replacement: inserted,
+            }).is_err());
+            assert_eq!(recipe, DocumentMacro::default());
+            assert_eq!(editor.paragraph(opened, position.paragraph), Ok("굵은 끝"));
+            assert_eq!(editor.undo(opened), Err(DocumentError::HistoryUnavailable));
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            let mut preview = window.state.preview.borrow_mut();
+            preview.return_from_story(position);
+            let before = preview.paragraph_snapshot().unwrap().version;
+            preview.clipboard(ClipboardCommand::Paste, &mut ScriptedClipboard(inserted));
+            let pasted = preview.paragraph_snapshot().unwrap().version;
+            assert_eq!(pasted.revision, before.revision + 1);
+            let output = scratch.path().join(format!("paste.{ext}"));
+            preview.save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            for (index, text) in ["이전 문단", "굵은 끝첫 줄", "둘째 줄"].into_iter().enumerate() {
+                assert_eq!(editor.paragraph(reopened, at(index, 0).paragraph), Ok(text));
+            }
+            assert_eq!(editor.body_character_format_at(reopened, at(1, 0)).unwrap().weight, FontWeight::Bold);
+            assert!(editor.paragraph(reopened, at(3, 0).paragraph).is_err());
+            preview.restore_history(false);
+            let undone = preview.paragraph_snapshot().unwrap().version;
+            let restored = scratch.path().join(format!("undone.{ext}"));
+            preview.save_new_file(restored.clone()).unwrap();
+            let restored = editor.open_file(restored).unwrap();
+            assert_eq!(editor.paragraph(restored, position.paragraph), Ok("굵은 끝"));
+            assert!(editor.paragraph(restored, at(2, 0).paragraph).is_err());
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().version, undone);
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+    });
+}

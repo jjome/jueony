@@ -131,3 +131,123 @@ fn public_preview_requires_an_explicit_versioned_webview_export_projection() {
     assert!(!preview(&database).status.success());
     assert_eq!(fs::read(database).unwrap(), EXPORT.as_bytes());
 }
+
+#[test]
+fn mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart() {
+    use jueony_editor_native::{Paragraph, TextPosition};
+    use jueony_editor_native::macro_store::{MacroStore, MacroStoreError};
+    use jueony_editor_native::view_preferences::{
+        DocumentContentFingerprint, DocumentViewState, StoredBodySelection, ViewPreferences,
+        ViewPreferencesError, ViewPreferencesStore,
+    };
+
+    const CHILD: &str = "JUEONY_R14_MIXED_SYNTHETIC_FIXTURE";
+    let check = |root: &Path| {
+        let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
+        let active = workspaces.state().active_workspace().unwrap();
+        let [a, b] = workspaces.state().workspaces() else { panic!("expected two workspaces") };
+        assert_eq!(active, a.id());
+        let first = workspaces.state().thread(a.id(), a.active_thread()).unwrap();
+        let second = workspaces.state().thread(b.id(), b.active_thread()).unwrap();
+        assert_eq!(first.messages()[0].text(), "회계 원문 📝");
+        assert_eq!(second.messages()[0].text(), "총무 원문");
+        assert!(workspaces.state().thread(a.id(), b.active_thread()).is_none());
+        let macros = MacroStore::open(&root.join("macros")).unwrap();
+        assert_eq!(macros.list(a.id()).unwrap()[0].name(), "이전 정의");
+        assert_eq!(macros.list(b.id()).unwrap()[0].name(), "유지");
+        let profile = root.join("views");
+        assert_eq!(ViewPreferencesStore::open(&profile).unwrap().load().unwrap().value(), Some(ViewPreferences::ActualSize));
+        let p = Paragraph { section: 0, index: 0 };
+        for (suffix, data) in [("hwp", include_bytes!("fixtures/story.hwp").as_slice()),
+            ("hwpx", include_bytes!("fixtures/story.hwpx").as_slice())]
+        {
+            let path = fs::canonicalize(root.join(format!("story.{suffix}"))).unwrap();
+            let actual = fs::read(&path).unwrap();
+            assert_eq!(actual, data);
+            let mut editor = jueony_editor_native::open();
+            let version = editor.open_file(path.clone()).unwrap();
+            let view = ViewPreferencesStore::open_document(&profile, a.id(), &path).unwrap();
+            let state = view.load().unwrap().document_state().unwrap();
+            assert_eq!(state.view, ViewPreferences::FitPage);
+            let (anchor, focus) = state.selection.unwrap().restore(DocumentContentFingerprint::of(&actual),
+                |paragraph| editor.paragraph(version, paragraph).ok()).unwrap();
+            assert_eq!((anchor, focus), (TextPosition { paragraph: p, byte: 6 }, TextPosition { paragraph: p, byte: 0 }));
+            assert!(ViewPreferencesStore::open_document(&profile, b.id(), &path).unwrap().load().unwrap().document_state().is_none());
+        }
+    };
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = Path::new(&root);
+        assert_eq!(fs::read(root.join("synthetic-marker")).unwrap(), b"R14 test fixture");
+        check(root);
+        return;
+    }
+    let trial = tempfile::tempdir().unwrap();
+    let root = trial.path();
+    fs::write(root.join("synthetic-marker"), b"R14 test fixture").unwrap();
+    for name in ["workspaces", "macros", "views"] { fs::create_dir(root.join(name)).unwrap(); }
+    let workspace_file = root.join("workspaces.json");
+    fs::write(&workspace_file, EXPORT).unwrap();
+    let review = json(preview(&workspace_file));
+    assert!(import(&workspace_file, &root.join("workspaces"), review["sha256"].as_str().unwrap()).status.success());
+    let workspaces = WorkspaceStore::open(&root.join("workspaces")).unwrap();
+    let [a, b] = workspaces.state().workspaces() else { panic!("expected two workspaces") };
+    let macros = MacroStore::open(&root.join("macros")).unwrap();
+    macros.save(b.id(), "유지", "앞", "뒤").unwrap();
+    let views = ViewPreferencesStore::open(&root.join("views")).unwrap();
+    let mut editor = jueony_editor_native::open();
+    let p = Paragraph { section: 0, index: 0 };
+    for (suffix, data) in [("hwp", include_bytes!("fixtures/story.hwp").as_slice()),
+        ("hwpx", include_bytes!("fixtures/story.hwpx").as_slice())]
+    {
+        let path = root.join(format!("story.{suffix}"));
+        fs::write(&path, data).unwrap();
+        let path = fs::canonicalize(path).unwrap();
+        let version = editor.open_file(path.clone()).unwrap();
+        let selection = StoredBodySelection::capture(DocumentContentFingerprint::of(data),
+            TextPosition { paragraph: p, byte: 6 }, TextPosition { paragraph: p, byte: 0 },
+            |paragraph| editor.paragraph(version, paragraph).ok()).unwrap();
+        let store = ViewPreferencesStore::open_document(&root.join("views"), a.id(), &path).unwrap();
+        store.save_document_state(&store.load().unwrap(), DocumentViewState {
+            view: ViewPreferences::FitPage, scroll: None, selection: Some(selection),
+        }).unwrap();
+    }
+    let macro_file = root.join("macro-v1.json");
+    let macro_v1 = serde_json::json!({"schema":1,"workspace":a.id(),"definitions":[
+        {"name":"이전 정의","needle_template":"원문","replacement_template":"수정"}
+    ]});
+    let macro_bytes = serde_json::to_vec(&macro_v1).unwrap();
+    fs::write(&macro_file, &macro_bytes).unwrap();
+    let reviewed = MacroStore::preview_definition_export(&macro_file, a.id()).unwrap();
+    macros.import_definition_export(&macro_file, a.id(), &reviewed).unwrap();
+    let settings = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"actual_size"}}"#;
+    let settings_file = root.join("settings.json");
+    fs::write(&settings_file, settings).unwrap();
+    views.import_startup_view(&views.load().unwrap(), &fs::read(&settings_file).unwrap()).unwrap();
+    let saved = |module| {
+        let mut entries = fs::read_dir(root.join(module)).unwrap().map(|entry| entry.unwrap().path()).collect::<Vec<_>>();
+        entries.sort();
+        entries.into_iter().map(|path| fs::read(path).unwrap()).collect::<Vec<_>>()
+    };
+    let before = (saved("workspaces"), saved("macros"), saved("views"));
+    let future_workspace = root.join("workspace-future.json");
+    fs::write(&future_workspace, EXPORT.replace("\"exportVersion\":1", "\"exportVersion\":2")).unwrap();
+    assert!(!preview(&future_workspace).status.success());
+    assert!(!import(&workspace_file, &root.join("workspaces"), review["sha256"].as_str().unwrap()).status.success());
+    let mut future = macro_v1;
+    future["schema"] = serde_json::json!(99);
+    let future_macro = root.join("macro-future.json");
+    fs::write(&future_macro, serde_json::to_vec(&future).unwrap()).unwrap();
+    assert!(matches!(MacroStore::preview_definition_export(&future_macro, a.id()), Err(MacroStoreError::UnsupportedSchema(99))));
+    assert!(matches!(views.import_startup_view(&views.load().unwrap(),
+        br#"{"format":"jueony-startup-view","version":2,"view":{"mode":"fit_page"}}"#),
+        Err(ViewPreferencesError::UnsupportedSchema(2))));
+    assert_eq!((saved("workspaces"), saved("macros"), saved("views")), before);
+    assert_eq!(fs::read(workspace_file).unwrap(), EXPORT.as_bytes());
+    assert_eq!(fs::read(macro_file).unwrap(), macro_bytes);
+    assert_eq!(fs::read(settings_file).unwrap(), settings);
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "mixed_legacy_imports_preserve_workspace_and_document_selection_after_restart"])
+        .env(CHILD, root).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}

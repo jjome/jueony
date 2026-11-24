@@ -51,6 +51,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[path = "window_tabs.rs"]
 mod window_tabs;
 use window_tabs::WindowTabs;
+#[path = "document_tab_session.rs"]
+mod document_tab_session;
 #[path = "window_document_view.rs"]
 mod window_document_view;
 use window_document_view::DocumentViewBinding;

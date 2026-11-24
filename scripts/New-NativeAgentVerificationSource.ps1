@@ -14,6 +14,7 @@ param(
     [switch]$StyleBackgroundStory,
     [switch]$PageTextboxAudit,
     [switch]$ParityNumberingFields,
+    [switch]$MemoViewBackup,
     [switch]$MacroStyle
 )
 
@@ -49,8 +50,34 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ParityNumberingFields) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ParityNumberingFields, $MemoViewBackup) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($MemoViewBackup) {
+    Update-Source 'window_point_memo_test.rs' {
+        param($text)
+        $text.Replace('                state.preview.borrow_mut().save_file().unwrap();', @'
+                let stage = if undo { "undone" } else { "edited" };
+                let output = scratch.path().join(format!("{stage}.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+'@).Replace('                let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();',
+            '                let reopened = editor.open_file(output).unwrap();').
+            Replace('                assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);', @'
+                assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("{extension}: memo {stage} reopened, original preserved");
+'@)
+    }
+    Update-Source 'window_tabs_test.rs' {
+        param($text)
+        $text.Replace('        assert_eq!(std::fs::read(source).unwrap(), backup);', @'
+        assert_eq!(std::fs::read(source).unwrap(), backup);
+        assert_eq!(std::fs::read(existing).unwrap(), b"existing");
+        println!("startup view: Shell cancel, backup, import and both document originals preserved");
+'@)
+    }
+    return
 }
 
 if ($ParityNumberingFields) {

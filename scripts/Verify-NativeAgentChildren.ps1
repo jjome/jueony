@@ -15,6 +15,7 @@ param(
     [switch]$PageTextboxAudit,
     [switch]$ReleaseDesktop,
     [switch]$ParityNumberingFields,
+    [switch]$MemoViewBackup,
     [string]$AuditFixtures,
     [switch]$MacroStyle,
     [string]$PdfToText,
@@ -23,7 +24,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop, $ParityNumberingFields) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ReleaseDesktop, $ParityNumberingFields, $MemoViewBackup) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -61,10 +62,11 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($ParityNumberingFields) {
+    if ($ParityNumberingFields -or $MemoViewBackup) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
+    if ($MemoViewBackup) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
     if ($ReleaseDesktop) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
@@ -99,7 +101,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($ReleaseDesktop) { 180000 } elseif ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit -or $ParityNumberingFields) { 75000 } else { 30000 }
+        $timeout = if ($ReleaseDesktop) { 180000 } elseif ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory -or $PageTextboxAudit -or $ParityNumberingFields -or $MemoViewBackup) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -123,10 +125,13 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop -and !$ParityNumberingFields) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory -and !$PageTextboxAudit -and !$ReleaseDesktop -and !$ParityNumberingFields -and !$MemoViewBackup) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($ParityNumberingFields) {
+if ($MemoViewBackup) {
+    $results += Invoke-Scenario 'point-memo' 'window::window_point_memo_test::native_point_memo_modal_roundtrips_both_formats' -Unignored -Marker 'hwpx: memo undone reopened, original preserved'
+    $results += Invoke-Scenario 'startup-view-backup' 'window::window_tabs_test::native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files' -Unignored -Marker 'startup view: Shell cancel, backup, import and both document originals preserved'
+} elseif ($ParityNumberingFields) {
     $results += Invoke-Scenario 'parity-background' 'window::window_solid_background_test::solid_background_menu_preserves_master_and_neighbor_in_both_formats' -Unignored
     foreach ($extension in 'hwp', 'hwpx') {
         $results += Invoke-Scenario "numbering-$extension" 'window::window_tabs_test::native_paragraph_numbering_dialog_applies_and_clears_in_both_formats' -Unignored -Scenario $extension -Marker "${extension}: numbering apply, clear, Undo and original preserved"

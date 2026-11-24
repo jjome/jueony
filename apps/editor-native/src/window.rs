@@ -79,6 +79,9 @@ mod window_split_table_test;
 #[path = "window_tabs_test.rs"]
 mod window_tabs_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+#[path = "window_bookmark_test.rs"]
+mod window_bookmark_test;
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_inherited_story_test.rs"]
 mod window_inherited_story_test;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -184,6 +187,8 @@ enum FileCommand {
     MacroLibrary,
     EditBodyNote(BodyNoteKind),
     MoveEndnote { forward: bool },
+    RenameBodyBookmark,
+    DeleteBodyBookmark,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     ResizePicture,
@@ -619,6 +624,8 @@ impl WindowState {
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
+            MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
+            MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -1813,6 +1820,8 @@ impl WindowState {
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
+            FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
+            FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
@@ -2025,6 +2034,55 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+
+    fn delete_body_bookmark(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_bookmark_at_caret();
+        let Ok(Some((version, bookmark))) = target else {
+            return self.set_notice(hwnd, "삭제할 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
+        };
+        let question: Vec<_> = format!("본문 책갈피 ‘{}’을 삭제할까요?", bookmark.name).encode_utf16().chain([0]).collect();
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("책갈피 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        };
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if answer != IDYES {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_body_bookmark(version, bookmark);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 책갈피를 삭제할 수 없습니다."),
+        }
+    }
+
+    fn rename_body_bookmark(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_bookmark_at_caret();
+        let Ok(Some((version, bookmark))) = target else {
+            return self.set_notice(hwnd, "이름을 바꿀 하나의 본문 책갈피 위치에 캐럿을 놓으세요.");
+        };
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "책갈피 이름 바꾸기", "캐럿 위치의 본문 책갈피 이름에 적용", &bookmark.name,
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let name = match name {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "책갈피 이름 편집 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().rename_body_bookmark(version, bookmark, &name);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 책갈피에 이 이름을 적용할 수 없습니다."),
         }
     }
 

@@ -20,6 +20,118 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
+    use crate::window::window_body_font::tests::operate_popup;
+    use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment,
+        ParagraphNumbering, ReplaceText, TextPosition, TextRange};
+
+    on_test_desktop("CharacterBullet", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let first = Paragraph { section: 0, index: 0 };
+        let next = Paragraph { section: 0, index: 1 };
+        let blank = editor.create_document().unwrap();
+        let text = "한🙂글";
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: first, bytes: 0..0 }, replacement: text,
+        }).unwrap();
+        let version = editor.split_paragraph(version, TextPosition { paragraph: first, byte: text.len() }).unwrap().version;
+        let version = editor.replace_text(ReplaceText {
+            version, range: TextRange { paragraph: next, bytes: 0..0 }, replacement: "기존 번호",
+        }).unwrap();
+        let version = editor.set_paragraph_alignment(version, first, ParagraphAlignment::Center).unwrap();
+        let number = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let version = editor.set_paragraph_numbering(version, next, number).unwrap();
+        assert_eq!(editor.set_paragraph_bullet(version, next, None), Err(DocumentError::Unsupported));
+        let style = editor.paragraph_style(version, first).unwrap();
+        let next_style = editor.paragraph_style(version, next).unwrap();
+        let prepared = bullet_fixture(&mut editor, version);
+        for (suffix, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let input = scratch.path().join(format!("source.{suffix}"));
+            let bytes = editor.encode_document(prepared, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            let source = editor.open_document(&bytes).unwrap();
+            let bullet = editor.paragraph_bullet_declarations(source).unwrap()[0].0;
+            state.open_document_path(hwnd, input.clone());
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let revision = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = revision();
+            operate_popup(hwnd, MenuCommand::ParagraphBullet, None);
+            assert_eq!(revision(), before);
+            operate_popup(hwnd, MenuCommand::ParagraphBullet, Some(b'2'));
+            let applied = revision();
+            assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            operate_popup(hwnd, MenuCommand::ParagraphBullet, Some(b'2'));
+            assert_eq!(revision(), applied);
+            let verify = |editor: &mut jueony_editor_native::Jueony, tag: &str, expected| {
+                let out = scratch.path().join(format!("{tag}.{suffix}"));
+                state.preview.borrow_mut().save_new_file(out.clone()).unwrap();
+                let reopened = editor.open_file(out).unwrap();
+                assert_eq!(editor.paragraph_bullet(reopened, first), Ok(expected));
+                assert_eq!(editor.paragraph_numbering(reopened, next), Ok(number));
+                assert_eq!(editor.paragraph_style(reopened, first), Ok(style));
+                assert_eq!(editor.paragraph_style(reopened, next), Ok(next_style));
+                assert_eq!(editor.paragraph_alignment(reopened, first), Ok(ParagraphAlignment::Center));
+                assert_eq!(editor.paragraph(reopened, first), Ok(text));
+            };
+            verify(&mut editor, "applied", Some(bullet));
+            operate_popup(hwnd, MenuCommand::ParagraphBullet, Some(b'1'));
+            assert_eq!(revision().revision, applied.revision + 1);
+            assert_eq!(selection(), selected);
+            verify(&mut editor, "cleared", None);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo-clear", Some(bullet));
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo-apply", None);
+            assert!(std::fs::read(input).unwrap() == bytes);
+        }
+    });
+}
+
+fn bullet_fixture(
+    editor: &mut jueony_editor_native::Jueony, version: jueony_editor_native::DocumentVersion,
+) -> jueony_editor_native::DocumentVersion {
+    use std::io::{Cursor, Read, Write};
+    use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+    if !editor.paragraph_bullet_declarations(version).unwrap().is_empty() {
+        return version;
+    }
+    let bytes = editor.encode_document(version, jueony_editor_native::DocumentFormat::Hwpx).unwrap();
+    let mut input = ZipArchive::new(Cursor::new(bytes)).unwrap();
+    let mut output = ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        output.start_file(entry.name(), SimpleFileOptions::default().compression_method(entry.compression())).unwrap();
+        if entry.name() == "Contents/header.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let range = tree.descendants().find(|node| node.tag_name().name() == "bullets")
+                .map(|node| node.range()).unwrap_or_else(|| {
+                    let end = xml.find("</hh:refList>").unwrap();
+                    end..end
+                });
+            xml.replace_range(range, r#"<hh:bullets itemCnt="1"><hh:bullet id="1" char="●" useImage="0"><hh:paraHead charPrIDRef="0"/></hh:bullet></hh:bullets>"#);
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            std::io::copy(&mut entry, &mut output).unwrap();
+        }
+    }
+    editor.open_document(&output.finish().unwrap().into_inner()).unwrap()
+}
+
+#[test]
 fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats() {
     use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, ReplaceText, TextRange};
 

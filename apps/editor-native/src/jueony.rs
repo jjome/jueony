@@ -127,6 +127,20 @@ impl Jueony {
         self.host.set_paragraph_geometry(version, paragraph, geometry)
     }
 
+    pub fn paragraph_bullet_declarations(&self, version: DocumentVersion) -> Result<Vec<(u16, char)>, DocumentError> {
+        self.host.paragraph_bullet_declarations(version)
+    }
+
+    pub fn paragraph_bullet(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<Option<u16>, DocumentError> {
+        self.host.paragraph_bullet(version, paragraph)
+    }
+
+    pub fn set_paragraph_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, definition: Option<u16>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_bullet(version, paragraph, definition)
+    }
+
     pub fn paragraph_numbering_definition_count(&self, version: DocumentVersion) -> Result<u16, DocumentError> {
         self.host.paragraph_numbering_definition_count(version)
     }

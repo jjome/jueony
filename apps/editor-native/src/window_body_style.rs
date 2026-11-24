@@ -191,7 +191,8 @@ impl WindowState {
             let text = {
                 let document = self.preview.borrow();
                 let current = document.gallery_paragraph_style().ok();
-                style_gallery_text(&name, &preview, current.as_ref(),
+                let catalog = document.stored_body_styles().ok().map(|(_, styles)| styles);
+                style_gallery_text(&name, &preview, current.as_ref(), catalog.as_deref(),
                     |style, fonts| document.gallery_fonts_match(style, fonts))
             };
             crate::story_dialog::inspect_text(hwnd, GALLERY_TITLE,
@@ -522,6 +523,7 @@ fn style_gallery_text(
     workspace: &str,
     preview: &jueony_editor_native::workspaces::StyleGalleryPreview,
     current: Option<&rhwp_wrap::ParagraphStyleBasics>,
+    catalog: Option<&[(u8, String)]>,
     fonts_match: impl Fn(&rhwp_wrap::ParagraphStyleBasics, &[String; 7]) -> bool,
 ) -> String {
     let mut text = format!(
@@ -570,7 +572,41 @@ fn style_gallery_text(
         text.push_str("\r\n번호 선언\r\n");
         for binding in &preview.declared_shortcuts {
             let _ = write!(text, "Ctrl+{}: {}\r\n", binding.slot, binding.style_name);
+            let ids: Vec<_> = catalog.into_iter().flatten()
+                .filter(|(_, name)| binding.matches_name(name)).map(|(id, _)| *id).collect();
+            let mut definitions = preview.entries.iter().flat_map(|entry| &entry.styles)
+                .filter(|style| binding.matches_name(&style.name));
+            let definition = definitions.next();
+            let message = match (catalog, ids.as_slice(), definition) {
+                (None, _, _) => "문서 스타일 목록 확인 불가",
+                (_, [], _) => "문서에 이 이름의 문단 스타일 없음",
+                (_, [id], definition) => {
+                    let _ = write!(text, "문서 스타일 ID [{id}] · ");
+                    match (definition, current) {
+                        (None, _) => "프로필에서 비교할 정의 없음",
+                        (Some(_), _) if definitions.next().is_some() => "프로필에서 참조하는 이름이 모호함",
+                        (Some(style), _) if style.style_type != 0 => "프로필 참조가 글자 스타일임",
+                        (_, Some(style)) if style.id != *id => "현재 선택 문단과 다른 스타일",
+                        (Some(definition), Some(style)) => {
+                            let basic = &definition.basics;
+                            if basic.font_size != f64::from(style.font_size) || basic.bold != style.bold
+                                || basic.italic != style.italic || basic.alignment != style.alignment
+                            {
+                                "같은 이름의 기본 서식 차이"
+                            } else if fonts_match(style, &basic.fonts) {
+                                "기본 서식·글꼴 확인 · 전체 정의 미확인"
+                            } else {
+                                "글꼴 참조 확인 불가"
+                            }
+                        }
+                        _ => "현재 선택 문단에서 비교 불가",
+                    }
+                }
+                _ => "문서 스타일 이름이 모호함",
+            };
+            let _ = write!(text, "{message}\r\n");
         }
+        text.push_str("번호 선언은 미리보기에서만 표시됩니다.\r\n");
     }
     text
 }
@@ -708,6 +744,11 @@ mod tests {
 
     #[test]
     fn n013_native_gallery_preview_is_read_only() {
+        on_test_desktop("N013GalleryHwpx", |_| exercise_gallery_preview(DocumentFormat::Hwpx, "document.hwpx"));
+        on_test_desktop("N013GalleryHwp", |_| exercise_gallery_preview(DocumentFormat::Hwp, "document.hwp"));
+    }
+
+    fn exercise_gallery_preview(format: DocumentFormat, filename: &str) {
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use jueony_editor_native::{
             user_style_shortcuts::StyleChoice,
@@ -731,13 +772,16 @@ mod tests {
             unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
         }
 
-        on_test_desktop("N013Gallery", |_| {
+        {
             let root = tempfile::tempdir().unwrap();
             let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
             let workspace_dir = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
             let mut store = WorkspaceStore::open(&workspace_dir).unwrap();
             store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
             let id = store.state().active_workspace().unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+            let other = store.state().active_workspace().unwrap();
+            store.apply(WorkspaceCommand::SwitchWorkspace { workspace: id }).unwrap();
             let mut editor = jueony_editor_native::open();
             let initial = editor.create_document().unwrap();
             let (initial, custom) = editor.create_paragraph_style(initial, 0, "기관 제목").unwrap();
@@ -762,7 +806,7 @@ mod tests {
             let invalid = root.path().join("invalid.json");
             std::fs::write(&invalid, b"{broken").unwrap();
 
-            let bytes = editor.encode_document(initial, DocumentFormat::Hwpx).unwrap();
+            let bytes = editor.encode_document(initial, format).unwrap();
             // The existing document importer requires native style resources.
             // A valid gallery JSON must not be treated as a native style source.
             let mut scratch_editor = jueony_editor_native::open();
@@ -787,7 +831,7 @@ mod tests {
             gallery["gallery"][0]["package"]["styles"][0]["char"]["fontFamilies"][0] = serde_json::json!("Unverified Synthetic Font");
             let unverified = root.path().join("unverified.json");
             std::fs::write(&unverified, serde_json::to_vec(&gallery).unwrap()).unwrap();
-            let file = root.path().join("document.hwpx");
+            let file = root.path().join(filename);
             std::fs::write(&file, &bytes).unwrap();
             let view_dir = profile.ensure().unwrap();
             let prefs = ViewPreferencesStore::open_document(&view_dir, id, &file.canonicalize().unwrap()).unwrap();
@@ -795,6 +839,11 @@ mod tests {
             let mut slots = std::array::from_fn(|_| None);
             slots[2] = Some(StyleChoice { id: custom, name: "기관 제목".into() });
             prefs.save_style_shortcuts(None, content, slots.clone()).unwrap();
+            let other_prefs = ViewPreferencesStore::open_document(&view_dir, other, &file.canonicalize().unwrap()).unwrap();
+            let mut other_slots = std::array::from_fn(|_| None);
+            other_slots[5] = slots[2].clone();
+            other_prefs.save_style_shortcuts(None, content, other_slots).unwrap();
+            let other_snapshot = other_prefs.load_style_shortcuts().unwrap().unwrap();
             let shortcut_snapshot = prefs.load_style_shortcuts().unwrap().unwrap();
             let workspace_before = std::fs::read(workspace_dir.join("workspaces.json")).unwrap();
 
@@ -829,8 +878,13 @@ mod tests {
                 assert!(shown.contains(value), "missing {value} in {shown}");
             }
             assert!(!shown.contains(&format!("{differences} · 정렬")));
-            assert!(pick(&matching, false).unwrap().0.contains("일곱 언어 글꼴과 비교한 기본 서식 일치"));
-            assert!(pick(&unverified, false).unwrap().0.contains("글꼴 일치를 확인할 수 없음"));
+            assert!(shown.contains(&format!("문서 스타일 ID [{custom}] · 같은 이름의 기본 서식 차이")));
+            let matched = pick(&matching, false).unwrap().0;
+            assert!(matched.contains("일곱 언어 글꼴과 비교한 기본 서식 일치"));
+            assert!(matched.contains(&format!("문서 스타일 ID [{custom}] · 기본 서식·글꼴 확인 · 전체 정의 미확인")));
+            let unknown = pick(&unverified, false).unwrap().0;
+            assert!(unknown.contains("글꼴 일치를 확인할 수 없음"));
+            assert!(unknown.contains(&format!("문서 스타일 ID [{custom}] · 글꼴 참조 확인 불가")));
             assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
             assert!(state.preview.borrow().dirty_version().is_none());
             assert_eq!(std::fs::read(file).unwrap(), bytes);
@@ -839,7 +893,8 @@ mod tests {
             assert_eq!(std::fs::read(workspace_dir.join("workspaces.json")).unwrap(), workspace_before);
             assert_eq!(prefs.load_style_shortcuts().unwrap().unwrap(), shortcut_snapshot);
             assert_eq!(shortcut_snapshot.slots(&content), Some(&slots));
-        });
+            assert_eq!(other_prefs.load_style_shortcuts().unwrap().unwrap(), other_snapshot);
+        }
     }
 
     #[test]

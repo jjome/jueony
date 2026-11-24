@@ -87,6 +87,12 @@ pub struct Shortcut {
     pub style_name: String,
 }
 
+impl Shortcut {
+    pub fn matches_name(&self, name: &str) -> bool {
+        nfc(name).is_ok_and(|name| name == self.style_name)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Profile {

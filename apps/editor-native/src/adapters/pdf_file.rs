@@ -4,7 +4,7 @@ use super::{FileError, map_file_error};
 use crate::native_storage::write_new_output;
 
 /// Creates a new PDF output file and verifies the written bytes and physical file identity.
-pub(crate) fn write_new_pdf(path: PathBuf, bytes: &[u8]) -> Result<PathBuf, FileError> {
+pub fn write_new_pdf(path: PathBuf, bytes: &[u8]) -> Result<PathBuf, FileError> {
     if !path.is_absolute() || !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")) {
         return Err(FileError::InvalidTarget);
     }

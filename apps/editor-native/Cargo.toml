@@ -20,6 +20,8 @@ tempfile = "=3.27.0"
 svg2pdf = { path = "../../build/rhwp-wrap/pinned-rhwp/vendor/svg2pdf" }
 
 [target.'cfg(windows)'.dependencies]
+miniz_oxide = "=0.8.9"
+pdf-writer = "=0.12.1"
 png = "=0.18.1"
 roxmltree = "=0.21.1"
 serde = { version = "=1.0.229", features = ["derive"] }

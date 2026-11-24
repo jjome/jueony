@@ -31,6 +31,9 @@ use crate::{
     print_raster::{PrintRasterError, PrintRasterPage, render_pages},
 };
 
+#[path = "print_preview_pdf.rs"]
+mod pdf_copy;
+
 const PREVIOUS: u16 = 580;
 const NEXT: u16 = 581;
 const PAGE_LABEL: u16 = 582;
@@ -38,6 +41,7 @@ const VIEWPORT: u16 = 583;
 const ONE_UP: u16 = 584;
 const TWO_UP: u16 = 585;
 const FOUR_UP: u16 = 586;
+const SAVE_COPY: u16 = 587;
 const LAYOUTS: [(u16, NUpMode); 3] = [
     (ONE_UP, NUpMode::One), (TWO_UP, NUpMode::Two), (FOUR_UP, NUpMode::Four),
 ];
@@ -108,6 +112,8 @@ pub(crate) fn show_print_preview(
         job: RefCell::new(None),
         bitmap: RefCell::new(None),
         failure: RefCell::new(None),
+        export: RefCell::new(None),
+        export_notice: RefCell::new(None),
         #[cfg(test)]
         painted: Cell::new(None),
     };
@@ -147,6 +153,8 @@ struct PreviewState {
     job: RefCell<Option<PageJob>>,
     bitmap: RefCell<Option<DisplayedPage>>,
     failure: RefCell<Option<PrintPreviewError>>,
+    export: RefCell<Option<JoinHandle<Result<(), String>>>>,
+    export_notice: RefCell<Option<String>>,
     #[cfg(test)]
     painted: Cell<Option<u32>>,
 }
@@ -180,6 +188,16 @@ impl PreviewState {
     }
 
     fn poll(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        if self.export.borrow().as_ref().is_some_and(JoinHandle::is_finished) {
+            let export = self.export.borrow_mut().take().ok_or(PrintPreviewError::WorkerFailed)?;
+            let notice = match export.join() {
+                Ok(Ok(())) => "모아찍기 PDF 사본을 저장했습니다.".to_owned(),
+                Ok(Err(error)) => error,
+                Err(_) => "모아찍기 PDF 사본을 저장하지 못했습니다.".to_owned(),
+            };
+            self.export_notice.replace(Some(notice));
+            self.refresh(window)?;
+        }
         let finished = self.job.borrow().as_ref().is_some_and(|job| job.thread.is_finished());
         let desired_dpi = window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI);
         if finished {
@@ -203,26 +221,53 @@ impl PreviewState {
         Ok(())
     }
 
+    fn save_pdf_copy(&self, window: HWND) -> Result<(), PrintPreviewError> {
+        let mode = self.mode.get();
+        if mode == NUpMode::One || self.job.borrow().is_some() || self.export.borrow().is_some() {
+            return Ok(());
+        }
+        let path = match crate::file_dialog::save_new_pdf(window) {
+            Ok(Some(path)) => path,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                self.export_notice.replace(Some(error.to_string()));
+                return self.refresh(window).map_err(Into::into);
+            }
+        };
+        let source = self.pdf.clone();
+        let count = self.count();
+        let worker = thread::Builder::new().name("n-up-pdf".into())
+            .spawn(move || pdf_copy::save_copy(&source, count, mode, path))
+            .map_err(PrintPreviewError::Worker)?;
+        self.export.replace(Some(worker));
+        self.export_notice.replace(None);
+        self.refresh(window)?;
+        Ok(())
+    }
+
     fn navigate(&self, window: HWND, next: bool) -> Result<(), PrintPreviewError> {
-        if self.job.borrow().is_some() { return Ok(()); }
+        if self.job.borrow().is_some() || self.export.borrow().is_some() { return Ok(()); }
         let current = self.offset.get();
         let offset = if next { current.checked_add(1).filter(|&sheet| sheet < self.sheet_count()) } else { current.checked_sub(1) };
         if let Some(offset) = offset {
+            self.export_notice.replace(None);
             self.request(window, offset, window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))?;
         }
         Ok(())
     }
 
     fn change_layout(&self, window: HWND, mode: NUpMode) -> Result<(), PrintPreviewError> {
-        if self.job.borrow().is_some() || mode == self.mode.get() { return Ok(()); }
+        if self.job.borrow().is_some() || self.export.borrow().is_some() || mode == self.mode.get() { return Ok(()); }
         let first = self.sheet_pages(self.offset.get()).start;
         self.mode.set(mode);
+        self.export_notice.replace(None);
         self.request(window, first / mode.pages_per_sheet(), window_dpi(window).clamp(BASE_DPI, MAX_RENDER_DPI))
     }
 
     fn refresh(&self, window: HWND) -> WinResult<()> {
         let offset = self.offset.get();
         let loading = self.job.borrow().is_some();
+        let exporting = self.export.borrow().is_some();
         let pages = self.sheet_pages(offset);
         let first = self.document_pages.start + pages.start + 1;
         let last = self.document_pages.start + pages.end;
@@ -235,14 +280,20 @@ impl PreviewState {
             }
         };
         if loading { caption.push_str(" · 그리는 중"); }
+        if exporting { caption = "모아찍기 PDF 사본을 저장하는 중입니다.".to_owned(); }
+        else if let Some(notice) = self.export_notice.borrow().as_ref() {
+            caption.clone_from(notice);
+        }
         let caption: Vec<_> = caption.encode_utf16().chain([0]).collect();
         unsafe {
             SetDlgItemTextW(window, i32::from(PAGE_LABEL), PCWSTR(caption.as_ptr()))?;
-            let _ = EnableWindow(control(window, PREVIOUS)?, !loading && offset > 0);
-            let _ = EnableWindow(control(window, NEXT)?, !loading && offset + 1 < self.sheet_count());
+            let _ = EnableWindow(control(window, PREVIOUS)?, !loading && !exporting && offset > 0);
+            let _ = EnableWindow(control(window, NEXT)?, !loading && !exporting && offset + 1 < self.sheet_count());
             for (id, mode) in LAYOUTS {
-                let _ = EnableWindow(control(window, id)?, !loading && self.mode.get() != mode);
+                let _ = EnableWindow(control(window, id)?, !loading && !exporting && self.mode.get() != mode);
             }
+            let _ = EnableWindow(control(window, SAVE_COPY)?, !loading && !exporting && self.mode.get() != NUpMode::One);
+            let _ = EnableWindow(control(window, CLOSE)?, !exporting);
             let _ = InvalidateRect(Some(control(window, VIEWPORT)?), None, false);
         }
         Ok(())
@@ -325,12 +376,12 @@ fn draw_sheet(
     }
     let a4 = Sheet::A4;
     let Some(paper) = fit_page(viewport, a4.width, a4.height, dpi) else { return Ok(()) };
-    let layout = NUpLayout::new(PageRect {
+    let layout = preview_sheet_layout(PageRect {
         x: f64::from(paper.left),
         y: f64::from(paper.top),
         width: f64::from(paper.right - paper.left),
         height: f64::from(paper.bottom - paper.top),
-    }, NUpSize { width: f64::from(a4.width), height: f64::from(a4.height) }, PageOrientation::Portrait, mode, 16.0)
+    }, mode)
         .map_err(|_| PrintPreviewError::InvalidLayout)?;
     let sources: Vec<_> = rasters.iter().map(|page| NUpPage {
         page_index: page.index,
@@ -348,6 +399,12 @@ fn draw_sheet(
         }
     }
     Ok(())
+}
+
+fn preview_sheet_layout(bounds: PageRect, mode: NUpMode) -> Result<NUpLayout, crate::n_up::NUpError> {
+    let a4 = Sheet::A4;
+    NUpLayout::new(bounds, NUpSize { width: a4.width.into(), height: a4.height.into() },
+        PageOrientation::Portrait, mode, 16.0)
 }
 
 fn raster_rect(rect: PageRect) -> RECT {
@@ -413,7 +470,11 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
             let mode = match command { ONE_UP => NUpMode::One, TWO_UP => NUpMode::Two, _ => NUpMode::Four };
             state.change_layout(window, mode)
         }
-        WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => close_dialog(window, CLOSE as isize).map_err(Into::into),
+        WM_COMMAND if word.0 >> 16 == 0 && command == SAVE_COPY => state.save_pdf_copy(window),
+        WM_CLOSE | WM_COMMAND if message == WM_CLOSE || command == CLOSE => {
+            if state.export.borrow().is_some() { Ok(()) }
+            else { close_dialog(window, CLOSE as isize).map_err(Into::into) }
+        }
         WM_DRAWITEM if word.0 == usize::from(VIEWPORT) => {
             let item = parameter.0 as *const DRAWITEMSTRUCT;
             let Some(item) = (unsafe { item.as_ref() }) else { return 0 };
@@ -440,7 +501,8 @@ fn native_template() -> Vec<u32> {
         (ONE_UP, BUTTON, [122, 250, 36, 17], WS_TABSTOP.0, "1쪽"),
         (TWO_UP, BUTTON, [162, 250, 44, 17], WS_TABSTOP.0, "2쪽씩"),
         (FOUR_UP, BUTTON, [210, 250, 44, 17], WS_TABSTOP.0, "4쪽씩"),
-        (CLOSE, BUTTON, [277, 250, 65, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
+        (SAVE_COPY, BUTTON, [258, 250, 48, 17], WS_TABSTOP.0, "PDF 사본"),
+        (CLOSE, BUTTON, [310, 250, 32, 17], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "닫기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
     let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 352, 277, 0, 0];
@@ -584,7 +646,11 @@ mod tests {
             CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Print preview test owner"),
                 WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
         }.unwrap());
-        let driver = Driver { phase: Cell::new(0), failure: Cell::new(None), start: Instant::now(), color_fixture };
+        let driver = Driver {
+            phase: Cell::new(0), failure: Cell::new(None), start: Instant::now(), color_fixture,
+            #[cfg(feature = "native-isolated-desktop-tests")]
+            saved_copy: RefCell::new(None),
+        };
         assert!(matches!(show_print_preview(owner.0, Vec::new(), 3..3), Err(PrintPreviewError::InvalidRange)));
         unsafe {
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
@@ -606,6 +672,8 @@ mod tests {
         failure: Cell<Option<&'static str>>,
         start: Instant,
         color_fixture: bool,
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        saved_copy: RefCell<Option<tempfile::TempDir>>,
     }
 
     unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -636,8 +704,20 @@ mod tests {
         let pointer = (unsafe { GetWindowLongPtrW(dialog, STATE) }) as *const PreviewState;
         let Some(state) = (unsafe { pointer.as_ref() }) else { return Ok(()) };
         let phase = driver.phase.get();
+        if phase == u8::MAX { return Ok(()); } // Nested Shell save dialog.
         let offset = u32::from(phase == 1);
         if state.painted.get() != Some(offset) { return Ok(()); }
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if phase == 4 && driver.color_fixture && driver.saved_copy.borrow().is_some() {
+            if state.export.borrow().is_some() { return Ok(()); }
+            let directory = driver.saved_copy.borrow();
+            let pdf = std::fs::read(directory.as_ref().unwrap().path().join("saved.pdf"))
+                .map_err(|_| "accepted PDF copy was not written")?;
+            if !pdf.starts_with(b"%PDF-") { return Err("accepted PDF copy is invalid"); }
+            driver.phase.set(phase + 1);
+            send_command(dialog, ONE_UP);
+            return Ok(());
+        }
         let expected = match phase {
             1 => "문서 4쪽 (2/2)",
             3 => "A4 세로 · 2쪽 모아 보기 · 1/1장 · 문서 3~4쪽",
@@ -662,6 +742,9 @@ mod tests {
             return Err("an out-of-range navigation command moved the preview");
         }
         if matches!(phase, 3 | 4) {
+            if !unsafe { IsWindowEnabled(control(dialog, SAVE_COPY).map_err(|_| "missing PDF copy button")?) }.as_bool() {
+                return Err("PDF copy should be available for imposed preview");
+            }
             let bitmap = state.bitmap.borrow();
             let Some(displayed) = bitmap.as_ref() else { return Err("missing imposed sheet") };
             if driver.color_fixture && !displayed.rasters.iter().map(center_color).eq([[0, 0, 255], [255, 0, 0]]) {
@@ -675,6 +758,34 @@ mod tests {
                     return Err("the two source labels did not retain their order on the imposed sheet");
                 }
             }
+        }
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if phase == 3 && driver.color_fixture {
+            let scratch = tempfile::tempdir().map_err(|_| "could not create synthetic PDF directory")?;
+            let path = scratch.path().join("cancelled.pdf");
+            crate::file_dialog::modal_test::PDF_SAVE_REQUEST.set(Some((path.clone(), true)));
+            driver.phase.set(u8::MAX);
+            send_command(dialog, SAVE_COPY);
+            driver.phase.set(phase);
+            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some()
+                || path.exists() || state.export.borrow().is_some()
+            {
+                return Err("cancelled PDF copy started an export or created a file");
+            }
+        }
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if phase == 4 && driver.color_fixture {
+            let scratch = tempfile::tempdir().map_err(|_| "could not create synthetic PDF directory")?;
+            let path = scratch.path().join("saved.pdf");
+            crate::file_dialog::modal_test::PDF_SAVE_REQUEST.set(Some((path, false)));
+            driver.phase.set(u8::MAX);
+            send_command(dialog, SAVE_COPY);
+            driver.phase.set(phase);
+            if crate::file_dialog::modal_test::PDF_SAVE_REQUEST.take().is_some() || state.export.borrow().is_none() {
+                return Err("accepted PDF copy did not start an export");
+            }
+            driver.saved_copy.replace(Some(scratch));
+            return Ok(());
         }
         driver.phase.set(phase + 1);
         send_command(dialog, match phase {

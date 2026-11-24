@@ -37,6 +37,7 @@ const EXPORT: &[u8] = br#"{"format":"jueony-webview-workspace-export","exportVer
 #[cfg(feature = "native-isolated-desktop-tests")]
 thread_local! {
     pub(crate) static FORM_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
+    pub(crate) static PDF_SAVE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static VIEW_BACKUP_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static TEMPORARY_REFERENCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
@@ -63,9 +64,22 @@ pub(super) fn drive_view_backup(dialog: &IFileDialog, owner: HWND, path: &Path, 
 
 #[cfg(feature = "native-isolated-desktop-tests")]
 pub(super) fn drive_form_save(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
+    drive_save(dialog, owner, path, cancel, selected_path)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+pub(super) fn drive_pdf_save(dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool) -> Option<PathBuf> {
+    drive_save(dialog, owner, path, cancel, selected_filesystem_path)
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn drive_save(
+    dialog: &IFileDialog, owner: HWND, path: &Path, cancel: bool,
+    select: fn(&IFileDialog, HWND) -> Result<Option<PathBuf>, FileDialogError>,
+) -> Option<PathBuf> {
     let folder: Vec<u16> = path.parent().unwrap().as_os_str().encode_wide().chain([0]).collect();
     let item: IShellItem = unsafe { SHCreateItemFromParsingName(PCWSTR(folder.as_ptr()), None) }.unwrap();
-    check_dialog(dialog, owner, &item, path, cancel, selected_path)
+    check_dialog(dialog, owner, &item, path, cancel, select)
 }
 
 #[test]

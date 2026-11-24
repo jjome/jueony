@@ -1,0 +1,217 @@
+//! Opt-in policy for callers that control the source and classification of outbound data.
+use super::{
+    AnthropicMessages, ApiKey, Cancellation, GeminiGenerateContent, GenerationOutcome,
+    GenerationRequest, HyperClovaChatCompletions, ModelFailure, ModelReferenceData, ModelSelection,
+    NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
+};
+use serde::Deserialize;
+use std::{collections::{HashMap, HashSet}, io::Read, time::Duration};
+
+const MAX_POLICY_BYTES: u64 = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadClass {
+    Prompt,
+    SelectedBody,
+    ReferenceExcerpt,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum PolicyError {
+    Read,
+    InvalidConfiguration,
+    DestinationDenied,
+    UploadDenied,
+    ApprovalRequired,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum DispatchError {
+    Policy(PolicyError),
+    Model(ModelFailure),
+}
+
+pub struct InstitutionalRequest<'a> {
+    pub generation: GenerationRequest<'a>,
+    pub reviewed_destination: &'a str,
+    pub includes_selected_body: bool,
+    pub references: Option<ModelReferenceData>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Configuration {
+    version: u32,
+    rules: Vec<Rule>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    provider: Provider,
+    model: String,
+    destination: String,
+    uploads: Vec<UploadClass>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Provider {
+    OpenAi,
+    Anthropic,
+    Gemini,
+    HyperClova,
+}
+
+pub struct InstitutionalPolicy {
+    rules: HashMap<String, HashMap<String, HashSet<UploadClass>>>,
+}
+
+impl InstitutionalPolicy {
+    /// Managed dispatch uses only the built-in provider for the approved selection.
+    pub fn generate(
+        &self, request: InstitutionalRequest<'_>, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, DispatchError> {
+        let provider: &dyn ProviderPort = match request.generation.selection.provider() {
+            ProviderId::OpenAiResponses => &OpenAiResponses::new(),
+            ProviderId::AnthropicMessages => &AnthropicMessages::new(),
+            ProviderId::GeminiGenerateContent => &GeminiGenerateContent::new(),
+            ProviderId::HyperClovaChatCompletions => &HyperClovaChatCompletions::new(),
+        };
+        self.generate_with(provider, request, key, cancellation, timeout)
+    }
+
+    fn generate_with(
+        &self, provider: &dyn ProviderPort, request: InstitutionalRequest<'_>, key: &ApiKey,
+        cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<GenerationOutcome, DispatchError> {
+        let mut classes = vec![UploadClass::Prompt];
+        if request.includes_selected_body {
+            classes.push(UploadClass::SelectedBody);
+        }
+        if request.references.is_some() {
+            classes.push(UploadClass::ReferenceExcerpt);
+        }
+        let generation = request.generation;
+        let approved = self.authorize(generation.selection, request.reviewed_destination, &classes,
+            generation.prompt, generation.consent).map_err(DispatchError::Policy)?;
+        match request.references {
+            Some(references) => provider.generate_with_references(approved, references, key, cancellation, timeout),
+            None => provider.generate(approved, key, cancellation, timeout),
+        }.map_err(DispatchError::Model)
+    }
+
+    /// Reads a locally provisioned policy snapshot. An empty rules list denies all.
+    pub fn read(reader: impl Read) -> Result<Self, PolicyError> {
+        let mut body = Vec::new();
+        reader.take(MAX_POLICY_BYTES + 1).read_to_end(&mut body).map_err(|_| PolicyError::Read)?;
+        if body.len() as u64 > MAX_POLICY_BYTES {
+            return Err(PolicyError::InvalidConfiguration);
+        }
+        let config: Configuration = serde_json::from_slice(&body).map_err(|_| PolicyError::InvalidConfiguration)?;
+        if config.version != 1 {
+            return Err(PolicyError::InvalidConfiguration);
+        }
+        let mut rules: HashMap<String, HashMap<String, HashSet<UploadClass>>> = HashMap::new();
+        for rule in config.rules {
+            let selection = match rule.provider {
+                Provider::OpenAi => ModelSelection::openai(rule.model),
+                Provider::Anthropic => ModelSelection::anthropic(rule.model),
+                Provider::Gemini => ModelSelection::gemini(rule.model),
+                Provider::HyperClova => ModelSelection::hyperclova(rule.model),
+            }.map_err(|_| PolicyError::InvalidConfiguration)?;
+            if rule.destination != selection.destination() || rule.uploads.is_empty() {
+                return Err(PolicyError::InvalidConfiguration);
+            }
+            let allowed = rules.entry(rule.destination).or_default().entry(selection.name().to_owned()).or_default();
+            for upload in rule.uploads {
+                if !allowed.insert(upload) {
+                    return Err(PolicyError::InvalidConfiguration);
+                }
+            }
+        }
+        Ok(Self { rules })
+    }
+
+    /// Call before dispatch. The trusted caller supplies the exact destination shown at review
+    /// and classifies every payload component. Mixed transfers must pass for every class.
+    pub fn authorize<'a>(
+        &self, selection: &'a ModelSelection, reviewed_destination: &str,
+        uploads: &[UploadClass], prompt: &'a str, consent: Option<&'a NetworkConsent>,
+    ) -> Result<GenerationRequest<'a>, PolicyError> {
+        let destination = selection.destination();
+        if destination != reviewed_destination {
+            return Err(PolicyError::DestinationDenied);
+        }
+        let allowed = self.rules.get(&destination).and_then(|models| models.get(selection.name()))
+            .ok_or(PolicyError::DestinationDenied)?;
+        if uploads.is_empty() || !uploads.iter().all(|class| allowed.contains(class)) {
+            return Err(PolicyError::UploadDenied);
+        }
+        if !consent.is_some_and(|grant| grant.0 == *selection) {
+            return Err(PolicyError::ApprovalRequired);
+        }
+        Ok(GenerationRequest { selection, prompt, consent })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_bad_configuration_and_exact_destination_mismatches() {
+        let rule = |destination| json!({
+            "version":1, "rules":[{"provider":"open_ai","model":"synthetic",
+                "destination":destination,"uploads":["prompt"]}]
+        }).to_string();
+        for url in ["http://api.openai.com/v1/responses", "https://example.invalid/v1/responses",
+            "https://api.openai.com/v1/responses?extra", "https://api.openai.com:443/v1/responses"] {
+            assert!(matches!(InstitutionalPolicy::read(rule(url).as_bytes()), Err(PolicyError::InvalidConfiguration)));
+        }
+        assert!(matches!(InstitutionalPolicy::read(&b"{bad"[..]), Err(PolicyError::InvalidConfiguration)));
+        assert!(matches!(InstitutionalPolicy::read(vec![b' '; MAX_POLICY_BYTES as usize + 1].as_slice()),
+            Err(PolicyError::InvalidConfiguration)));
+        let model = ModelSelection::openai("synthetic".into()).unwrap();
+        let destination = model.destination();
+        let policy = InstitutionalPolicy::read(rule(&destination).as_bytes()).unwrap();
+        let grant = NetworkConsent::from_user_approval(&model);
+        let other = ModelSelection::openai("other".into()).unwrap();
+        assert!(matches!(policy.authorize(&other, &destination, &[UploadClass::Prompt], "text", Some(&grant)),
+            Err(PolicyError::DestinationDenied)));
+        assert!(matches!(policy.authorize(&model, "https://example.invalid", &[UploadClass::Prompt], "text", Some(&grant)),
+            Err(PolicyError::DestinationDenied)));
+    }
+
+    #[test]
+    fn blocks_unapproved_and_mixed_payloads_before_dispatch() {
+        use std::cell::Cell;
+        struct Synthetic(Cell<usize>);
+        impl ProviderPort for Synthetic {
+            fn generate(
+                &self, req: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,
+            ) -> Result<GenerationOutcome, ModelFailure> {
+                self.0.set(self.0.get() + 1);
+                Ok(GenerationOutcome { selection: req.selection.clone(), text: req.prompt.into() })
+            }
+        }
+        let model = ModelSelection::openai("synthetic".into()).unwrap();
+        let destination = model.destination();
+        let policy = InstitutionalPolicy::read(json!({"version":1,"rules":[{"provider":"open_ai","model":"synthetic",
+            "destination":destination,"uploads":["prompt"]}]}).to_string().as_bytes()).unwrap();
+        let grant = NetworkConsent::from_user_approval(&model);
+        let provider = Synthetic(Cell::new(0));
+        let send = |consent, includes_selected_body| policy.generate_with(&provider, InstitutionalRequest {
+            generation: GenerationRequest { selection: &model, prompt: "synthetic", consent },
+            reviewed_destination: &destination, includes_selected_body, references: None,
+        }, &ApiKey::new("synthetic".into()).unwrap(), &Cancellation::default(), Duration::from_secs(1));
+        assert!(matches!(send(None, false), Err(DispatchError::Policy(PolicyError::ApprovalRequired))));
+        assert!(matches!(send(Some(&grant), true), Err(DispatchError::Policy(PolicyError::UploadDenied))));
+        assert_eq!(provider.0.get(), 0);
+        assert_eq!(send(Some(&grant), false).unwrap().text, "synthetic");
+        assert_eq!(provider.0.get(), 1);
+    }
+}

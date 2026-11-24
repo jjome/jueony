@@ -1,0 +1,34 @@
+# N045 기관 허용 서버 정책 포트
+
+기준 `ad0da2bb` · NR-25 / NR-24
+
+기관 배포 호출자가 신뢰된 로컬 파일을 열고 `InstitutionalPolicy::read`에 전달한다. 로드에 실패하면 해당 관리 경로의 전송을 중지한다. 정책은 버전 1 JSON이며, 예시의 모델 이름은 합성 값이다.
+
+```json
+{
+  "version": 1,
+  "rules": [{
+    "provider": "open_ai",
+    "model": "synthetic",
+    "destination": "https://api.openai.com/v1/responses",
+    "uploads": ["prompt", "selected_body"]
+  }]
+}
+```
+
+공급자 값은 `open_ai`, `anthropic`, `gemini`, `hyper_clova`다. 자료 분류는 `prompt`, `selected_body`, `reference_excerpt`다. 빈 규칙은 전체 거절이다. 정책의 주소는 모델의 기존 공식 HTTPS 주소와 정확히 일치해야 한다. 별칭, 임의 호스트와 주소 변형은 구성 오류로 거절한다.
+
+관리 호출자는 전송 검토에 실제로 표시된 주소와 기존 모델 승인, 자료 출처로 판단한 본문 포함 여부를 `InstitutionalPolicy::generate`에 넘긴다. 참고 인용이 있으면 포트에서 인용 분류도 검사하고 기존 인용의 모델·목적지 검증을 거친다. 정책은 허용 공급자, 모델, 목적지 및 모든 자료 분류를 검사한 뒤에만 고정 제공자 어댑터를 구동한다. 리디렉션은 첫 요청의 응답으로만 알 수 있으므로, WinHTTP의 기존 정책으로 리디렉션 대상에 후속 요청을 보내기 전에 차단한다.
+
+이 포트는 명시적으로 관리 호출에 적용한다. 앱 설정 화면, 구조화 재작성, 기관 정책 파일 배포·파일 권한, 자료 민감도 자동 분류와 오프라인 자산 배포는 후속 통합 범위다. 실제 기관 환경에서는 승인된 정책 파일과 운영 주체, 적합한 모델·API 권한, 공식 호스트의 DNS·직접 HTTPS 443·TLS 및 DLP 조건이 필요하다. 실제 키와 기관 정책은 시험에 사용하지 않는다.
+
+## 검증
+
+Windows GNU `rustc --test`에서 실제 정책 모듈을 합성 제공자와 컴파일해 2개 테스트가 통과했다. 잘못된 JSON, 과대 구성, 비공식·변형 주소, 같은 주소의 미등록 모델, 승인 누락 및 본문 분류 위반을 거절했고 승인된 프롬프트만 합성 어댑터에 전달했다. 로컬 하니스와 로그는 `build/rhwp-wrap/n045-policy`에 있으며 `policy-isolated.log` SHA-256은 `d87d8483e5b3597d8163e4d3d3462eb9875d159d30266c33e29ed3a1b3aaf594`다.
+
+기준의 `WINHTTP_OPTION_REDIRECT_POLICY_NEVER`와 공식 목적지 계산을 소스로 확인했다. 앱 라이브러리와 기존 루프백 리디렉션 시험의 재실행은 이 작업에서 완료하지 못했다. 재사용한 준비 엔진 아티팩트에 현재 래퍼의 `reuse_cached_page_render_tree`가 없어 컴파일이 중단됐으며 오류는 `wrapper-fast.log`에 있다. 기준에 맞는 고정 엔진을 준비하면 다음 두 필터로 실제 라이브러리를 검증할 수 있다.
+
+```powershell
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/n045-target --lib institutional_policy
+cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/n045-target --lib --features model-loopback-tests redirects_are_blocked_and_http_failures_do_not_expose_body_text -- --ignored
+```

@@ -609,6 +609,124 @@ impl EngineDocument {
         self.replace_paragraph_style_definition(id, updated)
     }
 
+    pub(crate) fn move_paragraph_style(&mut self, from: u8, to: u8) -> Result<bool, EditDocumentError> {
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        let from = usize::from(from);
+        let to = usize::from(to);
+        let count = resources.styles.len();
+        if from == 0 || to == 0 || from >= count || to >= count
+            || resources.styles[from].style_type != 0 || resources.styles[to].style_type != 0
+        {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if from == to {
+            return Ok(false);
+        }
+
+        // Style IDs are positional. The narrow native port can prove coverage
+        // of plain body paragraphs and the next-style links in DocInfo.
+        let unsupported = EditDocumentError::UnsupportedContent;
+        use ::rhwp::parser::tags::{
+            HWPTAG_COMPATIBLE_DOCUMENT, HWPTAG_DOC_DATA, HWPTAG_FORBIDDEN_CHAR,
+            HWPTAG_LAYOUT_COMPATIBILITY, HWPTAG_TRACKCHANGE,
+        };
+        // Canonical defaults emitted by the pinned HWPX linkinfo parser.
+        // An extended track-change payload may itself contain style IDs.
+        const DEFAULT_LINK_OPTIONS: &[u8] = &[
+            0x1c, 0x02, 1, 0, 0, 0, 7, 2, 0, 0x80, 7, 2, 8, 0, 0, 0,
+            0x0a, 0x40, 6, 0, 0, 0, 0, 0, 0x0e, 0x40, 6, 0, 0, 0, 0, 0,
+            0x06, 0x40, 6, 0, 0, 0, 0, 0, 0x10, 0x40, 7, 0, 0, 0, 0, 0,
+            0x1a, 0x40, 6, 0, 0, 0, 0, 0, 0x1d, 0x40, 6, 0, 0, 0, 0, 0,
+            0x1f, 0x40, 7, 0, 100, 0, 0, 0, 0x20, 0x40, 7, 0, 100, 0, 0, 0,
+        ];
+        let known_doc_records = resources.extra_records.iter().all(|record| {
+            match (record.tag_id, record.level, record.data.as_slice()) {
+                (HWPTAG_COMPATIBLE_DOCUMENT, 0, data) => data == [0; 4],
+                (HWPTAG_FORBIDDEN_CHAR, 1, data) => data == [0; 16],
+                (HWPTAG_LAYOUT_COMPATIBILITY, 1, data) => data == [0; 20],
+                (HWPTAG_DOC_DATA, 0, data) => data == DEFAULT_LINK_OPTIONS,
+                (HWPTAG_TRACKCHANGE, 1, [56, 0, 0, 0, tail @ ..]) => {
+                    tail.len() == 1028 && tail.iter().all(|&byte| byte == 0)
+                }
+                _ => false,
+            }
+        });
+        if count > 256 || !known_doc_records || !doc_info_can_rebuild(document)
+            || resources.styles.iter().any(|style| {
+                style.style_type > 1 || style.lock_form || !style_references_exist(resources, style)
+                    || usize::from(style.next_style_id) >= count
+                    || style.raw_data.as_deref().is_some_and(|raw| raw != serialize_style(style))
+            })
+        {
+            return Err(unsupported);
+        }
+        let plain_section_def = |definition: &::rhwp::model::document::SectionDef| {
+            definition.master_pages.is_empty() && definition.extra_child_records.is_empty()
+                && definition.raw_ctrl_extra.iter().all(|&byte| byte == 0)
+        };
+        for section in &document.sections {
+            if !plain_section_def(&section.section_def) || section.paragraphs.iter().any(|paragraph| {
+                usize::from(paragraph.style_id) >= count
+                    || !super::supports_plain_body_edit(paragraph)
+                    || super::has_unmapped_paragraph_metadata(paragraph)
+                    || paragraph.controls.iter().any(|control| match control {
+                        Control::SectionDef(definition) => !plain_section_def(definition),
+                        _ => false,
+                    })
+            }) {
+                return Err(unsupported);
+            }
+        }
+
+        let mut order: Vec<_> = (0..count).collect();
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        let mut new_ids = [0; 256];
+        for (new, &old) in order.iter().enumerate() {
+            new_ids[old] = new as u8;
+        }
+        let mut planned = document.clone();
+        let styles = &mut planned.doc_info.styles;
+        let moved = styles.remove(from);
+        styles.insert(to, moved);
+        for style in styles {
+            let new_next = new_ids[usize::from(style.next_style_id)];
+            if style.next_style_id != new_next {
+                style.next_style_id = new_next;
+                style.raw_data = None;
+            }
+        }
+        planned.doc_info.raw_stream_dirty = true;
+
+        for section in &mut planned.sections {
+            if section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
+                let model = copy_section_model(section);
+                if !raw_section_can_rebuild(section, &model) {
+                    return Err(unsupported);
+                }
+                for paragraph in &mut section.paragraphs {
+                    paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
+                }
+                section.raw_stream = None;
+                section.raw_provenance = None;
+            }
+        }
+
+        let expected_resources = document_resource_state(&planned);
+        let expected_sections = other_section_state(&planned, usize::MAX);
+        self.atomic_edit(move |core| {
+            core.set_document(planned);
+            let actual = core.document();
+            if document_resource_state(actual) != expected_resources
+                || other_section_state(actual, usize::MAX) != expected_sections
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+
     pub(crate) fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
         let document = self.core.document();
         let resources = &document.doc_info;
@@ -1221,6 +1339,96 @@ fn applied(target: BodyParagraph, changed: bool) -> AppliedEdit {
 mod tests {
     use super::*;
     use crate::{DocumentFormat, NewDocument, PageRange};
+
+
+    #[test]
+    fn g038_style_order_preserves_links_and_remote_body_in_both_formats() {
+        use crate::{DocumentEdit, TextPosition, TextRange, new_document, open_document};
+
+        let mut source = new_document(NewDocument::default()).unwrap();
+        let builtin = source.paragraph_style_declarations().into_iter()
+            .find(|(id, _)| *id != 0).unwrap().0;
+        let user = source.create_paragraph_style(builtin, "사용자 G038").unwrap();
+        let middle = source.create_paragraph_style(0, "멀리서 참조 G038").unwrap();
+        source.set_next_paragraph_style(builtin, user).unwrap();
+        source.set_next_paragraph_style(user, builtin).unwrap();
+        source.set_next_paragraph_style(middle, builtin).unwrap();
+        let first_text = "앞🙂";
+        let later_text = "멀리 있는 본문";
+        let text = format!("{first_text}{later_text}");
+        source.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph: BODY, bytes: 0..0 },
+            replacement: &text,
+        }).unwrap();
+        source.insert_section_break(TextPosition { paragraph: BODY, byte: first_text.len() }).unwrap();
+        let remote = BodyParagraph { section: 1, paragraph: 0 };
+        source.set_body_paragraph_style(BODY, builtin).unwrap();
+        source.set_body_paragraph_style(remote, user).unwrap();
+        let source = open_document(&source.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+
+        for format in FORMATS {
+            let bytes = source.encode(format).unwrap();
+            let mut doc = open_document(&bytes).unwrap();
+            let before = doc.encode(format).unwrap();
+            let checkpoint = doc.checkpoint().unwrap();
+            let styles = doc.paragraph_style_declarations();
+            let builtin_name = styles.iter().find(|(id, _)| *id == builtin).unwrap().1.clone();
+            for (from, to) in [(0, user), (user, 0), (user, u8::MAX)] {
+                assert_eq!(doc.move_paragraph_style(from, to), Err(EditDocumentError::InvalidRange));
+            }
+            assert_eq!(doc.move_paragraph_style(user, user), Ok(false));
+            assert_eq!(doc.encode(format).unwrap(), before);
+            assert_eq!(doc.move_paragraph_style(user, builtin), Ok(true), "{format:?}");
+
+            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let declarations = reopened.paragraph_style_declarations();
+            assert!(declarations.contains(&(builtin, "사용자 G038".into())));
+            assert!(declarations.contains(&(builtin + 1, builtin_name)));
+            assert_eq!(declarations[0], styles[0]);
+            assert_eq!(reopened.next_paragraph_style(builtin), Ok(Some(builtin + 1)));
+            assert_eq!(reopened.next_paragraph_style(builtin + 1), Ok(Some(builtin)));
+            assert_eq!(reopened.next_paragraph_style(middle), Ok(Some(builtin + 1)));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(builtin + 1));
+            assert_eq!(reopened.body_paragraph_style(remote), Ok(builtin));
+            assert_eq!(reopened.paragraph_text(BODY), Ok(first_text));
+            assert_eq!(reopened.paragraph_text(remote), Ok(later_text));
+            doc.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(doc.encode(format).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn g038_refuses_opaque_style_records_and_special_stories() {
+        use crate::{DocumentEdit, TextPosition, new_document, open_document};
+        let mut seed = new_document(NewDocument::default()).unwrap();
+        let user = seed.create_paragraph_style(0, "사용자 G038").unwrap();
+        let legacy = seed.encode(DocumentFormat::Hwp).unwrap();
+        let mut legacy = open_document(&legacy).unwrap();
+        assert_eq!(legacy.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
+
+        let plain = seed.encode(DocumentFormat::Hwpx).unwrap();
+        let mut document = open_document(&plain).unwrap();
+        assert_eq!(document.move_paragraph_style(user, 1), Ok(true));
+        let mut document = open_document(&plain).unwrap();
+        document.apply(DocumentEdit::InsertTable {
+            at: TextPosition { paragraph: BODY, byte: 0 },
+            rows: 1,
+            columns: 1,
+        }).unwrap();
+        let before = document.encode(DocumentFormat::Hwpx).unwrap();
+        assert_eq!(document.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
+
+        let mut document = open_document(&plain).unwrap();
+        let resources = &mut document.inner.core.document_mut().doc_info;
+        let style = &mut resources.styles[usize::from(user)];
+        let mut opaque = serialize_style(style);
+        opaque.push(0x7f);
+        style.raw_data = Some(opaque);
+        let before = document.encode(DocumentFormat::Hwp).unwrap();
+        assert_eq!(document.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
+        assert_eq!(document.encode(DocumentFormat::Hwp).unwrap(), before);
+    }
 
     const BODY: BodyParagraph = BodyParagraph { section: 0, paragraph: 0 };
     const FORMATS: [DocumentFormat; 2] = [DocumentFormat::Hwp, DocumentFormat::Hwpx];

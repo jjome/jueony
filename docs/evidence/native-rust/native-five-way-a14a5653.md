@@ -19,3 +19,18 @@
 고정 코퍼스 22개 질문과 별도 변형 테스트를 포함한 4건이 통과했다. 직전 기준과 정확 문자열 결과 JSON 22행을 대조했고 달라진 행은 0개였다. 질문 검색의 Top 1은 13/18, 정답 문서 적중은 16/18, 근거를 모두 찾은 경우는 13/18이었다. 최신본 Top 1은 3/4, 무답 오탐은 0/4였다. 별도 변형은 6/6이며 무답 오탐 0/2였다. 최신본 한 건은 첫 결과에 오르지 못했다.
 
 로그는 `build/rhwp-wrap/a14-five-way/`의 `win32-final-status.log`, 필터별 로그, `n033-corpus.log`에 있다. 실제 기관 계정·키·외부 전송, 물리 한국어 IME, 한컴 한글 직접 비교는 미실행이다.
+
+보존한 메뉴의 실제 모달도 직접 실행했다. 그라데이션, HWPX 셀 안 여백, 양형식 머리말·꼬리말 삭제 검사 3개가 추가로 통과해 전체 표적 필터 수는 29개다. 추가 로그는 `menu-preservation-status.log`다.
+
+## 릴리스와 전체 오프라인 Cargo
+
+기본 기능 릴리스 빌드, 편집기 전체, 엔진 래퍼 전체가 모두 종료 코드 0이었다. 편집기는 **413 통과·0 실패·27 기본 무시**, 엔진 래퍼는 **132 통과·0 실패·0 무시**였다.
+
+```powershell
+$common = '--release','--locked','--offline','--jobs','3','--target','x86_64-pc-windows-gnu','--target-dir','build/rhwp-wrap/four-way/cargo-target'
+cargo build @common --manifest-path apps/editor-native/Cargo.toml
+cargo test @common --manifest-path apps/editor-native/Cargo.toml -- --test-threads=1
+cargo test @common --manifest-path engine/rhwp-wrap/Cargo.toml -- --test-threads=1
+```
+
+같은 작업 트리의 검증된 오프라인 의존성 캐시와 별도의 임시 프로필을 사용했다. 로그는 `cargo-release.log`, `cargo-full.log`, `cargo-wrapper.log`, `cargo-status.log`다.

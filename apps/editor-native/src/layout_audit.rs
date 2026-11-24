@@ -521,14 +521,18 @@ pub mod projected_cells {
                 });
             }
             let path = CellTablePath::new(root, &owners).ok()?;
-            let cell = coordinates(cell)?;
+            let coordinate = coordinates(cell)?;
             let (paragraph, scalar) = match &issue.kind {
-                Kind::TextOutside { paragraph, characters, .. } => ((*paragraph).try_into().ok()?, characters.start),
+                Kind::TextOutside { paragraph, characters, bounds } => {
+                    cell.text.iter().find(|run| run.paragraph == *paragraph
+                        && run.characters == *characters && run.bounds == *bounds)?;
+                    ((*paragraph).try_into().ok()?, characters.start)
+                }
                 Kind::Overlap { .. } => (0, 0),
             };
-            let text = resolver.cell_paragraph(&path, cell, paragraph)?;
+            let text = resolver.cell_paragraph(&path, coordinate, paragraph)?;
             let byte = text.char_indices().map(|(byte, _)| byte).chain([text.len()]).nth(scalar)?;
-            let location = CellViewLocation::Caret { cell, paragraph, byte: byte.try_into().ok()? };
+            let location = CellViewLocation::Caret { cell: coordinate, paragraph, byte: byte.try_into().ok()? };
             let caret = resolver.caret(&path, location)?;
             (caret.page_index == issue.page_index).then_some((path, location, caret))
         };
@@ -641,8 +645,12 @@ pub mod projected_cells {
                 let (path, _, caret) = caret_target(&editor, &checked, &issue).unwrap().unwrap();
                 assert_eq!(path.owners().len(), 2);
                 assert_eq!(caret.page_index, 0);
-                let altered = Issue { page_index: 1, ..issue };
+                let altered = Issue { page_index: 1, cell: cell.into(), kind: Kind::TextOutside {
+                    paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds,
+                } };
                 assert!(caret_target(&editor, &checked, &altered).unwrap().is_none());
+                editor.close_document(version).unwrap();
+                assert!(caret_target(&editor, &checked, &issue).is_err());
             }
         }
 

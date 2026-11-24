@@ -100,6 +100,7 @@ pub(crate) enum MenuCommand {
     SectionOneColumn = 1514,
     ParagraphStyleCreate = 1515,
     ResizePicture = 1516,
+    AuditCells = 1517,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -144,6 +145,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::PrintTwoUp, w!("2쪽씩 모아 인쇄")),
         (MenuCommand::PrintFourUp, w!("4쪽씩 모아 인쇄")),
         (MenuCommand::Recover, w!("자동 복구본 관리")),
+        (MenuCommand::AuditCells, w!("쪽의 표 셀 검사")),
         (MenuCommand::CompareBody, w!("문서 본문 비교")),
         (MenuCommand::CloseTab, w!("현재 문서 탭 닫기\tCtrl+W")),
         (MenuCommand::Close, w!("창 닫기")),

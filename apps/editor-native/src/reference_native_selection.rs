@@ -121,6 +121,18 @@ impl NativeSources {
         Ok(excerpt.to_owned())
     }
 
+    pub(super) fn bind_original(
+        &self, store: &mut WorkspaceStore, citation: &Citation,
+    ) -> Result<jueony_editor_native::workspaces::LinkedOriginal, String> {
+        self.check_scope(store)?;
+        self.read(citation)?;
+        let source = self.source(citation)?;
+        let digest = source.digest.ok_or_else(|| ReferenceError::StaleCitation.to_string())?;
+        jueony_editor_native::workspaces::LinkedOriginal::bind(
+            store, self.workspace, self.revision, self.folder, source.path.clone(), digest, citation.location(),
+        ).map_err(|error| error.to_string())
+    }
+
     pub(super) fn into_selection(self, citation: Citation) -> Result<SelectedWorkspaceCitation, String> {
         let source = self.source(&citation)?;
         let relative_path = source.path.clone();

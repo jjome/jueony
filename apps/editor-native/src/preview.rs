@@ -359,6 +359,29 @@ impl Preview {
         Ok(Some((self.version, address, original)))
     }
 
+    pub(crate) fn restore_story_view(
+        &self, fingerprint: CellDocumentFingerprint,
+        saved: jueony_editor_native::view_preferences::StoredHeaderFooterSelection,
+        owner: HeaderFooterAddress,
+    ) -> Option<jueony_editor_native::view_preferences::RestoredHeaderFooterSelection> {
+        let restored = saved.restore(fingerprint, &self.editor, self.version).ok()?;
+        (restored.owner == owner && self.page()?.index == restored.page).then_some(restored)
+    }
+
+    pub(crate) fn capture_story_view(
+        &self, fingerprint: CellDocumentFingerprint, owner: HeaderFooterAddress,
+        (anchor, focus): (usize, usize), body_return: Option<TextPosition>,
+    ) -> Option<jueony_editor_native::view_preferences::StoredHeaderFooterSelection> {
+        use jueony_editor_native::view_preferences::{RestoredHeaderFooterSelection, StoredHeaderFooterSelection};
+        StoredHeaderFooterSelection::capture(fingerprint, &self.editor, self.version, RestoredHeaderFooterSelection {
+            page: self.page()?.index, owner, anchor, focus, body_return: body_return.unwrap_or(self.caret),
+        }).ok()
+    }
+
+    pub(crate) fn return_from_story(&mut self, body: TextPosition) {
+        self.set_pointer_selection(body, body);
+    }
+
     pub(crate) fn apply_header_footer_text(
         &mut self, version: DocumentVersion, address: HeaderFooterAddress, original: &str, edited: &str,
     ) -> Result<bool, DocumentError> {

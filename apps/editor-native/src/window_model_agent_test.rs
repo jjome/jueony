@@ -1,4 +1,6 @@
 use super::*;
+#[path = "window_agent_candidates_test.rs"]
+mod window_agent_candidates_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_institution_policy_test.rs"]
 mod window_institution_policy_test;

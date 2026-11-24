@@ -128,6 +128,12 @@ pub(crate) fn confirm_agent_edit(
     confirm_text_change(owner, "AI 본문 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn inspect_agent_candidate(
+    owner: HWND, index: usize, total: usize, before: &str, after: &str,
+) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, &format!("AI 본문 후보 검토 {index}/{total}"), before, after, &AGENT_CANDIDATE_CONTROLS)
+}
+
 pub(crate) fn confirm_macro_edit(
     owner: HWND, review: jueony_editor_native::macro_recipe::MacroPreview<'_>,
 ) -> Result<bool, ModelDialogError> {
@@ -716,6 +722,15 @@ const COMPARISON_CONTROLS: [Control; 5] = [
     control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
     control(LABEL, STATIC, [12, 126, 354, 11], 0, "선택한 문서 본문"),
     control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+];
+
+const AGENT_CANDIDATE_CONTROLS: [Control; 6] = [
+    control(CANCEL, BUTTON, [296, 248, 70, 15], WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, "검토 취소"),
+    control(LABEL, STATIC, [12, 12, 354, 11], 0, "현재 선택 문구"),
+    control(EDIT_BEFORE, EDIT, [12, 25, 354, 94], MULTILINE | ES_READONLY as u32, ""),
+    control(LABEL, STATIC, [12, 126, 354, 11], 0, "이 후보의 문구"),
+    control(EDIT_AFTER, EDIT, [12, 139, 354, 95], MULTILINE | ES_READONLY as u32, ""),
+    control(ACTION, BUTTON, [222, 248, 70, 15], WS_TABSTOP.0, "검토 계속"),
 ];
 
 fn native_template(title: &str, height: u16, controls: &[Control]) -> Vec<u32> {

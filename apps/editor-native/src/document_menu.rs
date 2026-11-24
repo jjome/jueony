@@ -139,6 +139,8 @@ pub(crate) enum MenuCommand {
     BackBodyBookmark = 1570,
     ForwardBodyBookmark = 1571,
     SectionPageBorderPolicy = 1572,
+    TableCellSize = 1573,
+    SectionMasterPosition = 1574,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -178,6 +180,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
+        (MenuCommand::SectionMasterPosition, w!("양쪽 공통 바탕쪽 위치...")),
         (MenuCommand::SectionSolidBackground, w!("구역 단색 배경...")),
         (MenuCommand::SectionOddBackground, w!("홀수 쪽 단색 배경...")),
         (MenuCommand::SectionEvenBackground, w!("짝수 쪽 단색 배경...")),
@@ -229,6 +232,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::MarkMergeStart, w!("병합 시작 셀 지정")),
         (MenuCommand::MergeTableCells, w!("셀 병합")),
         (MenuCommand::TablePagination, w!("표 제목행 및 쪽 나눔...")),
+        (MenuCommand::TableCellSize, w!("표·셀 크기 (열 너비·행 높이)…")),
         (MenuCommand::CalculateTableCell, w!("표 계산...")),
         (MenuCommand::FillTableFormulas, w!("수식 채우기...")),
         (MenuCommand::FillTableIntegers, w!("정수 채우기...")),
@@ -459,6 +463,8 @@ mod tests {
             (1566, MenuCommand::SectionLineNumbers),
             (1567, MenuCommand::FindBodyBookmark),
             (1572, MenuCommand::SectionPageBorderPolicy),
+            (1573, MenuCommand::TableCellSize),
+            (1574, MenuCommand::SectionMasterPosition),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

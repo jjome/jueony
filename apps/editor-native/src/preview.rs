@@ -48,6 +48,8 @@ use crate::text_store::ParagraphSnapshot;
 mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
+#[path = "preview_table_cell_size.rs"]
+mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;
 
 
@@ -262,6 +264,62 @@ impl Preview {
             self.refresh_formatted_body(updated);
         }
         Ok(())
+    }
+
+    pub(crate) fn current_master_position(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), PageLength), DocumentError> {
+        let target = self.body_insertion()?;
+        let position = self.editor.section_master_position(target.0, target.1.paragraph.section)?;
+        Ok((target, position))
+    }
+
+    pub(crate) fn apply_master_position(
+        &mut self, target: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_position(target.0, target.1.paragraph.section, position)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_background_recording(
+        &self, captured: (DocumentVersion, TextPosition), color: Option<[u8; 3]>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        jueony_editor_native::macro_replay::SectionBackgroundProposal::preview(
+            &self.editor, captured.0, captured.1.paragraph.section, color,
+        )
+    }
+
+    pub(crate) fn preview_recorded_background(
+        &self, recording: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        recording.preview_recorded_background(&self.editor, version, at.paragraph.section)
+    }
+
+    pub(crate) fn apply_background_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedSectionBackground,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        if at.paragraph.section != approved.section() {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_background(&mut self.editor, version, approved)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(recording)
     }
 
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
@@ -3002,7 +3060,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if matches!(command, 619..=622) {
+                    if matches!(command, 619..=622 | 630 | 631) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -3166,6 +3224,53 @@ mod tests {
             consumer.restore_history(false);
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            let mut background = Preview::new().unwrap();
+            background.open_file(section_file.clone()).unwrap();
+            let (captured, before) = background.current_solid_background(None).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 630, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordBackground(0)));
+            let color = Some([207, 229, 250]);
+            let proposal = background.preview_background_recording(captured, color).unwrap();
+            let stale = background.preview_background_recording(captured, color).unwrap().approve();
+            assert!(!modal(owner.0, "구역 단색 배경 기록 확인", IDCANCEL.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            assert_eq!(background.editor.undo(captured.0), Err(DocumentError::HistoryUnavailable));
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            let recording = background.apply_background_recording(proposal.approve()).unwrap();
+            let applied = background.version;
+            assert_eq!(applied.revision, captured.0.revision + 1);
+            assert!(matches!(background.apply_background_recording(stale),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(background.version, applied);
+            assert_eq!(background.current_solid_background(None).unwrap().1, color);
+            let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("별도 배경 업무 {ext}") },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = format!("구역 배경 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            assert!(store.load_recording(other_workspace, &name).unwrap().is_none());
+            let record = store.load_recording(workspace, &name).unwrap().unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 631, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunBackground(0)));
+            let incompatible = background.editor.encode_document(applied, format).unwrap();
+            assert_eq!(record.replay(&incompatible, format, &BTreeMap::new()), Err(ReplayError::ChangedSectionBackground));
+            assert!(matches!(record.preview_recorded_background(&background.editor, applied, 1),
+                Err(ReplayError::ChangedSectionBackground)));
+            assert!(matches!(background.preview_recorded_background(&record), Err(ReplayError::ChangedSectionBackground)));
+            assert_eq!(background.version, applied);
+            background.restore_history(false);
+            assert_eq!(background.current_solid_background(None).unwrap().1, before);
+            assert_eq!(background.editor.undo(background.version), Err(DocumentError::HistoryUnavailable));
+            let replay = background.preview_recorded_background(&record).unwrap();
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, replay.review())).unwrap());
+            background.apply_background_recording(replay.approve()).unwrap();
+            let output = scratch.path().join(format!("background-output.{ext}"));
+            background.save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(reader.section_solid_background(reopened, 0), Ok(color));
             assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
 
             use jueony_editor_native::{business_form::BusinessForm, macro_replay::VariableType};

@@ -552,6 +552,19 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.editing.table_cell_size(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_cell_size(doc, version, cell, size)
+    }
+
     pub(crate) fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.editing.table_pagination(self.current_document(version)?, table)
     }
@@ -822,11 +835,24 @@ impl Host {
         self.editing.section_master_line(self.current_document(version)?, section)
     }
 
+    pub(crate) fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.editing.section_master_position(self.current_document(version)?, section)
+    }
+
     pub(crate) fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_master_line(document, version, section, text)
+    }
+
+    pub(crate) fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_master_position(document, version, section, position)
     }
 
     pub(crate) fn section_solid_background(

@@ -6,7 +6,7 @@ use ::rhwp::model::{
     style::{Alignment, Font, HeadType, ParaShape, ParaShapeMods, ParagraphTextDirection, Style, TabDef, TabItem},
 };
 use ::rhwp::serializer::doc_info::{
-    serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_tab_def,
+    serialize_border_fill, serialize_char_shape, serialize_face_name, serialize_para_shape, serialize_style, serialize_tab_def,
 };
 use ::rhwp::DocumentCore;
 
@@ -205,6 +205,57 @@ impl EngineDocument {
         }
         let (paragraph, character) = style_shapes(resources, next).ok()?;
         Some((next, paragraph, character))
+    }
+
+    pub(crate) fn next_paragraph_style(&self, id: u8) -> Result<Option<u8>, EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        style_shapes(resources, id)?;
+        let next = resources.styles[usize::from(id)].next_style_id;
+        Ok(style_shapes(resources, next).ok().map(|_| next))
+    }
+
+    pub(crate) fn set_next_paragraph_style(&mut self, id: u8, next: u8) -> Result<bool, EditDocumentError> {
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        style_shapes(resources, id)?;
+        style_shapes(resources, next)?;
+        let source = &resources.styles[usize::from(id)];
+        let destination = &resources.styles[usize::from(next)];
+        if id == 0 || [source, destination].iter().any(|style| {
+            style.lock_form || style.raw_data.as_ref().is_some_and(|raw| *raw != serialize_style(style))
+        }) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        if source.next_style_id == next {
+            return Ok(false);
+        }
+        if !doc_info_can_rebuild(document) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut updated = source.clone();
+        updated.next_style_id = next;
+        updated.raw_data = None;
+        let mut planned = resources.clone();
+        planned.styles[usize::from(id)] = updated.clone();
+        planned.raw_stream_dirty = true;
+        let expected = document_resource_state_with_doc_info(document, &planned);
+        let sections = other_section_state(document, usize::MAX);
+        let raw = resources.raw_stream.as_deref().map(bytes_digest);
+        let seal = resources.raw_provenance.clone();
+        self.atomic_edit(|core| {
+            let resources = &mut core.document_mut().doc_info;
+            resources.styles[usize::from(id)] = updated;
+            resources.raw_stream_dirty = true;
+            let document = core.document();
+            if document_resource_state(document) != expected
+                || other_section_state(document, usize::MAX) != sections
+                || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw
+                || document.doc_info.raw_provenance != seal
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
     }
 
     pub(crate) fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
@@ -851,6 +902,11 @@ mod tests {
                 source.split_paragraph(point).unwrap();
                 assert_eq!(source.body_paragraph_style(other), Ok(first));
             }
+            let mut corrupt = EngineDocument::open(&bytes).unwrap();
+            corrupt.core.document_mut().doc_info.styles[usize::from(next)].char_shape_id = u16::MAX;
+            assert_eq!(corrupt.next_paragraph_style(first), Ok(None));
+            corrupt.split_paragraph(point).unwrap();
+            assert_eq!(corrupt.body_paragraph_style(other), Ok(first));
         }
     }
 

@@ -78,6 +78,17 @@ impl Host {
         self.editing.paragraph_style(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
+        self.editing.next_paragraph_style(self.current_document(version)?, style)
+    }
+
+    pub(crate) fn set_next_paragraph_style(
+        &mut self, version: DocumentVersion, style: u8, next: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_next_paragraph_style(doc, version, style, next)
+    }
+
     pub(crate) fn paragraph_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }

@@ -1196,6 +1196,16 @@ impl Document {
         self.inner.set_body_paragraph_tabs(paragraph, tabs)
     }
 
+    /// Read the stored next style, if it resolves to a valid paragraph style.
+    pub fn next_paragraph_style(&self, style: u8) -> Result<Option<u8>, EditDocumentError> {
+        self.inner.next_paragraph_style(style)
+    }
+
+    /// Change one existing paragraph style's next-style link.
+    pub fn set_next_paragraph_style(&mut self, style: u8, next: u8) -> Result<bool, EditDocumentError> {
+        self.inner.set_next_paragraph_style(style, next)
+    }
+
     pub fn body_paragraph_style(&self, paragraph: BodyParagraph) -> Result<u8, EditDocumentError> {
         self.inner.body_paragraph_style(paragraph)
     }

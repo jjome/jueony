@@ -45,6 +45,23 @@ impl BodyPageRemovalPreview {
     pub fn text(&self) -> &str { self.plan.text() }
 }
 
+/// Read-only proof of one complete body paragraph and the exact paste destination.
+#[derive(Debug)]
+pub struct BodyPageTextCopyPreview {
+    owner: Arc<()>,
+    source: DocumentVersion,
+    page: u32,
+    text: String,
+    destination: DocumentVersion,
+    at: TextPosition,
+}
+
+impl BodyPageTextCopyPreview {
+    pub fn page(&self) -> u32 { self.page }
+    pub fn text(&self) -> &str { &self.text }
+    pub fn destination(&self) -> (DocumentVersion, TextPosition) { (self.destination, self.at) }
+}
+
 impl Jueony {
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
@@ -414,6 +431,50 @@ impl Jueony {
             return Err(DocumentError::InvalidRange);
         }
         self.host.remove_body_page(version, page, &approved.plan)
+    }
+
+    /// Review a plain-text copy from one fully owned interior page to a different
+    /// body paragraph. The destination supplies all formatting and page setup.
+    pub fn preview_body_page_text_copy(
+        &self,
+        source: DocumentVersion,
+        page: u32,
+        destination: DocumentVersion,
+        at: TextPosition,
+    ) -> Result<BodyPageTextCopyPreview, DocumentError> {
+        let plan = self.host.preview_body_page_removal(source, page)?;
+        let paragraph = plan.paragraph();
+        if source.document == destination.document
+            && at.paragraph == (Paragraph { section: paragraph.section, index: paragraph.paragraph })
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        if !self.paragraph(destination, at.paragraph)?.is_char_boundary(at.byte) {
+            return Err(DocumentError::InvalidRange);
+        }
+        // Plain-text insertion inherits the destination shapes; require a supported
+        // body paragraph and resolvable character and paragraph shapes at the caret.
+        self.check_body_format_source(destination, at)?;
+        let text = plan.text();
+        if text.chars().any(char::is_control) {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(BodyPageTextCopyPreview {
+            owner: self.host_identity(), source, page, text: text.to_owned(), destination, at,
+        })
+    }
+
+    /// Insert the reviewed text at the bound caret as one undoable edit.
+    pub fn paste_body_page_text(&mut self, approved: BodyPageTextCopyPreview) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) {
+            return Err(DocumentError::StaleVersion);
+        }
+        // Revalidate the source revision and page ownership before touching the destination.
+        let plan = self.host.preview_body_page_removal(approved.source, approved.page)?;
+        if plan.text() != approved.text {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.paste_body(approved.destination, approved.at, approved.at, &approved.text)
     }
 
     pub fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {

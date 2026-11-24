@@ -49,7 +49,7 @@ pub use contracts::{DocumentError, DocumentFormat};
 pub use editing::cell_find::{CellReplacementReceipt, CellSearchFragment, CellSearchLocation, CellTextMatch, CellTextMatches};
 pub use editing::nested_cell_find::{CellPathStep, NestedCellAddress, NestedCellTextMatch, NestedCellTextMatches};
 pub use file_storage::{FileError, PdfReceipt, SaveReceipt};
-pub use jueony::{BodyPageRemovalPreview, Jueony, open};
+pub use jueony::{BodyPageRemovalPreview, BodyPageTextCopyPreview, Jueony, open};
 pub use recovery::{DraftId, DraftRecovery, DraftRecoveryError, DraftRecoveryMetadata, DraftSnapshot, DraftTextBoxSelection};
 pub use model::{
     PageBasicRectangle, PageTextBox,

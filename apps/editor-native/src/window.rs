@@ -68,6 +68,8 @@ mod window_table_cell_size;
 mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_special_input.rs"]
+mod window_special_input;
 #[path = "window_format_copy.rs"]
 mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -374,7 +376,16 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                    if window.state.route_find_dialog(&message) {
+                        continue;
+                    }
+                    if message.hwnd == window.hwnd
+                        && window_special_input::special_character(message.message, message.wParam).is_some()
+                    {
+                        DispatchMessageW(&message);
+                        continue;
+                    }
+                    if window.state.route_tsf_key(&message)
                         || window.state.route_object_properties_key(window.hwnd, &message)
                     {
                         continue;
@@ -583,6 +594,7 @@ unsafe extern "system" fn window_proc(
             invalidate(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),

@@ -2655,6 +2655,23 @@ impl Preview {
         self.decode_unit(unit).is_some_and(|character| self.insert_character(character))
     }
 
+    pub(crate) fn insert_special_input(&mut self, character: char) {
+        if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return;
+        }
+        if let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) {
+            self.cancel_pending_input();
+            let result = self.editor.paste_body(
+                self.version, anchor, self.caret, character.encode_utf8(&mut [0; 4]),
+            );
+            self.apply_edit(result);
+        } else {
+            self.insert_character(character);
+        }
+    }
+
     pub fn insert_character(&mut self, character: char) -> bool {
         if character.is_control() {
             return false;

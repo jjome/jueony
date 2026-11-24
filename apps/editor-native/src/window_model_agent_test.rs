@@ -31,7 +31,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetWindow, IDOK, IDCANCEL, LB_SETCURSEL,
+    GW_ENABLEDPOPUP, GW_OWNER, GetDlgItem, GetDlgItemTextW, GetWindow, IDOK, IDCANCEL, LB_SETCURSEL,
     PM_REMOVE, PeekMessageW, PostQuitMessage, SW_SHOWNOACTIVATE, SendMessageW, WM_CLOSE,
 };
 
@@ -55,7 +55,8 @@ struct Fixture {
 thread_local! {
     static FIXTURE: RefCell<Option<Fixture>> = const { RefCell::new(None) };
     static REVIEW_ACTION: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
-    static CHAT_SWITCH: Cell<Option<(usize, Instant)>> = const { Cell::new(None) };
+    static WORKSPACE_SWITCH: Cell<Option<(i32, u16, usize, Instant)>> = const { Cell::new(None) };
+    static HISTORY_CAPTURE: RefCell<Option<[String; 3]>> = const { RefCell::new(None) };
     static OPENAI_WIRE: Cell<Option<u16>> = const { Cell::new(None) };
     #[cfg(feature = "model-loopback-tests")]
     static CLAUDE_PORT: Cell<Option<u16>> = const { Cell::new(None) };
@@ -653,6 +654,59 @@ fn exercise_menu() {
         }
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
     }
+    store.refresh().unwrap();
+    let revision = store.state().revision();
+    store.append_exchange(workspace, second, revision, "첫 업무 질문", "첫 업무 답").unwrap();
+    let WorkspaceChange::WorkspaceCreated(other_workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "별도 업무" }).unwrap()
+    else { panic!("second workspace") };
+    let other_thread = store.state().workspace(other_workspace).unwrap().active_thread();
+    let revision = store.state().revision();
+    store.append_exchange(other_workspace, other_thread, revision, "별도 질문", "별도 답").unwrap();
+    switch_workspace_selection(owner, 300, 306, 0);
+    store.refresh().unwrap();
+    assert_eq!(store.state().active_workspace(), Some(workspace));
+    let tab = state.active_document_tab();
+    let view = state.view.get().preference();
+    let document = state.preview.borrow().file_path().unwrap().to_path_buf();
+    menu(owner, MenuCommand::NewTab);
+    let parked_tab = state.active_document_tab();
+    assert_ne!(parked_tab, tab);
+    window_tabs_test::shortcut(state, owner, VK_TAB.0, true, true);
+    assert_eq!(state.active_document_tab(), tab);
+    let first_history = read_active_history(owner);
+    assert_eq!(first_history[0], "합성 업무");
+    assert_eq!(first_history[1], "둘째 채팅");
+    assert!(first_history[2].contains("첫 업무 질문") && !first_history[2].contains("별도 질문"));
+
+    let mut competing = WorkspaceStore::open(scratch.path()).unwrap();
+    let switched = std::rc::Rc::new(Cell::new(false));
+    let observed_switch = switched.clone();
+    with_review_driver(owner, gemini, Some("gemini-later"), None, Some(Box::new(move || {
+        observed_switch.set(competing.apply(WorkspaceCommand::SwitchWorkspace { workspace: other_workspace }).is_ok());
+    })), || menu(owner, MenuCommand::ModelPrompt));
+    assert!(switched.get());
+    assert!(state.model_job.borrow().is_none());
+    assert!(observed.try_recv().is_err());
+    assert_eq!(state.preview.borrow().notice(), Some("업무 데이터가 바뀌었습니다. 목록을 다시 읽으세요."));
+    store.refresh().unwrap();
+    assert_eq!(store.state().active_workspace(), Some(other_workspace));
+    assert_eq!(store.state().thread(workspace, second).unwrap().model_settings().unwrap().selection().name(), "gemini-later");
+    assert!(store.state().thread(other_workspace, other_thread).unwrap().model_settings().is_none());
+
+    let other_history = read_active_history(owner);
+    assert_eq!(other_history[0], "별도 업무");
+    assert!(other_history[2].contains("별도 질문") && !other_history[2].contains("첫 업무 질문"));
+    assert_eq!(state.active_document_tab(), tab);
+    assert_eq!(state.view.get().preference(), view);
+    assert_eq!(state.preview.borrow().file_path(), Some(document.as_path()));
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
+    assert!(unsafe { windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(owner) }.as_bool());
+    window_tabs_test::shortcut(state, owner, VK_TAB.0, true, false);
+    assert_eq!(state.active_document_tab(), parked_tab);
+    assert!(state.preview.borrow().file_path().is_none());
+    menu(owner, MenuCommand::CloseTab);
+    assert_eq!(state.active_document_tab(), tab);
     FIXTURE.take();
 }
 
@@ -702,12 +756,38 @@ unsafe extern "system" fn drive_tool_review(owner: HWND, _: u32, timer: usize, _
 
 
 fn switch_chat(owner: HWND, index: usize) {
-    CHAT_SWITCH.set(Some((index, Instant::now() + Duration::from_secs(5))));
+    switch_workspace_selection(owner, 301, 309, index);
+}
+
+fn switch_workspace_selection(owner: HWND, control: i32, command: u16, index: usize) {
+    WORKSPACE_SWITCH.set(Some((control, command, index, Instant::now() + Duration::from_secs(5))));
     let timer = unsafe { SetTimer(Some(owner), 128, 25, Some(drive_chat_switch)) };
     assert_ne!(timer, 0);
     menu(owner, MenuCommand::Workspaces);
     unsafe { let _ = KillTimer(Some(owner), timer); }
-    assert!(CHAT_SWITCH.take().is_none());
+    assert!(WORKSPACE_SWITCH.take().is_none());
+}
+
+fn read_active_history(owner: HWND) -> [String; 3] {
+    let timer = unsafe { SetTimer(Some(owner), 129, 25, Some(capture_history)) };
+    assert_ne!(timer, 0);
+    menu(owner, MenuCommand::WorkspaceChat);
+    unsafe { let _ = KillTimer(Some(owner), timer); }
+    HISTORY_CAPTURE.take().expect("the active chat history dialog opened")
+}
+
+unsafe extern "system" fn capture_history(owner: HWND, _: u32, timer: usize, _: u32) {
+    let Some(dialog) = owned_popup(owner) else { return };
+    let fields = [100, 101, 102].map(|control| {
+        let mut text = [0u16; 256];
+        let units = unsafe { GetDlgItemTextW(dialog, control, &mut text) };
+        String::from_utf16_lossy(&text[..units as usize])
+    });
+    HISTORY_CAPTURE.replace(Some(fields));
+    unsafe {
+        let _ = KillTimer(Some(owner), timer);
+        SendMessageW(dialog, WM_CLOSE, None, None);
+    }
 }
 
 fn owned_popup(owner: HWND) -> Option<HWND> {
@@ -717,17 +797,16 @@ fn owned_popup(owner: HWND) -> Option<HWND> {
 }
 
 unsafe extern "system" fn drive_chat_switch(owner: HWND, _: u32, timer: usize, _: u32) {
-    let Some((index, deadline)) = CHAT_SWITCH.get() else { return };
+    let Some((control, command, index, deadline)) = WORKSPACE_SWITCH.get() else { return };
     let popup = owned_popup(owner);
     if let Some((dialog, threads)) = popup.and_then(|dialog| {
-        // THREADS and SWITCH_THREAD in the native workspace dialog.
-        unsafe { GetDlgItem(Some(dialog), 301) }.ok().map(|threads| (dialog, threads))
+        unsafe { GetDlgItem(Some(dialog), control) }.ok().map(|list| (dialog, list))
     }) {
         unsafe {
             let _ = KillTimer(Some(owner), timer);
             if SendMessageW(threads, LB_SETCURSEL, Some(WPARAM(index)), None).0 == index as isize {
-                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(309)), None);
-                CHAT_SWITCH.set(None);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(command))), None);
+                WORKSPACE_SWITCH.set(None);
             }
             SendMessageW(dialog, WM_CLOSE, None, None);
         }

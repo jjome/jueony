@@ -111,7 +111,7 @@ use crate::{
     accessibility::PageAccessibility,
     agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
-    chat_record::{ChatModelContext, ChatRecording},
+    chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
     comparison_text::comparison_text,
     document_menu::{MenuCommand, install_document_menu, populate_recent_menu, recent_menu_index},
@@ -150,6 +150,7 @@ use crate::{
     tsf::{CaretRect, TSF_UPDATE_MESSAGE, TsfSession},
     workspace_chat_view::show_workspace_chat,
     workspace_dialog::show_workspace_dialog,
+    workspace_session::WorkspaceSession,
 };
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -737,18 +738,8 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let result = (|| -> std::result::Result<String, Box<dyn std::error::Error>> {
-                let directory = workspace_menu_directory()?;
-                let mut store = WorkspaceStore::open(&directory)?;
-                show_workspace_dialog(hwnd, &mut store)?;
-                let state = store.state();
-                let active = state.active_workspace().and_then(|id| state.workspace(id));
-                let label = active.map_or_else(
-                    || "선택한 업무가 없습니다.".to_owned(),
-                    |workspace| format!("선택한 업무 {}.", workspace.name()),
-                );
-                Ok(label)
-            })();
+            let result = WorkspaceSession::for_management(workspace_session_fixture())
+                .and_then(|session| session.manage(|store| show_workspace_dialog(hwnd, store)));
             match result {
                 Ok(notice) => self.set_notice(hwnd, notice),
                 Err(error) => show_file_error(hwnd, &error.to_string()),
@@ -809,7 +800,7 @@ impl WindowState {
         } else {
             None
         };
-        let mut chat = match open_chat_model_context() {
+        let mut chat = match WorkspaceSession::model_context(workspace_session_fixture()) {
             Ok(chat) => chat,
             Err(error) => return self.set_notice(hwnd, error.to_string()),
         };
@@ -1928,13 +1919,10 @@ impl WindowState {
 
     fn open_chat_history(&self, hwnd: HWND) {
         let result = (|| -> std::result::Result<(), Box<dyn std::error::Error>> {
-            let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-            let directory = profile.existing()?.ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            let store = WorkspaceStore::open(&directory)?;
-            let state = store.state();
-            let workspace = state.active_workspace().and_then(|id| state.workspace(id))
+            let session = WorkspaceSession::existing(workspace_session_fixture())?;
+            let (workspace, thread) = session.as_ref().and_then(WorkspaceSession::active_chat)
                 .ok_or("기록을 볼 업무 채팅을 먼저 선택하세요.")?;
-            show_workspace_chat(hwnd, workspace, workspace.active_thread())?;
+            show_workspace_chat(hwnd, workspace, thread)?;
             Ok(())
         })();
         if let Err(error) = result {
@@ -3232,12 +3220,12 @@ fn select_reference_from_directory(
     Ok(selected.map(|source| (store, source)))
 }
 
-fn workspace_menu_directory() -> std::result::Result<PathBuf, Box<dyn std::error::Error>> {
+fn workspace_session_fixture() -> Option<PathBuf> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(directory) = window_model_agent_test::fixture_directory() {
-        return Ok(directory);
+        return Some(directory);
     }
-    Ok(ProfileDirectory::for_current_user(ProfileArea::Workspaces)?.ensure()?)
+    None
 }
 fn load_window_model_key(provider: ProviderId) -> std::result::Result<Option<ApiKey>, Box<dyn std::error::Error>> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -3327,16 +3315,6 @@ fn spawn_window_model(
         Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
         None => ModelJob::spawn(selection, prompt, consent, key),
     }
-}
-
-fn open_chat_model_context() -> std::result::Result<Option<ChatModelContext>, Box<dyn std::error::Error>> {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-    if let Some(directory) = window_model_agent_test::fixture_directory() {
-        return Ok(ChatModelContext::open(&directory)?);
-    }
-    let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces)?;
-    let Some(path) = profile.existing()? else { return Ok(None) };
-    Ok(ChatModelContext::open(&path)?)
 }
 
 fn current_macro_workspace(

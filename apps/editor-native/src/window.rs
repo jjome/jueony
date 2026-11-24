@@ -2744,6 +2744,39 @@ impl WindowState {
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
                 }
+                MacroLibraryAction::SaveBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let captured = self.preview.borrow().body_insertion()
+                        .map_err(|_| "빈 본문 문단에 캐럿을 놓으세요.")?;
+                    let Some(options) = insert_table_options(hwnd)? else { return Ok(None) };
+                    let recipe = self.preview.borrow().blank_table_recipe(captured, options.dimensions, options.width)
+                        .map_err(|_| "빈 본문 문단과 표 크기를 확인하세요.")?;
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    store.save_recording(workspace, definition.name(), &recipe)?;
+                    Ok(Some("빈 표 레시피를 저장했습니다. 목록에서 실행할 수 있습니다."))
+                }
+                MacroLibraryAction::RunBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let recipe = store.load_recording(workspace, definition.name())?
+                        .ok_or("이 정의에 저장된 빈 표 레시피가 없습니다.")?;
+                    let proposal = self.preview.borrow().preview_blank_table_recipe(&recipe)
+                        .map_err(|_| "레시피의 빈 본문 문단과 표 크기를 확인하세요.")?;
+                    let (paragraph, rows, columns, width) = proposal.review();
+                    let width = width.map_or_else(|| "자동".into(), |width| format!("{} HWPUNIT", width.0));
+                    let detail = format!("구역 {} · 문단 {}\n{}행 × {}열 · 너비 {width}",
+                        paragraph.section.saturating_add(1), paragraph.index.saturating_add(1), rows, columns);
+                    if !crate::model_dialog::confirm_blank_table_recipe(hwnd, &detail)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.preview.borrow_mut().apply_blank_table_recipe(proposal.approve())
+                        .map_err(|_| "선택 또는 문서가 바뀌었거나 이 위치에는 표를 만들 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("빈 표를 만들었습니다."))
+                }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

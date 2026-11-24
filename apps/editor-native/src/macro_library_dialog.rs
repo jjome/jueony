@@ -36,6 +36,8 @@ const RECORD_BODY: u16 = 628;
 const RUN_BODY: u16 = 629;
 const RECORD_BACKGROUND: u16 = 630;
 const RUN_BACKGROUND: u16 = 631;
+const SAVE_BLANK_TABLE: u16 = 632;
+const RUN_BLANK_TABLE: u16 = 633;
 pub(crate) const IMPORT_DEFINITION: u16 = 623;
 const CANCEL: u16 = IDCANCEL.0 as u16;
 const SELECTED: isize = IDOK.0 as isize;
@@ -55,6 +57,8 @@ pub(crate) enum MacroLibraryAction {
     RunBody(usize),
     RecordBackground(usize),
     RunBackground(usize),
+    SaveBlankTable(usize),
+    RunBlankTable(usize),
     BasicDraft(jueony_editor_native::business_form::BasicDraft),
     Delete(usize),
 }
@@ -175,7 +179,7 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
         }
         (NEW, 0) => close_with(window, state, MacroLibraryAction::NewDefinition),
         (IMPORT_DEFINITION, 0) => close_with(window, state, MacroLibraryAction::ImportDefinition),
-        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | DELETE, 0) => choose_displayed(window, state, id),
+        (RUN | RUN_CELL | RECORD_SECTION | RUN_SECTION | COPY_FORM | RECORD_BODY | RUN_BODY | RECORD_BACKGROUND | RUN_BACKGROUND | SAVE_BLANK_TABLE | RUN_BLANK_TABLE | DELETE, 0) => choose_displayed(window, state, id),
         _ => return 0,
     };
     if let Err(error) = result {
@@ -220,7 +224,7 @@ fn refresh_selection(window: HWND, state: &Catalog<'_>) -> Result<(), MacroLibra
         (None, false) => "정의를 선택하세요.",
     };
     set_exact_text(window, STATUS, status)?;
-    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, DELETE] {
+    for id in [RUN, RUN_CELL, RECORD_SECTION, RUN_SECTION, COPY_FORM, RECORD_BODY, RUN_BODY, RECORD_BACKGROUND, RUN_BACKGROUND, SAVE_BLANK_TABLE, RUN_BLANK_TABLE, DELETE] {
         let button = unsafe { GetDlgItem(Some(window), id.into())? };
         let _ = unsafe { EnableWindow(button, index.is_some()) };
     }
@@ -248,6 +252,8 @@ fn choose_displayed(window: HWND, state: &Catalog<'_>, command: u16) -> Result<(
         RUN_BODY => MacroLibraryAction::RunBody(index),
         RECORD_BACKGROUND => MacroLibraryAction::RecordBackground(index),
         RUN_BACKGROUND => MacroLibraryAction::RunBackground(index),
+        SAVE_BLANK_TABLE => MacroLibraryAction::SaveBlankTable(index),
+        RUN_BLANK_TABLE => MacroLibraryAction::RunBlankTable(index),
         _ => MacroLibraryAction::Delete(index),
     };
     close_with(window, state, action)
@@ -320,6 +326,8 @@ fn native_template() -> Vec<u32> {
         (CANCEL, BUTTON, [292, 233, 78, 18], TAB | BS_DEFPUSHBUTTON as u32, "취소"),
         (RECORD_SECTION, BUTTON, [12, 256, 100, 18], TAB, "구역 용지 기록"),
         (RUN_SECTION, BUTTON, [118, 256, 100, 18], TAB, "구역 기록 실행"),
+        (SAVE_BLANK_TABLE, BUTTON, [12, 371, 124, 18], TAB, "빈 표 레시피 저장"),
+        (RUN_BLANK_TABLE, BUTTON, [145, 371, 124, 18], TAB, "빈 표 레시피 실행"),
         (RECORD_BACKGROUND, BUTTON, [12, 348, 124, 18], TAB, "구역 단색 배경 기록"),
         (RUN_BACKGROUND, BUTTON, [145, 348, 124, 18], TAB, "구역 배경 기록 실행"),
         (RECORD_BODY, BUTTON, [12, 325, 124, 18], TAB, "본문 선택 치환 기록"),
@@ -331,7 +339,7 @@ fn native_template() -> Vec<u32> {
         (IMPORT_DEFINITION, BUTTON, [12, 279, 130, 18], TAB, "이전 정의 가져오기"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
-    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 379, 0, 0];
+    let mut units = vec![style as u16, (style >> 16) as u16, 0, 0, controls.len() as u16, 0, 0, 383, 402, 0, 0];
     units.extend("저장된 반복 치환".encode_utf16().chain([0, 9]));
     units.extend("Segoe UI".encode_utf16().chain([0]));
     for (id, class, bounds, style, text) in controls {

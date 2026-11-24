@@ -4,11 +4,13 @@ use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::{Path, PathBu
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
-    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences, WordCitation, WordReference},
+    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError, ReferenceIndex},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
+
+pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceCitation};
 
 #[path = "reference_office_selection.rs"]
 mod office;
@@ -55,24 +57,6 @@ const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
-
-pub(crate) struct SelectedWorkspaceCitation {
-    pub(crate) workspace: WorkspaceId,
-    pub(crate) workspace_revision: u64,
-    pub(crate) folder: FolderId,
-    pub(crate) relative_path: FolderRelativePath,
-    pub(crate) source_sha256: [u8; 32],
-    pub(crate) index: ReferenceIndex,
-    pub(crate) citation: Citation,
-}
-
-pub(crate) enum SelectedReference {
-    Native(SelectedWorkspaceCitation),
-    Temporary { references: TemporaryReferences, citation: Citation, revision: u64 },
-    Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
-    Excel { reference: ExcelReference, citation: ExcelCitation },
-    Word { reference: WordReference, citation: WordCitation },
-}
 
 #[derive(Debug)]
 pub(crate) enum ReferenceSelectionDialogError {

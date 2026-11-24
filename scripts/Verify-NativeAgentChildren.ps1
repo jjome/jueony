@@ -10,6 +10,7 @@ param(
     [switch]$FourProviders,
     [switch]$KeyboardEvidence,
     [switch]$CalculationLayout,
+    [switch]$NotesEquations,
     [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
@@ -17,7 +18,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -50,11 +51,12 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
     if ($LayoutObjects) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
+    if ($NotesEquations) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
     if ($CalculationLayout) {
         $start.Environment['JUEONY_CALCULATION_MODAL_TEST_WORKER'] = '1'
         $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1'
@@ -70,7 +72,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout) { 75000 } else { 30000 }
+        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -94,10 +96,20 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($CalculationLayout) {
+if ($NotesEquations) {
+    $notes = 'window::window_footnote_test'
+    $equations = 'window::window_tabs_test::window_table_caption_test'
+    $results += Invoke-Scenario 'footnote' "${notes}::native_body_footnote_modal_restores_owner_and_caret_in_both_formats" -Unignored -Marker 'hwpx: note cancel, apply, reopen, Undo and original preserved'
+    $results += Invoke-Scenario 'endnote' "${notes}::native_body_endnote_modal_restores_owner_and_caret_in_both_formats" -Unignored -Marker 'hwpx: note cancel, apply, reopen, Undo and original preserved'
+    $results += Invoke-Scenario 'endnote-navigation' "${notes}::native_endnote_navigation_moves_body_caret_across_pages_in_both_formats" -Unignored
+    $results += Invoke-Scenario 'equation-inspector' "${equations}::native_equation_inspector_picks_visible_body_bounds_and_preserves_both_formats" -Unignored
+    $results += Invoke-Scenario 'fraction-ink' "${equations}::native_numeric_fraction_ink_matches_in_hwp_and_hwpx_hwnds" -Unignored
+    $results += Invoke-Scenario 'radical-ink' "${equations}::native_single_digit_radical_ink_matches_in_hwp_and_hwpx_hwnds" -Unignored
+    $results += Invoke-Scenario 'form-copy' 'window::window_form_copy_test::native_business_form_menu_saves_only_approved_new_paths'
+} elseif ($CalculationLayout) {
     $results += Invoke-Scenario 'calculation-matrix' 'window::window_table_calculation::tests::native_table_calculation_modal_round_trip'
     $results += Invoke-Scenario 'uniform-columns' 'window::window_section_columns_test::section_columns_dialog_discovers_current_values_and_validates_or_cancels' -Unignored
     $results += Invoke-Scenario 'master-page' 'window::window_master_page_test::master_page_menu_edits_and_removes_one_line_in_both_formats' -Unignored

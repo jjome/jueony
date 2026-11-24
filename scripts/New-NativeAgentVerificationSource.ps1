@@ -10,6 +10,7 @@ param(
     [switch]$LayoutObjects,
     [switch]$FourProviders,
     [switch]$KeyboardEvidence,
+    [switch]$NotesEquations,
     [switch]$MacroStyle
 )
 
@@ -42,8 +43,30 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($NotesEquations) {
+    Update-Source 'window_footnote_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $text.Replace('    state.preview.borrow_mut().save_file().unwrap();' + "`n" + '    let mut editor', @'
+    let output = path.with_file_name(format!("updated.{extension}"));
+    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+    let mut editor
+'@).Replace('    let saved = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();', '    let saved = editor.open_file(output).unwrap();').
+            Replace('    state.preview.borrow_mut().save_file().unwrap();' + "`n" + '    let restored = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();', @'
+    let undo = path.with_file_name(format!("undone.{extension}"));
+    state.preview.borrow_mut().save_new_file(undo.clone()).unwrap();
+    let restored = editor.open_file(undo).unwrap();
+'@).Replace('    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);', @'
+    assert_eq!(editor.body_note_text(restored, sibling_owner).unwrap(), sibling);
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    println!("{extension}: note cancel, apply, reopen, Undo and original preserved");
+'@)
+    }
+    return
 }
 
 if ($MacroStyle) {

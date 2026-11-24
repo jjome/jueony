@@ -417,10 +417,14 @@ mod tests {
     fn committed_readback_refuses_a_live_writer_and_a_same_byte_replacement() {
         use std::os::windows::fs::OpenOptionsExt;
 
-        for extension in ["hwp", "hwpx"] {
+        for (extension, names) in [
+            ("hwp", ["bound", "parked"]),
+            ("hwpx", ["bound", "parked"]),
+            ("hwp", ["원본📄", "이전📄"]),
+            ("hwpx", ["원본📄", "이전📄"]),
+        ] {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join(format!("bound.{extension}"));
-            let parked = dir.path().join(format!("parked.{extension}"));
+            let [path, parked] = names.map(|name| dir.path().join(format!("{name}.{extension}")));
             fs::write(&path, b"before").unwrap();
             let mut binding = DocumentFile::open(path.clone()).unwrap();
             let baseline = binding.fingerprint;

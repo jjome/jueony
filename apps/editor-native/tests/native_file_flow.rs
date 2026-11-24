@@ -72,10 +72,13 @@ fn non_document_extensions_cannot_acquire_a_save_binding() {
 #[test]
 fn a_same_byte_external_replacement_requires_an_explicit_new_binding() {
     let directory = tempfile::tempdir().unwrap();
-    for extension in ["hwp", "hwpx"] {
-        let source = directory.path().join(format!("bound.{extension}"));
-        let previous = directory.path().join(format!("previous.{extension}"));
-        let copy = directory.path().join(format!("pending.{extension}"));
+    for (extension, names) in [
+        ("hwp", ["bound", "previous", "pending"]),
+        ("hwpx", ["bound", "previous", "pending"]),
+        ("hwp", ["원본📄", "이전📄", "대기📄"]),
+        ("hwpx", ["원본📄", "이전📄", "대기📄"]),
+    ] {
+        let [source, previous, copy] = names.map(|name| directory.path().join(format!("{name}.{extension}")));
         let mut editor = open();
         let blank = editor.create_document().unwrap();
         editor.save_new_file(blank, source.clone()).unwrap();

@@ -41,6 +41,8 @@ mod next_paragraph_style_tests;
 #[cfg(all(test, windows))]
 #[path = "agent_review/style_rename_tests.rs"]
 mod style_rename_tests;
+#[cfg(all(test, windows, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+pub(crate) use style_rename_tests::exercise_style_rename;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AgentEditError {

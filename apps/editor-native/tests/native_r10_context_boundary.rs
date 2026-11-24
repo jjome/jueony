@@ -259,81 +259,97 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
     let mut editor = open();
     let blank = editor.create_document().unwrap();
     let at = TextPosition { paragraph: PARAGRAPH, byte: 0 };
-    let long = format!("{SHARED}{}\n{NAME}", "x".repeat(MAX_READ_CHARACTERS + 1));
+    const UNREAD_EDGE: &str = "PRIVATE_EDGE";
+    let approved = format!("{SHARED}{}🧩", "한".repeat(MAX_READ_CHARACTERS - SHARED.chars().count() - 1));
+    let split_at = approved.len() + UNREAD_EDGE.len();
+    let long = format!("{approved}{UNREAD_EDGE}{SHARED}\n{NAME}");
     let seeded = editor.paste_body(blank, at, at, &long).unwrap().version;
-    let split = editor.insert_section_break(seeded, TextPosition { paragraph: PARAGRAPH, byte: SHARED.len() }).unwrap();
+    let split = editor.insert_section_break(seeded, TextPosition { paragraph: PARAGRAPH, byte: split_at }).unwrap();
     let end = editor.paragraph(split.version, second).unwrap().len();
     let tail = TextPosition { paragraph: second, byte: end };
     let seeded = editor.paste_body(split.version, tail, tail, "\n구분").unwrap().version;
-    let pos = TextPosition { paragraph: second, byte: 0 };
-    let seeded = editor.paste_body(seeded, pos, pos, SHARED).unwrap().version;
     let table = editor.insert_table_with_width(seeded, TextPosition { paragraph: hidden, byte: 0 },
         1, 1, PageLength(12000)).unwrap();
     let cell = CellParagraph { table: table.table, row: 0, column: 0, paragraph: 0 };
     let seeded = editor.replace_cell_text(ReplaceCellText {
         version: table.version, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: PROTECTED,
     }).unwrap().version;
-    let bytes = editor.encode_document(seeded, DocumentFormat::Hwpx).unwrap();
-    let version = editor.open_document(&bytes).unwrap();
+    for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+        let bytes = editor.encode_document(seeded, format).unwrap();
+        let version = editor.open_document(&bytes).unwrap();
 
-    let baseline = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-    let selected = TextRange { paragraph: PARAGRAPH, bytes: 0..SHARED.len() };
-    let duplicate = TextRange { paragraph: second, bytes: selected.bytes.clone() };
-    assert_eq!(&editor.paragraph(version, second).unwrap()[duplicate.bytes.clone()], SHARED);
-    assert_eq!(editor.cell_paragraph(version, cell), Ok(PROTECTED));
-    let mut context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![selected.clone()]).unwrap();
+        let baseline = editor.encode_document(version, format).unwrap();
+        let selected = TextRange { paragraph: PARAGRAPH, bytes: 0..approved.len() };
+        let duplicate = TextRange { paragraph: second, bytes: 0..SHARED.len() };
+        assert_eq!(&editor.paragraph(version, second).unwrap()[duplicate.bytes.clone()], SHARED);
+        assert_eq!(editor.cell_paragraph(version, cell), Ok(PROTECTED));
+        let mut context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![selected.clone()]).unwrap();
 
-    let addresses = [context.list(&editor, 0, 0).unwrap().paragraphs, context.list(&editor, 1, 0).unwrap().paragraphs].concat();
-    assert!(addresses.iter().any(|&address| editor.paragraph(version, address) == Ok(NAME)));
-    let address_input = json!({
-        "addresses": addresses,
-        "max_read_characters": MAX_READ_CHARACTERS, "max_paragraphs": MAX_PARAGRAPHS,
-    });
-    let model = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
-    let consent = NetworkConsent::from_user_approval(&model);
-    let cancel = Cancellation::default();
-    let request = |prompt: &str, verify: &dyn Fn(&Value, &str)| {
-        OpenAiResponses::new().generate_body_tools_with(
-            GenerationRequest { selection: &model, prompt, consent: Some(&consent) }, &cancel,
-            |bytes| {
-                let wire = String::from_utf8(bytes).unwrap();
-                let payload: Value = serde_json::from_str(&wire).unwrap();
-                for secret in [NAME, "PROTECTED_SENTINEL", "LOCAL_ONLY", "xxxxxxxx"] {
-                    assert!(!wire.contains(secret), "unexpected context in provider input");
-                }
-                verify(&payload, &wire);
-                Ok(response())
-            },
-        ).unwrap()
-    };
-    request(&address_input.to_string(), &|payload, wire| {
-        assert!(!wire.contains(SHARED));
-        assert_eq!(serde_json::from_str::<Value>(payload["input"].as_str().unwrap()).unwrap(), address_input);
-        assert!(address_input["addresses"].as_array().unwrap().contains(&json!(PARAGRAPH)));
-        assert!(address_input["addresses"].as_array().unwrap().contains(&json!(second)));
-    });
-    assert_eq!(context.check_edit(&editor, &selected), Err(ContextError::UnreadRange));
-    let read = context.read(&editor, PARAGRAPH, 0, SHARED.chars().count()).unwrap();
-    assert_eq!(read.text, SHARED);
-    assert_eq!(context.check_edit(&editor, &selected), Ok(()));
-    assert_eq!(context.check_edit(&editor, &duplicate), Err(ContextError::OutsideEditScope));
+        let addresses = [context.list(&editor, 0, 0).unwrap().paragraphs, context.list(&editor, 1, 0).unwrap().paragraphs].concat();
+        assert!(addresses.iter().any(|&address| editor.paragraph(version, address) == Ok(NAME)));
+        let address_input = json!({
+            "addresses": addresses,
+            "max_read_characters": MAX_READ_CHARACTERS, "max_paragraphs": MAX_PARAGRAPHS,
+        });
+        let model = ModelSelection::openai("gpt-4.1-mini".into()).unwrap();
+        let consent = NetworkConsent::from_user_approval(&model);
+        let cancel = Cancellation::default();
+        let request = |prompt: &str, verify: &dyn Fn(&Value, &str)| {
+            OpenAiResponses::new().generate_body_tools_with(
+                GenerationRequest { selection: &model, prompt, consent: Some(&consent) }, &cancel,
+                |bytes| {
+                    let wire = String::from_utf8(bytes).unwrap();
+                    let payload: Value = serde_json::from_str(&wire).unwrap();
+                    for secret in [NAME, "PROTECTED_SENTINEL", "LOCAL_ONLY", UNREAD_EDGE] {
+                        assert!(!wire.contains(secret), "unexpected context in provider input");
+                    }
+                    verify(&payload, &wire);
+                    Ok(response())
+                },
+            ).unwrap()
+        };
+        request(&address_input.to_string(), &|payload, wire| {
+            assert!(!wire.contains(SHARED));
+            assert_eq!(serde_json::from_str::<Value>(payload["input"].as_str().unwrap()).unwrap(), address_input);
+            assert!(address_input["addresses"].as_array().unwrap().contains(&json!(PARAGRAPH)));
+            assert!(address_input["addresses"].as_array().unwrap().contains(&json!(second)));
+        });
+        assert_eq!(context.check_edit(&editor, &selected), Err(ContextError::UnreadRange));
+        let read = context.read(&editor, PARAGRAPH, 0, MAX_READ_CHARACTERS).unwrap();
+        assert_eq!(read.text, approved);
+        assert_eq!(read.characters, 0..4_000);
+        assert_eq!(read.next_offset, Some(4_000));
+        assert!(read.text.ends_with("한🧩"));
+        let insertion = TextRange { paragraph: PARAGRAPH, bytes: approved.len()..approved.len() };
+        assert_eq!(context.check_edit(&editor, &insertion), Err(ContextError::UnreadRange));
+        assert_eq!(context.read(&editor, PARAGRAPH, 3999, 2), Err(ContextError::BudgetExceeded));
 
-    let mut review = WindowAgentReview::capture(&editor, version, selected, None).unwrap();
-    let prompt = format!("Rewrite only this selected span:\n{}", review.selected_text());
-    let reply = request(&prompt, &|payload, wire| {
-        assert_eq!(payload["input"], prompt);
-        assert_eq!(wire.matches(SHARED).count(), 1);
-    });
-    let comparison = review.receive_openai_response(&reply, &cancel).unwrap();
-    assert_eq!(comparison.changed, 1);
-    assert!(comparison.before.contains("구역 1 · 문단 1"));
-    assert!(!comparison.before.contains("구역 2"));
-    assert!(comparison.before.ends_with(SHARED));
-    assert!(comparison.after.ends_with("SYNTHETIC_CHANGE"));
-    let session = ModelSession::default();
-    let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
-    assert!(session.take_review(id).is_none());
-    session.cancel_review();
-    assert!(session.take_review(id).is_none());
-    assert_eq!(editor.encode_document(version, DocumentFormat::Hwpx).unwrap(), baseline);
+        let mut right_only = ApprovedDocumentContext::from_user_approval(&editor, version, vec![insertion.clone()]).unwrap();
+        assert_eq!(right_only.read(&editor, PARAGRAPH, 4000, 1).unwrap().text, "P");
+        assert_eq!(right_only.check_edit(&editor, &insertion), Err(ContextError::UnreadRange));
+        assert_eq!(right_only.read(&editor, PARAGRAPH, 3999, 1).unwrap().text, "🧩");
+        assert_eq!(right_only.check_edit(&editor, &insertion), Ok(()));
+        assert_eq!(context.check_edit(&editor, &selected), Ok(()));
+        assert_eq!(context.check_edit(&editor, &duplicate), Err(ContextError::OutsideEditScope));
+
+        let mut review = WindowAgentReview::capture(&editor, version, selected, None).unwrap();
+        let prompt = format!("Rewrite only this selected span:\n{}", review.selected_text());
+        let reply = request(&prompt, &|payload, wire| {
+            assert_eq!(payload["input"], prompt);
+            assert_eq!(wire.matches(SHARED).count(), 1);
+        });
+        let comparison = review.receive_openai_response(&reply, &cancel).unwrap();
+        assert_eq!(comparison.changed, 1);
+        assert!(comparison.before.contains("구역 1 · 문단 1"));
+        assert!(!comparison.before.contains("구역 2"));
+        assert!(comparison.before.ends_with(&approved));
+        assert!(comparison.after.ends_with("SYNTHETIC_CHANGE"));
+        let session = ModelSession::default();
+        let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
+        assert!(session.take_review(id).is_none());
+        session.cancel_review();
+        assert!(session.take_review(id).is_none());
+        assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
+        println!("{format:?}: exact 4,000-scalar wire and adjacent insertion coverage verified");
+    }
 }

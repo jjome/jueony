@@ -11,10 +11,7 @@ impl WindowState {
             return;
         }
         if self.preview.borrow().has_nested_read_selection() {
-            let directory = workspace_session_fixture();
-            #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
-            let directory = tests::WORKSPACE.with_borrow(|path| path.clone()).or(directory);
-            return self.confirm_local_nested_read(hwnd, directory);
+            return self.confirm_local_nested_read(hwnd, nested_workspace_directory());
         }
         let prepared = self.preview.borrow().review_local_selection_read();
         let Some((review, description)) = prepared else {
@@ -35,6 +32,57 @@ impl WindowState {
             }
         }
         self.file_prompt.set(false);
+    }
+
+    pub(super) fn confirm_local_nested_word(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        let directory = nested_workspace_directory();
+        let live_scope = || {
+            let session = WorkspaceSession::existing(directory.clone()).ok()??;
+            let (workspace, thread) = session.active_chat()?;
+            Some((workspace.id(), thread, workspace.name().to_owned()))
+        };
+        let Some((workspace, thread, name)) = live_scope() else {
+            return self.set_notice(hwnd, "중첩 셀을 바꾸려면 먼저 업무와 대화를 선택하세요.");
+        };
+        let tab = self.active_document_tab();
+        let prepared = {
+            let preview = self.preview.borrow();
+            preview.view_source().ok().zip(preview.capture_nested_table_read(workspace, thread).ok())
+                .map(|(file, target)| (file, target, preview.preferred_format()))
+        };
+        let Some((file, target, format)) = prepared else {
+            return self.set_notice(hwnd, "저장된 HWP 또는 HWPX 문서에서 지원되는 중첩 셀을 선택하세요.");
+        };
+        self.file_prompt.set(true);
+        let input = crate::story_dialog::edit_single_line(hwnd, "중첩 셀 바꿀 단어",
+            "셀 문단 전체를 바꿀 새 단어를 입력하세요.", "");
+        let review = match input {
+            Ok(Some(replacement)) => self.preview.borrow().review_nested_word(target, workspace, thread, &replacement),
+            Ok(None) | Err(_) => { self.file_prompt.set(false); return; }
+        };
+        let Ok(review) = review else {
+            self.file_prompt.set(false);
+            return self.set_notice(hwnd, "한 단어로 된 대상과 새 단어를 확인하세요.");
+        };
+        let summary = format!("파일: {}\n형식: {format:?}\n업무: {name}\n\n{}", file.0.display(), review.description());
+        let approved = review.respond(show(hwnd, w!("중첩 셀 단어 바꾸기 확인"), &summary));
+        self.file_prompt.set(false);
+        let Some(approved) = approved else { return; };
+        let current = live_scope().is_some_and(|(current_workspace, current_thread, _)| {
+            (current_workspace, current_thread) == (workspace, thread)
+        }) && self.active_document_tab() == tab && !self.tsf_is_composing()
+            && self.preview.borrow().view_source().ok().as_ref() == Some(&file)
+            && self.preview.borrow().preferred_format() == format;
+        if !current {
+            return self.set_notice(hwnd, "업무·파일·문서가 바뀌어 바꾸지 않았습니다.");
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_nested_word(approved, workspace, thread) {
+            Ok(()) => preview.show_notice("중첩 셀 단어를 바꿨습니다."),
+            Err(_) => preview.show_notice("문서나 선택이 바뀌었거나 바꾸기를 지원하지 않습니다."),
+        });
     }
 
     fn confirm_local_nested_read(&self, hwnd: HWND, directory: Option<PathBuf>) {
@@ -69,6 +117,13 @@ impl WindowState {
     }
 }
 
+fn nested_workspace_directory() -> Option<PathBuf> {
+    let directory = workspace_session_fixture();
+    #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+    let directory = tests::WORKSPACE.with_borrow(|path| path.clone()).or(directory);
+    directory
+}
+
 fn show(owner: HWND, title: PCWSTR, text: &str) -> bool {
     let wide: Vec<_> = text.encode_utf16().chain([0]).collect();
     unsafe { MessageBoxW(Some(owner), PCWSTR(wide.as_ptr()), title, MB_OKCANCEL | MB_DEFBUTTON2) == IDOK }
@@ -82,7 +137,7 @@ mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::WindowsAndMessaging::{FindWindowExW, GetWindow, GetWindowTextW, GW_ENABLEDPOPUP, GW_OWNER,
-            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetTimer, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
+            GWLP_USERDATA, GetWindowLongPtrW, IDCANCEL, KillTimer, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetTimer, SetWindowTextW, ShowWindow, SW_SHOWNOACTIVATE, WM_COMMAND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_QUIT},
     };
     use std::cell::{Cell, RefCell};
 
@@ -100,6 +155,31 @@ mod tests {
         let length = unsafe { GetWindowTextW(dialog, &mut title) };
         let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
         let button = match title.as_str() {
+            "중첩 셀 바꿀 단어" => {
+                let Ok(edit) = (unsafe { FindWindowExW(Some(dialog), None, w!("Edit"), PCWSTR::null()) }) else { return };
+                if unsafe { SetWindowTextW(edit, w!("가쪽")) }.is_err() { return; }
+                unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+                return;
+            }
+            "중첩 셀 단어 바꾸기 확인" => {
+                let mut child = None;
+                while let Ok(item) = unsafe { FindWindowExW(Some(dialog), child, w!("Static"), PCWSTR::null()) } {
+                    let mut text = [0; 1024];
+                    let size = unsafe { GetWindowTextW(item, &mut text) };
+                    let text = String::from_utf16_lossy(&text[..size.max(0) as usize]);
+                    if ["파일:", "형식:", "업무:", "리비전", "부모 셀", "선택 셀", "왼쪽", "가쪽"]
+                        .iter().all(|part| text.contains(part)) {
+                        LOCATION.set(true);
+                    }
+                    child = Some(item);
+                }
+                if timer == 6013 {
+                    CHANGED.set(WORKSPACE.with_borrow(|path| path.as_deref()
+                        .and_then(|path| WorkspaceStore::open(path).ok())
+                        .is_some_and(|mut store| store.apply(WorkspaceCommand::CreateWorkspace { name: "바뀐 합성 업무" }).is_ok())));
+                }
+                if timer == 6011 { IDCANCEL } else { IDOK }
+            }
             "중첩 셀 읽기 확인" => {
                 let mut current = None;
                 while let Ok(child) = unsafe { FindWindowExW(Some(dialog), current, w!("Static"), PCWSTR::null()) } {
@@ -190,6 +270,39 @@ mod tests {
                 } else {
                     assert_eq!(Some(address), hwpx_address.as_ref());
                 }
+                for timer in [6011, 6013, 6012] {
+                    LOCATION.set(false);
+                    CHANGED.set(false);
+                    let before = stamp();
+                    unsafe {
+                        assert_ne!(SetTimer(Some(window.hwnd), timer, 15, Some(drive)), 0);
+                        SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(1797)), None);
+                        let _ = KillTimer(Some(window.hwnd), timer);
+                    }
+                    assert!(LOCATION.get(), "write {ext} timer {timer}");
+                    assert_eq!(CHANGED.get(), timer == 6013);
+                    if timer == 6012 {
+                        assert_eq!(stamp().revision, before.revision + 1);
+                        let saved = temp.path().join(format!("changed.{ext}"));
+                        window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+                        let version = reader.open_file(saved).unwrap();
+                        assert_eq!(reader.nested_cell_text(version, address), Ok("가쪽"));
+                        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+                        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(crate::window::MenuCommand::Undo as usize)), None); }
+                        let undone = temp.path().join(format!("undone.{ext}"));
+                        window.state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+                        let version = reader.open_file(undone).unwrap();
+                        assert_eq!(reader.nested_cell_text(version, address), Ok("왼쪽"));
+                    } else {
+                        assert_eq!(stamp(), before);
+                    }
+                }
+                window.state.open_document_path(window.hwnd, file.clone());
+                unsafe {
+                    SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+                    SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+                }
+                let original = stamp();
                 for timer in [6001, 6002, 6003, 6004] {
                     SHOWN.set(false);
                     LOCATION.set(false);

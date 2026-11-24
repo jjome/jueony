@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$InstallDirectory,
     [Parameter(Mandatory)][string]$EditorSha256,
     [Parameter(Mandatory)][string]$ScratchDirectory,
-    [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf','NestedRead')][string]$Probe,
+    [Parameter(Mandatory)][ValidateSet('Gallery','Candidate','Pdf','NestedRead','MalformedPolicy')][string]$Probe,
     [string]$WorkspaceCliSha256,
     [switch]$Hwp,
     [string]$DocumentCliSha256,
@@ -90,7 +90,7 @@ if ($Probe -ne 'Pdf') {
     $workspaces = (New-Item -ItemType Directory (Join-Path $profile 'Jueony/Workspaces') -Force).FullName
     $state = Join-Path $workspaces 'workspaces.json'
     $chat = @{id=2; title='합성 채팅'; messages=@()}
-    if ($Probe -eq 'Candidate') {
+    if ($Probe -in 'Candidate','MalformedPolicy') {
         $chat.model_settings = @{version=1; workspace=1; thread=2; provider='open_ai'; model='gpt-4.1-mini'}
     }
     @{schema=1; state=@{revision=1; next_id=3; active_workspace=1; workspaces=@(
@@ -98,25 +98,54 @@ if ($Probe -ne 'Pdf') {
     )}} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $state -Encoding utf8NoBOM
     $protected += Get-FileHash -LiteralPath $state
 }
-if ($Probe -eq 'Candidate') {
-    Use-Document $document {
-        param($editor,$window)
-        Select-BodyText $editor $window '총사업비'
-        [JueonyPortableQa.Menu]::Command($window,1702)
-        $input = Wait-EditorWindow $editor 'OpenAI 요청'
-        if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or
-            [JueonyPortableQa.Menu]::DialogText($input,100) -cne 'gpt-4.1-mini' -or
-            ![JueonyPortableQa.Menu]::SetDialogText($input,101,'synthetic-only-no-network')) { throw 'Synthetic OpenAI request dialog differed.' }
-        if (![InstalledLocalMenu]::ClickButton($input,1)) { throw 'Could not continue to local network disclosure.' }
-        $review = Wait-EditorWindow $editor 'OpenAI 외부 전송 확인'
-        if ([JueonyPortableQa.Menu]::Owner($review) -ne $window -or
-            [JueonyPortableQa.Menu]::DialogText($review,107) -cne 'https://api.openai.com/v1/responses' -or
-            [JueonyPortableQa.Menu]::DialogText($review,106) -notmatch '총사업비\s*$') { throw 'External review did not show the exact selected text and destination.' }
-        End-Dialog $review 2
-        if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
-            throw 'External consent cancellation unexpectedly showed a response.'
+if ($Probe -in 'Candidate','MalformedPolicy') {
+    $malformed = $Probe -eq 'MalformedPolicy'
+    if ($malformed) {
+        $policy = Join-Path $scratch 'malformed-policy.json'
+        [IO.File]::WriteAllText($policy,'{"version":1,"rules":[')
+        $protected += Get-FileHash -LiteralPath $policy
+        $editScript = Get-Content -LiteralPath "$PSScriptRoot/Verify-NativeInstalledEdits.ps1" -Raw
+        Add-Type -TypeDefinition ([regex]::Match($editScript,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
+        Add-Type -AssemblyName System.Drawing
+    }
+    try {
+        if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
+        Use-Document $document {
+            param($editor,$window)
+            Select-BodyText $editor $window '총사업비'
+            [JueonyPortableQa.Menu]::Command($window,1702)
+            $input = Wait-EditorWindow $editor 'OpenAI 요청'
+            if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or
+                [JueonyPortableQa.Menu]::DialogText($input,100) -cne 'gpt-4.1-mini' -or
+                ![JueonyPortableQa.Menu]::SetDialogText($input,101,'synthetic-only-no-network')) { throw 'Synthetic OpenAI request dialog differed.' }
+            if (![InstalledLocalMenu]::ClickButton($input,1)) { throw 'Could not continue to local network disclosure.' }
+            $review = Wait-EditorWindow $editor 'OpenAI 외부 전송 확인'
+            if ([JueonyPortableQa.Menu]::Owner($review) -ne $window -or
+                [JueonyPortableQa.Menu]::DialogText($review,107) -cne 'https://api.openai.com/v1/responses' -or
+                [JueonyPortableQa.Menu]::DialogText($review,106) -notmatch '총사업비\s*$') { throw 'External review did not show the exact selected text and destination.' }
+            if ($malformed) {
+                # The exact release always prompts about a new key before spawning a request.
+                # An unexpected key-storage prompt is left unanswered and the test-owned process is stopped.
+                End-Dialog $review 1
+                Start-Sleep -Milliseconds 500
+                if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'모델 키 저장') -ne [IntPtr]::Zero) {
+                    throw 'Malformed policy unexpectedly reached the pre-dispatch key storage prompt.'
+                }
+                Save-ProbeWindow $window 'malformed-policy-notice.png'
+                if (!(Test-Path -LiteralPath (Join-Path $scratch 'malformed-policy-notice.png'))) {
+                    throw 'Could not capture the installed policy notice.'
+                }
+                'EVIDENCE malformed policy returned from external consent without reaching the pre-dispatch key-storage prompt.'
+            } else {
+                End-Dialog $review 2
+                'PASS G086 installed request and external consent opened; canceled at consent with synthetic key.'
+            }
+            if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
+                throw 'External consent cancellation unexpectedly showed a response.'
+            }
         }
-        'PASS G086 installed request and external consent opened; canceled at consent with synthetic key.'
+    } finally {
+        if ($malformed) { Remove-Item Env:JUEONY_INSTITUTION_POLICY }
     }
     if (Test-Path -LiteralPath (Join-Path $profile 'Jueony/ModelCredentials')) { throw 'Cancellation created a credential directory.' }
 }

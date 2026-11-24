@@ -22,4 +22,23 @@
 
 표적 필터 19개가 최종 통과했다. 통합 로그는 작업 트리의 무시 경로 `build/rhwp-wrap/five-way/`에 있다. 필터별 로그와 `win32-status.log`를 사용하며 PDF 두 필터의 최종 결과는 `win32-pdf-status.log`, 강제 종료 검사는 `recovery-process.log`에 있다.
 
+## 일반 릴리스와 전체 Cargo
+
+별도 Cargo 홈, 타깃 디렉터리, 임시 프로필 및 파일 경로에서 Windows GNU Rust 1.93.1로 아래 명령을 실행했다. 세 명령 모두 종료 코드 0이었다.
+
+| 명령 | 결과 | 로그 |
+| --- | --- | --- |
+| 기본 기능 앱 릴리스 빌드 | 성공 | `cargo-Release.log` |
+| 앱 전체 릴리스 Cargo 테스트 | 387 통과, 0 실패, 기본 실행에서 27 무시 | `cargo-Full.log` |
+| 엔진 래퍼 전체 릴리스 Cargo 테스트 | 125 통과, 0 실패, 0 무시 | `cargo-Wrapper.log` |
+
+격리 Win32와 모델 루프백 기능을 활성화한 Cargo 테스트 바이너리의 별도 릴리스 `--no-run` 빌드도 종료 코드 0이었다. 로그는 `cargo-Featured.log`다.
+
+```powershell
+$common = '--release','--locked','--offline','--jobs','3','--target','x86_64-pc-windows-gnu','--target-dir','build/rhwp-wrap/five-way/cargo-target'
+cargo build @common --manifest-path apps/editor-native/Cargo.toml
+cargo test @common --manifest-path apps/editor-native/Cargo.toml -- --test-threads=1
+cargo test @common --manifest-path engine/rhwp-wrap/Cargo.toml -- --test-threads=1
+```
+
 물리 두벌식, 한컴 한글 비교, 실제 기관 계정과 외부 전송은 미실행이다. 루프백 테스트는 합성 모델 설정과 문서만 사용했다.

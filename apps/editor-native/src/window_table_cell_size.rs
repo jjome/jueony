@@ -96,7 +96,6 @@ mod tests {
         Cancel,
         Unchanged((PageLength, PageLength)),
         Input(String),
-        Apply,
         MoveSelection,
         EditAndUndo,
         ReplaceEditor,
@@ -755,6 +754,8 @@ mod tests {
                 blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 2, PageLength(24003),
             ).unwrap().version;
             let table = editor.tables(source, anchor).unwrap()[0];
+            let precise = (PageLength(11338), PageLength(2552));
+            source = editor.set_table_cell_size(source, CellParagraph { table, row: 0, column: 0, paragraph: 0 }, precise).unwrap();
             let entries = [(0, 0, "선택"), (1, 0, "같은 열"), (0, 1, "같은 행"), (1, 1, "이웃")];
             for (row, column, replacement) in entries {
                 let paragraph = CellParagraph { table, row, column, paragraph: 0 };
@@ -765,7 +766,6 @@ mod tests {
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = scratch.path().join(format!("source.{ext}"));
                 let other = scratch.path().join(format!("other.{ext}"));
-                let output = scratch.path().join(format!("result.{ext}"));
                 let bytes = editor.encode_document(source, format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
                 std::fs::write(&other, &bytes).unwrap();
@@ -783,13 +783,18 @@ mod tests {
                 let baseline = editor.open_document(&bytes).unwrap();
                 let before_sizes = entries.map(|(row, column, _)| editor_size(&editor, baseline, row, column));
                 assert_eq!(initial, before_sizes[0]);
-                assert!(before_sizes[0].0 != parse_mm("40").unwrap());
+                assert_eq!(initial, precise);
+                assert_eq!((format_mm(initial.0), format_mm(initial.1)), ("39.998".to_owned(), "9.003".to_owned()));
                 for action in [Action::Cancel, Action::Unchanged(initial)] {
                     open_dialog(&window, action);
                     command(hwnd, MenuCommand::Undo);
                     assert_eq!(version(), original);
                     assert_eq!(selected_size(), initial);
+                    assert!(!state.preview.borrow().has_unsaved_changes());
                 }
+                let unchanged = scratch.path().join(format!("unchanged.{ext}"));
+                state.preview.borrow_mut().save_new_file(unchanged.clone()).unwrap();
+                assert_eq!(std::fs::read(unchanged).unwrap(), editor.encode_document(baseline, format).unwrap());
 
                 open_dialog(&window, Action::ReplaceEditor);
                 let notice = || state.preview.borrow().notice().map(str::to_owned);
@@ -820,27 +825,32 @@ mod tests {
                 click_table_cell(&window, 0, 0, false);
                 assert_eq!(selected_size(), initial);
 
-                state.open_document_path(hwnd, input.clone());
-                click_table_cell(&window, 0, 0, false);
-                let before = version();
-                open_dialog(&window, Action::Apply);
-                assert_eq!(version().revision, before.revision + 1, "{ext}: {:?}", notice());
-                let applied = (PageLength(11339), PageLength(2551));
-                assert_eq!(selected_size(), applied);
-                command(hwnd, MenuCommand::Undo);
-                let undone = version();
-                command(hwnd, MenuCommand::Undo);
-                assert_eq!(version(), undone);
-                click_table_cell(&window, 0, 0, false);
-                assert_eq!(selected_size(), initial);
-                command(hwnd, MenuCommand::Redo);
-                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let reopened = editor.open_file(output).unwrap();
-                for ((row, column, expected), (width, height)) in entries.into_iter().zip(before_sizes) {
-                    let table = editor.tables(reopened, anchor).unwrap()[0];
-                    assert_eq!(editor.cell_paragraph(reopened, CellParagraph { table, row, column, paragraph: 0 }).unwrap(), expected);
-                    assert_eq!(editor_size(&editor, reopened, row, column),
-                        (if column == 0 { applied.0 } else { width }, if row == 0 { applied.1 } else { height }));
+                for (axis, input_text, applied) in [
+                    ("width", format!("40, {}", format_mm(initial.1)), (PageLength(11339), initial.1)),
+                    ("height", format!("{}, 9", format_mm(initial.0)), (initial.0, PageLength(2551))),
+                ] {
+                    state.open_document_path(hwnd, input.clone());
+                    click_table_cell(&window, 0, 0, false);
+                    let before = version();
+                    open_dialog(&window, Action::Input(input_text));
+                    assert_eq!(version().revision, before.revision + 1, "{ext}/{axis}: {:?}", notice());
+                    assert_eq!(selected_size(), applied);
+                    command(hwnd, MenuCommand::Undo);
+                    let undone = version();
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(version(), undone);
+                    click_table_cell(&window, 0, 0, false);
+                    assert_eq!(selected_size(), initial);
+                    command(hwnd, MenuCommand::Redo);
+                    let output = scratch.path().join(format!("{axis}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let reopened = editor.open_file(output).unwrap();
+                    for ((row, column, expected), (width, height)) in entries.into_iter().zip(before_sizes) {
+                        let table = editor.tables(reopened, anchor).unwrap()[0];
+                        assert_eq!(editor.cell_paragraph(reopened, CellParagraph { table, row, column, paragraph: 0 }).unwrap(), expected);
+                        assert_eq!(editor_size(&editor, reopened, row, column),
+                            (if column == 0 { applied.0 } else { width }, if row == 0 { applied.1 } else { height }));
+                    }
                 }
                 assert_eq!(std::fs::read(input).unwrap(), bytes);
                 assert_eq!(std::fs::read(other).unwrap(), bytes);

@@ -323,6 +323,7 @@ const FOOTNOTE_RESTART_ROOT: &str = "JUEONY_G032_SYNTHETIC_ROOT";
 const FOOTNOTE_RESTART_TEST: &str = "window::window_footnote_test::footnote_view_restart_probe";
 
 thread_local! {
+    static STORY_SELECTION_APPLY: Cell<bool> = const { Cell::new(false) };
     static NOTE_RANGE_INPUT: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
     static NOTE_RANGE_OBSERVED: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
@@ -367,7 +368,8 @@ unsafe extern "system" fn drive_note_selection(owner: HWND, _: u32, timer: usize
     let has_caret = unsafe { GetCaretPos(&mut caret) }.is_ok();
     let reverse = start != end && has_caret && i32::from(start_x) == caret.x;
     NOTE_RANGE_OBSERVED.set(Some(if reverse { (end as usize, start as usize) } else { (start as usize, end as usize) }));
-    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None); }
+    let decision = if STORY_SELECTION_APPLY.replace(false) { IDOK } else { IDCANCEL };
+    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(decision.0 as usize)), None); }
 }
 
 fn footnote_view_enter(window: &Window) {
@@ -386,12 +388,19 @@ fn footnote_view_enter(window: &Window) {
 }
 
 fn exercise_note_selection(window: &Window, input: Option<(usize, usize)>) -> (usize, usize) {
+    exercise_story_modal_selection(window, MenuCommand::EditFootnote, input, false)
+}
+
+pub(super) fn exercise_story_modal_selection(
+    window: &Window, command: MenuCommand, input: Option<(usize, usize)>, accept: bool,
+) -> (usize, usize) {
+    STORY_SELECTION_APPLY.set(accept);
     let hwnd = window.hwnd;
     NOTE_RANGE_INPUT.set(input);
     NOTE_RANGE_OBSERVED.set(None);
     assert_ne!(unsafe { SetTimer(Some(hwnd), 0x352, 40, Some(drive_note_selection)) }, 0);
     unsafe {
-        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::EditFootnote as usize)), None);
+        SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None);
         let _ = KillTimer(Some(hwnd), 0x352);
     }
     NOTE_RANGE_OBSERVED.take().unwrap()

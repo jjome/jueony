@@ -808,7 +808,10 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
         }
         let _ = unsafe { KillTimer(Some(owner), timer) };
         if STORY_RANGE.get().is_none() {
-            unsafe { SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1))) };
+            unsafe {
+                let _ = SetFocus(Some(edit));
+                SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(1)));
+            }
         }
         STORY_RANGE.set(Some(range));
         unsafe { SendMessageW(popup, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None) };
@@ -858,6 +861,101 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
                 assert_eq!(second.state.preview.borrow().text_snapshot().unwrap().caret, body.byte);
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
             }
+        }
+    });
+}
+
+const STORY_RESTART_ROOT: &str = "JUEONY_G099_SYNTHETIC_ROOT";
+const STORY_RESTART_PROBE: &str = "window::window_tabs_test::story_selection_restart_probe";
+
+fn story_selection_cases() -> [(MenuCommand, HeaderFooterKind, (usize, usize), (usize, usize), &'static str, &'static [u8]); 6] {
+    let hwp = include_bytes!("../tests/fixtures/story.hwp");
+    let hwpx = include_bytes!("../tests/fixtures/story.hwpx");
+    [
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwp", hwp),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (3, 0), (7, 0), "header.hwpx", hwpx),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 0), (6, 0), "footer.hwpx", hwpx),
+        (MenuCommand::EditHeader, HeaderFooterKind::Header, (1, 1), (3, 3), "header-caret.hwp", hwp),
+        (MenuCommand::EditFooter, HeaderFooterKind::Footer, (2, 2), (6, 6), "footer-caret.hwpx", hwpx),
+    ]
+}
+
+#[test]
+fn story_selection_restarts_with_original_owner_and_preserves_cancelled_changes() {
+    on_worker_desktop("story_selection_restarts_with_original_owner_and_preserves_cancelled_changes", || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "머리말·꼬리말 선택 검사" }).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        for (menu, kind, range, bytes_range, name, bytes) in story_selection_cases() {
+            let path = scratch.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            state.open_document_path(window.hwnd, path.clone());
+            let (version, address, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some(range), true), range);
+            let saved = state.restored_story_selection(address).unwrap();
+            assert_eq!((saved.anchor, saved.focus), bytes_range);
+            assert_eq!(exercise_story_modal_selection(&window, menu, Some((0, 0)), false), (0, 0));
+            assert_eq!(state.restored_story_selection(address), Some(saved));
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, version);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(window.hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
+        drop(window);
+
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", STORY_RESTART_PROBE, "--nocapture"])
+            .env(STORY_RESTART_ROOT, scratch.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn story_selection_restart_probe() {
+    if std::env::var_os(STORY_RESTART_ROOT).is_none() { return; }
+    on_worker_desktop(STORY_RESTART_PROBE, || {
+        use super::window_footnote_test::exercise_story_modal_selection;
+        use jueony_editor_native::{DocumentFormat, ReplaceHeaderFooterText};
+        let root = PathBuf::from(std::env::var_os(STORY_RESTART_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+        let mut editor = jueony_editor_native::open();
+        for (menu, kind, range, _, name, bytes) in story_selection_cases() {
+            let path = root.join(name);
+            state.open_document_path(window.hwnd, path.clone());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), range);
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            let opposite = match kind { HeaderFooterKind::Header => HeaderFooterKind::Footer, HeaderFooterKind::Footer => HeaderFooterKind::Header };
+            let (_, other, _) = state.preview.borrow().header_footer_for_edit(opposite).unwrap().unwrap();
+            assert!(state.restored_story_selection(other).is_none());
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            let version = editor.open_document(bytes).unwrap();
+            let address = editor.page_header_footer(version, 0, kind).unwrap().unwrap();
+            let changed = editor.replace_header_footer_text(ReplaceHeaderFooterText {
+                version, address, bytes: 0..0, replacement: "새",
+            }).unwrap();
+            let format = if name.ends_with(".hwpx") { DocumentFormat::Hwpx } else { DocumentFormat::Hwp };
+            let changed = editor.encode_document(changed, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            state.open_document_path(window.hwnd, path.clone());
+            let (_, owner, _) = state.preview.borrow().header_footer_for_edit(kind).unwrap().unwrap();
+            assert!(state.restored_story_selection(owner).is_none());
+            assert_eq!(exercise_story_modal_selection(&window, menu, None, false), (0, 0));
+            assert_eq!(std::fs::read(path).unwrap(), changed);
         }
     });
 }

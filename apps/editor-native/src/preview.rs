@@ -922,7 +922,7 @@ impl Preview {
         Ok(true)
     }
 
-    pub(crate) fn footnote_view_owner(&self) -> Arc<()> {
+    pub(crate) fn story_view_owner(&self) -> Arc<()> {
         self.formatting_owner.clone()
     }
 

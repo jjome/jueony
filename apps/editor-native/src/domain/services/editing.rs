@@ -1254,6 +1254,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.hit_test_cell(&document.document, page_index, x, y)
     }
 
+    pub(crate) fn merged_primary_paragraph<'a>(&self, document: &'a EngineDocument<E>, target: CellParagraph) -> Result<&'a str, DocumentError> {
+        self.engine.merged_primary_paragraph(&document.document, target)
+    }
+
     pub(crate) fn replace_merged_primary_paragraph(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion,
         target: CellParagraph, original: &str, replacement: &str,

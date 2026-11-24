@@ -22,6 +22,8 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
                 version: seed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
             }).unwrap().version;
         }
+        let vertical = editor.open_document(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap()).unwrap();
+        let vertical = editor.edit_table_span(vertical, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
         let seed = editor.edit_table_span(seed, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
@@ -30,6 +32,18 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
         unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let unsupported = scratch.path().join(format!("vertical.{ext}"));
+            let unsupported_bytes = editor.encode_document(vertical, format).unwrap();
+            std::fs::write(&unsupported, &unsupported_bytes).unwrap();
+            state.open_document_path(hwnd, unsupported.clone());
+            click_table_cell(&window, 0, 0, true);
+            let unsupported_version = state.preview.borrow().page_with_version().unwrap().0;
+            drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
+                &[("병합 셀 문단 선택", Some("1"), None)]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, unsupported_version);
+            assert_eq!(std::fs::read(unsupported).unwrap(), unsupported_bytes);
+
             let input = scratch.path().join(format!("input.{ext}"));
             let bytes = editor.encode_document(seed, format).unwrap();
             std::fs::write(&input, &bytes).unwrap();
@@ -56,6 +70,57 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
                 assert_eq!(editor.encode_document(version, format).unwrap(), before);
             }
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            let menu = MenuCommand::EditMergedPrimaryParagraph;
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let number = "병합 셀 문단 선택";
+            let replace = "병합 셀 문단 교체";
+            let unchanged = stamp();
+            for invalid in ["0", "+1", "1-2", "3"] {
+                drive_single_line_dialogs(&window, menu, &[(number, Some(invalid), None)]);
+                assert_eq!(stamp(), unchanged);
+            }
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, None, None)]);
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("원래"), None)]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(stamp(), unchanged);
+
+            fn select_other_cell(owner: HWND) {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                let bounds = state.preview.borrow().page().unwrap().table_cells[0].bounds;
+                state.preview.borrow_mut().begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            }
+            fn open_other_tab(owner: HWND) {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                state.create_document_tab(owner, None);
+            }
+            for move_target in [select_other_cell as fn(HWND), open_other_tab] {
+                click_table_cell(&window, 0, 0, true);
+                drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("메뉴"), Some(move_target))]);
+                assert_eq!(state.preview.borrow().notice(), Some("병합 셀 문단을 선택했을 때의 대상이 변경되었습니다."));
+                state.open_document_path(hwnd, input.clone());
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(stamp().revision, unchanged.revision);
+            }
+            click_table_cell(&window, 1, 0, false);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            command(hwnd, menu);
+            click_table_cell(&window, 0, 0, true);
+            assert!(edit_menu_enabled(hwnd, menu));
+            let ui_before = stamp();
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("메뉴"), None)]);
+            assert_eq!(stamp().revision, ui_before.revision + 1, "{:?}", state.preview.borrow().notice());
+            command(hwnd, MenuCommand::Undo);
+            let ui_undone = stamp();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(stamp(), ui_undone);
+            command(hwnd, MenuCommand::Redo);
+            let ui_output = scratch.path().join(format!("menu-output.{ext}"));
+            state.preview.borrow_mut().save_new_file(ui_output.clone()).unwrap();
+            let ui_saved = editor.open_file(ui_output).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(ui_saved, target), Ok("메뉴"));
+            assert_eq!(editor.merged_primary_paragraph(ui_saved, selected), Ok("유지"));
+            assert_eq!(editor.cell_paragraph(ui_saved, foreign), Ok("원래"));
+
             let applied = editor.replace_merged_primary_paragraph(version, target, "원래", "교체").unwrap();
             assert_eq!(applied.revision, version.revision + 1);
             assert_eq!(editor.replace_merged_primary_paragraph(version, target, "원래", "교체"), Err(DocumentError::StaleVersion));
@@ -1952,19 +2017,28 @@ pub(super) fn drive_single_line_dialog(
     window: &Window, menu: MenuCommand, title: &'static str, input: Option<&str>,
     before_submit: Option<fn(HWND)>,
 ) {
+    drive_single_line_dialogs(window, menu, &[(title, input, before_submit)]);
+}
+
+type DialogStep<'a> = (&'static str, Option<&'a str>, Option<fn(HWND)>);
+
+fn drive_single_line_dialogs(window: &Window, menu: MenuCommand, steps: &[DialogStep<'_>]) {
+    use std::collections::VecDeque;
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
     type DialogAnswer = (&'static str, Option<String>, Option<fn(HWND)>);
-    thread_local! { static SAMPLE: Cell<Option<DialogAnswer>> = const { Cell::new(None) }; }
+    thread_local! { static SAMPLE: RefCell<VecDeque<DialogAnswer>> = const { RefCell::new(VecDeque::new()) }; }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Some((title, sample, before_submit)) = SAMPLE.take() else { return };
+        let Some((title, sample, before_submit)) = SAMPLE.with_borrow_mut(VecDeque::pop_front) else { return };
         let caption: Vec<_> = title.encode_utf16().chain([0]).collect();
         let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(caption.as_ptr())) }) else {
-            SAMPLE.set(Some((title, sample, before_submit)));
+            SAMPLE.with_borrow_mut(|steps| steps.push_front((title, sample, before_submit)));
             return;
         };
         unsafe {
-            let _ = KillTimer(Some(owner), timer);
+            if SAMPLE.with_borrow(VecDeque::is_empty) {
+                let _ = KillTimer(Some(owner), timer);
+            }
             let Some(sample) = sample else {
                 SendMessageW(dialog, WM_CLOSE, None, None);
                 return;
@@ -1978,16 +2052,16 @@ pub(super) fn drive_single_line_dialog(
                 }
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             } else {
-                SAMPLE.set(Some((title, Some(sample), before_submit)));
+                SAMPLE.with_borrow_mut(|steps| steps.push_front((title, Some(sample), before_submit)));
                 SendMessageW(dialog, WM_CLOSE, None, None);
             }
         }
     }
-    SAMPLE.set(Some((title, input.map(str::to_owned), before_submit)));
+    SAMPLE.with_borrow_mut(|pending| pending.extend(steps.iter().map(|&(title, text, before)| (title, text.map(str::to_owned), before))));
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
     command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
-    assert!(SAMPLE.replace(None).is_none(), "native text dialog did not receive an answer");
+    assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
 }
 
 #[test]
@@ -3092,5 +3166,136 @@ fn native_administrative_merged_and_single_cell_selection_is_read_only() {
             println!("{ext}: five merged clicks, one text caret, other tab isolated, CLI read-only");
         }
         assert_eq!(std::fs::read(fixture).unwrap(), template);
+    });
+}
+
+const PICTURE_BOUNDARY_ROOT: &str = "JUEONY_N015_SYNTHETIC_ROOT";
+const PICTURE_BOUNDARY_PROBE: &str = "window::window_tabs_test::picture_boundary_restart_probe";
+
+fn picture_boundary_bounds(window: &Window) -> [jueony_editor_native::PageRect; 2] {
+    let preview = window.state.preview.borrow();
+    let [first, second] = preview.page().unwrap().pictures.as_slice() else { panic!("two direct pictures") };
+    assert!(first.inline && second.inline);
+    assert_ne!(first.owner, second.owner);
+    assert_eq!(first.png, second.png);
+    assert_ne!(first.bounds, second.bounds);
+    [first.bounds, second.bounds]
+}
+
+fn picture_boundary_click(window: &Window, bounds: jueony_editor_native::PageRect, control: bool) {
+    let hwnd = window.hwnd;
+    let point = window_table_caption_test::point_for_bounds(window, bounds).0;
+    let modifiers = if control { MK_CONTROL } else { 0 };
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON | modifiers)), Some(point));
+        SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(modifiers)), Some(point));
+    }
+}
+
+#[test]
+fn picture_boundary_restarts_only_the_last_explicit_owner() {
+    on_worker_desktop("picture_boundary_restarts_only_the_last_explicit_owner", || {
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};
+        use jueony_editor_native::workspaces::WorkspaceCommand;
+        let root = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(root.path(), ProfileArea::ViewPreferences).unwrap();
+        WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap()
+            .apply(WorkspaceCommand::CreateWorkspace { name: "단일 그림 선택 검사" }).unwrap();
+        let mut png = Vec::new();
+        let mut encoder = png::Encoder::new(&mut png, 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[40, 90, 200, 255]).unwrap();
+        writer.finish().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let text = editor.paste_body(blank, at, at, "첫 문단
+둘째 문단").unwrap().version;
+        let first = editor.insert_inline_png(text, at, PageLength(2400), PageLength(1200), &png).unwrap();
+        let second = editor.insert_inline_png(first, TextPosition { paragraph: Paragraph { index: 1, ..at.paragraph }, byte: 0 },
+            PageLength(2400), PageLength(1200), &png).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.path().join(format!("pictures.{ext}"));
+            let bytes = editor.encode_document(second, format).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            if format == DocumentFormat::Hwp {
+                state.open_document_path(hwnd, path.clone());
+            } else {
+                assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            }
+            let [first_bounds, second_bounds] = picture_boundary_bounds(&window);
+            picture_boundary_click(&window, first_bounds, false);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(first_bounds));
+            picture_boundary_click(&window, second_bounds, true);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(second_bounds));
+            assert_eq!(unsafe { GetFocus() }, hwnd);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+        assert!(!unsafe { IsWindow(Some(hwnd)).as_bool() });
+        drop(window);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", PICTURE_BOUNDARY_PROBE, "--nocapture"])
+            .env(PICTURE_BOUNDARY_ROOT, root.path()).output().unwrap();
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+    });
+}
+
+#[test]
+fn picture_boundary_restart_probe() {
+    if std::env::var_os(PICTURE_BOUNDARY_ROOT).is_none() { return; }
+    on_worker_desktop(PICTURE_BOUNDARY_PROBE, || {
+        use jueony_editor_native::{DocumentFormat, PageLength};
+        let root = PathBuf::from(std::env::var_os(PICTURE_BOUNDARY_ROOT).unwrap());
+        let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+        let window = Window::create().unwrap();
+        let state = &window.state;
+        let hwnd = window.hwnd;
+        state.enable_document_tabs(hwnd).unwrap();
+        state.load_view_profile(profile);
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut editor = jueony_editor_native::open();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let path = root.join(format!("pictures.{ext}"));
+            let bytes = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let [_, last] = picture_boundary_bounds(&window);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
+
+            let sibling = root.join(format!("other.{ext}"));
+            std::fs::write(&sibling, &bytes).unwrap();
+            let original_tab = state.active_document_tab().unwrap();
+            assert!(state.create_document_tab(hwnd, Some(sibling.clone())));
+            assert_ne!(state.active_document_tab(), Some(original_tab));
+            assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            command(hwnd, MenuCommand::CloseTab);
+            assert_eq!(state.active_document_tab(), Some(original_tab));
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(last));
+            assert_eq!(std::fs::read(&sibling).unwrap(), bytes);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let original = editor.open_document(&bytes).unwrap();
+            let other_owner = state.preview.borrow().page().unwrap().pictures[0].owner.unwrap();
+            let modified = editor.resize_inline_png(original, other_owner, (PageLength(3600), PageLength(1200))).unwrap();
+            let changed = editor.encode_document(modified, format).unwrap();
+            std::fs::write(&path, &changed).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            assert_eq!(picture_boundary_bounds(&window)[1], last);
+            assert!(state.preview.borrow().picture_selection_bounds().is_none());
+            assert_eq!(std::fs::read(path).unwrap(), changed);
+        }
     });
 }

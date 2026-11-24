@@ -325,6 +325,40 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn preview_master_position_macro(
+        &self, captured: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        jueony_editor_native::macro_replay::MasterPositionProposal::preview(
+            &self.editor, captured.0, captured.1.paragraph.section, position,
+        )
+    }
+
+    pub(crate) fn preview_recorded_master_position(
+        &self, recording: &DocumentMacro, captured: (DocumentVersion, TextPosition),
+    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        recording.preview_recorded_master_position(&self.editor, captured.0, captured.1.paragraph.section)
+    }
+
+    pub(crate) fn apply_master_position_macro(
+        &mut self, captured: (DocumentVersion, TextPosition),
+        approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_master_position(&mut self.editor, captured.0, approved)?;
+        self.cancel_pending_input();
+        self.refresh_formatted_body(updated);
+        Ok(recording)
+    }
+
     pub(crate) fn preview_background_recording(
         &self, captured: (DocumentVersion, TextPosition), color: Option<[u8; 3]>,
     ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
@@ -1262,6 +1296,31 @@ impl Preview {
         }
     }
 
+    pub(crate) fn capture_body_page_removal(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), jueony_editor_native::BodyPageRemovalPreview), DocumentError> {
+        let target = self.body_insertion()?;
+        let page = self.page().ok_or(DocumentError::InvalidRange)?.index;
+        let plan = self.editor.preview_body_page_removal(target.0, page)?;
+        if plan.paragraph() != target.1.paragraph || self.editor.caret_rect(target.0, target.1)?.page_index != page
+            || plan.text().encode_utf16().count() > 512
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((target, plan))
+    }
+
+    pub(crate) fn apply_body_page_removal(
+        &mut self, target: (DocumentVersion, TextPosition), plan: jueony_editor_native::BodyPageRemovalPreview,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target || self.page().map(|page| page.index) != Some(plan.page()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.remove_body_page(target.0, plan.page(), plan)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn empty_section_at_caret(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
         let (version, caret) = self.body_insertion()?;
         if !self.editor.can_remove_empty_section(version, caret) {
@@ -1762,7 +1821,6 @@ impl Preview {
 
     pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
 
-    #[cfg(test)]
     pub(crate) fn selected_merged_cell(&self) -> Option<CellParagraph> {
         self.merged_cell.filter(|(version, _)| *version == self.version).map(|(_, cell)| cell)
     }
@@ -2903,6 +2961,32 @@ impl Preview {
     ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {
         let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
         target.propose(&self.editor, version, at, calls)
+    }
+
+    pub(crate) fn capture_agent_bookmark_delete(&self) -> Result<crate::agent_review::DeleteBookmarkTarget, AgentEditError> {
+        let (version, _) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let (_, bookmark) = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?
+            .ok_or(AgentEditError::InvalidRange)?;
+        crate::agent_review::DeleteBookmarkTarget::capture(&self.editor, version, bookmark)
+    }
+
+    pub(crate) fn propose_agent_bookmark_delete(
+        &self, target: crate::agent_review::DeleteBookmarkTarget, calls: Vec<crate::agent_review::DeleteBookmarkCall>,
+    ) -> Result<(crate::agent_review::DeleteBookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        let bookmark = self.body_bookmark_at_caret().map_err(|error| AgentEditError::Engine(error).to_string())?;
+        target.propose(&self.editor, version, at, bookmark.as_ref().map(|(_, bookmark)| bookmark), calls)
+    }
+
+    pub(crate) fn apply_agent_bookmark_delete(
+        &mut self, review: crate::agent_review::ApprovedDeleteBookmarkReview,
+    ) -> Result<(), AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let bookmark = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?;
+        let format = self.preferred_format();
+        let updated = review.apply(&mut self.editor, version, at, bookmark.as_ref().map(|(_, bookmark)| bookmark), format)?;
+        self.refresh_story_page(updated);
+        Ok(())
     }
 
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {

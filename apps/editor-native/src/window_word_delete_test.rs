@@ -118,6 +118,108 @@ fn native_nested_cut_confirms_exact_leaf_and_preserves_sources_in_both_formats()
 }
 
 #[test]
+fn native_f3_up_down_extends_only_proven_body_lines_in_both_formats() {
+    on_test_desktop("BlockVisualLine", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let body = Paragraph { section: 0, index: 0 };
+        let at = |byte| TextPosition { paragraph: body, byte };
+        let original = "한🙂글 여러 줄 선택을 확인합니다. ".repeat(16);
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.paste_body(blank, at(0), at(0),
+            &format!("{original}{}", "\n다른 문단".repeat(96))).unwrap().version;
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let bytes = editor.encode_document(version, format).unwrap();
+            let model = editor.open_document(&bytes).unwrap();
+            let path = scratch.path().join(format!("visual-line.{ext}"));
+            std::fs::write(&path, &bytes).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let _ = unsafe { SetFocus(Some(hwnd)) };
+            window.draw_initial_frame().unwrap();
+            let positions: Vec<_> = original.char_indices().map(|(byte, _)| {
+                (byte, editor.caret_rect(model, at(byte)).unwrap())
+            }).collect();
+            let first_y = positions[0].1.y;
+            let second = positions.iter().position(|(_, rect)| rect.page_index == 0 && rect.y > first_y).unwrap();
+            let middle = positions[second + 10];
+            click(&window, middle.1);
+            let current = || {
+                let preview = state.preview.borrow();
+                let snap = preview.paragraph_snapshot().unwrap();
+                (snap.caret, snap.anchor, snap.version, preview.page().unwrap().index)
+            };
+            key(&window, VK_F3.0, false);
+            let selected = current();
+            let origin = editor.caret_rect(model, at(selected.0)).unwrap();
+            assert!(origin.y > first_y);
+            let first = positions.iter().find(|(_, rect)| rect.y == first_y).unwrap().1;
+            let expected = editor.hit_test_body(model, 0, origin.x, first.y + first.height / 2.0).unwrap().unwrap();
+            assert_eq!(expected.paragraph, body);
+            assert!(expected.byte < selected.1.unwrap());
+
+            let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+            assert!(service.start().unwrap());
+            unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_UP.0.into())), Some(LPARAM(1))) };
+            assert_eq!(current(), selected);
+            service.end().unwrap();
+            state.tsf_update(hwnd);
+            assert_eq!(current(), selected);
+
+            state.paint_error.set(Some(windows::Win32::Foundation::E_FAIL));
+            key(&window, VK_UP.0, false);
+            assert_eq!(current(), selected);
+            state.paint_error.set(None);
+
+            key(&window, VK_UP.0, false);
+            let reverse = current();
+            assert_eq!(reverse, (expected.byte, selected.1, selected.2, 0), "{ext}");
+            key(&window, VK_UP.0, false);
+            assert_eq!(current(), reverse, "{ext}: first screen line");
+            let reverse_rect = editor.caret_rect(model, at(reverse.0)).unwrap();
+            let lower = positions[second].1;
+            let expected_down = editor.hit_test_body(model, 0, reverse_rect.x, lower.y + lower.height / 2.0)
+                .unwrap().unwrap();
+            key(&window, VK_DOWN.0, false);
+            assert_eq!(current(), (expected_down.byte, reverse.1, reverse.2, 0), "{ext}");
+            key(&window, VK_UP.0, false);
+            let deleting = current();
+            assert!(deleting.0 < deleting.1.unwrap());
+
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap());
+            let other_page = current();
+            assert_eq!(other_page.3, 1);
+            key(&window, VK_DOWN.0, false);
+            assert_eq!(current(), other_page, "{ext}: caret on an undisplayed page");
+            assert!(state.preview.borrow_mut().browse_page(PageDirection::Previous).unwrap());
+            assert_eq!(current(), deleting);
+            key(&window, VK_Z.0, true);
+            assert_eq!(current(), deleting);
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let mut wanted = editor.paragraph(model, body).unwrap().to_owned();
+            wanted.replace_range(deleting.0..deleting.1.unwrap(), "");
+            key(&window, VK_DELETE.0, false);
+            let edited = scratch.path().join(format!("visual-line-edited.{ext}"));
+            state.preview.borrow_mut().save_new_file(edited.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(edited).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(reopened, body), Ok(wanted.as_str()));
+            key(&window, VK_Z.0, true);
+            let undone = scratch.path().join(format!("visual-line-undo.{ext}"));
+            state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(undone).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(reopened, body), editor.paragraph(model, body));
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+            println!("{ext}: F3 Up/Down visual lines and reverse anchor, TSF and page guards, one deletion Undo");
+        }
+    });
+}
+
+#[test]
 fn native_f3_and_ctrl_delete_respect_body_section_boundaries() {
     on_test_desktop("BlockSection", |_| {
         let window = Window::create().unwrap();

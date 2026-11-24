@@ -36,12 +36,28 @@ pub(crate) struct RenameBookmarkCall {
 
 pub(crate) struct ApprovedBookmarkReview(BookmarkReview);
 
+pub(crate) struct DeleteBookmarkTarget {
+    point: BookmarkTarget,
+    bookmark: BodyBookmark,
+}
+
+pub(crate) struct DeleteBookmarkCall {
+    pub(crate) slot: usize,
+}
+
+pub(crate) struct DeleteBookmarkReview(DeleteBookmarkTarget);
+pub(crate) struct ApprovedDeleteBookmarkReview(DeleteBookmarkReview);
+
 impl BookmarkTarget {
     pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, at: TextPosition) -> Result<Self, AgentEditError> {
         let paragraph = editor.paragraph(version, at.paragraph).map_err(document_error)?;
         if at.byte >= paragraph.len() {
             return Err(AgentEditError::InvalidRange);
         }
+        Self::capture_at(editor, version, at)
+    }
+
+    fn capture_at(editor: &Jueony, version: DocumentVersion, at: TextPosition) -> Result<Self, AgentEditError> {
         let context = AgentEditCapture::capture(editor, version, TextRange {
             paragraph: at.paragraph, bytes: at.byte..at.byte,
         })?;
@@ -184,14 +200,7 @@ impl ApprovedBookmarkReview {
         review.target.verify(editor, version, at)?;
         preflight_document(editor, version, format, |copy, version| review.edit(copy, version), |copy, edited, path| {
             copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
-        }, |before, version, after, reopened| {
-            verify_copy(before, version, after, reopened)?;
-            let read_error = |_| AgentEditError::PreflightReadback;
-            if before.body_bookmarks(version).map_err(read_error)? != after.body_bookmarks(reopened).map_err(read_error)? {
-                return Err(AgentEditError::PreflightReadback);
-            }
-            Ok(())
-        })?;
+        }, verify_bookmark_copy)?;
         let version = if let Some(previous) = &review.previous {
             if !editor.body_bookmarks(version).map_err(document_error)?.contains(previous) {
                 return Err(AgentEditError::ChangedContext);
@@ -202,4 +211,77 @@ impl ApprovedBookmarkReview {
         };
         Ok(EditReceipt { version, caret: at })
     }
+}
+
+impl DeleteBookmarkTarget {
+    pub(crate) fn capture(editor: &Jueony, version: DocumentVersion, bookmark: BodyBookmark) -> Result<Self, AgentEditError> {
+        let point = BookmarkTarget::capture_at(editor, version, bookmark.position)?;
+        Ok(Self { point, bookmark })
+    }
+
+    fn verify(
+        &self, editor: &Jueony, version: DocumentVersion, at: TextPosition, bookmark: Option<&BodyBookmark>,
+    ) -> Result<(), AgentEditError> {
+        self.point.verify(editor, version, at)?;
+        if bookmark != Some(&self.bookmark) {
+            return Err(AgentEditError::ChangedContext);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn propose(
+        self, editor: &Jueony, version: DocumentVersion, at: TextPosition, bookmark: Option<&BodyBookmark>,
+        calls: Vec<DeleteBookmarkCall>,
+    ) -> Result<(DeleteBookmarkReview, AgentReviewText), String> {
+        self.verify(editor, version, at, bookmark).map_err(|error| error.to_string())?;
+        let [DeleteBookmarkCall { slot: 0 }] = calls.as_slice() else {
+            return Err("현재 본문의 점 책갈피 슬롯 0 하나만 삭제할 수 있습니다.".into());
+        };
+        let location = format!("본문 · 구역 {} · 문단 {} · UTF-8 위치 {}", at.paragraph.section + 1,
+            at.paragraph.index + 1, at.byte);
+        let before = format!("{location}\r\n기존 점 책갈피: {}", self.bookmark.name);
+        let after = format!("{location}\r\n점 책갈피 삭제: {}", self.bookmark.name);
+        Ok((DeleteBookmarkReview(self), AgentReviewText { before, after, changed: 1 }))
+    }
+}
+
+impl DeleteBookmarkReview {
+    pub(crate) fn approve(self) -> ApprovedDeleteBookmarkReview {
+        ApprovedDeleteBookmarkReview(self)
+    }
+}
+
+impl ApprovedDeleteBookmarkReview {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, at: TextPosition, bookmark: Option<&BodyBookmark>,
+        format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let Self(DeleteBookmarkReview(target)) = self;
+        target.verify(editor, version, at, bookmark)?;
+        preflight_document(editor, version, format, |copy, version| {
+            let mut expected = copy.body_bookmarks(version).map_err(document_error)?;
+            let index = expected.iter().position(|bookmark| *bookmark == target.bookmark)
+                .ok_or(AgentEditError::ChangedContext)?;
+            expected.remove(index);
+            let updated = copy.delete_body_bookmark(version, target.bookmark.address).map_err(document_error)?;
+            if updated == version || copy.body_bookmarks(updated).map_err(document_error)? != expected {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(updated)
+        }, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, verify_bookmark_copy)?;
+        editor.delete_body_bookmark(version, target.bookmark.address).map_err(document_error)
+    }
+}
+
+fn verify_bookmark_copy(
+    before: &Jueony, version: DocumentVersion, after: &Jueony, reopened: DocumentVersion,
+) -> Result<(), AgentEditError> {
+    verify_copy(before, version, after, reopened)?;
+    let read_error = |_| AgentEditError::PreflightReadback;
+    if before.body_bookmarks(version).map_err(read_error)? != after.body_bookmarks(reopened).map_err(read_error)? {
+        return Err(AgentEditError::PreflightReadback);
+    }
+    Ok(())
 }

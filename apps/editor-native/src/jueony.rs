@@ -38,6 +38,10 @@ pub struct BodyPageRemovalPreview {
 
 impl BodyPageRemovalPreview {
     pub fn page(&self) -> u32 { self.plan.page() }
+    pub fn paragraph(&self) -> crate::Paragraph {
+        let paragraph = self.plan.paragraph();
+        crate::Paragraph { section: paragraph.section, index: paragraph.paragraph }
+    }
     pub fn text(&self) -> &str { self.plan.text() }
 }
 
@@ -910,6 +914,10 @@ impl Jueony {
         &mut self, version: DocumentVersion, needle: &str, replacement: &str,
     ) -> Result<crate::CellReplacementReceipt, DocumentError> {
         self.host.replace_all_cell_text(version, needle, replacement)
+    }
+
+    pub fn merged_primary_paragraph(&self, version: DocumentVersion, target: CellParagraph) -> Result<&str, DocumentError> {
+        self.host.merged_primary_paragraph(version, target)
     }
 
     /// Replaces exactly one paragraph in a verified horizontal merged primary cell.

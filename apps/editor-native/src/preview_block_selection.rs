@@ -33,6 +33,72 @@ impl Preview {
         self.block_selection.is_some_and(|block| block.version == self.version)
     }
 
+    pub(crate) fn extend_block_visual_line(&mut self, down: bool) {
+        if let Some((target, anchor)) = self.adjacent_block_line(down) {
+            self.set_body_selection(target, anchor, false);
+        }
+    }
+
+    fn adjacent_block_line(&self, down: bool) -> Option<(TextPosition, TextPosition)> {
+        let block = self.block_selection.filter(|block| block.version == self.version)?;
+        if block.origin != DocumentSourceLocation::Body(self.caret.paragraph)
+            || self.cell_focus.is_some() || self.cell_view.is_some() || self.merged_cell.is_some()
+            || self.rectangle_focus.is_some() || self.picture_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+        {
+            return None;
+        }
+        let caret = self.caret;
+        let anchor = self.selection.anchor().unwrap_or(caret);
+        if anchor.paragraph != caret.paragraph {
+            return None;
+        }
+        let page = self.page()?;
+        self.editor.check_body_format_source(self.version, caret).ok()?;
+        if self.editor.section_columns(self.version, caret.paragraph.section).ok()?.0 != 1 {
+            return None;
+        }
+        let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
+        let rect_at = |position| {
+            self.editor.caret_rect(self.version, position).ok().filter(|rect| {
+                rect.page_index == page.index && rect.x.is_finite() && rect.y.is_finite()
+                    && rect.height.is_finite() && rect.height > 0.0
+            })
+        };
+        let origin = rect_at(caret)?;
+        rect_at(anchor)?;
+        // Verify the displayed page against the same revision used for caret and hit testing.
+        if document_page(&self.editor, self.version, page.index).ok().as_ref() != Some(page) {
+            return None;
+        }
+        let mut byte = caret.byte;
+        for _ in 0..1024 {
+            byte = if down {
+                byte + text.get(byte..)?.chars().next()?.len_utf8()
+            } else {
+                text.get(..byte)?.char_indices().next_back()?.0
+            };
+            let probe = rect_at(TextPosition { byte, ..caret })?;
+            if probe.y == origin.y {
+                continue;
+            }
+            // Overlapping or nonmonotonic geometry does not prove a new visual line.
+            if (down && probe.y < origin.y + origin.height)
+                || (!down && probe.y + probe.height > origin.y)
+            {
+                return None;
+            }
+            let target = self.editor.hit_test_body(
+                self.version, page.index, origin.x, probe.y + probe.height / 2.0,
+            ).ok()??;
+            return (target.paragraph == caret.paragraph
+                && (if down { target.byte > caret.byte } else { target.byte < caret.byte })
+                && text.is_char_boundary(target.byte)
+                && rect_at(target)?.y == probe.y).then_some((target, anchor));
+        }
+        None
+    }
+
     pub(crate) fn expand_block_selection(&mut self) {
         if self.cell_view_active() || self.merged_cell.is_some() || self.picture_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()

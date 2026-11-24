@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 #[path = "agent_bookmark.rs"]
 mod agent_bookmark;
 pub(crate) use agent_bookmark::{AddBookmarkCall, ApprovedBookmarkReview, BookmarkReview, BookmarkTarget, RenameBookmarkCall, RenameBookmarkTarget};
+pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall, DeleteBookmarkReview, DeleteBookmarkTarget};
 
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
 #[path = "agent_review/desktop_tests.rs"]

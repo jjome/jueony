@@ -1,7 +1,7 @@
 use super::{WindowState, invalidate};
 use crate::agent_edit_controller::{ReviewApplication, ReviewDecision};
 use crate::agent_review::{
-    AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget,
+    AddBookmarkCall, AgentReviewText, AgentToolCall, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
 };
 use crate::model_dialog::confirm_agent_edit;
@@ -61,6 +61,11 @@ impl WindowState {
 
     pub(super) fn review_agent_bookmark_rename(&self, hwnd: HWND, target: RenameBookmarkTarget, calls: Vec<RenameBookmarkCall>) {
         let staged = self.model_session.prepare_bookmark_rename(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
+    pub(super) fn review_agent_bookmark_delete(&self, hwnd: HWND, target: DeleteBookmarkTarget, calls: Vec<DeleteBookmarkCall>) {
+        let staged = self.model_session.prepare_bookmark_delete(&self.preview.borrow(), target, calls);
         self.confirm_staged_agent_review(hwnd, staged);
     }
 

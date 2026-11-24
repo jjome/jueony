@@ -1,5 +1,6 @@
 use ::rhwp::model::{
     document::Section,
+    paragraph::Paragraph,
     raw_provenance::{record_digest, section_model_digest},
     table::{Table, TablePageBreak},
 };
@@ -11,16 +12,8 @@ use super::{body_table, EngineDocument};
 use crate::{CellParagraph, EditDocumentError, TableAddress, TableStructureError};
 
 impl EngineDocument {
-    pub(crate) fn replace_merged_primary_paragraph(
-        &mut self, target: CellParagraph, original: &str, replacement: &str,
-    ) -> Result<(), EditDocumentError> {
-        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
-        if original == replacement || original.is_empty() || replacement.is_empty()
-            || [original, replacement].into_iter().any(|text| text.chars().count() > 4000
-                || text.chars().any(char::is_control))
-        {
-            return Err(InvalidRange);
-        }
+    fn merged_primary_source(&self, target: CellParagraph) -> Result<(&Table, usize, &Paragraph, u32), EditDocumentError> {
+        use EditDocumentError::{InvalidRange, UnsupportedContent};
         let address = target.table;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
         if !simple_table_anchor(&self.core, address) || table.caption.is_some() || table.repeat_header
@@ -36,15 +29,33 @@ impl EngineDocument {
             && cell.field_name.is_none() && cell.text_direction == 0)
             .ok_or(UnsupportedContent)?;
         let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
-        if source.text != original {
-            return Err(InvalidRange);
-        }
-        if cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
+        if !valid_merged_paragraph_text(&source.text)
+            || cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
             || super::has_unmapped_annotations(paragraph))
             || source.char_shapes.is_empty()
             || source.char_shapes.iter().any(|shape| shape.char_shape_id != source.char_shapes[0].char_shape_id)
         {
             return Err(UnsupportedContent);
+        }
+        let page = grid_page(&self.core, address, table)?.ok_or(UnsupportedContent)?;
+        Ok((table, index, source, page))
+    }
+
+    pub(crate) fn merged_primary_paragraph(&self, target: CellParagraph) -> Result<&str, EditDocumentError> {
+        self.merged_primary_source(target).map(|(_, _, source, _)| source.text.as_str())
+    }
+
+    pub(crate) fn replace_merged_primary_paragraph(
+        &mut self, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange};
+        if original == replacement || !valid_merged_paragraph_text(replacement) {
+            return Err(InvalidRange);
+        }
+        let address = target.table;
+        let (table, index, source, original_page) = self.merged_primary_source(target)?;
+        if source.text != original {
+            return Err(InvalidRange);
         }
         let mut expected = table.clone();
         let paragraph = &mut expected.cells[index].paragraphs[target.paragraph];
@@ -53,7 +64,6 @@ impl EngineDocument {
             return Err(EditFailed);
         }
         paragraph.insert_text_at(0, replacement);
-        let original_page = grid_page(&self.core, address, table)?.ok_or(UnsupportedContent)?;
         self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
             let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
             core.delete_text_in_cell_native(section, host, control, index, target.paragraph, 0, count)
@@ -186,6 +196,10 @@ impl EngineDocument {
         take_table(&mut expected_section, address).ok_or(TableNotFound)?;
         Ok((expected_table, reflow_end, expected_section))
     }
+}
+
+fn valid_merged_paragraph_text(text: &str) -> bool {
+    !text.is_empty() && text.chars().count() <= 4000 && !text.chars().any(char::is_control)
 }
 
 pub(super) fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (last_row, last_col): (u16, u16)) {

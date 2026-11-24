@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use crate::agent_review::{
-    AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkReview, BookmarkTarget,
+    AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
     RenameBookmarkCall, RenameBookmarkTarget, WindowAgentReview,
 };
 use crate::model_session::{ModelSession, PendingDocumentEdit};
@@ -44,23 +44,32 @@ impl ModelSession {
     pub(crate) fn prepare_bookmark_review(
         &self, preview: &Preview, target: BookmarkTarget, calls: Vec<AddBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.prepare_bookmark(|| preview.propose_agent_bookmark(target, calls))
+        self.prepare_bookmark(|| preview.propose_agent_bookmark(target, calls)
+            .map(|(review, text)| (PendingDocumentEdit::Bookmark(review), text)))
     }
 
     pub(crate) fn prepare_bookmark_rename(
         &self, preview: &Preview, target: RenameBookmarkTarget, calls: Vec<RenameBookmarkCall>,
     ) -> Result<(usize, AgentReviewText), String> {
-        self.prepare_bookmark(|| preview.propose_agent_bookmark_rename(target, calls))
+        self.prepare_bookmark(|| preview.propose_agent_bookmark_rename(target, calls)
+            .map(|(review, text)| (PendingDocumentEdit::Bookmark(review), text)))
+    }
+
+    pub(crate) fn prepare_bookmark_delete(
+        &self, preview: &Preview, target: DeleteBookmarkTarget, calls: Vec<DeleteBookmarkCall>,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.prepare_bookmark(|| preview.propose_agent_bookmark_delete(target, calls)
+            .map(|(review, text)| (PendingDocumentEdit::DeleteBookmark(review), text)))
     }
 
     fn prepare_bookmark(
-        &self, propose: impl FnOnce() -> Result<(BookmarkReview, AgentReviewText), String>,
+        &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
         if self.has_request() || self.has_review() {
             return Err("이미 진행 중인 AI 요청이 있습니다.".into());
         }
         let (review, comparison) = propose()?;
-        let id = self.stage_review(PendingDocumentEdit::Bookmark(review)).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
+        let id = self.stage_review(review).ok_or("AI 검토 요청을 시작할 수 없습니다.")?;
         Ok((id, comparison))
     }
 
@@ -99,6 +108,8 @@ impl ModelSession {
         let result = match review {
             PendingDocumentEdit::ReplaceBody(review) => preview.apply_agent_tool_review(review).map_err(|error| error.to_string()),
             PendingDocumentEdit::Bookmark(review) => preview.apply_agent_bookmark(review.approve()).map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
+                .map(|()| true).map_err(|error| error.to_string()),
         };
         match result {
             Ok(true) => ReviewApplication::Changed,

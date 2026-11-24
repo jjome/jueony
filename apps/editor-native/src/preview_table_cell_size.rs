@@ -1,5 +1,12 @@
 use super::*;
 
+pub(crate) struct MergedParagraphTarget {
+    editor: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    selection: CellParagraph,
+}
+
 pub(crate) struct TableCellTarget {
     editor: Arc<()>,
     version: DocumentVersion,
@@ -11,6 +18,45 @@ pub(crate) struct TableCellTarget {
 }
 
 impl Preview {
+    pub(crate) fn merged_paragraph_target(&self) -> Option<MergedParagraphTarget> {
+        Some(MergedParagraphTarget {
+            editor: self.editor.review_identity(),
+            version: self.version,
+            page: self.page()?.index,
+            selection: self.selected_merged_cell()?,
+        })
+    }
+
+    fn verify_merged_paragraph_target(&self, target: &MergedParagraphTarget) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
+            || self.version != target.version || self.page().map(|page| page.index) != Some(target.page)
+            || self.selected_merged_cell() != Some(target.selection)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn merged_paragraph_original(&self, target: &MergedParagraphTarget, paragraph: usize) -> Result<&str, DocumentError> {
+        self.verify_merged_paragraph_target(target)?;
+        self.editor.merged_primary_paragraph(self.version, CellParagraph { paragraph, ..target.selection })
+    }
+
+    pub(crate) fn apply_merged_paragraph(
+        &mut self, target: &MergedParagraphTarget, paragraph: usize, original: &str, replacement: &str,
+    ) -> Result<bool, DocumentError> {
+        self.verify_merged_paragraph_target(target)?;
+        if original == replacement {
+            return Ok(false);
+        }
+        let cell = CellParagraph { paragraph, ..target.selection };
+        let version = self.editor.replace_merged_primary_paragraph(self.version, cell, original, replacement)?;
+        let caret = TextPosition { paragraph: cell.table.anchor, byte: 0 };
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        self.merged_cell = Some((version, target.selection));
+        Ok(true)
+    }
+
     fn deletable_table_cell(&self, by_row: bool) -> Option<CellParagraph> {
         let cell = self.single_table_cell_target()?.cell;
         self.editor.can_delete_table_strip(self.version, cell, by_row).then_some(cell)

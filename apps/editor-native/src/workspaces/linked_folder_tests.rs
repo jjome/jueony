@@ -209,3 +209,75 @@ fn junction_to(junction: &Path, target: &Path) {
         .arg(junction).arg(target).output().unwrap();
     assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 }
+
+#[test]
+fn detached_read_denied_root_preserves_acl_and_neighbor_across_restart() {
+    use std::process::Command;
+
+    const PROFILE: &str = "JUEONY_G008_ACL_REOPEN";
+    if let Some(profile) = std::env::var_os(PROFILE) {
+        let store = WorkspaceStore::open(Path::new(&profile)).unwrap();
+        let [owner, neighbor] = store.state().workspaces() else { panic!("expected two workspaces") };
+        assert!(owner.linked_folders().is_empty());
+        let [root] = neighbor.linked_folders() else { panic!("expected one neighbor root") };
+        assert!(root.directory().ends_with("neighbor"));
+        let listing = store.list_folder(neighbor.id(), root.id(), &FolderRelativePath::root()).unwrap();
+        assert_eq!(listing.entries[0].path, relative("neighbor.txt"));
+        return;
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let target = scratch.path().join("denied");
+    let neighbor_path = scratch.path().join("neighbor");
+    for dir in [&profile, &target, &neighbor_path] {
+        fs::create_dir(dir).unwrap();
+    }
+    let source = target.join("source.txt");
+    fs::write(&source, b"synthetic protected source").unwrap();
+    let neighbor_file = neighbor_path.join("neighbor.txt");
+    fs::write(&neighbor_file, b"synthetic neighbor").unwrap();
+
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let owner = workspace(&mut store, "차단 대상");
+    let selected = store.attach_folder(owner, &target).unwrap();
+    let neighbor = workspace(&mut store, "이웃 업무");
+    let neighbor_id = store.attach_folder(neighbor, &neighbor_path).unwrap();
+
+    let identity = Command::new("whoami.exe").args(["/user", "/fo", "csv", "/nh"]).output().unwrap();
+    assert!(identity.status.success());
+    let out = String::from_utf8_lossy(&identity.stdout);
+    let sid = out.trim().rsplit('"').find(|field| field.starts_with("S-1-")).unwrap();
+    let trustee = format!("*{sid}");
+    let acl = |arguments: &[&str]| {
+        let output = Command::new("icacls.exe").arg(&target).args(arguments).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    let original_acl = acl(&[]);
+    acl(&["/deny", &format!("{trustee}:(RD)")]);
+    let restricted_acl = acl(&[]);
+    assert_ne!(restricted_acl, original_acl);
+
+    let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(matches!(store.list_folder(owner, selected, &FolderRelativePath::root()),
+            Err(LinkedFolderError::Io(error)) if error.kind() == io::ErrorKind::PermissionDenied));
+        store.detach_folder(owner, selected).unwrap();
+        assert!(store.state().linked_folder(owner, selected).is_none());
+        assert!(store.state().linked_folder(neighbor, neighbor_id).is_some());
+        let snapshot = fs::read(profile.join("workspaces.json")).unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .arg("detached_read_denied_root_preserves_acl_and_neighbor_across_restart")
+            .env(PROFILE, &profile).output().unwrap();
+        assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+            "{}{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+        assert_eq!(fs::read(profile.join("workspaces.json")).unwrap(), snapshot);
+        assert_eq!(acl(&[]), restricted_acl);
+        assert!(matches!(fs::read_dir(&target), Err(error) if error.kind() == io::ErrorKind::PermissionDenied));
+    }));
+    acl(&["/remove:d", &trustee]);
+    checked.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    assert_eq!(acl(&[]), original_acl);
+    assert_eq!(fs::read(source).unwrap(), b"synthetic protected source");
+    assert_eq!(fs::read(neighbor_file).unwrap(), b"synthetic neighbor");
+}

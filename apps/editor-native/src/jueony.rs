@@ -185,6 +185,17 @@ impl Jueony {
         self.host.paragraph_numbering(version, paragraph)
     }
 
+    pub fn paragraph_outline(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
+        self.host.paragraph_outline(version, paragraph)
+    }
+
+    /// Applies a zero-based level from the stored section outline, or clears the paragraph outline.
+    pub fn set_paragraph_outline(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, level: Option<u8>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_paragraph_outline(version, paragraph, level)
+    }
+
     /// Applies an existing numbering definition to one body paragraph.
     /// Reapplying its current numbering leaves the version unchanged.
     pub fn set_paragraph_numbering(

@@ -187,6 +187,17 @@ impl Host {
         self.editing.paragraph_numbering(self.current_document(version)?, paragraph)
     }
 
+    pub(crate) fn paragraph_outline(&self, version: DocumentVersion, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
+        self.editing.paragraph_outline(self.current_document(version)?, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_outline(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, level: Option<u8>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_paragraph_outline(document, version, paragraph, level)
+    }
+
     pub(crate) fn set_paragraph_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<DocumentVersion, DocumentError> {

@@ -2113,6 +2113,24 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_paragraph_outline(
+        &self,
+    ) -> Result<(Paragraph, jueony_editor_native::ParagraphOutline), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((paragraph, self.editor.paragraph_outline(self.version, paragraph)?))
+    }
+
+    pub(crate) fn apply_paragraph_outline(&mut self, paragraph: Paragraph, level: Option<u8>) -> Result<(), DocumentError> {
+        let updated = self.editor.set_paragraph_outline(self.version, paragraph, level)?;
+        if updated != self.version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
+    }
+
     pub(crate) fn current_paragraph_tabs(
         &self,
     ) -> Result<(DocumentVersion, Paragraph, jueony_editor_native::ParagraphTabs), DocumentError> {

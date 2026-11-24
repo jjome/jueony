@@ -574,6 +574,17 @@ impl DocumentEngine for RhwpWrap {
         }))
     }
 
+    fn paragraph_outline(&self, document: &Document, paragraph: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
+        document.body_paragraph_outline(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_outline(
+        &self, document: &mut Document, paragraph: Paragraph, level: Option<u8>,
+    ) -> Result<bool, DocumentError> {
+        document.set_body_paragraph_outline(body_paragraph(paragraph), level)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn set_paragraph_numbering(
         &self, document: &mut Document, paragraph: Paragraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<bool, DocumentError> {

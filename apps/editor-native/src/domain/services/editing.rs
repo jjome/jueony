@@ -216,6 +216,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_numbering_definition_count(&document.document)
     }
 
+    pub(crate) fn paragraph_outline(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<crate::ParagraphOutline, DocumentError> {
+        self.engine.paragraph_outline(&document.document, paragraph)
+    }
+
+    pub(crate) fn set_paragraph_outline(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, level: Option<u8>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.set_paragraph_outline(doc, paragraph, level).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }

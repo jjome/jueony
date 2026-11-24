@@ -17,7 +17,7 @@ use super::preservation::{
 use super::{EngineDocument, structurally_editable_paragraph};
 use crate::{
     AppliedEdit, BodyParagraph, EditDocumentError, ParagraphAlignment, ParagraphGeometry,
-    ParagraphNumbering, ParagraphTabStop, ParagraphTabs,
+    ParagraphNumbering, ParagraphOutline, ParagraphTabStop, ParagraphTabs,
 };
 
 impl EngineDocument {
@@ -113,6 +113,59 @@ impl EngineDocument {
             Some(_) => return Err(EditDocumentError::InvalidRange),
         };
         self.set_body_paragraph_list(target, head, id, level, before == numbering)
+    }
+
+    fn paragraph_outline_state(&self, target: BodyParagraph) -> Result<(ParagraphOutline, String), EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        let level = match shape.head_type {
+            HeadType::None if shape.numbering_id == 0 && shape.para_level == 0 => None,
+            HeadType::Outline if shape.numbering_id == 0 => Some(shape.para_level),
+            _ => return Err(EditDocumentError::UnsupportedContent),
+        };
+        let state: serde_json::Value = serde_json::from_str(
+            &self.core.get_agent_paragraph_outline_native(target.section, target.paragraph),
+        ).map_err(|_| EditDocumentError::EditFailed)?;
+        let token = state["token"].as_str().ok_or(EditDocumentError::UnsupportedContent)?;
+        let definition_id = state["definitionId"].as_u64().and_then(|id| u16::try_from(id).ok())
+            .ok_or(EditDocumentError::EditFailed)?;
+        let formats = state["levelFormats"].as_array().filter(|formats| formats.len() >= 7)
+            .ok_or(EditDocumentError::EditFailed)?;
+        let mut available_levels = 0;
+        for (index, format) in formats.iter().take(7).enumerate() {
+            if !format.as_str().ok_or(EditDocumentError::EditFailed)?.is_empty() {
+                available_levels |= 1 << index;
+            }
+        }
+        Ok((ParagraphOutline { definition_id, level, available_levels }, token.to_owned()))
+    }
+
+    pub(crate) fn body_paragraph_outline(&self, target: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
+        self.paragraph_outline_state(target).map(|(outline, _)| outline)
+    }
+
+    pub(crate) fn set_body_paragraph_outline(
+        &mut self, target: BodyParagraph, level: Option<u8>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let (current, token) = self.paragraph_outline_state(target)?;
+        if level.is_some_and(|level| !current.supports_level(level)) {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        if level == current.level {
+            return Ok(applied(target, false));
+        }
+        let enabled = level.is_some();
+        let level = level.unwrap_or(0);
+        let mods = ParaShapeMods {
+            head_type: Some(if enabled { HeadType::Outline } else { HeadType::None }),
+            numbering_id: Some(0),
+            para_level: Some(level),
+            ..ParaShapeMods::default()
+        };
+        let request = serde_json::json!({"token": token, "enabled": enabled, "level": level}).to_string();
+        self.apply_body_paragraph_shape_with(target, &mods, None, |core| {
+            core.set_agent_paragraph_outline_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+        })
     }
 
     pub(crate) fn body_paragraph_bullet(&self, target: BodyParagraph) -> Result<Option<u16>, EditDocumentError> {
@@ -973,6 +1026,32 @@ mod tests {
             corrupt.split_paragraph(point).unwrap();
             assert_eq!(corrupt.body_paragraph_style(other), Ok(first));
         }
+    }
+
+    #[test]
+    fn section_outline_level_keeps_stored_definition_in_both_formats() {
+        let mut document = EngineDocument::create(crate::NewDocument::default()).unwrap();
+        document.replace_text(crate::TextRange { paragraph: BODY, bytes: 0..0 }, "한🙂글").unwrap();
+        let initial = document.body_paragraph_outline(BODY).unwrap();
+        assert!(initial.definition_id > 0 && initial.supports_level(1));
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let before = doc.body_paragraph_outline(BODY).unwrap();
+            assert_eq!(before, initial);
+            assert_eq!(doc.set_body_paragraph_outline(BODY, Some(7)), Err(EditDocumentError::InvalidRange));
+            assert!(doc.set_body_paragraph_outline(BODY, Some(1)).unwrap().changed);
+            assert!(!doc.set_body_paragraph_outline(BODY, Some(1)).unwrap().changed);
+            let mut again = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            assert_eq!(again.body_paragraph_outline(BODY).unwrap().definition_id, before.definition_id);
+            assert_eq!(again.body_paragraph_outline(BODY).unwrap().level, Some(1));
+            assert!(again.set_body_paragraph_outline(BODY, None).unwrap().changed);
+            let mut reopened = EngineDocument::open(&again.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_outline(BODY), Ok(before));
+            reopened.set_body_paragraph_numbering(BODY, Some(ParagraphNumbering { definition_id: 1, level: 0 })).unwrap();
+            assert_eq!(reopened.set_body_paragraph_outline(BODY, Some(1)), Err(EditDocumentError::UnsupportedContent));
+        }
+        document.core.document_mut().sections[0].section_def.outline_numbering_id = 0;
+        assert_eq!(document.set_body_paragraph_outline(BODY, Some(1)), Err(EditDocumentError::UnsupportedContent));
     }
 
     #[test]

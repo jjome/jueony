@@ -150,6 +150,20 @@ pub struct ParagraphNumbering {
     pub level: u8,
 }
 
+/// Outline levels are zero-based and use the stored definition of the paragraph's section.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphOutline {
+    pub definition_id: u16,
+    pub level: Option<u8>,
+    available_levels: u8,
+}
+
+impl ParagraphOutline {
+    pub fn supports_level(self, level: u8) -> bool {
+        level < 7 && self.available_levels & (1 << level) != 0
+    }
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -1336,6 +1350,16 @@ impl Document {
 
     pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
         self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn body_paragraph_outline(&self, paragraph: BodyParagraph) -> Result<ParagraphOutline, EditDocumentError> {
+        self.inner.body_paragraph_outline(paragraph)
+    }
+
+    pub fn set_body_paragraph_outline(
+        &mut self, paragraph: BodyParagraph, level: Option<u8>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_outline(paragraph, level)
     }
 
     pub fn set_body_paragraph_numbering(

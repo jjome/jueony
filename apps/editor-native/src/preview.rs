@@ -773,6 +773,32 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn body_memo_at_caret(
+        &self,
+    ) -> Result<Option<(DocumentVersion, jueony_editor_native::memo_editing::BodyMemo)>, DocumentError> {
+        let (version, caret) = self.body_insertion()?;
+        let mut matches = self.editor.body_memos(version)?.into_iter().filter(|memo| memo.position == caret);
+        let target = matches.next();
+        if matches.next().is_some() {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok(target.map(|memo| (version, memo)))
+    }
+
+    pub(crate) fn update_body_memo(
+        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo, text: &str,
+    ) -> Result<bool, DocumentError> {
+        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.update_body_memo(version, memo.address, text)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
+        Ok(true)
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

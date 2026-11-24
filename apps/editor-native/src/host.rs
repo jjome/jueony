@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -389,6 +390,22 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.delete_body_bookmark(document, version, address)
+    }
+
+    pub(crate) fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
+        self.editing.body_memos(self.current_document(version)?)
+    }
+
+    pub(crate) fn update_body_memo(
+        &mut self, version: DocumentVersion, address: BodyMemoAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.update_body_memo(document, version, address, text)
+    }
+
+    pub(crate) fn delete_body_memo(&mut self, version: DocumentVersion, address: BodyMemoAddress) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_body_memo(document, version, address)
     }
 
     pub(crate) fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

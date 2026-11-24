@@ -939,6 +939,38 @@ document_error!(BodyBookmarkError,
     BodyBookmarkError::RecoveryFailed => "Could not restore the bookmark after a failed edit",
 );
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyMemoAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub field_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyMemo {
+    pub address: BodyMemoAddress,
+    pub position: TextPosition,
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyMemoError {
+    NotFound,
+    InvalidText,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+document_error!(BodyMemoError,
+    BodyMemoError::NotFound => "Body point memo not found",
+    BodyMemoError::InvalidText => "Invalid memo text",
+    BodyMemoError::UnsupportedContent => "This memo requires a different edit",
+    BodyMemoError::UpdateFailed => "Could not apply and verify the memo edit",
+    BodyMemoError::RecoveryFailed => "Could not restore the memo after a failed edit",
+);
+
 document_error!(HeaderFooterError,
     HeaderFooterError::PageNotFound => "Page not found",
     HeaderFooterError::SectionNotFound => "Section not found",
@@ -1123,6 +1155,18 @@ impl Document {
 
     pub fn delete_body_bookmark(&mut self, address: BodyBookmarkAddress) -> Result<(), BodyBookmarkError> {
         self.inner.delete_body_bookmark(address)
+    }
+
+    pub fn body_memos(&self) -> Result<Vec<BodyMemo>, BodyMemoError> {
+        self.inner.body_memos()
+    }
+
+    pub fn update_body_memo(&mut self, address: BodyMemoAddress, text: &str) -> Result<bool, BodyMemoError> {
+        self.inner.update_body_memo(address, text)
+    }
+
+    pub fn delete_body_memo(&mut self, address: BodyMemoAddress) -> Result<(), BodyMemoError> {
+        self.inner.delete_body_memo(address)
     }
 
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.

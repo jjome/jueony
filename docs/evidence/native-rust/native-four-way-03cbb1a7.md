@@ -44,3 +44,5 @@ $common = '--release','--offline','--locked','--target','x86_64-pc-windows-gnu',
 로그는 각각 `release.log`, `cargo-all.log`이며 종료 코드는 `cargo-status.log`에 기록한다.
 
 정규 릴리스 빌드는 종료 0이었다. 일반 제품 바이너리 세 개(`jueony-editor-native.exe`, `jueony-doc.exe`, `jueony-workspace.exe`)가 생성됐다. `release.log` SHA-256은 `0170f7293d89759116b2cb65c110fcf6bc742f66cadcce368e00c518d5ea8062`다.
+
+전체 오프라인 Cargo는 종료 0이었다. 54개 타깃에서 414건 통과, 0건 실패, 27건 기본 제외다. 타깃별 최종 요약만 집계했고 자식 프로세스의 중간 요약은 제외했다. `cargo-all.log` SHA-256은 `12cb93cb82af10757e8605db99a7c30079c2c72996a5c2c0d026c338a8cf6983`다. 타깃별 집계는 `cargo-targets.json`이다.

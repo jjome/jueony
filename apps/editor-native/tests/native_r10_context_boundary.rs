@@ -3,6 +3,8 @@
 
 #[path = "../src/agent_review.rs"]
 mod agent_review;
+#[path = "../src/document_tabs.rs"]
+mod document_tabs;
 #[path = "../src/chat_record.rs"]
 mod chat_record;
 #[path = "../src/model_job.rs"]
@@ -276,7 +278,11 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
     }).unwrap().version;
     for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
         let bytes = editor.encode_document(seeded, format).unwrap();
-        let version = editor.open_document(&bytes).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+        let source = scratch.path().join(format!("original.{extension}"));
+        fs::write(&source, &bytes).unwrap();
+        let version = editor.open_file(source.clone()).unwrap();
 
         let baseline = editor.encode_document(version, format).unwrap();
         let selected = TextRange { paragraph: PARAGRAPH, bytes: 0..approved.len() };
@@ -350,6 +356,60 @@ fn n030_initial_request_and_followup_respect_the_approved_span() {
         session.cancel_review();
         assert!(session.take_review(id).is_none());
         assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
-        println!("{format:?}: exact 4,000-scalar wire and adjacent insertion coverage verified");
+        // A separate approval grants only the middle scalar, with both neighbors read.
+        let short = TextRange { paragraph: PARAGRAPH, bytes: "동".len().."동일".len() };
+        let outside = TextRange { paragraph: PARAGRAPH, bytes: 0.."동일한".len() };
+        let same_in_other_section = TextRange { paragraph: second, bytes: short.bytes.clone() };
+        let mut short_context = ApprovedDocumentContext::from_user_approval(&editor, version, vec![short.clone()]).unwrap();
+        assert_eq!(short_context.read(&editor, PARAGRAPH, 0, 3).unwrap().text, "동일한");
+        assert_eq!(short_context.check_edit(&editor, &short), Ok(()));
+        assert_eq!(short_context.check_edit(&editor, &outside), Err(ContextError::OutsideEditScope));
+        assert_eq!(short_context.check_edit(&editor, &same_in_other_section), Err(ContextError::OutsideEditScope));
+        let original_first = editor.paragraph(version, PARAGRAPH).unwrap().to_owned();
+        let original_second = editor.paragraph(version, second).unwrap().to_owned();
+        let mut expected = original_first.clone();
+        expected.replace_range(short.bytes.clone(), "SYNTHETIC_CHANGE");
+
+        let confirm_short_review = |editor: &Jueony| {
+            let mut review = WindowAgentReview::capture(editor, version, short.clone(), None).unwrap();
+            let prompt = format!("Rewrite only this selected span:\n{}", review.selected_text());
+            let reply = request(&prompt, &|payload, _| {
+                assert_eq!(payload["input"], "Rewrite only this selected span:\n일");
+            });
+            let comparison = review.receive_openai_response(&reply, &cancel).unwrap();
+            assert_eq!(comparison.changed, 1);
+            assert!(comparison.before.contains("구역 1 · 문단 1"));
+            assert!(comparison.before.ends_with("\r\n일"));
+            let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
+            assert!(session.take_review(id).is_none());
+            session.confirm_review(id).unwrap().unwrap();
+            let PendingDocumentEdit::ReplaceBody(approved) = session.take_review(id).unwrap()
+            else { panic!("body review") };
+            assert!(session.take_review(id).is_none());
+            approved
+        };
+        for denied in [same_in_other_section, outside] {
+            let wrong_target = confirm_short_review(&editor);
+            assert!(wrong_target.apply(&mut editor, version, Some(denied), format, 0, preview::validate_page).is_err());
+            assert_eq!(editor.encode_document(version, format).unwrap(), baseline);
+        }
+
+        let approved_edit = confirm_short_review(&editor);
+        let (receipt, _) = approved_edit.apply(&mut editor, version, Some(short), format, 0, preview::validate_page).unwrap();
+        assert_eq!(receipt.version.revision, version.revision + 1);
+        assert_eq!(editor.paragraph(receipt.version, PARAGRAPH), Ok(expected.as_str()));
+        assert_eq!(editor.paragraph(receipt.version, second), Ok(original_second.as_str()));
+        let copy = scratch.path().join(format!("reviewed.{extension}"));
+        editor.save_new_file(receipt.version, copy.clone()).unwrap();
+        let mut reopened = open();
+        let saved = reopened.open_file(copy).unwrap();
+        assert_eq!(reopened.paragraph(saved, PARAGRAPH), Ok(expected.as_str()));
+        assert_eq!(reopened.paragraph(saved, second), Ok(original_second.as_str()));
+        assert_eq!(reopened.cell_paragraph(saved, cell), Ok(PROTECTED));
+        assert_eq!(fs::read(source).unwrap(), bytes);
+        let undone = editor.undo(receipt.version).unwrap();
+        assert_eq!(editor.encode_document(undone, format).unwrap(), baseline);
+        assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+        println!("{format:?}: scoped approval, atomic apply, copy readback and one Undo verified");
     }
 }

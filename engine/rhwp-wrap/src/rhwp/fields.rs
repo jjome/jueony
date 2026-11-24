@@ -14,59 +14,92 @@ use super::{
 };
 use crate::{BodyField, BodyFieldAddress, BodyFieldError, BodyParagraph, EditDocumentError, TextRange};
 
-fn has_unrepresentable_parameters(paragraphs: &[Paragraph]) -> bool {
-    paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| match control {
-        Control::Field(field) => field.parameters.items.iter().any(|item| {
-            let name = match item {
-                Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }
-                | Parameter::Float { name, .. } | Parameter::String { name, .. } => name,
-                Parameter::List(list) => &list.name,
-            };
-            // HWP CTRL_DATA has no slots for the other HWPX field parameters.
-            !matches!(name.as_deref(), Some("Command" | "Number"))
-        }) || has_unrepresentable_parameters(&field.memo_paragraphs),
-        Control::Table(table) => caption_has_parameters(table.caption.as_ref())
-            || table.cells.iter().any(|cell| has_unrepresentable_parameters(&cell.paragraphs)),
-        Control::Shape(shape) => shape_has_parameters(shape),
-        Control::Picture(picture) => caption_has_parameters(picture.caption.as_ref()),
-        Control::Header(header) => has_unrepresentable_parameters(&header.paragraphs),
-        Control::Footer(footer) => has_unrepresentable_parameters(&footer.paragraphs),
-        Control::Footnote(note) => has_unrepresentable_parameters(&note.paragraphs),
-        Control::Endnote(note) => has_unrepresentable_parameters(&note.paragraphs),
-        Control::HiddenComment(comment) => has_unrepresentable_parameters(&comment.paragraphs),
-        Control::SectionDef(section) => section.master_pages.iter()
-            .any(|page| has_unrepresentable_parameters(&page.paragraphs)),
-        _ => false,
+fn has_unrepresentable_parameters(control: &Control) -> bool {
+    let Control::Field(field) = control else { return false };
+    field.parameters.items.iter().any(|item| {
+        let name = match item {
+            Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }
+            | Parameter::Float { name, .. } | Parameter::String { name, .. } => name,
+            Parameter::List(list) => &list.name,
+        };
+        // HWP CTRL_DATA has no slots for the other HWPX field parameters.
+        !matches!(name.as_deref(), Some("Command" | "Number"))
     })
 }
 
-fn caption_has_parameters(caption: Option<&Caption>) -> bool {
-    caption.is_some_and(|caption| has_unrepresentable_parameters(&caption.paragraphs))
+#[derive(Clone, Copy)]
+struct StoryCheck {
+    control: fn(&Control) -> bool,
+    shape: fn(&ShapeObject) -> bool,
 }
 
-fn shape_has_parameters(shape: &ShapeObject) -> bool {
-    let special_caption = match shape {
-        ShapeObject::Group(group) => return caption_has_parameters(group.caption.as_ref())
-            || group.children.iter().any(shape_has_parameters),
-        ShapeObject::Picture(picture) => return caption_has_parameters(picture.caption.as_ref()),
-        ShapeObject::Chart(chart) => chart.caption.as_ref(),
-        ShapeObject::Ole(ole) => ole.caption.as_ref(),
-        _ => None,
-    };
-    caption_has_parameters(special_caption) || shape.drawing().is_some_and(|drawing| {
-        caption_has_parameters(drawing.caption.as_ref()) || drawing.text_box.as_ref()
-            .is_some_and(|text_box| has_unrepresentable_parameters(&text_box.paragraphs))
-    })
+impl StoryCheck {
+    fn paragraphs(self, paragraphs: &[Paragraph]) -> bool {
+        paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| {
+            (self.control)(control) || match control {
+                Control::Field(field) => self.paragraphs(&field.memo_paragraphs),
+                Control::Table(table) => self.caption(table.caption.as_ref())
+                    || table.cells.iter().any(|cell| self.paragraphs(&cell.paragraphs)),
+                Control::Shape(shape) => self.shape(shape),
+                Control::Picture(picture) => self.caption(picture.caption.as_ref()),
+                Control::Header(header) => self.paragraphs(&header.paragraphs),
+                Control::Footer(footer) => self.paragraphs(&footer.paragraphs),
+                Control::Footnote(note) => self.paragraphs(&note.paragraphs),
+                Control::Endnote(note) => self.paragraphs(&note.paragraphs),
+                Control::HiddenComment(comment) => self.paragraphs(&comment.paragraphs),
+                Control::SectionDef(section) => section.master_pages.iter()
+                    .any(|page| self.paragraphs(&page.paragraphs)),
+                _ => false,
+            }
+        })
+    }
+
+    fn caption(self, caption: Option<&Caption>) -> bool {
+        caption.is_some_and(|caption| self.paragraphs(&caption.paragraphs))
+    }
+
+    fn shape(self, shape: &ShapeObject) -> bool {
+        if (self.shape)(shape) {
+            return true;
+        }
+        let special_caption = match shape {
+            ShapeObject::Group(group) => return self.caption(group.caption.as_ref())
+                || group.children.iter().any(|shape| self.shape(shape)),
+            ShapeObject::Picture(picture) => return self.caption(picture.caption.as_ref()),
+            ShapeObject::Chart(chart) => chart.caption.as_ref(),
+            ShapeObject::Ole(ole) => ole.caption.as_ref(),
+            _ => None,
+        };
+        self.caption(special_caption) || shape.drawing().is_some_and(|drawing| {
+            self.caption(drawing.caption.as_ref()) || drawing.text_box.as_ref()
+                .is_some_and(|text_box| self.paragraphs(&text_box.paragraphs))
+        })
+    }
+
+    fn document(self, document: &EngineDocument) -> bool {
+        document.core.document().sections.iter().any(|section| {
+            self.paragraphs(&section.paragraphs)
+                || section.section_def.master_pages.iter().any(|page| self.paragraphs(&page.paragraphs))
+        })
+    }
 }
 
 impl EngineDocument {
     pub(super) fn has_unrepresentable_hwp_field_parameters(&self) -> bool {
-        self.core.document().sections.iter().any(|section| {
-            has_unrepresentable_parameters(&section.paragraphs)
-                || section.section_def.master_pages.iter().any(|page| has_unrepresentable_parameters(&page.paragraphs))
-        })
+        StoryCheck { control: has_unrepresentable_parameters, shape: |_| false }.document(self)
     }
 
+    pub(super) fn has_reserved_textbox_alignment(&self) -> bool {
+        // HWPX has no vertAlign value for the reserved HWP LIST_HEADER code.
+        StoryCheck {
+            control: |_| false,
+            shape: |shape| shape.drawing().and_then(|drawing| drawing.text_box.as_ref())
+                .is_some_and(|text_box| ((text_box.list_attr >> 5) & 3) == 3),
+        }.document(self)
+    }
+}
+
+impl EngineDocument {
     pub(crate) fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         let mut fields = Vec::new();
         for (section, value) in self.core.document().sections.iter().enumerate() {
@@ -234,6 +267,40 @@ fn field_stream_offsets(text: &str, leading_controls: usize, start: usize, end: 
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn reserved_hwp_textbox_alignment_rejects_only_cross_format_save() {
+        use crate::{DocumentFormat, EncodeDocumentError, open_document};
+        let source = include_bytes!("../../../../apps/editor-native/tests/fixtures/textbox-reserved-alignment.hwp");
+        let mut document = open_document(source).unwrap();
+        assert_eq!(document.encode(DocumentFormat::Hwpx), Err(EncodeDocumentError::ContentLoss));
+        let encoded = document.encode(DocumentFormat::Hwp).unwrap();
+        let reopened = open_document(&encoded).unwrap();
+        assert!(reopened.inner.has_reserved_textbox_alignment());
+        assert_eq!(reopened.encode(DocumentFormat::Hwpx), Err(EncodeDocumentError::ContentLoss));
+        let control = document.inner.core.document().sections[0].paragraphs[0].controls.iter()
+            .position(|control| matches!(control, Control::Shape(_))).unwrap();
+        let Control::Shape(shape) = &reopened.inner.core.document().sections[0].paragraphs[0].controls[control]
+            else { panic!("text box owner changed") };
+        assert_eq!(shape.drawing().unwrap().text_box.as_ref().unwrap().list_attr, 0x10060);
+        let Control::Shape(shape) = &mut document.inner.core.document_mut().sections[0].paragraphs[0].controls[control]
+            else { panic!("text box owner changed") };
+        shape.drawing_mut().unwrap().text_box.as_mut().unwrap().list_attr = 3 << 5;
+        for alignment in ["Top", "Center", "Bottom"] {
+            document.inner.core.set_shape_properties_native(
+                0, 0, control, &format!(r#"{{"tbVerticalAlign":"{alignment}"}}"#),
+            ).unwrap();
+            assert!(!document.inner.has_reserved_textbox_alignment());
+            let converted = open_document(&document.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+            let roundtrip = open_document(&converted.encode(DocumentFormat::Hwp).unwrap()).unwrap();
+            for copy in [&converted, &roundtrip] {
+                let properties = copy.inner.core.get_shape_properties_native(0, 0, control).unwrap();
+                let properties: serde_json::Value = serde_json::from_str(&properties).unwrap();
+                assert_eq!(properties["tbVerticalAlign"], alignment);
+                assert_eq!(properties["tbVerticalAlignKnown"], true);
+            }
+        }
+    }
 
     #[test]
     fn hwpx_only_field_parameter_refuses_hwp_but_keeps_the_hwpx_copy() {

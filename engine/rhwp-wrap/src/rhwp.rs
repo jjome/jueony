@@ -656,6 +656,7 @@ impl EngineDocument {
                 Some((page_rect(node.bbox), [r, g, b]))
             }),
             index, size, text: Vec::new(), tables: Vec::new(), table_cells: Vec::new(), merged_cells: Vec::new(),
+            paragraph_backgrounds: Vec::new(),
             pictures: Vec::new(),
             equations: Vec::new(),
             text_boxes: Vec::new(),
@@ -776,6 +777,11 @@ impl EngineDocument {
         }
         if format == DocumentFormat::Hwp && self.opened_format == Some(DocumentFormat::Hwpx)
             && self.has_unrepresentable_hwp_field_parameters()
+        {
+            return Err(EncodeDocumentError::ContentLoss);
+        }
+        if format == DocumentFormat::Hwpx && self.opened_format == Some(DocumentFormat::Hwp)
+            && self.has_reserved_textbox_alignment()
         {
             return Err(EncodeDocumentError::ContentLoss);
         }
@@ -1323,6 +1329,22 @@ fn collect_preview(
         }
         RenderNodeType::Body { clip_rect: Some(clip) } => {
             hit_clip = hit_clip.and_then(|bounds| intersect_rects(bounds, page_rect(*clip)));
+        }
+        RenderNodeType::Column(_) if include_content => {
+            if let Some(clip) = hit_clip {
+                for child in &node.children {
+                    let RenderNodeType::Rectangle(rectangle) = &child.node_type else { continue };
+                    if !child.visible || child.editor_only || rectangle.section_index.is_some()
+                        || child.layer.is_some() || rectangle.gradient.is_some()
+                        || rectangle.corner_radius != 0.0 || rectangle.style.stroke_color.is_some()
+                    {
+                        continue;
+                    }
+                    if let (Some(color), Some(bounds)) = (rectangle.style.fill_color, intersect_rects(clip, page_rect(child.bbox))) {
+                        page.paragraph_backgrounds.push((bounds, page_background::rgb(color)));
+                    }
+                }
+            }
         }
         RenderNodeType::MasterPage
         | RenderNodeType::Header

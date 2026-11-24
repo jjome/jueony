@@ -559,6 +559,15 @@ impl DocumentEngine for RhwpWrap {
         document.create_basic_bullet(body_paragraph(paragraph), character).map_err(edit_error)
     }
 
+    fn paragraph_solid_background(&self, doc: &Document, paragraph: Paragraph) -> Result<Option<[u8; 3]>, DocumentError> {
+        doc.body_paragraph_solid_background(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn set_paragraph_solid_background(&self, doc: &mut Document, paragraph: Paragraph, color: [u8; 3]) -> Result<bool, DocumentError> {
+        doc.set_body_paragraph_solid_background(body_paragraph(paragraph), color)
+            .map(|edit| edit.changed).map_err(edit_error)
+    }
+
     fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
         document.paragraph_bullet_declarations()
     }
@@ -1685,6 +1694,7 @@ fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
             gradient_background: page.gradient_background,
             png_background: page.png_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
+            paragraph_backgrounds: page.paragraph_backgrounds.into_iter().map(|(bounds, color)| (page_rect(bounds), color)).collect(),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {
                 text: run.text,

@@ -360,6 +360,13 @@ impl Surface {
                 if let Some(background) = background {
                     background.draw(&self.target);
                 }
+                if let Some(document) = document_page {
+                    for &(bounds, [r, g, b]) in &document.paragraph_backgrounds {
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.FillRectangle(&document_rect(bounds, &page), &self.paper);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {
                     let bounds = document_rect(rectangle.bounds, &page);
                     if let Some([r, g, b]) = rectangle.fill {

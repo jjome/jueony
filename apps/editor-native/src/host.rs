@@ -189,6 +189,17 @@ impl Host {
         Ok(self.editing.basic_numbering_is_supported(self.current_document(version)?, paragraph))
     }
 
+    pub(crate) fn cloneable_basic_numberings(&self, version: DocumentVersion) -> Result<Vec<u16>, DocumentError> {
+        self.editing.cloneable_basic_numberings(self.current_document(version)?)
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.clone_basic_numbering(document, version, paragraph, source, level)
+    }
+
     pub(crate) fn create_basic_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
     ) -> Result<(DocumentVersion, u16), DocumentError> {
@@ -309,6 +320,13 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
+    }
+
+    pub(crate) fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_inline_body(doc, version, range, runs)
     }
 
     pub(crate) fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
@@ -662,6 +680,15 @@ impl Host {
         &self, version: DocumentVersion, cell: CellParagraph,
     ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
         self.editing.table_cell_size(self.current_document(version)?, cell)
+    }
+
+    pub(crate) fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.editing.equal_rows_pending(self.current_document(version)?, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.equalize_rows(doc, version, table, columns, rows)
     }
 
     pub(crate) fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {

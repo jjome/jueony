@@ -1393,6 +1393,16 @@ impl Document {
         self.inner.create_basic_numbering(paragraph, numbering)
     }
 
+    pub fn cloneable_basic_numberings(&self) -> Result<Vec<u16>, EditDocumentError> {
+        self.inner.cloneable_basic_numberings()
+    }
+
+    pub fn clone_basic_numbering(
+        &mut self, paragraph: BodyParagraph, source: u16, level: u8,
+    ) -> Result<u16, EditDocumentError> {
+        self.inner.clone_basic_numbering(paragraph, source, level)
+    }
+
     pub fn basic_numbering_is_supported(&self, paragraph: BodyParagraph) -> bool {
         self.inner.basic_numbering_source(paragraph).is_ok()
     }
@@ -1540,6 +1550,14 @@ impl Document {
         &self, table: TableAddress, cell: (u16, u16),
     ) -> Result<(PageLength, PageLength), EditDocumentError> {
         self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn equal_rows_pending(&self, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, EditDocumentError> {
+        self.inner.equal_rows_pending(table, columns, rows.0, rows.1)
+    }
+
+    pub fn equalize_rows(&mut self, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<(), EditDocumentError> {
+        self.inner.equalize_rows(table, columns, rows.0, rows.1)
     }
 
     pub fn equal_columns_pending(&self, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, EditDocumentError> {
@@ -1823,6 +1841,13 @@ impl Document {
         &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.paste_body(start, end, paragraphs)
+    }
+
+    /// Replace one plain body range with text and explicit weight as a single edit.
+    pub fn paste_inline_body(
+        &mut self, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.paste_inline_body(range, runs)
     }
 
     /// Set weight or slant in a plain body paragraph's UTF-8 range.

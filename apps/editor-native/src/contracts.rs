@@ -182,6 +182,16 @@ pub(crate) trait DocumentEngine {
         false
     }
 
+    fn cloneable_basic_numberings(&self, _: &Self::Document) -> Result<Vec<u16>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn clone_basic_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: u16, _: u8,
+    ) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn create_basic_numbering(
         &self, _: &mut Self::Document, _: Paragraph, _: crate::BasicNumbering,
     ) -> Result<u16, DocumentError> {
@@ -337,6 +347,12 @@ pub(crate) trait DocumentEngine {
     fn paste_body(
         &self, _document: &mut Self::Document, _start: TextPosition, _end: TextPosition,
         _paragraphs: &[&str],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paste_inline_body(
+        &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
     ) -> Result<(TextPosition, bool), DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -531,6 +547,14 @@ pub(crate) trait DocumentEngine {
     fn table_cell_size(
         &self, _document: &Self::Document, _cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equal_rows_pending(&self, _doc: &Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn equalize_rows(&self, _doc: &mut Self::Document, _table: TableAddress, _columns: u16, _rows: (u16, u16)) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

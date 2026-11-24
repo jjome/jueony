@@ -44,27 +44,48 @@ impl Preview {
     }
 
     pub(crate) fn equal_columns_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {
+        self.equal_table_sizes_target(false)
+    }
+
+    pub(crate) fn equal_rows_target(&self) -> Option<(TableCellTarget, u16, (u16, u16))> {
+        self.equal_table_sizes_target(true)
+    }
+
+    fn equal_table_sizes_target(&self, by_rows: bool) -> Option<(TableCellTarget, u16, (u16, u16))> {
         if self.preferred_format() != DocumentFormat::Hwpx {
             return None;
         }
         let (path, location) = self.cell_view_location()?;
         let CellViewLocation::Block { anchor, focus } = location else { return None; };
-        if !path.owners().is_empty() || anchor.row.min(focus.row) != 0 || anchor.column == focus.column {
-            return None;
-        }
-        let rows = anchor.row.max(focus.row).checked_add(1)?;
+        let rows = (anchor.row.min(focus.row), anchor.row.max(focus.row));
         let columns = (anchor.column.min(focus.column), anchor.column.max(focus.column));
-        let cell = CellParagraph { table: path.root(), row: 0, column: columns.0, paragraph: 0 };
-        if !self.editor.equal_columns_pending(self.version, cell.table, rows, columns).ok()? {
+        let (cross, band) = if by_rows { (columns, rows) } else { (rows, columns) };
+        if !path.owners().is_empty() || cross.0 != 0 || band.0 == band.1 {
             return None;
         }
-        Some((self.capture_table_cell_target(self.page()?.index, cell, location), rows, columns))
+        let count = cross.1.checked_add(1)?;
+        let cell = CellParagraph { table: path.root(), row: rows.0, column: columns.0, paragraph: 0 };
+        let pending = if by_rows {
+            self.editor.equal_rows_pending(self.version, cell.table, count, band)
+        } else {
+            self.editor.equal_columns_pending(self.version, cell.table, count, band)
+        };
+        if !pending.ok()? {
+            return None;
+        }
+        Some((self.capture_table_cell_target(self.page()?.index, cell, location), count, band))
     }
 
     pub(crate) fn apply_equal_columns(
         &mut self, (target, rows, columns): (TableCellTarget, u16, (u16, u16)),
     ) -> Result<bool, DocumentError> {
         self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_columns(version, cell.table, rows, columns))
+    }
+
+    pub(crate) fn apply_equal_rows(
+        &mut self, (target, columns, rows): (TableCellTarget, u16, (u16, u16)),
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| editor.equalize_rows(version, cell.table, columns, rows))
     }
 
     pub(crate) fn table_cell_size_target(&self) -> Option<(TableCellTarget, (PageLength, PageLength))> {

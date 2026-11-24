@@ -187,6 +187,17 @@ impl Jueony {
         self.host.basic_numbering_is_supported(version, paragraph)
     }
 
+    pub fn cloneable_basic_numberings(&self, version: DocumentVersion) -> Result<Vec<u16>, DocumentError> {
+        self.host.cloneable_basic_numberings(version)
+    }
+
+    /// Copies a stored basic numbering to a separate definition and applies it in a single edit.
+    pub fn clone_basic_numbering(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        self.host.clone_basic_numbering(version, paragraph, source, level)
+    }
+
     /// Appends a decimal numbering definition and applies it in a single edit.
     pub fn create_basic_numbering(
         &mut self, version: DocumentVersion, paragraph: Paragraph, numbering: crate::BasicNumbering,
@@ -280,6 +291,13 @@ impl Jueony {
         &mut self, version: DocumentVersion, anchor: TextPosition, caret: TextPosition, clipboard: &str,
     ) -> Result<EditReceipt, DocumentError> {
         self.host.paste_body(version, anchor, caret, clipboard)
+    }
+
+    /// Replace one body range with inline text and explicit weight in one history step.
+    pub fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_inline_body(version, range, runs)
     }
 
     pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
@@ -619,6 +637,14 @@ impl Jueony {
     }
 
     /// Resize the selected cell's column and row together on a simple grid.
+    pub fn equal_rows_pending(&self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.host.equal_rows_pending(version, table, columns, rows)
+    }
+
+    pub fn equalize_rows(&mut self, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        self.host.equalize_rows(version, table, columns, rows)
+    }
+
     pub fn equal_columns_pending(&self, version: DocumentVersion, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
         self.host.equal_columns_pending(version, table, rows, columns)
     }

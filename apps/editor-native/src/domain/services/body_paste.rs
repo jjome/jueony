@@ -1,6 +1,22 @@
 use super::*;
 
 impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn paste_inline_body(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange,
+        runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !range.is_valid_in(self.paragraph(document, range.paragraph)?) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (version, caret) = self.record_optional_change(document, |engine, document| {
+            engine.paste_inline_body(document, range, runs)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn body_span_fragments(
         &self, document: &EngineDocument<E>, page: u32, start: TextPosition, end: TextPosition,
     ) -> Result<Vec<crate::CellSearchFragment>, DocumentError> {

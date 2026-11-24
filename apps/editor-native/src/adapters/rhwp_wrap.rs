@@ -582,6 +582,16 @@ impl DocumentEngine for RhwpWrap {
         document.basic_numbering_is_supported(body_paragraph(paragraph))
     }
 
+    fn cloneable_basic_numberings(&self, document: &Document) -> Result<Vec<u16>, DocumentError> {
+        document.cloneable_basic_numberings().map_err(edit_error)
+    }
+
+    fn clone_basic_numbering(
+        &self, document: &mut Document, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<u16, DocumentError> {
+        document.clone_basic_numbering(body_paragraph(paragraph), source, level).map_err(edit_error)
+    }
+
     fn create_basic_numbering(
         &self, document: &mut Document, paragraph: Paragraph, numbering: crate::BasicNumbering,
     ) -> Result<u16, DocumentError> {
@@ -762,6 +772,14 @@ impl DocumentEngine for RhwpWrap {
     ) -> Result<(PageLength, PageLength), DocumentError> {
         document.table_cell_size(engine_table(cell.table), (cell.row, cell.column))
             .map(|(width, height)| (PageLength(width.0), PageLength(height.0))).map_err(edit_error)
+    }
+
+    fn equal_rows_pending(&self, doc: &Document, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        doc.equal_rows_pending(engine_table(table), columns, rows).map_err(edit_error)
+    }
+
+    fn equalize_rows(&self, doc: &mut Document, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<(), DocumentError> {
+        doc.equalize_rows(engine_table(table), columns, rows).map_err(edit_error)
     }
 
     fn equal_columns_pending(&self, doc: &Document, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {
@@ -1122,6 +1140,15 @@ impl DocumentEngine for RhwpWrap {
             paragraph: body_paragraph(at.paragraph), byte: at.byte,
         };
         let edit = document.paste_body(position(start), position(end), paragraphs).map_err(edit_error)?;
+        let changed = edit.changed;
+        Ok((returned_caret(edit)?, changed))
+    }
+
+    fn paste_inline_body(
+        &self, document: &mut Document, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        let edit = document.paste_inline_body(range, runs).map_err(edit_error)?;
         let changed = edit.changed;
         Ok((returned_caret(edit)?, changed))
     }

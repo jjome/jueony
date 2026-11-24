@@ -127,6 +127,147 @@ fn native_paste_rejection_preserves_reverse_selection_in_body_and_cell() {
 
 struct FocusPeer(HWND);
 
+#[test]
+fn native_html_clipboard_replaces_one_body_selection_in_both_formats() {
+    use crate::clipboard::{SYNTHETIC_HTML, synthetic_html};
+    use jueony_editor_native::{DocumentError, FontWeight, TextRange};
+
+    on_test_desktop("HtmlClipboard", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let version = editor.paste_body(blank, at(0, 0), at(0, 0), "한🙂글").unwrap().version;
+        let body = at(0, 0).paragraph;
+        let range = |start, end| TextRange { paragraph: body, bytes: start..end };
+        let runs = [("가", false), ("🚀", true), ("나", false)];
+        let send = |bytes| {
+            SYNTHETIC_HTML.set(Some(bytes));
+            window_tabs_test::shortcut(state, hwnd, VK_V.0, true, false);
+            assert!(SYNTHETIC_HTML.take().is_none());
+        };
+        let key = |key, control, shift| window_tabs_test::shortcut(state, hwnd, key, control, shift);
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(version, format).unwrap();
+            assert_eq!(editor.paste_inline_body(blank, range(3, 7), &runs), Err(DocumentError::StaleVersion));
+            assert_eq!(editor.paste_inline_body(version, range(4, 7), &runs), Err(DocumentError::InvalidRange));
+            assert_eq!(editor.encode_document(version, format).unwrap(), original);
+            let path = scratch.path().join(format!("html.{ext}"));
+            std::fs::write(&path, &original).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(hwnd);
+            window.draw_initial_frame().unwrap();
+            key(VK_RIGHT.0, false, false);
+            key(VK_RIGHT.0, false, false);
+            key(VK_LEFT.0, false, true);
+            let snapshot = || {
+                let preview = state.preview.borrow();
+                let text = preview.text_snapshot().unwrap();
+                (text.text.to_owned(), text.caret, text.anchor, text.version)
+            };
+            let before = snapshot();
+            assert_eq!((before.0.as_str(), before.1, before.2), ("한🙂글", 3, Some(7)));
+            for payload in [
+                synthetic_html("<b>잘린"),
+                synthetic_html("<table><tr><td>거절</td></tr></table>"),
+                vec![0; 256 * 1024 + 1],
+            ] {
+                send(payload);
+                assert_eq!(snapshot(), before);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+                state.paint(hwnd);
+                assert_eq!(state.paint_error.get(), None);
+            }
+            key(VK_Z.0, true, false);
+            assert_eq!(snapshot(), before);
+            send(synthetic_html("<p>가<strong>🚀</strong><script src='https://invalid.example/'>bad()</script><img src='https://invalid.example/img'/>나</p>"));
+            let after = snapshot();
+            assert_eq!((after.0.as_str(), after.1, after.2), ("한가🚀나글", 13, None));
+            assert_eq!(after.3.revision, before.3.revision + 1);
+            let mut reopened = open();
+            let check_saved = |reopened: &mut Jueony, expected, offsets: &[(usize, FontWeight)]| {
+                assert_saved(&window, reopened, &path, &[expected]);
+                let version = reopened.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                for &(offset, weight) in offsets {
+                    assert_eq!(reopened.body_character_format_at(version, at(0, offset)).unwrap().weight, weight);
+                }
+            };
+            let expected = [(0, FontWeight::Regular), (3, FontWeight::Regular), (6, FontWeight::Bold),
+                (10, FontWeight::Regular), (13, FontWeight::Regular)];
+            check_saved(&mut reopened, "한가🚀나글", &expected);
+            key(VK_Z.0, true, false);
+            check_saved(&mut reopened, "한🙂글", &[(3, FontWeight::Regular)]);
+            key(VK_Z.0, true, false);
+            assert_eq!(snapshot().0, "한🙂글");
+            key(VK_Y.0, true, false);
+            check_saved(&mut reopened, "한가🚀나글", &expected);
+            println!("{ext}: HTML fragment rejected before edit or replaced reverse selection with bold; Undo/Redo and reopen verified");
+        }
+    });
+}
+
+#[test]
+fn native_html_clipboard_preserves_unsupported_cell_and_body_span() {
+    use crate::clipboard::{SYNTHETIC_HTML, synthetic_html};
+    use jueony_editor_native::DocumentSourceLocation;
+
+    on_test_desktop("HtmlClipboardTargets", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let body = editor.paste_body(blank, at(0, 0), at(0, 0), "앞🙂\n뒤").unwrap().version;
+        let table = editor.open_document(include_bytes!("../tests/fixtures/nested-cell-search.hwpx")).unwrap();
+        let cell = editor.source_locations(table).unwrap().find_map(|source| match source {
+            DocumentSourceLocation::Cell(cell) if cell.column == 2 => Some(cell),
+            _ => None,
+        }).unwrap();
+        let key = |key, control, shift| window_tabs_test::shortcut(state, hwnd, key, control, shift);
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            for (version, in_cell) in [(table, true), (body, false)] {
+                let path = scratch.path().join(format!("unsupported-{in_cell}.{ext}"));
+                let original = editor.encode_document(version, format).unwrap();
+                std::fs::write(&path, &original).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                focus(hwnd);
+                window.draw_initial_frame().unwrap();
+                if in_cell {
+                    window_tabs_test::click_table_cell(&window, cell.row, cell.column, false);
+                } else {
+                    for _ in 0..3 { key(VK_RIGHT.0, false, true); }
+                }
+                let current = || {
+                    let preview = state.preview.borrow();
+                    let snap = preview.text_snapshot().unwrap();
+                    (snap.paragraph, snap.text.to_owned(), snap.caret, snap.anchor, snap.version,
+                        preview.body_span_fragments().to_vec())
+                };
+                let before = current();
+                if in_cell {
+                    assert_eq!(before.0, DocumentSourceLocation::Cell(cell));
+                } else {
+                    assert_eq!(before.0, DocumentSourceLocation::Body(at(1, 0).paragraph));
+                    assert!(!before.5.is_empty());
+                }
+                SYNTHETIC_HTML.set(Some(synthetic_html("<b>바뀌면 안 됨</b>")));
+                key(VK_V.0, true, false);
+                assert!(SYNTHETIC_HTML.take().is_none());
+                assert_eq!(current(), before);
+                key(VK_Z.0, true, false);
+                assert_eq!(current(), before);
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+        }
+    });
+}
+
 impl Drop for FocusPeer {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.0) };

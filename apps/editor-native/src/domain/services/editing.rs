@@ -220,6 +220,21 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.basic_numbering_is_supported(&document.document, paragraph)
     }
 
+    pub(crate) fn cloneable_basic_numberings(&self, document: &EngineDocument<E>) -> Result<Vec<u16>, DocumentError> {
+        self.engine.cloneable_basic_numberings(&document.document)
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, source: u16, level: u8,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.clone_basic_numbering(doc, paragraph, source, level).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn create_basic_numbering(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph,
         numbering: crate::BasicNumbering,
@@ -970,6 +985,21 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &EngineDocument<E>, cell: CellParagraph,
     ) -> Result<(PageLength, PageLength), DocumentError> {
         self.engine.table_cell_size(&document.document, cell)
+    }
+
+    pub(crate) fn equal_rows_pending(&self, doc: &EngineDocument<E>, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<bool, DocumentError> {
+        self.engine.equal_rows_pending(&doc.document, table, columns, rows)
+    }
+
+    pub(crate) fn equalize_rows(&self, doc: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, columns: u16, rows: (u16, u16)) -> Result<DocumentVersion, DocumentError> {
+        if doc.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if !self.equal_rows_pending(doc, table, columns, rows)? {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(doc, |engine, doc| engine.equalize_rows(doc, table, columns, rows))?;
+        Ok(version)
     }
 
     pub(crate) fn equal_columns_pending(&self, doc: &EngineDocument<E>, table: TableAddress, rows: u16, columns: (u16, u16)) -> Result<bool, DocumentError> {

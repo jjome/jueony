@@ -132,31 +132,67 @@ impl EngineDocument {
         };
         let mut definition = Numbering {
             heads: [NumberingHead { attr: 8, width_adjust: 0, text_distance: 50, char_shape_id: 0, number_format: 0 }; 7],
-            level_formats: std::array::from_fn(|index| {
-                let slot = index + 1;
-                match plan.pattern {
-                    BasicNumberingPattern::Decimal => format!("^{slot}."),
-                    BasicNumberingPattern::Parenthesized => format!("(^{slot})"),
-                    BasicNumberingPattern::ClosingParenthesis => format!("^{slot})"),
-                }
-            }),
+            level_formats: basic_numbering_formats(plan.pattern),
             start_number: if plan.level == 0 { plan.start } else { 1 },
             level_start_numbers: [1; 7],
             ..Numbering::default()
         };
         definition.level_start_numbers[usize::from(plan.level)] = u32::from(plan.start);
-        let mods = ParaShapeMods {
-            head_type: Some(HeadType::Number), numbering_id: Some(id), para_level: Some(plan.level),
-            ..ParaShapeMods::default()
-        };
         let request = serde_json::json!({
             "token": token, "pattern": pattern, "level": plan.level, "startNumber": plan.start,
         }).to_string();
+        self.append_numbering_and_apply(target, id, plan.level, definition, |core| {
+            core.set_agent_basic_numbering_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+        })
+    }
+
+    pub(crate) fn cloneable_basic_numberings(&self) -> Result<Vec<u16>, EditDocumentError> {
+        let catalog: Vec<serde_json::Value> = serde_json::from_str(&self.core.get_agent_numbering_definitions_native())
+            .map_err(|_| EditDocumentError::EditFailed)?;
+        let definitions = &self.core.document().doc_info.numberings;
+        Ok(catalog.iter().filter_map(|entry| {
+            let id = entry["id"].as_u64().and_then(|id| u16::try_from(id).ok())?;
+            let definition = id.checked_sub(1).and_then(|index| definitions.get(usize::from(index)))?;
+            (entry["editable"].as_bool() == Some(true) && is_basic_numbering(definition)).then_some(id)
+        }).collect())
+    }
+
+    pub(crate) fn clone_basic_numbering(
+        &mut self, target: BodyParagraph, source: u16, level: u8,
+    ) -> Result<u16, EditDocumentError> {
+        if level > 6 || source == 0 || source > self.paragraph_numbering_definition_count() {
+            return Err(EditDocumentError::InvalidRange);
+        }
+        let (id, token) = self.basic_numbering_source(target)?;
+        if !self.cloneable_basic_numberings()?.contains(&source) {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        let mut definition = self.core.document().doc_info.numberings[usize::from(source - 1)].clone();
+        definition.raw_data = None;
+        definition.raw_para_heads = None;
+        definition.raw_para_heads_namespaces = None;
+        let start = definition.level_start_numbers[usize::from(level)];
+        let request = serde_json::json!({
+            "token": token, "sourceDefinitionId": source, "level": level, "startNumber": start,
+            "target": format!("s{}p{}", target.section, target.paragraph),
+        }).to_string();
+        self.append_numbering_and_apply(target, id, level, definition, |core| {
+            core.clone_agent_numbering_native(target.section, target.paragraph, &request)
+                .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
+        })
+    }
+
+    fn append_numbering_and_apply(
+        &mut self, target: BodyParagraph, id: u16, level: u8, definition: Numbering,
+        apply: impl FnOnce(&mut DocumentCore) -> Result<(), EditDocumentError>,
+    ) -> Result<u16, EditDocumentError> {
+        let mods = ParaShapeMods {
+            head_type: Some(HeadType::Number), numbering_id: Some(id), para_level: Some(level),
+            ..ParaShapeMods::default()
+        };
         self.apply_body_paragraph_shape_with(
-            target, &mods, Some(AppendedParagraphResource::Numbering(Box::new(definition))), |core| {
-                core.set_agent_basic_numbering_native(target.section, target.paragraph, &request)
-                    .map(|_| ()).map_err(|_| EditDocumentError::UnsupportedContent)
-            },
+            target, &mods, Some(AppendedParagraphResource::Numbering(Box::new(definition))), apply,
         )?;
         Ok(id)
     }
@@ -776,6 +812,26 @@ fn shift_line_positions(section: &mut Section, first: usize, delta: i32) -> Resu
     Ok(())
 }
 
+fn basic_numbering_formats(pattern: BasicNumberingPattern) -> [String; 7] {
+    std::array::from_fn(|index| {
+        let slot = index + 1;
+        match pattern {
+            BasicNumberingPattern::Decimal => format!("^{slot}."),
+            BasicNumberingPattern::Parenthesized => format!("(^{slot})"),
+            BasicNumberingPattern::ClosingParenthesis => format!("^{slot})"),
+        }
+    })
+}
+
+fn is_basic_numbering(definition: &Numbering) -> bool {
+    use BasicNumberingPattern::*;
+    definition.heads.iter().all(|head| head.number_format == 0)
+        && definition.level_start_numbers.iter().all(|start| (1..=65535).contains(start))
+        && u32::from(definition.start_number) == definition.level_start_numbers[0]
+        && [Decimal, Parenthesized, ClosingParenthesis].into_iter()
+            .any(|pattern| definition.level_formats == basic_numbering_formats(pattern))
+}
+
 fn valid_style_name(name: &str) -> bool {
     !name.is_empty() && name.trim() == name && name.encode_utf16().count() <= 80
         && !name.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
@@ -1102,6 +1158,38 @@ mod tests {
             corrupt.split_paragraph(point).unwrap();
             assert_eq!(corrupt.body_paragraph_style(other), Ok(first));
         }
+    }
+
+    #[test]
+    fn basic_numbering_clone_preserves_original_definition_in_both_formats() {
+        use crate::{TextPosition, TextRange};
+        let mut seed = EngineDocument::create(crate::NewDocument::default()).unwrap();
+        seed.replace_text(TextRange { paragraph: BODY, bytes: 0..0 }, "원본대상").unwrap();
+        seed.split_paragraph(TextPosition { paragraph: BODY, byte: "원본".len() }).unwrap();
+        let target = BodyParagraph { paragraph: 1, ..BODY };
+        let source = seed.create_basic_numbering(BODY, BasicNumbering {
+            pattern: BasicNumberingPattern::Parenthesized, level: 0, start: 23,
+        }).unwrap();
+        for format in [crate::DocumentFormat::Hwp, crate::DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&seed.encode(format).unwrap()).unwrap();
+            let choices = doc.cloneable_basic_numberings().unwrap();
+            assert!(choices.contains(&source), "{format:?}: {choices:?}");
+            let count = doc.paragraph_numbering_definition_count();
+            let before = record_digest(&&doc.core.document().doc_info.numberings[..usize::from(count)]);
+            assert_eq!(doc.clone_basic_numbering(target, 0, 0), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.clone_basic_numbering(target, source, 7), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.clone_basic_numbering(BODY, source, 0), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.clone_basic_numbering(target, source, 0), Ok(count + 1));
+            let saved = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            let definitions = &saved.core.document().doc_info.numberings;
+            assert_eq!(record_digest(&&definitions[..usize::from(count)]), before);
+            assert_eq!(record_digest(&definitions[usize::from(source - 1)]), record_digest(&definitions[usize::from(count)]));
+            assert_eq!(saved.body_paragraph_numbering(BODY), Ok(Some(ParagraphNumbering { definition_id: source, level: 0 })));
+            assert_eq!(saved.body_paragraph_numbering(target), Ok(Some(ParagraphNumbering { definition_id: count + 1, level: 0 })));
+        }
+        seed.core.document_mut().doc_info.numberings[usize::from(source - 1)].level_formats[3] = "복합 ^1.^4".into();
+        assert!(!seed.cloneable_basic_numberings().unwrap().contains(&source));
+        assert_eq!(seed.clone_basic_numbering(target, source, 0), Err(EditDocumentError::UnsupportedContent));
     }
 
     #[test]

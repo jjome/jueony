@@ -13,6 +13,48 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
+    pub(super) fn clone_basic_numbering(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().basic_numbering_target();
+        let Some(paragraph) = target else {
+            return self.set_notice(hwnd, "목록이 없는 일반 본문 문단을 확인하세요.");
+        };
+        let sources = self.preview.borrow().cloneable_basic_numberings();
+        let Ok(sources) = sources else {
+            return self.set_notice(hwnd, "저장된 번호 모양을 읽을 수 없습니다.");
+        };
+        let Some(first) = sources.first() else {
+            return self.set_notice(hwnd, "복제할 수 있는 기본 십진 번호 모양이 없습니다.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let ids = sources.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+        let label = format!("원본 번호 ID:수준 (1–7) · 복제 가능한 ID {ids}");
+        self.file_prompt.set(true);
+        let edited = crate::story_dialog::edit_single_line(
+            hwnd, "기본 문단 번호 모양 복제", &label, &format!("{first}:1"),
+        );
+        self.file_prompt.set(false);
+        let input = match edited {
+            Ok(Some(input)) => input,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "문단 번호 모양 복제 창을 열 수 없습니다."),
+        };
+        let parsed = input.split_once(':').and_then(|(source, level)| {
+            let source = source.trim().parse::<u16>().ok()?;
+            let level = level.trim().parse::<u8>().ok()?;
+            (sources.contains(&source) && (1..=7).contains(&level)).then(|| (source, level - 1))
+        });
+        let Some((source, level)) = parsed else {
+            return self.set_notice(hwnd, "복제 가능한 번호 ID와 수준을 확인하세요.");
+        };
+        self.run_formatting_edit(hwnd, scope, |preview| match preview.clone_basic_numbering(paragraph, source, level) {
+            Ok(()) => preview.show_notice("번호 모양 사본을 현재 문단에 적용했습니다."),
+            Err(_) => preview.show_notice("현재 문단에 번호 모양을 복제할 수 없습니다."),
+        });
+    }
+
     pub(super) fn create_basic_numbering(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;

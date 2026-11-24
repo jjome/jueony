@@ -3663,12 +3663,26 @@ fn picture_boundary_restart_probe() {
 
 #[test]
 fn g105_captioned_overlap_shell_save_keeps_origins_and_one_undo() {
+    on_worker_desktop("g105_captioned_overlap_shell_save_keeps_origins_and_one_undo", || {
+        check_captioned_overlap_shell_save(false);
+    });
+}
+
+#[test]
+#[ignore = "requires N001_MATRIX_DIR from the pinned overlap_tail_storage regression"]
+fn n001_captioned_overlap_shell_save_both_formats() {
+    on_worker_desktop("n001_captioned_overlap_shell_save_both_formats", || {
+        check_captioned_overlap_shell_save(true);
+    });
+}
+
+fn check_captioned_overlap_shell_save(matrix: bool) {
     use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
     use jueony_editor_native::{BodyObjectAddress, BodyObjectStory, DocumentError, Paragraph, TextPosition};
     use sha2::{Digest, Sha256};
     use std::{fs, os::windows::io::{AsRawHandle, RawHandle}};
 
-    on_worker_desktop("g105_captioned_overlap_shell_save_keeps_origins_and_one_undo", || {
+    {
         #[repr(C)]
         #[derive(Debug, Default, Eq, PartialEq)]
         struct FileId { volume: u64, id: [u8; 16] }
@@ -3705,15 +3719,24 @@ fn g105_captioned_overlap_shell_save_keeps_origins_and_one_undo() {
         let state = &window.state;
         let hwnd = window.hwnd;
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
-        for (name, bytes, table_y, saved_hash) in [
-            ("plus", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-positive.hwp").as_slice(),
+        let cases = if matrix {
+            let corpus = PathBuf::from(std::env::var_os("N001_MATRIX_DIR").unwrap());
+            [
+                ("below", "hwp", fs::read(corpus.join("below.hwp")).unwrap(), 247.33,
+                    "4cbbf05b59f363fdd39671c1bdbc6ffb3dd78bd435abebdc32406c5f52e5109e"),
+                ("below", "hwpx", fs::read(corpus.join("below.hwpx")).unwrap(), 255.33,
+                    "d5ddd59242e2e8e507dafe374449281fbb80d04ea601f06235f31a4f02f42357"),
+            ]
+        } else { [
+            ("plus", "hwp", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-positive.hwp").to_vec(),
                 247.33, "4cbbf05b59f363fdd39671c1bdbc6ffb3dd78bd435abebdc32406c5f52e5109e"),
-            ("minus", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-negative.hwp").as_slice(),
+            ("minus", "hwp", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-negative.hwp").to_vec(),
                 238.23, "fdd33ba0d1ac730cc14bf538533ea15b102efa58dff9b54371818d3d69371835"),
-        ] {
-            let source = scratch.path().join(format!("{name}-source.hwp"));
-            let target = scratch.path().join(format!("{name}-saved.hwp"));
-            fs::write(&source, bytes).unwrap();
+        ] };
+        for (name, extension, bytes, table_y, saved_hash) in cases {
+            let source = scratch.path().join(format!("{name}-source.{extension}"));
+            let target = scratch.path().join(format!("{name}-saved.{extension}"));
+            fs::write(&source, &bytes).unwrap();
             let source_id = identity(&source);
             let mut reader = jueony_editor_native::open();
             let opened = reader.open_file(source.clone()).unwrap();
@@ -3744,17 +3767,24 @@ fn g105_captioned_overlap_shell_save_keeps_origins_and_one_undo() {
             let saved = reader.open_file(target.clone()).unwrap();
             assert_eq!(&reader.page_layout(saved, 0..1).unwrap().pages[0], &edited);
             assert_eq!(geometry(&reader, saved), expected);
+            println!("{name}.{extension}: Shell cancel and approval, caret row starts {:?}, saved {saved_hash}",
+                expected.0.iter().map(|line| line.1).collect::<Vec<_>>());
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, "앞 본문");
             command(hwnd, MenuCommand::Undo);
             assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
             command(hwnd, MenuCommand::Save);
-            assert_eq!(fs::read(&target).unwrap(), bytes);
+            if extension == "hwp" {
+                assert_eq!(fs::read(&target).unwrap(), bytes);
+            }
+            let undone = reader.open_file(target).unwrap();
+            assert_eq!(reader.paragraph(undone, Paragraph { section: 0, index: 0 }), Ok("앞 본문"));
+            assert_eq!(geometry(&reader, undone), expected);
             assert_eq!(identity(&source), source_id);
             assert_eq!(fs::read(source).unwrap(), bytes);
-            assert_eq!(reader.undo(saved), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(reader.undo(undone), Err(DocumentError::HistoryUnavailable));
         }
-    });
+    }
 }
 
 #[test]

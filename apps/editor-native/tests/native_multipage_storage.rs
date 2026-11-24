@@ -167,6 +167,130 @@ fn reopen_structure(path: &Path) -> Vec<PageStructure> {
 }
 
 #[test]
+fn g072_hwp_memo_carrier_is_not_searchable_or_editable_body() {
+    use std::io::{Cursor, Read, Write};
+
+    let legacy = include_bytes!("fixtures/win32-point-memo.hwp");
+    let legacy_hash = format!("{:x}", Sha256::digest(legacy));
+    assert_eq!(legacy_hash, "573b46fab89e45244043cdec2e927a41276a6ee4d085fe3a0ec687ee0e827ce3");
+    let mut editor = open();
+    let legacy_version = editor.open_document(legacy).unwrap();
+    let expected_memos = editor.body_memos(legacy_version).unwrap();
+    assert_eq!(expected_memos.len(), 2);
+    assert_eq!(expected_memos[0].author, "작성자");
+    assert_eq!(expected_memos[1].author, "다른 작성자");
+    assert_eq!(editor.paragraph(legacy_version, Paragraph { section: 1, index: 0 }).unwrap(), "다른구역");
+    assert_eq!(
+        editor.paragraph(legacy_version, Paragraph { section: 1, index: 1 }),
+        Err(DocumentError::InvalidRange)
+    );
+
+    // Give the last section an ordinary editable paragraph and a genuine empty tail.
+    // The HWP translator has no slots for these XML-only parameters. The memo owner,
+    // command, number, and text remain in the package that becomes the HWP test input.
+    let xml = include_bytes!("fixtures/win32-point-memo.hwpx");
+    let mut input = zip::ZipArchive::new(Cursor::new(xml)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        let name = entry.name().to_owned();
+        if name.starts_with("Contents/section") && name.ends_with(".xml") {
+            let mut text = String::new();
+            entry.read_to_string(&mut text).unwrap();
+            let parsed = roxmltree::Document::parse(&text).unwrap();
+            let variants: Vec<_> = parsed
+                .descendants()
+                .filter(|node| {
+                    node.is_element()
+                        && node.parent().is_some_and(|parent| parent.has_tag_name("parameters"))
+                        && !matches!(node.attribute("name"), Some("Command" | "Number"))
+                })
+                .map(|node| node.range())
+                .collect();
+            for range in variants.into_iter().rev() {
+                text.replace_range(range, "");
+            }
+            if name == "Contents/section1.xml" {
+                let end = text.rfind("</hs:sec>").unwrap();
+                text.insert_str(end, concat!(
+                    r#"<hp:p id="10" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t>별도 본문</hp:t></hp:run></hp:p>"#,
+                    r#"<hp:p id="11" paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t/></hp:run></hp:p>"#,
+                ));
+            }
+            output.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(text.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(entry).unwrap();
+        }
+    }
+    let generated = output.finish().unwrap().into_inner();
+    let source_version = editor.open_document(&generated).unwrap();
+    let hwp = editor
+        .encode_document(source_version, DocumentFormat::Hwp)
+        .unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let original = scratch.path().join("original.hwp");
+    let working = scratch.path().join("working.hwp");
+    fs::write(&original, &hwp).unwrap();
+    let version = editor.open_file(original.clone()).unwrap();
+    editor.save_new_file(version, working.clone()).unwrap();
+    let unedited = fs::read(&working).unwrap();
+    let version = editor.open_file(working.clone()).unwrap();
+    let memos = editor.body_memos(version).unwrap();
+    assert_eq!(memos, expected_memos);
+    let body = Paragraph { section: 1, index: 1 };
+    let empty = Paragraph { section: 1, index: 2 };
+    let carrier = Paragraph { section: 1, index: 3 };
+    let verify = |editor: &Jueony, version, expected| {
+        assert_eq!(editor.paragraph(version, body).unwrap(), expected);
+        assert_eq!(editor.paragraph(version, empty).unwrap(), "");
+        assert_eq!(editor.paragraph(version, carrier), Err(DocumentError::InvalidRange));
+        let found = editor.find_body_text(version, expected).unwrap();
+        assert_eq!(found.ranges.len(), 1);
+        assert_eq!(found.ranges[0].paragraph, body);
+        for memo in &memos {
+            assert!(editor.find_body_text(version, &memo.text).unwrap().ranges.is_empty());
+            assert!(editor.find_body_text(version, &memo.author).unwrap().ranges.is_empty());
+        }
+        assert_eq!(editor.body_memos(version).unwrap(), memos);
+        found.ranges.into_iter().next().unwrap()
+    };
+    let body_match = verify(&editor, version, "별도 본문");
+    assert_eq!(
+        editor
+            .replace_text(ReplaceText {
+                version,
+                range: TextRange { paragraph: carrier, bytes: 0..0 },
+                replacement: "잘못된 편집",
+            }),
+        Err(DocumentError::InvalidRange)
+    );
+    let edited = editor
+        .replace_text(ReplaceText {
+            version,
+            range: body_match,
+            replacement: "수정 본문",
+        })
+        .unwrap();
+    verify(&editor, edited, "수정 본문");
+    let structure = document_structure(&editor, edited);
+    for memo in &memos {
+        assert!(structure.iter().all(|page| !page.text.contains(&memo.text)));
+    }
+    editor.save_document(edited).unwrap();
+    let mut reopened = open();
+    let read = reopened.open_file(working.clone()).unwrap();
+    verify(&reopened, read, "수정 본문");
+    assert_eq!(document_structure(&reopened, read), structure);
+    assert_eq!(fs::read(original).unwrap(), hwp);
+    let saved = fs::read(working).unwrap();
+    assert!(saved != unedited);
+    eprintln!("G072 legacy {legacy_hash}, original {:x}, edited {:x}, structure {:x}",
+        Sha256::digest(hwp), Sha256::digest(saved),
+        Sha256::digest(serde_json::to_vec(&structure).unwrap()));
+}
+
+#[test]
 fn g073_outer_margins_survive_disk_round_trips_without_leaking_to_caption_or_cells() {
     let fixture = include_bytes!("fixtures/g073-asymmetric-outer.hwpx");
     let source_hash = format!("{:x}", Sha256::digest(fixture));

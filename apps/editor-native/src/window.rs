@@ -189,6 +189,7 @@ enum FileCommand {
     MoveEndnote { forward: bool },
     RenameBodyBookmark,
     DeleteBodyBookmark,
+    AddBodyBookmark,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     ResizePicture,
@@ -626,6 +627,7 @@ impl WindowState {
             MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
             MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
+            MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -1822,6 +1824,7 @@ impl WindowState {
             FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
+            FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::ResizePicture => self.edit_selected_picture_size(hwnd),
@@ -2034,6 +2037,30 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, format!("현재 {name}에 변경을 적용할 수 없습니다.")),
+        }
+    }
+
+    fn add_body_bookmark(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_insertion();
+        let Ok(target) = target else {
+            return self.set_notice(hwnd, "책갈피를 추가할 본문 위치에 캐럿을 놓으세요.");
+        };
+        let name = crate::story_dialog::edit_single_line(
+            hwnd, "책갈피 추가", "현재 본문 위치에 넣을 책갈피 이름", "",
+        );
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        let name = match name {
+            Ok(Some(name)) => name,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "책갈피 추가 창을 열 수 없습니다."),
+        };
+        let result = self.preview.borrow_mut().add_body_bookmark(target, &name);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 이 책갈피를 추가할 수 없습니다."),
         }
     }
 

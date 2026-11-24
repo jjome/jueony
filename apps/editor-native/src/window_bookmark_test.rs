@@ -23,6 +23,72 @@ fn native_point_bookmark_delete_roundtrips_both_formats() {
     on_test_desktop("BookmarkDelete", |desktop| verify_bookmark_edit(desktop, true));
 }
 
+#[test]
+fn native_point_bookmark_add_roundtrips_both_formats() {
+    on_test_desktop("BookmarkAdd", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let position = TextPosition { paragraph: anchor, byte: "가😀".len() };
+        let body = "가😀나다";
+        let blank = editor.create_document().unwrap();
+        let source = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: anchor, bytes: 0..0 }, replacement: body,
+        }).unwrap();
+        let command = |menu: MenuCommand| unsafe {
+            SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(menu as usize)), None)
+        };
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let original = editor.encode_document(source, format).unwrap();
+            let path = scratch.path().join(format!("bookmark-add.{extension}"));
+            std::fs::write(&path, &original).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            for _ in 0..2 {
+                window_tabs_test::shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            }
+            let before = state.preview.borrow().body_insertion().unwrap();
+            assert_eq!(before.1, position);
+            for apply in [false, true] {
+                DRIVER.set(Some((apply, Instant::now() + std::time::Duration::from_secs(4))));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 0x355, 25, Some(drive_modal)) }, 0);
+                command(MenuCommand::AddBodyBookmark);
+                unsafe { let _ = KillTimer(Some(hwnd), 0x355); }
+                assert!(DRIVER.take().is_none());
+                assert_eq!(OBSERVED.take().as_deref(), Some(""));
+                assert_eq!(unsafe { GetFocus() }, hwnd);
+                let preview = state.preview.borrow();
+                let (updated, caret) = preview.body_insertion().unwrap();
+                assert_eq!((updated.revision, caret), (before.0.revision + u64::from(apply), position));
+                let target = preview.body_bookmark_at_caret().unwrap();
+                assert_eq!(target.as_ref().map(|(_, bookmark)| bookmark.name.as_str()), apply.then_some(REPLACEMENT));
+                assert_eq!(std::fs::read(&path).unwrap(), original);
+            }
+            for undo in [false, true] {
+                if undo { command(MenuCommand::Undo); }
+                state.preview.borrow_mut().save_file().unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let version = reopened.open_document(&std::fs::read(&path).unwrap()).unwrap();
+                assert_eq!(reopened.paragraph(version, anchor).unwrap(), body);
+                let bookmarks = reopened.body_bookmarks(version).unwrap();
+                assert_eq!(bookmarks.len(), usize::from(!undo));
+                if let Some(bookmark) = bookmarks.first() {
+                    assert_eq!((bookmark.name.as_str(), bookmark.position), (REPLACEMENT, position));
+                }
+            }
+        }
+    });
+}
+
 fn verify_bookmark_edit(desktop: usize, delete: bool) {
     windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
     assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());

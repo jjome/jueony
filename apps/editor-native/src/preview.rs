@@ -681,6 +681,17 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn add_body_bookmark(
+        &mut self, target: (DocumentVersion, TextPosition), name: &str,
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.add_body_bookmark(target.0, target.1, name)?;
+        self.refresh_story_page(receipt.version);
+        Ok(())
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

@@ -41,3 +41,12 @@ Windows GNU 앱을 빌드했고 `modal-tests.exe nr23_win32` 1개와 `latest-lib
 표적 명령은 `modal-tests.exe native_business_form_menu_saves_only_approved_new_paths --include-ignored --test-threads=1`이다. 같은 테스트 바이너리에서 기존 DOCX, PDF 및 복합 Office 참고자료 승인과 메뉴 ID를 따로 실행한다. 로그는 `build/rhwp-wrap/nr23-837/verification.log`와 `desktop.log`에 있다.
 
 Windows GNU 앱 빌드와 양식 업무 창 종단간 검사 1개, 셀·구역 모달 1개, NR-23 라이브러리 6개가 통과했다. 기존 DOCX·PDF·복합 Office 자료 승인과 메뉴 ID는 각각 1개 통과했다. 기본 샌드박스에서 격리 데스크톱 생성은 접근 거부됐으며 권한을 받은 재실행 결과는 desktop.log에 있다. 이 후보의 기준은 요청된 837175fd다.
+
+## 97c21cfa 로컬 마감 검사
+
+통합 기준은 `97c21cfabbcef1b8de45a0672a381583ebb2df0a`다. Windows GNU에서 해당 소스를 빌드하고 `latest-library-tests.exe nr23_`와 `modal-tests.exe`의 `nr23_win32`, `native_business_form_menu_saves_only_approved_new_paths`를 실행한다. 모달 두 표적은 `--include-ignored --test-threads=1`과 격리 데스크톱 권한을 사용한다. 로그는 `build/rhwp-wrap/nr23-97c/verification.log`와 `desktop.log`에 있다.
+
+라이브러리 대상은 첫 치환을 임시 사본에 적용한 뒤 다음 치환의 일치 문구가 없어 실패하는 경우를 포함한다. 이때 사본 검토 객체를 반환하지 않고 원본 바이트를 보존한다. 실제 업무 창은 별도 대상에 사본을 저장하고 취소 시 출력을 만들지 않는다. 셀 및 구역 명령은 Undo 한 번으로 복구하며 사본 생성은 활성 원본의 편집 이력을 사용하지 않는다.
+
+[네이티브 진행표](../../native-rust-progress.md#nr-23)와 [작업 계획](../../149-native-rust-work-plan.md)의 남은 범위를 유지한다. 이번 통합은 G087의 본문 정의, G088의 구역 용지, N038의 셀 한 문단, N039의 지원 명령 기록, G133의 기존 양식 본문 치환 사본에 해당한다. G088의 쪽·바탕쪽, N038의 추가 표 구조와 개체 명령, N039의 일반 수동 입력 자동 기록은 남아 있다. G089 기본 업무 초안과 N040 기관 양식 등록·배포는 실행하지 않았다. 양식 UI는 텍스트 변수를 받으며 정수·불리언은 라이브러리 경로에서 검증한다.
+Windows GNU 앱 빌드, NR-23 라이브러리 6개 및 격리 Win32 모달 2개가 통과했다.

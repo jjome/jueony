@@ -74,6 +74,13 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
+    pub(super) fn review_agent_replace_primary(
+        &self, hwnd: HWND, target: crate::agent_review::ReplacePrimaryTarget, calls: &[crate::agent_review::ReplacePrimaryCall],
+    ) {
+        let staged = self.model_session.prepare_replace_primary(&self.preview.borrow(), target, calls);
+        self.confirm_staged_agent_review(hwnd, staged);
+    }
+
     fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
         let (id, comparison) = match staged {
             Ok(staged) => staged,

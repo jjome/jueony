@@ -5,6 +5,7 @@ mod adapters;
 pub mod bookmark_editing;
 mod contracts;
 pub mod document_compare;
+pub mod document_context;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;

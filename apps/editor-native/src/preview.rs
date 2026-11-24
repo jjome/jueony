@@ -3145,6 +3145,33 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn capture_agent_replace_primary(
+        &self, paragraph: usize, range: std::ops::Range<usize>,
+    ) -> Result<crate::agent_review::ReplacePrimaryTarget, AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::InvalidRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        crate::agent_review::ReplacePrimaryTarget::capture(&self.editor, self.version, page, cell, self.preferred_format(), paragraph, range)
+    }
+
+    pub(crate) fn propose_agent_replace_primary(
+        &self, target: crate::agent_review::ReplacePrimaryTarget, calls: &[crate::agent_review::ReplacePrimaryCall],
+    ) -> Result<(crate::agent_review::ReplacePrimaryReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        target.propose(&self.editor, self.version, page, self.selected_merged_cell(), self.preferred_format(), calls)
+    }
+
+    pub(crate) fn apply_agent_replace_primary(
+        &mut self, review: crate::agent_review::ApprovedReplacePrimaryReview,
+    ) -> Result<(), AgentEditError> {
+        let cell = self.selected_merged_cell().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        let format = self.preferred_format();
+        let version = review.apply(&mut self.editor, self.version, page, cell, format)?;
+        self.apply_edit(Ok(EditReceipt { version, caret: TextPosition { paragraph: cell.table.anchor, byte: 0 } }));
+        self.merged_cell = Some((version, cell));
+        Ok(())
+    }
+
     pub(crate) fn capture_agent_split_primary(&self) -> Result<crate::agent_review::SplitPrimaryTarget, AgentEditError> {
         let cell = self.selected_merged_cell().ok_or(AgentEditError::InvalidRange)?;
         let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;

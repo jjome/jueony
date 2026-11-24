@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use crate::agent_review::{
     AddBookmarkCall, AgentReviewText, AgentToolPortError, BookmarkTarget, DeleteBookmarkCall, DeleteBookmarkTarget,
-    RenameBookmarkCall, RenameBookmarkTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
+    RenameBookmarkCall, RenameBookmarkTarget, ReplacePrimaryCall, ReplacePrimaryTarget, SplitPrimaryCall, SplitPrimaryTarget, WindowAgentReview,
 };
 use crate::model_session::{ModelSession, PendingDocumentEdit};
 use crate::preview::Preview;
@@ -70,6 +70,18 @@ impl ModelSession {
             .map_err(|error| error.to_string()))
     }
 
+    pub(crate) fn prepare_replace_primary(
+        &self, preview: &Preview, target: ReplacePrimaryTarget, calls: &[ReplacePrimaryCall],
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| {
+            let (review, text) = preview.propose_agent_replace_primary(target, calls).map_err(|error| error.to_string())?;
+            if text.changed == 0 {
+                return Err("변경 전과 변경 후가 같습니다.".into());
+            }
+            Ok((PendingDocumentEdit::ReplacePrimary(review), text))
+        })
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -119,6 +131,8 @@ impl ModelSession {
             PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::SplitPrimary(review) => preview.apply_agent_split_primary(review.approve())
+                .map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::ReplacePrimary(review) => preview.apply_agent_replace_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
         };
         match result {

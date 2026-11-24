@@ -17,6 +17,7 @@ pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall
 #[path = "agent_split_primary.rs"]
 mod agent_split_primary;
 pub(crate) use agent_split_primary::{ApprovedSplitPrimaryReview, SplitPrimaryCall, SplitPrimaryReview, SplitPrimaryTarget};
+pub(crate) use agent_split_primary::{ApprovedReplacePrimaryReview, ReplacePrimaryCall, ReplacePrimaryReview, ReplacePrimaryTarget};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use agent_split_primary::split_primary_fixture;
 
@@ -1556,3 +1557,6 @@ mod tests {
         editor.replace_text(ReplaceText { version, range, replacement }).unwrap()
     }
 }
+#[cfg(test)]
+#[path = "agent_review/line_number_tests.rs"]
+mod line_number_tests;

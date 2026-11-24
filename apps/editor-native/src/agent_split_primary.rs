@@ -1,4 +1,5 @@
 use std::{path::PathBuf, sync::Arc};
+use std::ops::Range;
 
 use jueony_editor_native::{CellParagraph, DocumentFormat, DocumentPage, DocumentVersion, FileError, Jueony, TableSpanEdit};
 use jueony_editor_native::view_preferences::DocumentContentFingerprint;
@@ -23,6 +24,21 @@ pub(crate) struct SplitPrimaryTarget {
 pub(crate) struct SplitPrimaryReview(SplitPrimaryTarget);
 pub(crate) struct ApprovedSplitPrimaryReview(SplitPrimaryTarget);
 
+pub(crate) struct ReplacePrimaryCall {
+    pub(crate) slot: usize,
+    pub(crate) replacement: String,
+}
+
+pub(crate) struct ReplacePrimaryTarget {
+    context: SplitPrimaryTarget,
+    paragraph: CellParagraph,
+    range: Range<usize>,
+    original: String,
+}
+
+pub(crate) struct ReplacePrimaryReview(ReplacePrimaryTarget, String);
+pub(crate) struct ApprovedReplacePrimaryReview(ReplacePrimaryReview);
+
 impl SplitPrimaryTarget {
     pub(crate) fn capture(
         editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
@@ -33,6 +49,10 @@ impl SplitPrimaryTarget {
         if !editor.can_edit_table_span(version, cell.table, edit) {
             return Err(AgentEditError::ProtectedRange);
         }
+        Self::seal(editor, version, page, cell, format)
+    }
+
+    fn seal(editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat) -> Result<Self, AgentEditError> {
         Ok(Self {
             editor: editor.review_identity(), version, cell, page, format,
             fingerprint: fingerprint(editor, version, format)?,
@@ -69,6 +89,77 @@ impl SplitPrimaryTarget {
             changed: 1,
         };
         Ok((SplitPrimaryReview(self), comparison))
+    }
+}
+
+impl ReplacePrimaryTarget {
+    pub(crate) fn capture(
+        editor: &Jueony, version: DocumentVersion, page: u32, cell: CellParagraph,
+        format: DocumentFormat, paragraph: usize, range: Range<usize>,
+    ) -> Result<Self, AgentEditError> {
+        let paragraph = CellParagraph { paragraph, ..cell };
+        let original = editor.merged_primary_paragraph(version, paragraph).map_err(document_error)?;
+        if range.is_empty() || original.get(range.clone()).is_none() {
+            return Err(AgentEditError::InvalidRange);
+        }
+        Ok(Self { context: SplitPrimaryTarget::seal(editor, version, page, cell, format)?, paragraph, range, original: original.into() })
+    }
+
+    pub(crate) fn propose(
+        self, editor: &Jueony, version: DocumentVersion, page: u32, cell: Option<CellParagraph>,
+        format: DocumentFormat, calls: &[ReplacePrimaryCall],
+    ) -> Result<(ReplacePrimaryReview, AgentReviewText), AgentEditError> {
+        let [ReplacePrimaryCall { slot: 0, replacement }] = calls else {
+            return Err(AgentEditError::InvalidRange);
+        };
+        self.context.verify(editor, version, page, cell, format)?;
+        if replacement.len() > 4 * 4000 || replacement.chars().any(|ch| ch.is_control() || ch == '\u{fffc}') {
+            return Err(AgentEditError::InvalidReplacement);
+        }
+        let selected = &self.original[self.range.clone()];
+        let mut updated = self.original.clone();
+        updated.replace_range(self.range.clone(), replacement);
+        if updated.is_empty() || updated.chars().count() > 4000 {
+            return Err(AgentEditError::InvalidReplacement);
+        }
+        let location = format!("{}쪽 · {}행 {}열 · 병합 주 셀 {}번째 문단 · UTF-8 {}–{}",
+            u64::from(page) + 1, u32::from(self.paragraph.row) + 1, u32::from(self.paragraph.column) + 1,
+            self.paragraph.paragraph + 1, self.range.start, self.range.end);
+        let comparison = AgentReviewText {
+            before: format!("{location}\r\n{selected}"),
+            after: format!("{location}\r\n{replacement}"),
+            changed: usize::from(updated != self.original),
+        };
+        Ok((ReplacePrimaryReview(self, updated), comparison))
+    }
+}
+
+impl ReplacePrimaryReview {
+    pub(crate) fn approve(self) -> ApprovedReplacePrimaryReview { ApprovedReplacePrimaryReview(self) }
+}
+
+impl ApprovedReplacePrimaryReview {
+    pub(crate) fn apply(
+        self, editor: &mut Jueony, version: DocumentVersion, page: u32, cell: CellParagraph, format: DocumentFormat,
+    ) -> Result<DocumentVersion, AgentEditError> {
+        let Self(ReplacePrimaryReview(target, updated)) = self;
+        target.context.verify(editor, version, page, Some(cell), format)?;
+        let edit = |copy: &mut Jueony, version| {
+            copy.replace_merged_primary_paragraph(version, target.paragraph, &target.original, &updated)
+                .map_err(document_error)
+        };
+        preflight_document(editor, version, format, edit, |copy, edited, path| {
+            copy.save_new_file(edited, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave)
+        }, |copy, edited, reopened, saved| {
+            verify_copy(copy, edited, reopened, saved)?;
+            if copy.merged_primary_paragraph(edited, target.paragraph).map_err(document_error)?
+                != reopened.merged_primary_paragraph(saved, target.paragraph).map_err(document_error)?
+            {
+                return Err(AgentEditError::PreflightReadback);
+            }
+            Ok(())
+        })?;
+        edit(editor, version)
     }
 }
 

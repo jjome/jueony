@@ -168,6 +168,17 @@ pub(crate) fn confirm_body_selection_macro(
     confirm_text_change(owner, "본문 선택 치환 확인", before, after, &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_background_macro(
+    owner: HWND, review: jueony_editor_native::macro_replay::SectionBackgroundChange,
+) -> Result<bool, ModelDialogError> {
+    let describe = |color: Option<[u8; 3]>| {
+        let color = color.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}"))
+            .unwrap_or_else(|| "배경 없음".into());
+        format!("구역 {} · 모든 쪽\n{color}", review.section.saturating_add(1))
+    };
+    confirm_text_change(owner, "구역 단색 배경 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

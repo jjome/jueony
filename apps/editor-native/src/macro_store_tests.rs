@@ -392,14 +392,14 @@ fn nr23_recording_reopen_replays_variable_combinations_and_preserves_invalid_sna
     drop(blocker);
     reopened.save_recording(workspace, "새 이름", &loaded).unwrap();
 
-    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":5}"#.as_slice(), true)] {
+    for (invalid, future) in [(b"{".as_slice(), false), (br#"{"schema":6}"#.as_slice(), true)] {
         fs::write(&snapshot, invalid).unwrap();
         for result in [
             reopened.load_recording(workspace, name).map(|_| ()),
             reopened.save_recording(workspace, "다른 이름", &loaded),
         ] {
             if future {
-                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(5))));
+                assert!(matches!(result, Err(MacroStoreError::UnsupportedSchema(6))));
             } else {
                 assert!(matches!(result, Err(MacroStoreError::CorruptSnapshot)));
             }

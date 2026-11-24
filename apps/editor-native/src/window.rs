@@ -2673,6 +2673,37 @@ impl WindowState {
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
                 }
+                MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordBackground(_));
+                    let proposal = if record {
+                        let (target, before) = self.preview.borrow().current_solid_background(None)
+                            .map_err(|_| "현재 구역의 단색 배경을 읽을 수 없습니다.")?;
+                        let initial = before.map(|[r, g, b]| format!("#{r:02X}{g:02X}{b:02X}")).unwrap_or_default();
+                        let Some(input) = crate::story_dialog::edit_single_line(
+                            hwnd, "구역 단색 배경 기록", "색상 #RRGGBB (비우면 지우기)", &initial,
+                        )? else { return Ok(None) };
+                        let color = parse_solid_background(&input)?;
+                        self.preview.borrow().preview_background_recording(target, color)
+                    } else {
+                        let recording = store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 구역 배경 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_background(&recording)
+                    }.map_err(|_| "현재 구역과 변경 전 단색 배경을 확인하세요.")?;
+                    if !crate::model_dialog::confirm_background_macro(hwnd, proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let recording = self.preview.borrow_mut().apply_background_recording(proposal.approve())
+                        .map_err(|_| "승인한 구역 배경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("배경을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "배경을 바꾸고 업무에 기록했습니다." } else { "구역 배경 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordSection(index) | MacroLibraryAction::RunSection(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
@@ -3034,14 +3065,9 @@ impl WindowState {
             Ok(None) => return,
             Err(_) => return self.set_notice(hwnd, "배경 설정 창을 열 수 없습니다."),
         };
-        let color = if input.trim().is_empty() {
-            None
-        } else {
-            let Some(hex) = input.trim().strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit())) else {
-                return self.set_notice(hwnd, "색상을 #RRGGBB 형식으로 입력하세요.");
-            };
-            let [_, r, g, b] = u32::from_str_radix(hex, 16).expect("validated RGB").to_be_bytes();
-            Some([r, g, b])
+        let color = match parse_solid_background(&input) {
+            Ok(color) => color,
+            Err(message) => return self.set_notice(hwnd, message),
         };
         let result = self.preview.borrow_mut().apply_solid_background(target, parity, color);
         if result.is_err() {
@@ -3519,6 +3545,17 @@ fn spawn_window_model(
         Some(data) => ModelJob::spawn_with_references(selection, prompt, consent, key, data),
         None => ModelJob::spawn(selection, prompt, consent, key),
     }
+}
+
+fn parse_solid_background(input: &str) -> std::result::Result<Option<[u8; 3]>, &'static str> {
+    let input = input.trim();
+    if input.is_empty() {
+        return Ok(None);
+    }
+    let hex = input.strip_prefix('#').filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("색상을 #RRGGBB 형식으로 입력하세요.")?;
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).map_err(|_| "색상을 #RRGGBB 형식으로 입력하세요.")?.to_be_bytes();
+    Ok(Some([r, g, b]))
 }
 
 fn current_macro_workspace(

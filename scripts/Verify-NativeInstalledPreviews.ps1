@@ -9,12 +9,17 @@ param(
     [switch]$Hwp,
     [string]$DocumentCliSha256,
     [string]$PdfInfo,
+    [ValidateSet(1641,1642,1643,1644,1645,1702)][int]$ConsentMenu = 1702,
+    [string]$ConsentDocument,
+    [string]$ConsentSelection,
+    [int[]]$ConsentCellPoint,
     [ValidateSet('Normal','PreviewOnly','TwoUp','FourUp','Both')][string]$ShutdownScenario = 'Both',
     [ValidateSet('WindowMessage','FileMenu')][string]$CloseRoute = 'WindowMessage',
     [ValidateRange(15,120)][int]$ObserveSeconds = 45
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Probe -ne 'Candidate' -and $ConsentMenu -ne 1702) { throw 'Consent menu selection requires the cancellation probe.' }
 foreach ($item in @(
     @{ file="$SourceRoot/scripts/test-native-editor-portable-install.ps1"; names='Get-EffectiveLocalAppData','Initialize-TestMenu','Start-TestProcess','Stop-TestProcess','Wait-EditorWindow','Save-TestDocument' },
     @{ file="$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1"; names=@('End-Dialog') },
@@ -73,6 +78,18 @@ $fixture = if ($Probe -eq 'Pdf') { "$fixtureRoot/win32-point-memo.$format" } els
 } else {
     "$SourceRoot/fixtures/rag-evaluation/temporary/temporary-service-meeting-20261012.$format"
 }
+if ($Probe -eq 'Candidate') {
+    if ($ConsentMenu -ne 1702 -and !$ConsentDocument) { throw 'This proposal requires an explicit synthetic document fixture.' }
+    if ($ConsentDocument) {
+        if ([IO.Path]::GetExtension($ConsentDocument) -ine ".$format") { throw 'Synthetic document format differs from the probe.' }
+        $fixture = $ConsentDocument
+    }
+    if ($ConsentMenu -in 1642,1645) {
+        if (!$ConsentCellPoint -or $ConsentCellPoint.Count -ne 2) { throw 'Supply the page-relative DIP coordinates of the synthetic cell caret.' }
+        $hitSource = Get-Content -LiteralPath "$SourceRoot/scripts/native-verification/Test-InstalledStoriesAndPicture.ps1" -Raw
+        Add-Type -TypeDefinition ([regex]::Match($hitSource,"(?s)Add-Type @'\r?\n(.*?)\r?\n'@").Groups[1].Value)
+    }
+}
 $original = Get-FileHash -LiteralPath $fixture
 $document = Join-Path $scratch "verified.$format"
 if ($Probe -eq 'NestedRead') {
@@ -112,17 +129,37 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
         if ($malformed) { $env:JUEONY_INSTITUTION_POLICY = $policy }
         Use-Document $document {
             param($editor,$window)
-            Select-BodyText $editor $window '총사업비'
-            [JueonyPortableQa.Menu]::Command($window,1702)
+            $selection = if ($ConsentSelection) { $ConsentSelection } elseif ($ConsentMenu -eq 1702) { '총사업비' }
+            if ($Probe -eq 'Candidate' -and $ConsentMenu -in 1642,1645) {
+                [PictureHit]::Select($window,$ConsentCellPoint[0],$ConsentCellPoint[1])
+            } elseif ($selection) {
+                Select-BodyText $editor $window $selection
+            }
+            [JueonyPortableQa.Menu]::Command($window,$ConsentMenu)
+            $settings = switch ($ConsentMenu) {
+                1641 { @{ title='AI 문단 스타일 새 이름'; value='합성 변경 이름' } }
+                1642 { @{ title='OpenAI 열 너비 제안'; value='44.097' } }
+                1643 { @{ title='AI 한 줄 바탕쪽'; value='합성 미리보기 문구' } }
+            }
+            if ($settings) {
+                $local = Wait-EditorWindow $editor $settings.title
+                if ([JueonyPortableQa.Menu]::Owner($local) -ne $window -or
+                    ![JueonyPortableQa.Menu]::SetDialogText($local,610,$settings.value)) { throw 'Local proposal input was unavailable.' }
+                End-Dialog $local 1
+            }
             $input = Wait-EditorWindow $editor 'OpenAI 요청'
             if ([JueonyPortableQa.Menu]::Owner($input) -ne $window -or
                 [JueonyPortableQa.Menu]::DialogText($input,100) -cne 'gpt-4.1-mini' -or
                 ![JueonyPortableQa.Menu]::SetDialogText($input,101,'synthetic-only-no-network')) { throw 'Synthetic OpenAI request dialog differed.' }
             if (![InstalledLocalMenu]::ClickButton($input,1)) { throw 'Could not continue to local network disclosure.' }
             $review = Wait-EditorWindow $editor 'OpenAI 외부 전송 확인'
+            $disclosure = [JueonyPortableQa.Menu]::DialogText($review,106)
             if ([JueonyPortableQa.Menu]::Owner($review) -ne $window -or
                 [JueonyPortableQa.Menu]::DialogText($review,107) -cne 'https://api.openai.com/v1/responses' -or
-                [JueonyPortableQa.Menu]::DialogText($review,106) -notmatch '총사업비\s*$') { throw 'External review did not show the exact selected text and destination.' }
+                [string]::IsNullOrWhiteSpace($disclosure) -or
+                ($ConsentMenu -eq 1702 -and !$disclosure.TrimEnd().EndsWith($selection,[StringComparison]::Ordinal))) {
+                throw 'External review did not show the expected proposal disclosure and destination.'
+            }
             if ($malformed) {
                 # The exact release always prompts about a new key before spawning a request.
                 # An unexpected key-storage prompt is left unanswered and the test-owned process is stopped.
@@ -138,7 +175,7 @@ if ($Probe -in 'Candidate','MalformedPolicy') {
                 'EVIDENCE malformed policy returned from external consent without reaching the pre-dispatch key-storage prompt.'
             } else {
                 End-Dialog $review 2
-                'PASS G086 installed request and external consent opened; canceled at consent with synthetic key.'
+                "PASS command $ConsentMenu opened external consent; canceled with synthetic key."
             }
             if ([JueonyPortableQa.Menu]::FindWindow($editor.Id,'OpenAI 응답') -ne [IntPtr]::Zero) {
                 throw 'External consent cancellation unexpectedly showed a response.'

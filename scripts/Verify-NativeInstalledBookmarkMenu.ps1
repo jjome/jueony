@@ -12,7 +12,8 @@ param(
     [switch]$PageCopyAndCellSubdivision,
     [switch]$SaveAndReopenCopies,
     [switch]$TableJoinPngAndSelectionMenus,
-    [switch]$CrossTabAndPreviewMenus
+    [switch]$CrossTabAndPreviewMenus,
+    [switch]$AgentProposalMenus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,7 +36,7 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
-if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus -or $CrossTabAndPreviewMenus) {
+if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus -or $CrossTabAndPreviewMenus -or $AgentProposalMenus) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -111,6 +112,19 @@ if ($CrossTabAndPreviewMenus) {
     $expected.Add('기관 스타일 프로필 미리보기…', 1701)
     $expected.Add('OpenAI 선택 본문 후보 비교…', 1702)
 }
+$agentMenus = [ordered]@{
+    'OpenAI 문단 스타일 이름 변경 제안…' = 1641
+    'OpenAI 열 너비 변경 제안…' = 1642
+    'OpenAI 한 줄 바탕쪽 제안…' = 1643
+    'OpenAI 한 줄 바탕쪽 삭제 제안…' = 1644
+    'OpenAI 아래에 빈 행 추가 제안…' = 1645
+    'OpenAI 선택 본문 후보 비교…' = 1702
+}
+if ($AgentProposalMenus) {
+    foreach ($item in $agentMenus.GetEnumerator()) {
+        if (!$expected.Contains($item.Key)) { $expected.Add($item.Key,$item.Value) }
+    }
+}
 $install = @{EditorExecutable=$exe; CommandLineExecutable=(Join-Path $InstallDirectory 'jueony-doc.exe'); Version='portable'}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
@@ -128,6 +142,11 @@ foreach ($document in $Documents) {
                 $group = [InstalledMenuGroup]::Find($Window,$item.Key)
                 if ($group -cne $item.Value) { throw "Installed command $($item.Key) belongs to $group instead of $($item.Value)." }
                 "PASS installed command $($item.Key) belongs to $group."
+            }
+        }
+        if ($AgentProposalMenus) {
+            foreach ($id in $agentMenus.Values) {
+                if ([InstalledMenuGroup]::Find($Window,$id) -cne 'AI(&A)') { throw "Proposal command $id is outside the AI menu." }
             }
         }
         if ($PageCopyAndCellSubdivision) {

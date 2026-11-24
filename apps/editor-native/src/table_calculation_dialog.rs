@@ -37,26 +37,29 @@ struct DialogState<'a> {
     result_label: &'static str,
     evaluate: &'a dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     format_options: bool,
+    compare: Option<&'a dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
     preview: RefCell<Option<CalculationApproval>>,
 }
 
 pub(super) fn approve_calculation(
     owner: HWND, evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
+    compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
 ) -> Result<Option<CalculationApproval>> {
-    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate)
+    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate, compare)
 }
 
 pub(super) fn approve_formula_fill(
     owner: HWND, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
 ) -> Result<Option<CalculationApproval>> {
     approve_formula(owner, "수식 채우기", "첫 셀의 수식 입력   예: =A1+$A$1", "적용할 수식", false,
-        &|formula, _| evaluate(formula))
+        &|formula, _| evaluate(formula), None)
 }
 
 fn approve_formula(
     owner: HWND, title: &str, label: &str, result_label: &'static str,
     format_options: bool,
     evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
+    compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
 ) -> Result<Option<CalculationApproval>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -64,7 +67,7 @@ fn approve_formula(
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(Error::from_hresult(HRESULT::from_win32(1400)));
     }
-    let state = DialogState { result_label, evaluate, format_options, preview: RefCell::new(None) };
+    let state = DialogState { result_label, evaluate, format_options, compare, preview: RefCell::new(None) };
     let template = native_template(title, label, format_options);
     let instance = unsafe { GetModuleHandleW(None)? };
     let answer = unsafe {
@@ -107,7 +110,12 @@ unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, 
     if word.0 == usize::from(PREVIEW) {
         match (state.evaluate)(&formula, format) {
             Ok(value) => {
-                let displayed = set_result(window, &format!("{}  {value}", state.result_label));
+                let comparison = match state.compare.and_then(|compare| compare(&formula, format, &value)) {
+                    Some(true) => " · 기존 값과 같음",
+                    Some(false) => " · 기존 값과 다름",
+                    None => "",
+                };
+                let displayed = set_result(window, &format!("{}  {value}{comparison}", state.result_label));
                 state.preview.replace(displayed.then_some(CalculationApproval { formula, value, format }));
             }
             Err(message) => {

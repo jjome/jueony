@@ -55,7 +55,9 @@ impl WindowState {
                 DocumentError::InvalidTableFormula => "수식과 참조 셀을 확인하세요.",
                 _ => "선택한 셀을 계산할 수 없습니다.",
             })
-        });
+        }, Some(&|formula, format, calculated| {
+            self.preview.try_borrow().ok()?.sum_preview_matches_stored(target, formula, format, calculated)
+        }));
         let approval = match approval {
             Ok(Some(approval)) => approval,
             Ok(None) => return,
@@ -79,7 +81,7 @@ impl WindowState {
 mod tests {
     use super::*;
     use super::super::window_tabs_test::{click_table_cell, shortcut};
-    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision};
+    use jueony_editor_native::{CellParagraph, Paragraph, TableDimensions, TablePrecision, TextPosition};
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -307,7 +309,7 @@ mod tests {
             assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
             let approval = dialog::approve_calculation(owner, &|formula, format| {
                 preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
-            }).unwrap();
+            }, None).unwrap();
             let _ = unsafe { KillTimer(Some(owner), 221) };
             if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
                 unsafe { DestroyWindow(owner) }.unwrap();
@@ -382,9 +384,18 @@ mod tests {
             let scratch = tempfile::tempdir().unwrap();
             for extension in ["hwp", "hwpx"] {
                 let path = scratch.path().join(format!("overflow.{extension}"));
-                let mut fixture = Preview::new().unwrap();
-                fixture.insert_table(fixture.body_insertion().unwrap(), TableDimensions { rows: 2, columns: 3 }, None).unwrap();
-                fixture.save_new_file(path.clone()).unwrap();
+                let mut fixture = jueony_editor_native::open();
+                let blank = fixture.create_document().unwrap();
+                let anchor = Paragraph { section: 0, index: 0 };
+                let mut version = fixture.insert_table(blank, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+                let table = fixture.tables(version, anchor).unwrap()[0];
+                for (row, replacement) in [(0, "1"), (1, "2")] {
+                    let paragraph = jueony_editor_native::CellParagraph { table, row, column: 0, paragraph: 0 };
+                    version = fixture.replace_cell_text(jueony_editor_native::ReplaceCellText {
+                        version, range: jueony_editor_native::CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                    }).unwrap().version;
+                }
+                fixture.save_new_file(version, path.clone()).unwrap();
                 let bytes = std::fs::read(&path).unwrap();
                 state.open_document_path(owner, path.clone());
                 click_table_cell(&window, 0, 2, false);
@@ -466,9 +477,12 @@ mod tests {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
         if matches!(mode, Some(Mode::CalculationUnchanged)) {
-            let observed = set(w!("=3")) && {
+            let observed = set(w!("=SUM(A1:A1)")) && {
                 press(dialog::PREVIEW.into());
-                label().is_some_and(|text| text == "결과  3.00")
+                label().is_some_and(|text| text == "결과  1.00 · 기존 값과 다름")
+            } && set(w!("=SUM(A1:A2)")) && {
+                press(dialog::PREVIEW.into());
+                label().is_some_and(|text| text == "결과  3.00 · 기존 값과 같음")
             };
             DRIVER.with(|driver| {
                 if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }

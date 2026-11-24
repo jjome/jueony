@@ -44,9 +44,9 @@ fn native_gemini_rewrite_winhttp_integration() {
             "contents":[{"role":"user","parts":[{"text":"합성 질문"}]}],
             "generationConfig":{"candidateCount":1,"maxOutputTokens":2048},
         }));
-        let pending = state.model_job.borrow_mut().take().unwrap();
-        unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-        let ModelOutput::Text(output) = pending.worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
+        let (id, worker) = state.model_session.take_test_worker().unwrap();
+        unsafe { let _ = KillTimer(Some(owner), id); }
+        let ModelOutput::Text(output) = worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
         assert_eq!(output.text, "합성 일반 응답");
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
 
@@ -93,14 +93,14 @@ fn native_gemini_rewrite_winhttp_integration() {
                 "functionCallingConfig":{"mode":"ANY","allowedFunctionNames":[REPLACE_BODY_TOOL]}
             }));
             wait_for_worker(state);
-            let cancellation = state.model_job.borrow().as_ref().unwrap().worker.cancellation();
+            let cancellation = state.model_session.test_worker().unwrap().cancellation;
             let timer = review.map(|accept| {
                 REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
                 assert_ne!(timer, 0);
                 timer
             });
-            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
             if let Some(timer) = timer {
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert!(REVIEW_ACTION.take().is_none());

@@ -1,6 +1,7 @@
 use jueony_editor_native::view_preferences::{
     ViewPreferencesStore,
     recent_fonts::{LIMIT, RecentFonts},
+    representative_fonts::RepresentativeFontSnapshot,
 };
 
 use crate::preview::body_font_menu::{BodyFontChoice, choose_declaration};
@@ -24,6 +25,7 @@ impl WindowState {
             return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
         }
         let recent = self.load_recent_fonts().unwrap_or_default();
+        let representative = self.load_representative_fonts();
         self.file_prompt.set(true);
         let choice = captured.choose(hwnd, point.x, point.y, &recent);
         self.file_prompt.set(false);
@@ -31,12 +33,34 @@ impl WindowState {
             Ok(Some(BodyFontChoice::Declaration(id))) => self.run_formatting_edit(hwnd, scope, |preview| {
                 match preview.apply_body_font_menu(captured, id) {
                     Ok(Some(font)) if self.view_profile.borrow().is_some() => {
-                        if self.recent_font_store().and_then(|store| Ok(store.record_recent_font(font)?)).is_err() {
+                        if self.font_preferences_store().and_then(|store| Ok(store.record_recent_font(font)?)).is_err() {
                             preview.show_notice("글꼴은 적용했지만 최근 글꼴 기록을 저장할 수 없습니다.");
                         }
                     }
                     Err(_) => preview.show_notice("현재 선택 범위에 글꼴을 적용할 수 없습니다."),
                     Ok(_) => {}
+                }
+            }),
+            Ok(Some(BodyFontChoice::SaveRepresentative)) => self.run_edit_key(hwnd, |preview| {
+                let committed = representative.ok().is_some_and(|expected| {
+                    let Ok(fonts) = preview.capture_representative_fonts(&captured) else { return false };
+                    self.font_preferences_store()
+                        .is_ok_and(|store| store.save_representative_fonts(expected.as_ref(), fonts).is_ok())
+                });
+                preview.show_notice(if committed {
+                    "선택의 대표 글꼴을 저장했습니다."
+                } else {
+                    "대표 글꼴을 저장할 수 없습니다. 선택과 설정을 확인하고 다시 시도하세요."
+                });
+            }),
+            Ok(Some(BodyFontChoice::ApplyRepresentative)) => self.run_edit_key(hwnd, |preview| {
+                let applied = representative.ok().flatten().is_some_and(|expected| {
+                    self.load_representative_fonts().ok().flatten().is_some_and(|current| {
+                        current == expected && preview.apply_representative_fonts(captured, current.value()).is_ok()
+                    })
+                });
+                if !applied {
+                    preview.show_notice("대표 글꼴을 적용할 수 없습니다. 선택과 문서 글꼴 또는 설정을 확인하세요.");
                 }
             }),
             Ok(Some(BodyFontChoice::DisplayOptions)) => {
@@ -54,7 +78,14 @@ impl WindowState {
         Ok(ViewPreferencesStore::open(&directory)?.load_recent_fonts()?)
     }
 
-    fn recent_font_store(&self) -> std::result::Result<ViewPreferencesStore, Box<dyn std::error::Error>> {
+    fn load_representative_fonts(&self) -> std::result::Result<Option<RepresentativeFontSnapshot>, Box<dyn std::error::Error>> {
+        let profile = self.view_profile.borrow();
+        let Some(profile) = profile.as_ref() else { return Ok(None) };
+        let Some(directory) = profile.existing()? else { return Ok(None) };
+        Ok(ViewPreferencesStore::open(&directory)?.load_representative_fonts()?)
+    }
+
+    fn font_preferences_store(&self) -> std::result::Result<ViewPreferencesStore, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let profile = profile.as_ref().ok_or(crate::profile_directory::ProfileError::InvalidDirectory)?;
         Ok(ViewPreferencesStore::open(&profile.ensure()?)?)
@@ -69,7 +100,7 @@ impl WindowState {
         let choice = choose_declaration(hwnd, point.x, point.y, &options, Some(current));
         self.file_prompt.set(false);
         let result = match choice {
-            Ok(Some(count)) => self.recent_font_store()
+            Ok(Some(count)) => self.font_preferences_store()
                 .and_then(|store| Ok(store.set_recent_font_display((count != 0).then_some(count as u8))?)),
             Ok(None) => return,
             Err(error) => Err(error.into()),
@@ -88,9 +119,9 @@ pub(super) mod tests {
     use windows::Win32::{
         Foundation::{LPARAM, WPARAM},
         UI::{
-            Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP},
+            Input::KeyboardAndMouse::{VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP, VK_Y, VK_Z},
             WindowsAndMessaging::{
-                EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, KillTimer, PostMessageW,
+                EndMenu, GetMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, GetWindowLongPtrW, GWLP_USERDATA, KillTimer, PostMessageW,
                 SW_SHOWNOACTIVATE, SendMessageW, SetTimer, ShowWindow, WM_CHAR, WM_COMMAND, WM_KEYDOWN,
             },
         },
@@ -272,6 +303,107 @@ pub(super) mod tests {
             let stdout = String::from_utf8_lossy(&result.stdout);
             assert!(result.status.success() && stdout.contains("1 passed"),
                 "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        });
+    }
+
+    fn replace_representative_fonts_during_popup(hwnd: HWND) {
+        let owner = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        let store = owner.font_preferences_store().unwrap();
+        let snapshot = store.load_representative_fonts().unwrap().unwrap();
+        let mut changed = snapshot.value().clone();
+        changed.0[6] = "합성 미지원 글꼴".into();
+        store.save_representative_fonts(Some(&snapshot), changed).unwrap();
+    }
+
+    #[test]
+    fn representative_fonts_win32_preserve_selection_and_round_trip_both_formats() {
+        on_test_desktop("RepresentativeFonts", |_| {
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = crate::profile_directory::ProfileDirectory::from_local_app_data(
+                scratch.path(), crate::profile_directory::ProfileArea::ViewPreferences,
+            ).unwrap();
+            let window = Window::create().unwrap();
+            let state = &window.state;
+            let hwnd = window.hwnd;
+            state.load_view_profile(profile.clone());
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let blank = editor.create_document().unwrap();
+            let source = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한字あA📝끝",
+            }).unwrap();
+            let at = |byte| TextPosition { paragraph, byte };
+            let original = editor.body_font_ids_at(source, at(0)).unwrap();
+            let desired = std::array::from_fn(|slot| {
+                let declarations = editor.font_declarations(source, slot).unwrap();
+                declarations.iter().find(|(id, name)| *id != original[slot]
+                    && !name.trim().is_empty() && declarations.iter().filter(|(_, other)| other == name).count() == 1)
+                    .unwrap().0
+            });
+            let styled = editor.set_body_font_ids(source, TextRange { paragraph, bytes: 0..14 }, desired).unwrap();
+            let select = || {
+                for _ in 0..5 {
+                    shortcut(state, hwnd, VK_RIGHT.0, false, true);
+                }
+                let selection = state.tsf.borrow().as_ref().unwrap().staging_view().1;
+                assert_eq!((selection.start, selection.end), (0, 6));
+                selection
+            };
+            let choose = |key| operate_popup(hwnd, MenuCommand::FontHangul, Some(key));
+
+            let sample = scratch.path().join("sample.hwp");
+            std::fs::write(&sample, editor.encode_document(styled, DocumentFormat::Hwp).unwrap()).unwrap();
+            state.open_document_path(hwnd, sample);
+            let selection = select();
+            let revision = state.preview.borrow().page_with_version().unwrap().0;
+            choose(b's');
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, revision);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+            let store = ViewPreferencesStore::open(&profile.existing().unwrap().unwrap()).unwrap();
+            let saved_fonts = store.load_representative_fonts().unwrap().unwrap();
+
+            // Rebuild the source after styling, which invalidated its earlier revision.
+            let blank = editor.create_document().unwrap();
+            let source = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "한字あA📝끝",
+            }).unwrap();
+            for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let path = scratch.path().join(format!("source.{extension}"));
+                let bytes = editor.encode_document(source, format).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                let selection = select();
+                let revision = state.preview.borrow().page_with_version().unwrap().0;
+                operate_popup_with(hwnd, MenuCommand::FontHangul, Some(b'a'), Some(replace_representative_fonts_during_popup));
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0, revision);
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+                let changed = store.load_representative_fonts().unwrap().unwrap();
+                assert_eq!(changed.value().0[6], "합성 미지원 글꼴");
+                choose(b'a');
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0, revision);
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+                assert_eq!(store.load_representative_fonts().unwrap().unwrap(), changed);
+                store.save_representative_fonts(Some(&changed), saved_fonts.value().clone()).unwrap();
+
+                choose(b'a');
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0.revision, revision.revision + 1,
+                    "{:?}", state.preview.borrow().notice());
+                assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
+                shortcut(state, hwnd, VK_Z.0, true, false);
+                shortcut(state, hwnd, VK_Y.0, true, false);
+                let output = scratch.path().join(format!("applied.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let saved = reopened.open_file(output).unwrap();
+                assert_eq!(reopened.body_font_ids_at(saved, at(0)).unwrap(), desired);
+                assert_eq!(reopened.body_font_ids_at(saved, at(14)).unwrap(), original);
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }
+            assert_eq!(store.load_recent_fonts().unwrap(), RecentFonts::default());
+            assert_eq!(store.load_new_document_defaults().unwrap(), Default::default());
         });
     }
 

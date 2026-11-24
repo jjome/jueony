@@ -1,0 +1,139 @@
+use super::*;
+use jueony_editor_native::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
+
+impl WindowState {
+    pub(super) fn change_section_page_border_policy(&self, hwnd: HWND) {
+        let captured = self.preview.borrow().current_section_page_border_policy();
+        let Ok(captured) = captured else {
+            return self.set_notice(hwnd, "현재 구역의 쪽 테두리 정책을 편집할 수 없습니다.");
+        };
+        let current = captured.2;
+        let visible = match current.pages {
+            PageBorderPages::All => 0,
+            PageBorderPages::FirstOnly => 1,
+            PageBorderPages::ExceptFirst => 2,
+        };
+        let flags = |slot: PageBorderInclusion| u8::from(slot.header) | (u8::from(slot.footer) << 1);
+        let initial = format!("{visible}, {}, {}, {}", flags(current.both), flags(current.odd), flags(current.even));
+        let value = match crate::story_dialog::edit_single_line(
+            hwnd, "현재 구역 쪽 테두리 범위",
+            "표시(0 모두/1 첫 쪽/2 첫 쪽 제외), 양쪽, 홀수, 짝수(0 제외/1 머리말/2 꼬리말/3 모두)",
+            &initial,
+        ) {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "쪽 테두리 범위 창을 열 수 없습니다."),
+        };
+        let Some(policy) = parse_policy(&value) else {
+            return self.set_notice(hwnd, "표시 범위와 세 포함 값을 쉼표로 구분해 입력하세요.");
+        };
+        let applied = self.preview.borrow_mut().apply_section_page_border_policy(captured, policy);
+        match applied {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => {}
+            Err(_) => self.set_notice(hwnd, "현재 구역에 적용할 수 없습니다. 머리말·꼬리말 포함을 바꾸려면 쪽 기준 테두리가 필요합니다."),
+        }
+    }
+}
+
+fn parse_policy(value: &str) -> Option<SectionPageBorderPolicy> {
+    let mut values = value.split(',').map(str::trim);
+    let pages = match values.next()? {
+        "0" => PageBorderPages::All,
+        "1" => PageBorderPages::FirstOnly,
+        "2" => PageBorderPages::ExceptFirst,
+        _ => return None,
+    };
+    let mut flags = || {
+        let bits: u8 = values.next()?.parse().ok()?;
+        (bits <= 3).then_some(PageBorderInclusion { header: bits & 1 != 0, footer: bits & 2 != 0 })
+    };
+    let policy = SectionPageBorderPolicy { pages, both: flags()?, odd: flags()?, even: flags()? };
+    values.next().is_none().then_some(policy)
+}
+
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+mod tests {
+    use super::*;
+    use super::super::window_tabs_test::on_test_desktop;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GW_ENABLEDPOPUP, GetWindow, IDCANCEL, IDOK, SendMessageW, SetDlgItemTextW,
+    };
+
+    #[test]
+    fn native_page_border_policy_menu_applies_and_cancels() {
+        on_test_desktop("PageBorderPolicy", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(exercise);
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    fn exercise() {
+        let window = Window::create().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/section-default-tabs.hwpx")).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        for (format, suffix) in [(jueony_editor_native::DocumentFormat::Hwp, "hwp"), (jueony_editor_native::DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("source.{suffix}"));
+            let original = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            {
+                let mut preview = window.state.preview.borrow_mut();
+                preview.open_file(input.clone()).unwrap();
+                window.state.sync_active_tsf(&mut preview);
+            }
+            let before = window.state.preview.borrow().current_section_page_border_policy().unwrap();
+            answer(window.hwnd, None);
+            assert_eq!(window.state.preview.borrow().current_section_page_border_policy(), Ok(before));
+            answer(window.hwnd, Some("1, 3, 1, 2"));
+            let after = window.state.preview.borrow().current_section_page_border_policy().unwrap();
+            assert_eq!(after.0.revision, before.0.revision + 1);
+            assert_eq!(Some(after.2), parse_policy("1, 3, 1, 2"));
+            let saved = scratch.path().join(format!("edited.{suffix}"));
+            window.state.preview.borrow_mut().save_new_file(saved.clone()).unwrap();
+            let reopened = editor.open_file(saved).unwrap();
+            assert_eq!(editor.section_page_border_policy(reopened, before.1), Ok(after.2));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+            assert_eq!(window.state.preview.borrow().current_section_page_border_policy().unwrap().2, before.2);
+            assert_eq!(std::fs::read(input).unwrap(), original);
+        }
+    }
+
+    fn answer(owner: HWND, input: Option<&'static str>) {
+        thread_local! {
+            static RESPONSE: Cell<Option<Option<&'static str>>> = const { Cell::new(None) };
+        }
+
+        unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if dialog == owner { return; }
+            let Some(input) = RESPONSE.take() else { return };
+            let button = input.map(|input| {
+                let text: Vec<_> = input.encode_utf16().chain([0]).collect();
+                unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(text.as_ptr())) }.map_or(IDCANCEL, |_| IDOK)
+            }).unwrap_or(IDCANCEL);
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None);
+            }
+        }
+
+        RESPONSE.set(Some(input));
+        assert_ne!(unsafe { SetTimer(Some(owner), 0x359, 30, Some(respond)) }, 0);
+        unsafe {
+            SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::SectionPageBorderPolicy as usize)), None);
+            let _ = KillTimer(Some(owner), 0x359);
+        }
+        assert!(RESPONSE.take().is_none());
+    }
+}

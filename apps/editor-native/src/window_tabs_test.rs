@@ -1374,6 +1374,163 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
     });
 }
 
+#[test]
+fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
+
+    #[derive(Clone, Copy)]
+    enum DuringReview { None, SwitchTab, ChangeVersion }
+    thread_local! {
+        static ACTION: Cell<Option<(*const Window, DuringReview)>> = const { Cell::new(None) };
+        static OBSERVED: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn approve(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner { return; }
+        let Some((window, action)) = ACTION.take() else { return };
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let window = unsafe { &*window };
+        match action {
+            DuringReview::None => {}
+            DuringReview::SwitchTab => window.state.cycle_document_tab(owner, true),
+            DuringReview::ChangeVersion => {
+                click_table_cell(window, 1, 2, false);
+                window.state.preview.borrow_mut().committed_unit(u16::from(b'X'));
+                command(owner, MenuCommand::Undo);
+                select_dates(window);
+            }
+        }
+        OBSERVED.set(true);
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None) };
+    }
+    fn attempt(window: &Window, action: DuringReview, expected_dialog: bool) {
+        OBSERVED.set(false);
+        ACTION.set(Some((window, action)));
+        assert_ne!(unsafe { SetTimer(Some(window.hwnd), 249, 20, Some(approve)) }, 0);
+        command(window.hwnd, MenuCommand::FillTableDatesMonthly);
+        let _ = unsafe { KillTimer(Some(window.hwnd), 249) };
+        ACTION.set(None);
+        assert_eq!(OBSERVED.get(), expected_dialog);
+    }
+    fn select_dates(window: &Window) {
+        click_table_cell(window, 0, 0, false);
+        for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+            shortcut(&window.state, window.hwnd, key.0, false, false);
+        }
+    }
+
+    on_test_desktop("DateFillRejections", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let current = || state.preview.borrow().page_with_version().unwrap().0;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut fixture = |name, seed| {
+                let initial = editor.create_document().unwrap();
+                let mut version = editor.insert_table(initial, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+                let table = editor.tables(version, anchor).unwrap()[0];
+                for (row, column, replacement) in [(0, 0, seed), (0, 1, "가"), (0, 2, "나"), (1, 2, "보존")] {
+                    let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+                    version = editor.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                    }).unwrap().version;
+                }
+                let path = scratch.path().join(format!("{name}.{ext}"));
+                let bytes = editor.encode_document(version, format).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                (path, bytes)
+            };
+            let invalid = fixture("invalid", "2023-02-29");
+            let grammar = fixture("grammar", "2024-2-09");
+            let overflow = fixture("overflow", "9999-11-30");
+            let first = fixture("first", "2024-01-31");
+            let other = fixture("other", "2024-02-29");
+            let mut check_saved = |name, seed, input: &(PathBuf, Vec<u8>)| {
+                let output = scratch.path().join(format!("{name}-verified.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+                let table = editor.tables(reopened, anchor).unwrap()[0];
+                for (row, column, value) in [(0, 0, seed), (0, 1, "가"), (0, 2, "나"), (1, 2, "보존")] {
+                    assert_eq!(editor.cell_paragraph(reopened, CellParagraph { table, row, column, paragraph: 0 }).unwrap(), value);
+                }
+                assert!(std::fs::read(&input.0).unwrap() == input.1);
+            };
+
+            for (name, seed, input) in [("invalid", "2023-02-29", &invalid), ("grammar", "2024-2-09", &grammar), ("overflow", "9999-11-30", &overflow)] {
+                state.open_document_path(hwnd, input.0.clone());
+                let original = current();
+                let start = table_cell_pointer(&window, 0, 0, false);
+                let end = table_cell_pointer(&window, 0, 2, false);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(start));
+                    SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(end));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(end));
+                }
+                assert!(!edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                attempt(&window, DuringReview::None, false);
+                select_dates(&window);
+                assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                attempt(&window, DuringReview::None, false);
+                assert!(state.preview.borrow().notice().unwrap().contains("날짜 범위"));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(current(), original);
+                check_saved(name, seed, input);
+                if name == "invalid" {
+                    click_table_cell(&window, 0, 0, false);
+                    for _ in seed.bytes() { shortcut(state, hwnd, VK_LEFT.0, false, false); }
+                    for _ in seed.bytes() { shortcut(state, hwnd, VK_RIGHT.0, false, true); }
+                    for unit in "2024-01-31".encode_utf16() {
+                        assert!(state.preview.borrow_mut().committed_unit(unit));
+                    }
+                    select_dates(&window);
+                    let corrected = current();
+                    attempt(&window, DuringReview::None, true);
+                    assert_eq!(current().revision, corrected.revision + 1);
+                    assert!(state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "2024-03-31"));
+                    command(hwnd, MenuCommand::Undo);
+                    assert!(!state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "2024-03-31"));
+                }
+            }
+
+            assert!(state.create_document_tab(hwnd, Some(other.0.clone())));
+            select_dates(&window);
+            let other_tab = state.active_document_tab();
+            let original = current();
+            assert!(state.create_document_tab(hwnd, Some(first.0.clone())));
+            select_dates(&window);
+            assert_eq!(current(), original, "the two tabs must exercise colliding local versions");
+            attempt(&window, DuringReview::SwitchTab, true);
+            assert_eq!(state.active_document_tab(), other_tab);
+            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            let other_plan = state.preview.borrow()
+                .preview_table_fill(TableFillKind::Dates(TableDateStep::Months(1))).unwrap();
+            assert_eq!(other_plan.values, ["2024-03-29", "2024-04-29"]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), original);
+            check_saved("other", "2024-02-29", &other);
+            state.cycle_document_tab(hwnd, false);
+            select_dates(&window);
+            let before = current();
+            attempt(&window, DuringReview::ChangeVersion, true);
+            assert_eq!(current().revision, before.revision + 2);
+            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(current().revision, before.revision + 2);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(current().revision, before.revision + 3);
+            command(hwnd, MenuCommand::Undo);
+            check_saved("first", "2024-01-31", &first);
+        }
+    });
+}
+
 fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answer: i32) {
     thread_local! { static RESPONSE: Cell<Option<(&'static str, i32)>> = const { Cell::new(None) }; }
     unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -1394,6 +1551,14 @@ fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answe
 }
 
 pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+    let point = table_cell_pointer(window, row, column, merged);
+    unsafe {
+        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
+
+fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {
@@ -1407,11 +1572,7 @@ pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: b
         let y = (f64::from(view.top) + (bounds.y + bounds.height / 2.0) * f64::from(view.zoom)) * pixels;
         (x.round() as u16, y.round() as u16 + state.tab_height.get() as u16)
     };
-    let point = LPARAM(((y as isize) << 16) | x as isize);
-    unsafe {
-        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
-        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
-    }
+    LPARAM(((y as isize) << 16) | x as isize)
 }
 
 fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {

@@ -764,6 +764,12 @@ impl Host {
         self.editing.section_line_numbers(self.current_document(version)?, section)
     }
 
+    pub(crate) fn section_page_border_policy(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+        self.editing.section_page_border_policy(self.current_document(version)?, section)
+    }
+
     pub(crate) fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
     ) -> Result<crate::PageLength, DocumentError> {
@@ -775,6 +781,13 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_line_numbers(document, version, section, settings)
+    }
+
+    pub(crate) fn set_section_page_border_policy(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionPageBorderPolicy,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_border_policy(document, version, section, settings)
     }
 
     pub(crate) fn set_section_default_tab_spacing(

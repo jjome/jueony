@@ -30,7 +30,7 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetActiveWindow, SetCapture, SetFocus,
-    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_F, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
+    VK_ADD, VK_B, VK_BACK, VK_C, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_F, VK_F3, VK_F5, VK_H, VK_I, VK_LEFT, VK_M, VK_N,
     VK_NEXT, VK_OEM_MINUS, VK_E, VK_OEM_PLUS, VK_O, VK_P, VK_PRIOR, VK_R, VK_RIGHT, VK_S, VK_SHIFT,
     VK_SUBTRACT, VK_T, VK_TAB, VK_U, VK_UP, VK_V, VK_W, VK_X, VK_Y, VK_Z,
 };
@@ -74,7 +74,7 @@ mod window_body_indent_test;
 mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
-use window_agent_review::{AGENT_APPLY_MESSAGE, QueuedAgentReview};
+use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
@@ -114,7 +114,7 @@ use windows::core::{Error, HRESULT, PCWSTR, Result, w};
 
 use crate::{
     accessibility::PageAccessibility,
-    agent_review::{AgentToolCall, REPLACE_BODY_TOOL, WindowAgentReview},
+    agent_review::{AgentToolCall, REPLACE_BODY_TOOL},
     auto_recovery::{AutoRecovery, RecoveryUpdate},
     chat_record::ChatRecording,
     clipboard::{ClipboardCommand, WindowsClipboard},
@@ -132,6 +132,7 @@ use crate::{
         show_document_comparison, show_model_response,
     },
     model_job::{ModelJob, ModelOutput, load_saved_key, provider_label, remember_key},
+    model_session::{ModelCompletion, ModelSession},
     n_up::NUpMode,
     page::{PageDirection, STATUS_HEIGHT, Sheet, View},
     page_setup_dialog::edit_page_setup,
@@ -170,7 +171,6 @@ const MK_CONTROL: usize = 0x0008;
 const PREVIOUS_KEY_STATE: isize = 1 << 30;
 const PRINT_POLL_TIMER: usize = 1;
 const RECOVERY_TIMER: usize = 2;
-const MODEL_TIMER: usize = 3;
 const RECOVERY_FAILED: &str = "자동 복구본을 저장하지 못했습니다.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -186,6 +186,7 @@ enum FileCommand {
     PageSetup,
     AllSectionsPageSetup,
     SectionLineNumbers,
+    SectionPageBorderPolicy,
 
     SectionDefaultTabs,
     SectionColumnsDialog,
@@ -209,6 +210,7 @@ enum FileCommand {
     RenameBodyBookmark,
     DeleteBodyBookmark,
     AddBodyBookmark,
+    NavigateBookmark(crate::preview::BookmarkNavigation),
     EditBodyInputField,
     EditBodyMemo,
     DeleteBodyMemo,
@@ -302,12 +304,6 @@ struct ModelPreferences {
     key: Arc<ApiKey>,
 }
 
-struct PendingModelRequest {
-    worker: ModelJob,
-    edit: Option<WindowAgentReview>,
-    recording: Option<ChatRecording>,
-}
-
 #[derive(Clone, Default)]
 struct FindInputs {
     query: String,
@@ -342,8 +338,7 @@ struct WindowState {
     recovery: RefCell<Option<AutoRecovery>>,
     model_preferences: RefCell<Vec<ModelPreferences>>,
     last_provider: Cell<ProviderId>,
-    model_job: RefCell<Option<PendingModelRequest>>,
-    agent_review: RefCell<Option<QueuedAgentReview>>,
+    model_session: ModelSession,
 }
 
 struct Window {
@@ -373,7 +368,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 0 => return Ok(()),
                 _ => {
                     if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
-                        || window.state.route_picture_properties_key(window.hwnd, &message)
+                        || window.state.route_object_properties_key(window.hwnd, &message)
                     {
                         continue;
                     }
@@ -448,8 +443,7 @@ impl Window {
             recovery: RefCell::new(None),
             model_preferences: RefCell::new(Vec::new()),
             last_provider: Cell::new(ProviderId::OpenAiResponses),
-            model_job: RefCell::new(None),
-            agent_review: RefCell::new(None),
+            model_session: ModelSession::default(),
         });
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -592,15 +586,11 @@ unsafe extern "system" fn window_proc(
         WM_CLOSE => state.run_file_command(hwnd, FileCommand::Close),
         WM_TIMER if wparam.0 == PRINT_POLL_TIMER => state.finish_print_if_ready(hwnd),
         WM_TIMER if wparam.0 == RECOVERY_TIMER => state.poll_auto_recovery(hwnd),
-        WM_TIMER if wparam.0 == MODEL_TIMER => state.finish_model_if_ready(hwnd),
+        WM_TIMER if state.model_session.is_request(wparam.0) => state.finish_model_if_ready(hwnd, wparam.0),
         WM_DESTROY => unsafe { PostQuitMessage(0) },
         WM_NCDESTROY => {
             state.cancel_agent_review();
-            if let Ok(job) = state.model_job.try_borrow() {
-                if let Some(job) = job.as_ref() {
-                    job.worker.cancel();
-                }
-            }
+            state.model_session.cancel_request();
             state.close_find_dialog();
             state.detach_tsf();
             if let Ok(mut accessibility) = state.accessibility.try_borrow_mut() {
@@ -635,6 +625,7 @@ impl WindowState {
             MenuCommand::SaveAs => self.run_file_command(hwnd, FileCommand::SaveNew),
             MenuCommand::PageSetup => self.run_file_command(hwnd, FileCommand::PageSetup),
             MenuCommand::AllSectionsPageSetup => self.run_file_command(hwnd, FileCommand::AllSectionsPageSetup),
+            MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
             MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
@@ -677,6 +668,11 @@ impl WindowState {
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
+            MenuCommand::FindBodyBookmark => self.run_file_command(hwnd, FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Named)),
+            MenuCommand::PreviousBodyBookmark | MenuCommand::NextBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Adjacent { forward: command == MenuCommand::NextBodyBookmark })),
+            MenuCommand::BackBodyBookmark | MenuCommand::ForwardBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::History { forward: command == MenuCommand::ForwardBodyBookmark })),
             MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
             MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
             MenuCommand::FindBodyMemo => self.run_file_command(hwnd, FileCommand::FindBodyMemo),
@@ -782,7 +778,7 @@ impl WindowState {
         }
         self.cancel_text_drag(hwnd);
         if self.close_find_dialog() && self.drain_tsf(hwnd, false) && !self.tsf_is_composing() {
-            let busy = self.model_job.borrow().is_some() || self.agent_review.borrow().is_some();
+            let busy = self.model_session.has_request() || self.model_session.has_review();
             if busy {
                 let answer = unsafe {
                     MessageBoxW(Some(hwnd), w!("진행 중인 AI 요청을 취소할까요?"),
@@ -790,8 +786,7 @@ impl WindowState {
                 };
                 if answer == IDYES {
                     self.cancel_agent_review();
-                    if let Some(job) = self.model_job.borrow().as_ref() {
-                        job.worker.cancel();
+                    if self.model_session.cancel_request() {
                         self.set_notice(hwnd, "AI 요청을 취소하는 중입니다.");
                     }
                 }
@@ -928,40 +923,39 @@ impl WindowState {
             None => (selection, consent),
         };
         let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
-        if unsafe { SetTimer(Some(hwnd), MODEL_TIMER, 125, None) } == 0 {
-            return self.set_notice(hwnd, "AI 작업 상태 확인을 시작할 수 없습니다.");
-        }
         let preferred = selection.name().to_owned();
-        let worker = spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, edit.is_some());
-        match worker {
-            Ok(worker) => {
-                self.model_job.replace(Some(PendingModelRequest { worker, edit, recording }));
+        let rewrite = edit.is_some();
+        let started = self.model_session.start(edit, recording, |id| {
+            if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
+                return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
+            }
+            spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite).map_err(|_| {
+                let _ = unsafe { KillTimer(Some(hwnd), id) };
+                "AI 요청 작업을 시작할 수 없습니다."
+            })
+        });
+        match started {
+            Ok(()) => {
                 self.last_provider.set(provider);
                 let mut preferences = self.model_preferences.borrow_mut();
                 preferences.retain(|saved| saved.provider != provider);
                 preferences.push(ModelPreferences { provider, model: preferred, key });
                 self.set_notice(hwnd, format!("{label} 응답을 기다립니다. Ctrl+Shift+M으로 취소할 수 있습니다."));
             }
-            Err(_) => {
-                let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
-                self.set_notice(hwnd, "AI 요청 작업을 시작할 수 없습니다.");
-            }
+            Err(message) => self.set_notice(hwnd, message),
         }
     }
 
-    fn finish_model_if_ready(&self, hwnd: HWND) {
+    fn finish_model_if_ready(&self, hwnd: HWND, id: usize) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
-            || !self.model_job.borrow().as_ref().is_some_and(|job| job.worker.is_finished())
         {
             return;
         }
-        let Some(PendingModelRequest { worker, edit, recording }) = self.model_job.borrow_mut().take() else { return };
-        let _ = unsafe { KillTimer(Some(hwnd), MODEL_TIMER) };
+        let Some(ModelCompletion { result, cancellation, edit, recording }) = self.model_session.finish_current(id) else { return };
+        let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
-        let cancellation = worker.cancellation();
-        let result = worker.finish();
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
@@ -1095,7 +1089,7 @@ impl WindowState {
         drop(session);
     }
 
-    fn route_picture_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
+    fn route_object_properties_key(&self, hwnd: HWND, message: &MSG) -> bool {
         if message.hwnd != hwnd || message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_P.0)
             || pressed(VK_CONTROL.0) || pressed(VK_SHIFT.0)
             || message.lParam.0 & (1 << 29) != 0 || self.file_prompt.get() || self.tsf_is_composing()
@@ -1103,11 +1097,21 @@ impl WindowState {
         {
             return false;
         }
-        let selected = self.preview.try_borrow().is_ok_and(|preview| preview.picture_selection_bounds().is_some());
-        if selected && message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
-            self.run_file_command(hwnd, FileCommand::ResizePicture);
+        let command = self.preview.try_borrow().ok().and_then(|preview| {
+            if preview.has_body_span() {
+                return None;
+            }
+            match (preview.picture_selection_bounds().is_some(), preview.selected_equation().is_some()) {
+                (true, false) => Some(FileCommand::ResizePicture),
+                (false, true) => Some(FileCommand::InspectEquation),
+                _ => None,
+            }
+        });
+        let Some(command) = command else { return false };
+        if message.lParam.0 & PREVIOUS_KEY_STATE == 0 {
+            self.run_file_command(hwnd, command);
         }
-        selected
+        true
     }
 
     fn route_tsf_key(&self, message: &MSG) -> bool {
@@ -1120,6 +1124,9 @@ impl WindowState {
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
+                || (!control && !shift && !self.tsf_is_composing()
+                    && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
+                        .is_ok_and(|preview| preview.block_selection_active()))))
                 || (key == VK_F5.0 && !control && !shift)
                 || (!control && cell_view_arrow(key).is_some() && self.cell_view_active())
                 || (key == VK_TAB.0 && (control || (self.cell_has_focus() && !self.tsf_is_composing())))
@@ -1547,6 +1554,18 @@ impl WindowState {
         let key = input.0 as u16;
         let control = pressed(VK_CONTROL.0);
         let shift = pressed(VK_SHIFT.0);
+        if key == VK_F3.0 && !control && !shift {
+            if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
+                self.run_edit_key(hwnd, Preview::expand_block_selection);
+            }
+            return true;
+        }
+        if key == VK_ESCAPE.0 && !control && !shift && !self.tsf_is_composing()
+            && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active())
+        {
+            self.run_edit_key(hwnd, Preview::cancel_block_selection);
+            return true;
+        }
         if key == VK_F5.0 && !control && !shift {
             if !self.tsf_is_composing() && state.0 & PREVIOUS_KEY_STATE == 0 {
                 self.run_edit_key(hwnd, |preview| { preview.toggle_cell_block(); });
@@ -1909,6 +1928,7 @@ impl WindowState {
             FileCommand::SaveNew => { self.save_file(hwnd, true); }
             FileCommand::PageSetup => self.change_page_setup(hwnd),
             FileCommand::AllSectionsPageSetup => self.change_all_section_page_setup(hwnd),
+            FileCommand::SectionPageBorderPolicy => self.change_section_page_border_policy(hwnd),
             FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
 
             FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
@@ -1934,6 +1954,7 @@ impl WindowState {
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
+            FileCommand::NavigateBookmark(mode) => self.navigate_bookmark(hwnd, mode),
             FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
             FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::FindBodyMemo => self.find_body_memo(hwnd),
@@ -2285,6 +2306,37 @@ impl WindowState {
         }
     }
 
+    fn navigate_bookmark(&self, hwnd: HWND, mode: crate::preview::BookmarkNavigation) {
+        use crate::preview::BookmarkNavigation;
+
+        let result = match mode {
+            BookmarkNavigation::Named => {
+                let owner = self.preview.borrow().bookmark_navigation_owner();
+                let name = crate::story_dialog::edit_single_line(hwnd, "책갈피 이름으로 이동", "찾을 책갈피 이름", "");
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                match name {
+                    Ok(Some(name)) => self.preview.borrow_mut().navigate_to_named_bookmark(owner, &name),
+                    Ok(None) => return,
+                    Err(_) => return self.set_notice(hwnd, "책갈피 이동 창을 열 수 없습니다."),
+                }
+            }
+            BookmarkNavigation::Adjacent { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, false),
+            BookmarkNavigation::History { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, true),
+        };
+        match result {
+            Ok(true) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "이동할 책갈피가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 문서에서 하나의 본문 책갈피 위치를 확인할 수 없습니다."),
+        }
+    }
+
     fn add_body_bookmark(&self, hwnd: HWND) {
         let target = self.preview.borrow().body_insertion();
         let Ok(target) = target else {
@@ -2552,6 +2604,33 @@ impl WindowState {
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
                     self.apply_reviewed_macro(hwnd, input);
                     Ok(None)
+                }
+                MacroLibraryAction::RecordBody(index) | MacroLibraryAction::RunBody(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 치환 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordBody(_));
+                    let proposal = if record {
+                        let Some(input) = read_template_recipe(hwnd, Some((definition.needle_template(), definition.replacement_template())))?
+                            else { return Ok(None) };
+                        self.preview.borrow().preview_body_recording(Some((&input.recipe, &input.variables)), None)
+                    } else {
+                        let recording = store.load_recording(workspace, definition.name())?
+                            .ok_or("이 정의에 저장된 본문 선택 기록이 없습니다.")?;
+                        self.preview.borrow().preview_body_recording(None, Some(&recording))
+                    }.map_err(|_| "기록과 일치하는 한 문단의 본문 범위를 선택하세요.")?;
+                    let (before, after) = proposal.review();
+                    if !crate::model_dialog::confirm_body_selection_macro(hwnd, before, after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    let recording = self.preview.borrow_mut().apply_body_recording(proposal.approve())
+                        .map_err(|_| "선택 또는 문서가 바뀌었거나 편집할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("본문을 바꿨지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "본문을 바꾸고 업무에 기록했습니다." } else { "본문 선택 기록을 실행했습니다." }))
                 }
                 MacroLibraryAction::RunCell(index) => {
                     let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
@@ -4379,3 +4458,6 @@ mod window_line_numbers;
 
 #[path = "window_page_setup_scope.rs"]
 mod window_page_setup_scope;
+
+#[path = "window_page_border_policy.rs"]
+mod window_page_border_policy;

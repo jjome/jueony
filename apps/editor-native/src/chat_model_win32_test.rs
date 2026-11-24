@@ -24,6 +24,7 @@ struct Driver {
 }
 
 thread_local! {
+    pub(crate) static FIXTURE_KEY: Cell<Option<&'static str>> = const { Cell::new(None) };
     static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) };
 }
 
@@ -58,6 +59,12 @@ unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32)
             if let Ok(prompt) = unsafe { GetDlgItem(Some(popup), i32::from(PROMPT)) } {
                 if unsafe { GetWindowTextLengthW(prompt) } == 0 {
                     let _ = unsafe { SetDlgItemTextW(popup, i32::from(PROMPT), w!("합성 질문")) };
+                }
+            }
+            if let Some(key) = FIXTURE_KEY.take() {
+                let key: Vec<_> = key.encode_utf16().chain([0]).collect();
+                if unsafe { SetDlgItemTextW(popup, i32::from(KEY), PCWSTR(key.as_ptr())) }.is_err() {
+                    return;
                 }
             }
             if let Some(selected) = &driver.selected {

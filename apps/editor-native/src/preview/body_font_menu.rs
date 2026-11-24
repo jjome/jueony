@@ -15,11 +15,17 @@ use windows::{
 use super::Preview;
 use jueony_editor_native::view_preferences::recent_fonts::{RecentFont, RecentFonts};
 
+use jueony_editor_native::view_preferences::representative_fonts::RepresentativeFonts;
+
+const SAVE_REPRESENTATIVE: usize = (u16::MAX as usize) + 3;
+const APPLY_REPRESENTATIVE: usize = (u16::MAX as usize) + 4;
 const DISPLAY_OPTIONS: usize = (u16::MAX as usize) + 2;
 
 pub(crate) enum BodyFontChoice {
     Declaration(u16),
     DisplayOptions,
+    SaveRepresentative,
+    ApplyRepresentative,
 }
 
 pub(crate) struct BodyFontMenu {
@@ -59,14 +65,7 @@ impl Preview {
     }
 
     pub(crate) fn apply_body_font_menu(&mut self, captured: BodyFontMenu, declaration: u16) -> Result<Option<RecentFont>, DocumentError> {
-        if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
-            return Err(DocumentError::StaleVersion);
-        }
-        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
-            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
-        {
-            return Err(DocumentError::InvalidRange);
-        }
+        self.validate_font_selection(&captured)?;
         let (_, name) = captured.declarations.into_iter().find(|(id, _)| *id == declaration)
             .ok_or(DocumentError::InvalidRange)?;
         let mut ids = captured.source_ids;
@@ -77,6 +76,46 @@ impl Preview {
             return Ok(Some(RecentFont { language: captured.language, name }));
         }
         Ok(None)
+    }
+
+    fn validate_font_selection(&self, captured: &BodyFontMenu) -> Result<(), DocumentError> {
+        if !Arc::ptr_eq(&self.formatting_owner, &captured.owner) || self.version != captured.version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.cell_view_active() || self.caret.paragraph != captured.range.paragraph
+            || self.selected_bytes()?.as_ref() != Some(&captured.range.bytes)
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn capture_representative_fonts(&self, captured: &BodyFontMenu) -> Result<RepresentativeFonts, DocumentError> {
+        self.validate_font_selection(captured)?;
+        if captured.current.is_none() {
+            return Err(DocumentError::Unsupported);
+        }
+        let mut names = std::array::from_fn(|_| String::new());
+        for (language, id) in captured.source_ids.iter().enumerate() {
+            let declarations = self.editor.font_declarations(self.version, language)?;
+            names[language] = declarations.iter().find(|(candidate, _)| candidate == id)
+                .ok_or(DocumentError::Unsupported)?.1.clone();
+        }
+        let fonts = RepresentativeFonts(names);
+        fonts.resolve(|language| self.editor.font_declarations(self.version, language))?;
+        Ok(fonts)
+    }
+
+    pub(crate) fn apply_representative_fonts(
+        &mut self, captured: BodyFontMenu, fonts: &RepresentativeFonts,
+    ) -> Result<(), DocumentError> {
+        self.validate_font_selection(&captured)?;
+        let ids = fonts.resolve(|language| self.editor.font_declarations(self.version, language))?;
+        let version = self.editor.set_body_font_ids(captured.version, captured.range, ids)?;
+        if self.version != version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
     }
 }
 
@@ -124,18 +163,26 @@ impl BodyFontMenu {
         &self, window: HWND, screen_x: i32, screen_y: i32, recent: &RecentFonts,
     ) -> WinResult<Option<BodyFontChoice>> {
         let popup = build_popup(&self.displayed_declarations(recent), self.current)?;
-        let title: Vec<_> = "최근 글꼴 표시 옵션…".encode_utf16().chain([0]).collect();
         unsafe {
             AppendMenuW(popup.0, MF_SEPARATOR, 0, PCWSTR::null())?;
-            AppendMenuW(popup.0, MF_STRING, DISPLAY_OPTIONS, PCWSTR(title.as_ptr()))?;
+            for (id, label) in [
+                (SAVE_REPRESENTATIVE, "선택의 대표 글꼴 저장 (&S)"),
+                (APPLY_REPRESENTATIVE, "대표 글꼴 적용 (&A)"),
+                (DISPLAY_OPTIONS, "최근 글꼴 표시 옵션…"),
+            ] {
+                let title: Vec<_> = label.encode_utf16().chain([0]).collect();
+                AppendMenuW(popup.0, MF_STRING, id, PCWSTR(title.as_ptr()))?;
+            }
         }
         let choice = unsafe {
             TrackPopupMenu(popup.0, TPM_RETURNCMD | TPM_NONOTIFY, screen_x, screen_y, None, window, None)
         }.0;
-        if choice as usize == DISPLAY_OPTIONS {
-            return Ok(Some(BodyFontChoice::DisplayOptions));
-        }
-        Ok(u16::try_from(choice - 1).ok().map(BodyFontChoice::Declaration))
+        Ok(match choice as usize {
+            DISPLAY_OPTIONS => Some(BodyFontChoice::DisplayOptions),
+            SAVE_REPRESENTATIVE => Some(BodyFontChoice::SaveRepresentative),
+            APPLY_REPRESENTATIVE => Some(BodyFontChoice::ApplyRepresentative),
+            _ => u16::try_from(choice - 1).ok().map(BodyFontChoice::Declaration),
+        })
     }
 }
 

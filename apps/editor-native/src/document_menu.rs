@@ -133,6 +133,12 @@ pub(crate) enum MenuCommand {
     NextFootnote = 1564,
     AddFootnote = 1565,
     SectionLineNumbers = 1566,
+    FindBodyBookmark = 1567,
+    PreviousBodyBookmark = 1568,
+    NextBodyBookmark = 1569,
+    BackBodyBookmark = 1570,
+    ForwardBodyBookmark = 1571,
+    SectionPageBorderPolicy = 1572,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -168,6 +174,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),
         (MenuCommand::SectionMasterLine, w!("양쪽 공통 바탕쪽 문구...")),
@@ -244,6 +251,11 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::RenameBodyBookmark, w!("캐럿 위치의 책갈피 이름 바꾸기")),
         (MenuCommand::DeleteBodyBookmark, w!("캐럿 위치의 책갈피 삭제")),
         (MenuCommand::AddBodyBookmark, w!("캐럿 위치에 책갈피 추가")),
+        (MenuCommand::FindBodyBookmark, w!("책갈피 이름으로 이동...")),
+        (MenuCommand::PreviousBodyBookmark, w!("이전 책갈피로 이동")),
+        (MenuCommand::NextBodyBookmark, w!("다음 책갈피로 이동")),
+        (MenuCommand::BackBodyBookmark, w!("책갈피 이동 기록 뒤로")),
+        (MenuCommand::ForwardBodyBookmark, w!("책갈피 이동 기록 앞으로")),
         (MenuCommand::EditBodyMemo, w!("캐럿 위치의 메모 편집")),
         (MenuCommand::DeleteBodyMemo, w!("캐럿 위치의 메모 삭제")),
         (MenuCommand::FindBodyMemo, w!("본문 메모 찾기")),
@@ -445,6 +457,8 @@ mod tests {
             (1559, MenuCommand::DeleteBodyMemo),
             (1565, MenuCommand::AddFootnote),
             (1566, MenuCommand::SectionLineNumbers),
+            (1567, MenuCommand::FindBodyBookmark),
+            (1572, MenuCommand::SectionPageBorderPolicy),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

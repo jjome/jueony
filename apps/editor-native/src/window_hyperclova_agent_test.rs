@@ -58,9 +58,9 @@ fn native_hyperclova_rewrite_winhttp_integration() {
             });
             expected.as_object_mut().unwrap().extend(options.as_object().unwrap().clone());
             assert_eq!(payload, expected, "{plain_model}");
-            let pending = state.model_job.borrow_mut().take().unwrap();
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
-            let ModelOutput::Text(output) = pending.worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
+            let (id, worker) = state.model_session.take_test_worker().unwrap();
+            unsafe { let _ = KillTimer(Some(owner), id); }
+            let ModelOutput::Text(output) = worker.finish().unwrap().unwrap() else { panic!("expected ordinary text") };
             assert_eq!(output.selection.name(), plain_model);
             assert_eq!(output.text, "합성 일반 응답");
             assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
@@ -70,7 +70,7 @@ fn native_hyperclova_rewrite_winhttp_integration() {
         unapproved.set_nonblocking(true).unwrap();
         HYPERCLOVA_PORT.set(Some(unapproved.local_addr().unwrap().port()));
         decline_network_review(owner, provider, model, || menu(owner, MenuCommand::ModelRewrite));
-        assert!(state.model_job.borrow().is_none());
+        assert!(!state.model_session.has_request());
         assert!(HYPERCLOVA_PORT.take().is_some());
         assert!(matches!(unapproved.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
         assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "ABCD");
@@ -139,14 +139,14 @@ fn native_hyperclova_rewrite_winhttp_integration() {
             }));
             assert_eq!(payload["toolChoice"], json!({"type":"function","function":{"name":REPLACE_BODY_TOOL}}));
             wait_for_worker(state);
-            let cancellation = state.model_job.borrow().as_ref().unwrap().worker.cancellation();
+            let cancellation = state.model_session.test_worker().unwrap().cancellation;
             let timer = review.map(|accept| {
                 REVIEW_ACTION.set(Some((accept, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
                 assert_ne!(timer, 0);
                 timer
             });
-            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
             if scenario == "redirect" {
                 assert!(matches!(redirected.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
                 assert!(state.preview.borrow().notice().is_some_and(|notice| notice.contains("HTTP 302")));

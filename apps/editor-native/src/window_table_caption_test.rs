@@ -176,24 +176,46 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     window.draw_initial_frame().unwrap();
     let unselected = state.renderer.borrow().sampled_window_pixels().to_vec();
     assert_eq!(unselected.len(), 3);
+    unsafe {
+        let _ = SetActiveWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+    }
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, point);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&primary));
-    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    let caret = || {
+        let preview = state.preview.borrow();
+        let snapshot = preview.text_snapshot().unwrap();
+        (snapshot.paragraph, snapshot.caret, snapshot.anchor, snapshot.text.to_owned())
+    };
+    let before = caret();
+    let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+    assert!(service.start().unwrap());
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    service.end().unwrap();
+    assert!(state.drain_tsf(hwnd, false));
+    assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
     window.draw_initial_frame().unwrap();
     let selected = state.renderer.borrow().sampled_window_pixels().to_vec();
     assert_ne!(&selected[..2], &unselected[..2]);
     assert_eq!(selected[2], unselected[2]);
 
-    modal_input(&window, MenuCommand::InspectEquation, Action::Inspect {
+    drive_object_modal(&window, Action::Inspect {
         script: primary.script.clone(),
         bounds: format!("너비 {:.2}  높이 {:.2}", primary.bounds.width, primary.bounds.height),
-    }, None);
+    }, None, || {
+        assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    });
+    assert_eq!(unsafe { GetFocus() }, hwnd);
+    assert_eq!(caret(), before);
     assert!(state.preview.borrow().is_current_version(version));
     assert!(!state.preview.borrow().has_unsaved_changes());
     click(hwnd, other);
     assert_eq!(state.preview.borrow().selected_equation(), Some(&neighbor));
     click(hwnd, point_for(&window, table).0);
     assert!(state.preview.borrow().selected_equation().is_none());
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     command(hwnd, MenuCommand::InspectEquation);
     assert_eq!(state.preview.borrow().notice(), Some("본문 직속 수식을 선택하세요."));
     assert!(state.preview.borrow().is_current_version(version));
@@ -209,6 +231,19 @@ fn exercise_equation_inspector(format: DocumentFormat, ext: &str) {
     assert!(reopened_layout.pages[0].equations.contains(&primary));
     assert!(reopened_layout.pages[0].equations.contains(&neighbor));
     assert_eq!(std::fs::read(input).unwrap(), source);
+
+    // Ordinary body input resumes after the inspector closes and selection is cleared.
+    click(hwnd, point);
+    shortcut(state, hwnd, VK_RIGHT.0, false, false);
+    assert!(state.preview.borrow().selected_equation().is_none());
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    command(hwnd, MenuCommand::New);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+    unsafe { SendMessageW(hwnd, WM_CHAR, Some(WPARAM('p' as usize)), Some(LPARAM(1))) };
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "p");
+    command(hwnd, MenuCommand::Undo);
+    assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "");
 }
 
 #[test]
@@ -515,22 +550,22 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
         let _ = SetActiveWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
     }
-    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, old_point);
     check_caret();
     assert_eq!(size(), initial);
     let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
     assert!(service.start().unwrap());
     assert!(state.tsf_is_composing());
-    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     service.end().unwrap();
     assert!(state.drain_tsf(hwnd, false));
     assert!(state.preview.borrow().is_current_version(version));
-    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1 | (1 << 29))));
-    assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | (1 << 29))));
+    assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
     drive_object_modal(&window, Action::Cancel, Some("4500, 2250"), || {
         assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
-        assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     });
     assert_eq!(unsafe { GetFocus() }, hwnd);
     assert_eq!(size(), initial);
@@ -539,7 +574,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert!(state.preview.borrow().is_current_version(version));
     drive_object_modal(&window, Action::Apply, Some("4500, 2250"), || {
         assert!(!state.route_tsf_key(&properties_key(hwnd, 1)));
-        assert!(state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+        assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     });
     let expected = (PageLength(4_500), PageLength(2_250));
     assert_eq!(size(), expected);
@@ -560,7 +595,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     };
     click(hwnd, point_for_bounds(&window, edge).0);
     assert!(state.preview.borrow().picture_resize_for_edit().is_err());
-    assert!(!state.route_picture_properties_key(hwnd, &properties_key(hwnd, 1)));
+    assert!(!state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
     click(hwnd, point_for_bounds(&window, new_bounds).0);
     assert_eq!(size(), expected);
     check_caret();

@@ -2058,6 +2058,126 @@ fn rotate_second_draft_text_box() -> Vec<u8> {
     })
 }
 
+#[test]
+fn draft_text_box_rejects_verified_owner_outside_first_page() {
+    on_caption_desktop("draft_text_box_rejects_verified_owner_outside_first_page", || {
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            exercise_draft_text_box_page_boundary(format);
+            clear_quit();
+        }
+    });
+}
+
+fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
+    use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection, ReplaceBodyObjectText};
+    let next_page = rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let second = tree.descendants().find(|node| node.tag_name().name() == "rect"
+            && node.attribute("id") == Some("2112105173")).unwrap();
+        let paragraph = second.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
+        let start = paragraph.range().start;
+        let end = start + xml[start..].find('>').unwrap();
+        let moved = xml[start..end].replace("pageBreak=\"0\"", "pageBreak=\"1\"");
+        xml.replace_range(start..end, &moved);
+        xml
+    });
+    let mut editor = jueony_editor_native::open();
+    let baseline = editor.open_document(&next_page).unwrap();
+    let bytes = editor.encode_document(baseline, format).unwrap();
+    let baseline = editor.open_document(&bytes).unwrap();
+    let layout = editor.page_layout(baseline, 0..2).unwrap();
+    let [first] = layout.pages[0].text_boxes.as_slice() else { panic!("{format:?}: one first-page rectangle") };
+    let [second] = layout.pages[1].text_boxes.as_slice() else { panic!("{format:?}: one second-page rectangle") };
+    let (first, second) = (*first, *second);
+    assert!(first.restorable_selection && second.restorable_selection);
+    assert_ne!(first.owner, second.owner);
+    let source_text = |editor: &jueony_editor_native::Jueony, version, owner| {
+        editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0).unwrap().to_owned()
+    };
+    assert_eq!(source_text(&editor, baseline, first.owner), source_text(&editor, baseline, second.owner));
+
+    let scratch = tempfile::tempdir().unwrap();
+    let store = DraftRecovery::open(scratch.path()).unwrap();
+    let earlier = DraftSnapshot::capture(&editor, baseline, format).unwrap();
+    let id = store.publish(None, &earlier).unwrap();
+    let latest = editor.replace_body_object_text(ReplaceBodyObjectText {
+        version: baseline, owner: second.owner, story: BodyObjectStory::TextBox, paragraph: 0,
+        bytes: 0.."가".len(), replacement: "나",
+    }).unwrap();
+    assert_eq!(latest.document, baseline.document);
+    assert!(latest.revision > baseline.revision);
+    let later_text = source_text(&editor, latest, second.owner);
+    let selection = DraftTextBoxSelection::capture(second.owner, &later_text, (0, 3)).unwrap();
+    let latest = DraftSnapshot::capture(&editor, latest, format).unwrap().with_text_box_selection(Some(selection));
+    assert_eq!(store.publish(Some(&id), &latest).unwrap(), id);
+    let checked = store.read(&id).unwrap().unwrap();
+    assert!(checked.has_verified_integrity_envelope());
+    assert_eq!(checked.text_box_selection(), Some(selection));
+    let verified_version = checked.restore(&mut editor).unwrap();
+    assert_eq!(source_text(&editor, verified_version, second.owner), later_text);
+    assert!(editor.page_layout(verified_version, 1..2).unwrap().pages[0].text_boxes.iter()
+        .any(|item| item.owner == second.owner && item.restorable_selection));
+
+    let window = Window::create().unwrap();
+    let hwnd = window.hwnd;
+    let state = &window.state;
+    let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    window.draw_initial_frame().unwrap();
+    let verify_unselected = || {
+        let preview = state.preview.borrow();
+        assert!(preview.has_unsaved_changes());
+        assert!(preview.file_path().is_none());
+        assert_eq!(preview.page().unwrap().index, 0);
+        assert!(preview.selected_text_box_for_edit().is_err());
+        assert!(preview.selected_rectangle().is_none());
+    };
+    state.preview.borrow_mut().restore_untitled(&checked).unwrap();
+    verify_unselected();
+    assert_eq!(select_text_box_item(&window, first), first.owner);
+    assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+    command(hwnd, MenuCommand::NextPage);
+    let on_second_page = {
+        let preview = state.preview.borrow();
+        let page = preview.page().unwrap();
+        assert_eq!(page.index, 1);
+        assert!(preview.selected_text_box_for_edit().is_err());
+        *page.text_boxes.iter().find(|item| item.owner == second.owner).unwrap()
+    };
+    assert_eq!(select_text_box_item(&window, on_second_page), second.owner);
+    assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+
+    let rotated = editor.open_document(&rotated_text_box_fixture()).unwrap();
+    let rotated_selection = DraftTextBoxSelection::capture(first.owner, "가😀다", (0, 3)).unwrap();
+    let rotated = DraftSnapshot::capture(&editor, rotated, format).unwrap().with_text_box_selection(Some(rotated_selection));
+    let checked = store.read(&store.publish(None, &rotated).unwrap()).unwrap().unwrap();
+    assert!(checked.has_verified_integrity_envelope());
+    let version = checked.restore(&mut editor).unwrap();
+    assert_eq!(source_text(&editor, version, first.owner), "가😀다");
+    state.preview.borrow_mut().restore_untitled(&checked).unwrap();
+    verify_unselected();
+
+    let grouped = editor.open_document(include_bytes!("../tests/fixtures/grouped-textbox.hwpx")).unwrap();
+    let grouped_bytes = editor.encode_document(grouped, format).unwrap();
+    let model = rhwp_wrap::open_document(&grouped_bytes).unwrap();
+    let group = model.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap()
+        .into_iter().find(|object| object.kind == rhwp_wrap::BodyObjectKind::Group).unwrap();
+    let group_owner = BodyObjectAddress {
+        anchor: Paragraph { section: group.address.anchor.section, index: group.address.anchor.paragraph },
+        control: group.address.control,
+    };
+    let grouped = DraftSnapshot::capture(&editor, grouped, format).unwrap()
+        .with_text_box_selection(DraftTextBoxSelection::capture(group_owner, "그룹 표시", (0, 3)));
+    let checked = store.read(&store.publish(None, &grouped).unwrap()).unwrap().unwrap();
+    assert!(checked.has_verified_integrity_envelope());
+    assert_eq!(checked.text_box_selection().unwrap().owner(), group_owner);
+    state.preview.borrow_mut().restore_untitled(&checked).unwrap();
+    verify_unselected();
+    let preview = state.preview.borrow();
+    assert!(preview.page().unwrap().text.iter().any(|run| run.text.contains("그룹 표시")));
+    assert!(preview.page().unwrap().text_boxes.is_empty());
+    eprintln!("{format:?}: latest v3 second-page owner did not attach on either page; rotated and grouped owners remained unselected");
+}
+
 fn rotated_text_box_fixture() -> Vec<u8> {
     rewrite_object_stories_section(|xml| {
         assert_eq!(xml.matches("<hp:rotationInfo angle=\"0\"").count(), 1);

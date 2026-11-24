@@ -5,7 +5,7 @@ use super::{
     NetworkConsent, OpenAiResponses, ProviderId, ProviderPort,
 };
 use serde::Deserialize;
-use std::{collections::{HashMap, HashSet}, io::Read, time::Duration};
+use std::{collections::{HashMap, HashSet}, fmt, fs::File, io::Read, path::Path, time::Duration};
 
 const MAX_POLICY_BYTES: u64 = 64 * 1024;
 
@@ -24,6 +24,47 @@ pub enum PolicyError {
     DestinationDenied,
     UploadDenied,
     ApprovalRequired,
+}
+
+impl fmt::Display for PolicyError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Read => "기관 전송 정책 파일을 읽을 수 없습니다.",
+            Self::InvalidConfiguration => "기관 전송 정책 구성이 올바르지 않습니다.",
+            Self::DestinationDenied => "기관 정책에서 이 모델과 전송 주소를 허용하지 않습니다.",
+            Self::UploadDenied => "기관 정책에서 이 자료 유형의 전송을 허용하지 않습니다.",
+            Self::ApprovalRequired => "이 모델과 전송 주소를 먼저 확인해야 합니다.",
+        })
+    }
+}
+
+pub const POLICY_PATH_VARIABLE: &str = "JUEONY_INSTITUTION_POLICY";
+
+/// A missing setting leaves the ordinary app path available. A set value must
+/// resolve to a readable absolute policy path or the managed request stops.
+pub fn check_configured_request(
+    path: Option<&Path>, request: &GenerationRequest<'_>,
+    includes_selected_body: bool, includes_references: bool,
+) -> Result<(), PolicyError> {
+    let Some(path) = path else { return Ok(()) };
+    if !path.is_absolute() {
+        return Err(PolicyError::InvalidConfiguration);
+    }
+    let policy = InstitutionalPolicy::read(File::open(path).map_err(|_| PolicyError::Read)?)?;
+    let classes = upload_classes(includes_selected_body, includes_references);
+    policy.authorize(request.selection, &request.selection.destination(), &classes, request.prompt, request.consent)?;
+    Ok(())
+}
+
+fn upload_classes(includes_selected_body: bool, includes_references: bool) -> Vec<UploadClass> {
+    let mut classes = vec![UploadClass::Prompt];
+    if includes_selected_body {
+        classes.push(UploadClass::SelectedBody);
+    }
+    if includes_references {
+        classes.push(UploadClass::ReferenceExcerpt);
+    }
+    classes
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -87,13 +128,7 @@ impl InstitutionalPolicy {
         &self, provider: &dyn ProviderPort, request: InstitutionalRequest<'_>, key: &ApiKey,
         cancellation: &Cancellation, timeout: Duration,
     ) -> Result<GenerationOutcome, DispatchError> {
-        let mut classes = vec![UploadClass::Prompt];
-        if request.includes_selected_body {
-            classes.push(UploadClass::SelectedBody);
-        }
-        if request.references.is_some() {
-            classes.push(UploadClass::ReferenceExcerpt);
-        }
+        let classes = upload_classes(request.includes_selected_body, request.references.is_some());
         let generation = request.generation;
         let approved = self.authorize(generation.selection, request.reviewed_destination, &classes,
             generation.prompt, generation.consent).map_err(DispatchError::Policy)?;

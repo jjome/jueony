@@ -32,3 +32,15 @@ Windows GNU `rustc --test`에서 실제 정책 모듈을 합성 제공자와 컴
 cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/n045-target --lib institutional_policy
 cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target-dir build/rhwp-wrap/n045-target --lib --features model-loopback-tests redirects_are_blocked_and_http_failures_do_not_expose_body_text -- --ignored
 ```
+
+## 13:29 기본 앱 연결
+
+기준 `07540ef3`을 병합했다. 기관 실행 환경은 `JUEONY_INSTITUTION_POLICY`에 읽기 전용으로 관리되는 정책 파일의 절대 경로를 지정한다. 미설정이면 기존 앱 흐름을 사용한다. 값이 비었거나 상대 경로이거나 읽기 또는 검증에 실패하면 요청을 중지한다.
+
+공통 메뉴 전송 경계는 기존 모델·목적지 확인 뒤, 키 저장과 업무 상태 갱신 및 워커 시작 전에 파일을 다시 읽고 판단한다. 일반 질문에는 `prompt`, 선택 본문 재작성에는 `selected_body`, PDF·DOCX·XLSX 등 참고 자료가 있으면 `reference_excerpt` 허용이 추가로 필요하다. 공급자별 원래 요청 형식, 모델·공식 주소, 자료 승인, 자격 증명 경로와 WinHTTP의 리디렉션 차단을 그대로 사용한다. 정책 파일의 신뢰 및 보호는 배포 관리자가 제공해야 한다.
+
+기준에 대응하는 기존 준비 엔진 소스 ID `51a97fdb577378f1`과 254개 패치 지문을 검증했다. 주 체크아웃의 준비 캐시는 이전 소스 ID였으므로, 동일 기준을 이미 사용한 다른 로컬 작업 트리의 캐시를 읽기 전용으로 재사용했다. 준비 매니페스트 SHA-256은 `257dce029a660b5349844b5831c5ebdbc6892c6e895764647a9047b38ca35e97`이다.
+
+`build/rhwp-wrap/n045-app`에서 Windows GNU의 `relink.ps1`과 `verify.ps1 -Loopback`을 실행했다. 정책 단위 검사 2개와 WinHTTP 루프백 검사 2개가 통과했다. 읽을 수 없는 정책, 잘못된 구성, 빈 허용 목록 및 허용되지 않은 본문·참고 분류는 루프백 리스너에 연결하지 않았다. 미설정과 명시 허용에서는 같은 합성 모델 ID·프롬프트와 응답을 확인했다. 기존 네 공급자의 리디렉션 차단 회귀도 통과했다. `unit.log` SHA-256은 `f5b00f6631febd881ab563d9289a3680e3c996e591464d7609ec31c73174412e`, `loopback.log`는 `5affcf8f41a11ab5a9fd0976eb5d054a90d07be6eaa050b1523bd08cdbb265e9`다.
+
+`check-app.ps1`로 기본 Windows 앱의 `rustc --emit metadata` 컴파일을 확인했다. 앱 모달의 대화형 재검증과 실제 기관 환경은 이 실행에서 다루지 않았다. 로컬 기관 정책과 합성 키만 사용했으며 외부 API 요청은 없었다.

@@ -852,6 +852,17 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        use jueony_editor_native::model_runtime::{
+            GenerationRequest,
+            institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request},
+        };
+        let policy_path = std::env::var_os(POLICY_PATH_VARIABLE);
+        let generation = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+        if let Err(error) = check_configured_request(
+            policy_path.as_deref().map(Path::new), &generation, edit.is_some(), source.is_some(),
+        ) {
+            return self.set_notice(hwnd, error.to_string());
+        }
         let label = provider_label(provider);
         let key = match replacement_key {
             Some(replacement) => {

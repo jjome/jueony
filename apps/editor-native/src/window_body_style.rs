@@ -254,7 +254,8 @@ impl WindowState {
             (keys, old, choices, replaces_scope, document, saved_scope)
         };
         let workspace = store.state().active_workspace().and_then(|id| store.state().workspace(id))
-            .ok_or(stale)?.name().to_owned();
+            .ok_or(stale)?;
+        let workspace = format!("{} (ID {})", workspace.name(), workspace.id().get());
         const CLEAR: u16 = 256;
         let mut rows: Vec<_> = choices.iter().map(|choice| (u16::from(choice.id), choice.name.clone())).collect();
         rows.push((CLEAR, "배정 해제".into()));
@@ -263,11 +264,14 @@ impl WindowState {
             hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
         ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
         let replacement = choices.into_iter().find(|choice| u16::from(choice.id) == chosen);
-        let old_name = old.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
-        let new_name = replacement.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
+        let label = |choice: Option<&jueony_editor_native::user_style_shortcuts::StyleChoice>| {
+            choice.map_or_else(|| "기본 동작".into(), |choice| format!("[{}] {}", choice.id, choice.name))
+        };
+        let old_name = label(old.as_ref());
+        let new_name = label(replacement.as_ref());
         let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
         let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
-        let question = format!("업무: {workspace}\n문서: {document}\nCtrl+{digit}: {old_name} → {new_name}{reset}\n{lifetime}");
+        let question = format!("업무: {workspace}\n문서: {document}\n대상: 현재 문서의 문단 스타일\nCtrl+{digit}: {old_name} → {new_name}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
             return Ok(None);
@@ -949,6 +953,7 @@ mod tests {
 
         thread_local! {
             static ANSWER: std::cell::Cell<(u8, u8, u8, bool)> = const { std::cell::Cell::new((0, 0, 0, false)) };
+            static CONFIRMATION: RefCell<String> = const { RefCell::new(String::new()) };
         }
         unsafe extern "system" fn reply(owner: HWND, _: u32, _: usize, _: u32) {
             let (step, digit, rows, confirm) = ANSWER.get();
@@ -973,6 +978,12 @@ mod tests {
                 }
                 2 => {
                     let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("사용자 스타일 번호 확인")) }) else { return };
+                    use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+                    if let Ok(field) = unsafe { FindWindowExW(Some(dialog), None, w!("Static"), PCWSTR::null()) } {
+                        let mut units = [0u16; 2048];
+                        let count = unsafe { GetWindowTextW(field, &mut units) }.max(0) as usize;
+                        CONFIRMATION.replace(String::from_utf16_lossy(&units[..count]));
+                    }
                     ANSWER.set((3, digit, rows, confirm));
                     let button = if confirm { IDYES } else { IDNO };
                     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
@@ -993,6 +1004,7 @@ mod tests {
             let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
             store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
             let workspace = store.state().active_workspace().unwrap();
+            let view_dir = profile.ensure().unwrap();
             state.load_view_profile(profile);
 
             let mut editor = jueony_editor_native::open();
@@ -1041,6 +1053,14 @@ mod tests {
                 };
                 let before = version();
                 choose(2, 2, false);
+                let shown = CONFIRMATION.take();
+                assert!(shown.contains(&format!("합성 업무 (ID {})", workspace.get())), "{shown}");
+                assert!(shown.contains(&input.display().to_string()), "{shown}");
+                assert!(shown.contains(&format!("Ctrl+2: 기본 동작 → [{user}] N013 기업 서식")), "{shown}");
+                let prefs = jueony_editor_native::view_preferences::ViewPreferencesStore::open_document(
+                    &view_dir, workspace, &input.canonicalize().unwrap(),
+                ).unwrap();
+                assert!(prefs.load_style_shortcuts().unwrap().is_none());
                 assert_eq!(version(), before);
                 press(2);
                 read("default", default);

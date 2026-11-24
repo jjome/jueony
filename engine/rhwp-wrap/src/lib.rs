@@ -135,6 +135,13 @@ pub struct ParagraphGeometry {
     pub spacing_after: i32,
 }
 
+/// A stored document-local numbering definition and its zero-based level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphNumbering {
+    pub definition_id: u16,
+    pub level: u8,
+}
+
 /// The pages to which a stored header or footer declaration applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterPages {
@@ -388,6 +395,13 @@ pub struct PageRange(pub Range<u32>);
 /// An exact physical length in 1/7200 inch units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageLength(pub u32);
+
+/// Parity of the displayed page number used by page background records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundParity {
+    Even,
+    Odd,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MasterPageText {
@@ -860,6 +874,38 @@ document_error!(BodyNoteError,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BodyFieldAddress {
+    pub anchor: BodyParagraph,
+    pub control: usize,
+    pub field_id: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyField {
+    pub address: BodyFieldAddress,
+    pub range: TextRange,
+    pub name: Option<String>,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyFieldError {
+    NotFound,
+    InvalidText,
+    UnsupportedContent,
+    UpdateFailed,
+    RecoveryFailed,
+}
+
+document_error!(BodyFieldError,
+    BodyFieldError::NotFound => "Body input field not found",
+    BodyFieldError::InvalidText => "Invalid body field text",
+    BodyFieldError::UnsupportedContent => "This field requires a different edit",
+    BodyFieldError::UpdateFailed => "Could not apply and verify the field edit",
+    BodyFieldError::RecoveryFailed => "Could not restore the field after a failed edit",
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BodyBookmarkAddress {
     pub anchor: BodyParagraph,
     pub control: usize,
@@ -1054,6 +1100,14 @@ impl Document {
         self.inner.replace_body_note_text(address, bytes, replacement)
     }
 
+    pub fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
+        self.inner.body_fields()
+    }
+
+    pub fn replace_body_field_value(&mut self, address: BodyFieldAddress, value: &str) -> Result<bool, BodyFieldError> {
+        self.inner.replace_body_field_value(address, value)
+    }
+
     /// Read the directly owned point bookmarks in document order.
     pub fn body_bookmarks(&self) -> Result<Vec<BodyBookmark>, BodyBookmarkError> {
         self.inner.body_bookmarks()
@@ -1128,6 +1182,20 @@ impl Document {
 
     pub fn body_paragraph_geometry(&self, paragraph: BodyParagraph) -> Result<ParagraphGeometry, EditDocumentError> {
         self.inner.body_paragraph_geometry(paragraph)
+    }
+
+    pub fn paragraph_numbering_definition_count(&self) -> u16 {
+        self.inner.paragraph_numbering_definition_count()
+    }
+
+    pub fn body_paragraph_numbering(&self, paragraph: BodyParagraph) -> Result<Option<ParagraphNumbering>, EditDocumentError> {
+        self.inner.body_paragraph_numbering(paragraph)
+    }
+
+    pub fn set_body_paragraph_numbering(
+        &mut self, paragraph: BodyParagraph, numbering: Option<ParagraphNumbering>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.set_body_paragraph_numbering(paragraph, numbering)
     }
 
     pub fn set_body_paragraph_geometry(
@@ -1604,6 +1672,17 @@ impl Document {
     /// Returns the section's uniform page background as RGB, or no fill.
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
         self.inner.section_solid_background(section)
+    }
+
+    /// Reads the effective solid fill for one parity, including the common fallback.
+    pub fn section_parity_background(&self, section: usize, parity: BackgroundParity) -> Result<Option<[u8; 3]>, PageSetupError> {
+        self.inner.section_parity_background(section, parity)
+    }
+
+    /// Sets one parity's fill, leaving the common and opposite fills intact.
+    /// `None` clears the fill for that parity, including any inherited color.
+    pub fn set_section_parity_background(&mut self, section: usize, parity: BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, PageSetupError> {
+        self.inner.update_solid_background(section, Some(parity), color)
     }
 
     /// Sets or clears the solid background of all pages of one section.

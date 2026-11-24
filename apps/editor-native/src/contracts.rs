@@ -1,10 +1,11 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
     BodyCaretRect, BodyCharacterFormat, BodyUnderline, CellParagraph, CellTextPosition, CellTextRange,
     CharacterFormat, DocumentSourceLocation, HeaderFooterAddress, HeaderFooterKind, HeaderFooterPages,
-    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry,
+    PageCaretRect, PageLayout, PageLength, Paragraph, ParagraphAlignment, ParagraphGeometry, ParagraphNumbering,
     SectionPageSetup, TableAddress, TableColumnSide, TableDimensions, TextPosition, TextRange,
 };
 use std::ops::Range;
@@ -67,6 +68,16 @@ pub(crate) trait DocumentEngine {
     fn replace_body_note_text(
         &self, _document: &mut Self::Document, _address: BodyNoteAddress, _bytes: Range<usize>, _replacement: &str,
     ) -> Result<(usize, TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_fields(&self, _document: &Self::Document) -> Result<Vec<BodyField>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn replace_body_field_value(
+        &self, _document: &mut Self::Document, _address: BodyFieldAddress, _value: &str,
+    ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 
@@ -160,6 +171,18 @@ pub(crate) trait DocumentEngine {
 
     fn set_paragraph_geometry(
         &self, _: &mut Self::Document, _: Paragraph, _: ParagraphGeometry,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
+
+    fn paragraph_numbering(&self, _: &Self::Document, _: Paragraph) -> Result<Option<ParagraphNumbering>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_numbering(
+        &self, _: &mut Self::Document, _: Paragraph, _: Option<ParagraphNumbering>,
     ) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -465,6 +488,12 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_solid_background(
         &self, document: &mut Self::Document, section: usize, color: Option<[u8; 3]>,
+    ) -> Result<bool, DocumentError>;
+
+    fn section_parity_background(&self, document: &Self::Document, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError>;
+
+    fn set_section_parity_background(
+        &self, document: &mut Self::Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

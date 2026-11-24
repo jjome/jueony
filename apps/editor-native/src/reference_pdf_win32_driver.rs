@@ -61,11 +61,22 @@ pub fn drive_reference<T>(
     (result, PASSED.get())
 }
 
+pub fn drive_refresh_and_cancel<T>(
+    owner: HWND, scenario: Scenario, replace: impl FnOnce() -> bool + 'static,
+    refreshed_query: &'static str, invoke: impl FnOnce() -> T,
+) -> (T, u8) {
+    REFRESH.set(Some((Box::new(replace), refreshed_query)));
+    let result = drive_reference(owner, scenario, || false, invoke);
+    REFRESH.take();
+    result
+}
+
 const CHECK: u32 = WM_APP + 91;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
+    static REFRESH: Cell<Option<(Box<dyn FnOnce() -> bool>, &'static str)>> = const { Cell::new(None) };
 }
 
 windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
@@ -164,6 +175,31 @@ fn exercise(dialog: HWND) -> bool {
         command(dialog, 109, LBN_SELCHANGE);
         if text(control(dialog, 110)) != scenario.needle {
             return false;
+        }
+        if let Some((replace, refreshed_query)) = REFRESH.take() {
+            use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+            if !replace() {
+                return false;
+            }
+            command(dialog, IDOK.0, 0);
+            if !text(control(dialog, 110)).is_empty()
+                || unsafe { IsWindowEnabled(control(dialog, IDOK.0)) }.as_bool()
+                || !put_query(dialog, refreshed_query) {
+                return false;
+            }
+            command(dialog, 108, 0);
+            if unsafe { SendMessageW(matches, LB_GETCOUNT, None, None) }.0 != 1
+                || row_text(matches, 0).as_deref() != Some(target_row.as_str()) {
+                return false;
+            }
+            unsafe { SendMessageW(matches, LB_SETCURSEL, Some(WPARAM(0)), None) };
+            command(dialog, 109, LBN_SELCHANGE);
+            if text(control(dialog, 110)) != refreshed_query {
+                return false;
+            }
+            PASSED.set(PASSED.get() + 1);
+            command(dialog, IDCANCEL.0, 0);
+            return true;
         }
     } else if title == "참고 자료 인용문 전송 확인" {
         let excerpts = text(control(dialog, 102));

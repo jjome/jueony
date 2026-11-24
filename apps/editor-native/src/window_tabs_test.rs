@@ -20,6 +20,80 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const CANCEL_TIMER_ID: usize = 112;
 
 #[test]
+fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, ParagraphAlignment, ParagraphNumbering, ReplaceText, TextRange};
+
+    on_test_desktop("ParagraphNumbering", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let text = "한🙂글";
+        let version = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+        }).unwrap();
+        let version = editor.set_paragraph_alignment(version, paragraph, ParagraphAlignment::Center).unwrap();
+        let style = editor.paragraph_style(version, paragraph).unwrap();
+        let geometry = editor.paragraph_geometry(version, paragraph).unwrap();
+        assert!(editor.paragraph_numbering_definition_count(version).unwrap() >= 1);
+        let input = scratch.path().join("source.hwp");
+        std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();
+        state.open_document_path(hwnd, input);
+        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        shortcut(state, hwnd, VK_RIGHT.0, false, false);
+        shortcut(state, hwnd, VK_LEFT.0, false, true);
+        let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+        let selected = selection();
+        assert_eq!((selected.start, selected.end), (1, 3));
+        let revision = || state.preview.borrow().page_with_version().unwrap().0;
+        let before = revision();
+        let submit = |value| answer_single_line_dialog(
+            &window, MenuCommand::ParagraphNumbering, "문단 번호 설정", value,
+        );
+        submit(None);
+        submit(Some("65535:8"));
+        assert_eq!(revision(), before);
+        assert_eq!(selection(), selected);
+        assert!(state.preview.borrow().notice().unwrap().contains("수준"));
+        submit(Some("1:1"));
+        let applied = revision();
+        assert_eq!(applied.revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+        assert_eq!(selection(), selected);
+        submit(Some("1:1"));
+        assert_eq!(revision(), applied);
+        submit(None);
+        assert_eq!(revision(), applied);
+        let numbered = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let verify = |editor: &mut jueony_editor_native::Jueony, label: &str, expected| {
+            for extension in ["hwp", "hwpx"] {
+                let output = scratch.path().join(format!("{label}.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output).unwrap();
+                assert_eq!(editor.paragraph_numbering(reopened, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph(reopened, paragraph), Ok(text));
+                assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(style));
+                assert_eq!(editor.paragraph_geometry(reopened, paragraph), Ok(geometry));
+                assert_eq!(editor.paragraph_alignment(reopened, paragraph), Ok(ParagraphAlignment::Center));
+            }
+        };
+        verify(&mut editor, "numbered", numbered);
+        submit(Some("0"));
+        assert_eq!(revision().revision, applied.revision + 1);
+        assert_eq!(selection(), selected);
+        verify(&mut editor, "cleared", None);
+        command(hwnd, MenuCommand::Undo);
+        verify(&mut editor, "undo-clear", numbered);
+        command(hwnd, MenuCommand::Undo);
+        verify(&mut editor, "undo-apply", None);
+    });
+}
+
+#[test]
 fn native_story_range_and_body_return_restore_in_both_formats() {
     use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};

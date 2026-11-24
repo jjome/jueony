@@ -21,6 +21,9 @@ mod reference_approval;
 mod preview {
     use jueony_editor_native::{DocumentError, DocumentPage, PageLayout};
 
+    // Imported model variants carry this type, but R10 never constructs an A044 review.
+    pub(crate) enum SolidBackgroundAgentReview {}
+
     pub(crate) fn validate_page(layout: PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
         layout.pages.into_iter().find(|page| page.index == index).ok_or(DocumentError::InvalidPageRange)
     }

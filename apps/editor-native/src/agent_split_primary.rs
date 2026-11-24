@@ -263,6 +263,54 @@ mod tests {
     use jueony_editor_native::DocumentError;
 
     #[test]
+    fn a050_review_binds_second_merged_paragraph_and_utf8_range() {
+        let (mut editor, merged, owner) = split_primary_fixture();
+        let second = CellParagraph { paragraph: 1, ..owner };
+        let covered = CellParagraph { column: 1, ..owner };
+        for format in [DocumentFormat::Hwpx, DocumentFormat::Hwp] {
+            let input = editor.encode_document(merged, format).unwrap();
+            let version = editor.open_document(&input).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let first = editor.merged_primary_paragraph(version, owner).unwrap().to_owned();
+            assert_eq!(first, "주 셀");
+            assert_eq!(editor.merged_primary_paragraph(version, second), Ok("둘째"));
+            let range = "둘".len().."둘째".len();
+            assert!(ReplacePrimaryTarget::capture(&editor, version, 0, covered, format, 1, range.clone()).is_err());
+            assert!(ReplacePrimaryTarget::capture(&editor, version, 0, owner, format, 99, range.clone()).is_err());
+            assert!(ReplacePrimaryTarget::capture(&editor, version, 0, owner, format, 1, 1..3).is_err());
+
+            let approved = |editor: &Jueony, version| {
+                let target = ReplacePrimaryTarget::capture(editor, version, 0, owner, format, 1, range.clone()).unwrap();
+                let (review, words) = target.propose(editor, version, 0, Some(owner), format,
+                    &[ReplacePrimaryCall { slot: 0, replacement: "레".into() }]).unwrap();
+                assert!(words.before.contains("2번째 문단") && words.before.ends_with("째"));
+                assert!(words.after.ends_with("레"));
+                review.approve()
+            };
+            let wrong_context = approved(&editor, version);
+            assert_eq!(wrong_context.apply(&mut editor, version, 0, second, format), Err(AgentEditError::ChangedContext));
+            assert_eq!(editor.encode_document(version, format).unwrap(), before);
+
+            let stale = approved(&editor, version);
+            let split = editor.edit_table_span(version, owner.table,
+                TableSpanEdit::Split { cell: (owner.row, owner.column) }).unwrap();
+            let split_bytes = editor.encode_document(split, format).unwrap();
+            assert_eq!(stale.apply(&mut editor, split, 0, owner, format), Err(AgentEditError::ChangedContext));
+            assert_eq!(editor.encode_document(split, format).unwrap(), split_bytes);
+            let restored = editor.undo(split).unwrap();
+
+            let result = approved(&editor, restored).apply(&mut editor, restored, 0, owner, format).unwrap();
+            let saved = editor.encode_document(result, format).unwrap();
+            let reopened = editor.open_document(&saved).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(reopened, owner), Ok(first.as_str()));
+            assert_eq!(editor.merged_primary_paragraph(reopened, second), Ok("둘레"));
+            assert_eq!(editor.cell_paragraph(reopened, CellParagraph { row: 1, ..owner }), Ok("이웃"));
+            let undone = editor.undo(result).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn n004_replace_primary_distinguishes_owners_and_rejects_reshaped_targets() {
         let (mut editor, merged, cell) = split_primary_fixture();
         let covered = CellParagraph { column: 1, ..cell };

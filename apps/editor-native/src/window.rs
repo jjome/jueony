@@ -1192,6 +1192,13 @@ impl WindowState {
     }
 
     fn present_model_response(&self, hwnd: HWND, model: &ModelSelection, text: &str, recording: Option<ChatRecording>) {
+        if let Some(destination) = &recording {
+            match destination.is_active_destination() {
+                Ok(true) => {}
+                Ok(false) => return self.set_notice(hwnd, "요청을 승인한 업무 채팅이 현재 열려 있지 않습니다."),
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        }
         if let Err(error) = show_model_response(hwnd, model, text) {
             return self.set_notice(hwnd, error.to_string());
         }

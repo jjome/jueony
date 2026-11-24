@@ -15,6 +15,74 @@ use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, PostMessageW, W
 pub(super) const AGENT_APPLY_MESSAGE: u32 = WM_APP + 32;
 
 impl WindowState {
+    /// Local candidates share one selection captured before any modal can dispatch messages.
+    pub(super) fn review_local_body_candidates(&self, hwnd: HWND, replacements: &[String]) {
+        if self.file_prompt.replace(true) {
+            return;
+        }
+        let chosen = self.choose_local_body_candidate(hwnd, replacements);
+        self.file_prompt.set(false);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        match chosen {
+            Ok(Some((review, comparison))) => {
+                let staged = self.model_session.stage_prepared_document_review(&self.preview.borrow(), review, comparison);
+                self.confirm_staged_agent_review(hwnd, staged);
+            }
+            Ok(None) => self.set_notice(hwnd, "AI 후보 검토를 취소했습니다."),
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
+    fn choose_local_body_candidate(
+        &self, hwnd: HWND, replacements: &[String],
+    ) -> Result<Option<(WindowAgentReview, AgentReviewText)>, String> {
+        if !(2..=3).contains(&replacements.len()) {
+            return Err("본문 후보는 두 개 또는 세 개여야 합니다.".into());
+        }
+        if self.model_session.has_request() || self.model_session.has_review() || self.tsf_is_composing() {
+            return Err("진행 중인 AI 요청 또는 입력을 먼저 마치세요.".into());
+        }
+        let candidates = {
+            let preview = self.preview.borrow();
+            replacements.iter().enumerate().map(|(index, replacement)| {
+                let mut review = preview.capture_agent_tool_review(None).map_err(|error| error.to_string())?;
+                let comparison = review.receive(vec![AgentToolCall {
+                    id: format!("local_candidate_{index}"),
+                    name: crate::agent_review::REPLACE_BODY_TOOL.into(),
+                    slot: 0,
+                    replacement: replacement.clone(),
+                }]).map_err(|error| error.to_string())?;
+                if comparison.changed == 0 {
+                    return Err("변경 내용이 없는 후보가 있습니다.".into());
+                }
+                Ok((review, comparison))
+            }).collect::<Result<Vec<_>, String>>()?
+        };
+        for (index, (review, comparison)) in candidates.iter().enumerate() {
+            let current = {
+                let preview = self.preview.borrow();
+                preview.is_current_version(review.version()) && preview.matches_agent_review_selection(review)
+            };
+            if !current {
+                return Err("검토 대상 문서 또는 선택 범위가 바뀌었습니다.".into());
+            }
+            if !crate::model_dialog::inspect_agent_candidate(
+                hwnd, index + 1, candidates.len(), &comparison.before, &comparison.after,
+            ).map_err(|error| error.to_string())? || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                return Ok(None);
+            }
+        }
+        let choice = crate::story_dialog::edit_single_line(
+            hwnd, "AI 본문 후보 선택", &format!("검토한 후보 번호를 입력하세요 (1–{}).", candidates.len()), "",
+        ).map_err(|error| error.to_string())?;
+        let Some(choice) = choice else { return Ok(None) };
+        let index = choice.trim().parse::<usize>().ok().and_then(|number| number.checked_sub(1));
+        let selected = index.and_then(|index| candidates.into_iter().nth(index)).ok_or("검토한 후보 번호를 입력하세요.")?;
+        Ok(Some(selected))
+    }
+
     pub(super) fn review_agent_tools(
         &self, hwnd: HWND, review: WindowAgentReview, calls: Vec<AgentToolCall>,
     ) {

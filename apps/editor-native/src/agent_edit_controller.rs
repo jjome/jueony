@@ -34,6 +34,18 @@ impl ModelSession {
             return Err("응답을 기다리는 동안 선택 범위가 바뀌어 이 제안을 표시할 수 없습니다.".into());
         }
         let comparison = receive(&mut review).map_err(|error| error.to_string())?;
+        self.stage_prepared_document_review(preview, review, comparison)
+    }
+
+    pub(crate) fn stage_prepared_document_review(
+        &self, preview: &Preview, review: WindowAgentReview, comparison: AgentReviewText,
+    ) -> Result<(usize, AgentReviewText), String> {
+        if self.has_request() || self.has_review() {
+            return Err("이미 진행 중인 AI 요청이 있습니다.".into());
+        }
+        if !preview.is_current_version(review.version()) || !preview.matches_agent_review_selection(&review) {
+            return Err("검토 대상 문서 또는 선택 범위가 바뀌었습니다.".into());
+        }
         if comparison.changed == 0 {
             return Err("변경 전과 변경 후가 같습니다.".into());
         }

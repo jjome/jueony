@@ -27,6 +27,80 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 mod placement;
 
 impl EngineDocument {
+    pub(crate) fn inspect_single_png_body_page(
+        &self, page: u32, owner: PictureAddress,
+    ) -> Result<crate::SinglePngBodyPage, PictureError> {
+        use ::rhwp::model::paragraph::ColumnBreakType;
+        let unsupported = PictureError::UnsupportedContent;
+        let doc = self.core.document();
+        let [section] = doc.sections.as_slice() else { return Err(unsupported) };
+        let count = self.core.page_count();
+        let index = page as usize;
+        if count > 32 || page == 0 || page >= count.saturating_sub(1)
+            || owner.anchor != (BodyParagraph { section: 0, paragraph: index })
+            || section.paragraphs.len() != count as usize || doc.provenance.hwp3_lineage
+            || !doc_info_can_rebuild(doc)
+        {
+            return Err(unsupported);
+        }
+        let sd = &section.section_def;
+        if sd.text_direction != 0 || sd.hide_empty_line || sd.hide_header || sd.hide_footer
+            || sd.hide_master_page || sd.hide_border || sd.hide_fill || sd.first_page_border || sd.first_page_fill
+            || sd.page_num != 0 || sd.page_num_type != 0 || sd.line_numbers != Default::default()
+            || !sd.master_pages.is_empty() || !sd.extra_child_records.is_empty()
+            || sd.raw_ctrl_extra.iter().any(|byte| *byte != 0)
+        {
+            return Err(unsupported);
+        }
+        // The preview paints a white page even when the document defines no fill.
+        for slot in std::iter::once(&sd.page_border_fill).chain(&sd.extra_page_border_fills) {
+            if let Some(id) = slot.border_fill_id.checked_sub(1) {
+                use ::rhwp::model::style::{BorderLineType, CenterLine, FillType};
+                let fill = doc.doc_info.border_fills.get(usize::from(id)).ok_or(unsupported)?;
+                if fill.fill.fill_type != FillType::None || fill.fill.solid.is_some()
+                    || fill.fill.gradient.is_some() || fill.fill.image.is_some() || fill.three_d
+                    || fill.center_line != CenterLine::None
+                    || fill.borders.iter().any(|line| line.line_type != BorderLineType::None)
+                {
+                    return Err(unsupported);
+                }
+            }
+        }
+        let png = self.inline_png_for_cut(owner)?;
+        let layout = self.layout(crate::PageRange(0..count)).map_err(|_| unsupported)?;
+        if layout.pages.len() != count as usize { return Err(unsupported); }
+        for (i, (projected, paragraph)) in layout.pages.iter().zip(&section.paragraphs).enumerate() {
+            if projected.index as usize != i || paragraph.text.trim().is_empty()
+                || paragraph.page_break_synthesized
+                || (i != 0 && paragraph.column_type != ColumnBreakType::Page)
+                || paragraph.controls.iter().any(|control| {
+                    matches!(control, Control::ColumnDef(columns) if columns.column_count != 1)
+                })
+                || (i != index && !super::supports_plain_body_edit(paragraph))
+                || !projected.tables.is_empty() || !projected.text_boxes.is_empty()
+                || !projected.equations.is_empty() || projected.basic_rectangle.is_some()
+                || projected.solid_background.is_some_and(|(_, color)| color != [255; 3])
+                || projected.gradient_background.is_some()
+                || projected.png_background.is_some()
+                || projected.text.iter().map(|run| run.text.as_str()).collect::<String>() != paragraph.text
+            {
+                return Err(unsupported);
+            }
+            if i == index {
+                let [picture] = projected.pictures.as_slice() else { return Err(unsupported); };
+                if picture.address != owner || !picture.inline || picture.png != png { return Err(unsupported); }
+            } else if !projected.pictures.is_empty() {
+                return Err(unsupported);
+            }
+        }
+        let picture = body_picture(&self.core, owner)?;
+        Ok(crate::SinglePngBodyPage {
+            page, owner, text: section.paragraphs[index].text.clone(),
+            anchor: self.body_picture_anchor(owner)?, embedded_resource_position: picture.image_attr.bin_data_id,
+            picture: self.body_png_picture(owner)?,
+        })
+    }
+
     pub(crate) fn inline_png_for_cut(&self, address: PictureAddress) -> Result<Vec<u8>, PictureError> {
         let picture = body_picture(&self.core, address)?;
         let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;

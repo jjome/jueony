@@ -105,3 +105,36 @@ fn malformed_animated_and_overlimit_pictures_leave_the_containers_unchanged() {
     assert_eq!(document.body_png_picture(PictureAddress { anchor: FIRST, control: usize::MAX }), Err(PictureError::PictureNotFound));
     assert_eq!(FORMATS.map(|format| document.encode(format).unwrap()), before);
 }
+
+#[test]
+fn single_png_body_page_identifies_text_asset_anchor_and_rejects_other_owners() {
+    let png = png(false);
+    let mut input = new_document(NewDocument::default()).unwrap();
+    input.apply(DocumentEdit::ReplaceText {
+        range: TextRange { paragraph: FIRST, bytes: 0..0 }, replacement: "앞쪽그림본문뒤쪽",
+    }).unwrap();
+    for (paragraph, text) in ["앞쪽", "그림본문"].into_iter().enumerate() {
+        input.insert_page_break(TextPosition {
+            paragraph: BodyParagraph { paragraph, ..FIRST }, byte: text.len(),
+        }).unwrap();
+    }
+    let anchor = TextPosition { paragraph: BodyParagraph { paragraph: 1, ..FIRST }, byte: "그림본문".len() };
+    let owner = input.insert_inline_png(anchor, PageLength(1800), PageLength(1200), &png).unwrap();
+    for format in FORMATS {
+        let mut document = open_document(&input.encode(format).unwrap()).unwrap();
+        let before = document.encode(format).unwrap();
+        let source = document.inspect_single_png_body_page(1, owner).unwrap();
+        assert_eq!((source.page, source.owner, source.anchor), (1, owner, anchor));
+        assert_eq!(source.text, "그림본문");
+        assert_eq!(source.embedded_resource_position, 1);
+        assert_eq!(source.picture.png, png);
+        assert_eq!((source.picture.width, source.picture.height), (PageLength(1800), PageLength(1200)));
+        assert!(document.inspect_single_png_body_page(0, owner).is_err());
+        assert!(document.inspect_single_png_body_page(1, PictureAddress { control: owner.control + 1, ..owner }).is_err());
+        assert_eq!(document.encode(format).unwrap(), before);
+        document.insert_inline_png(TextPosition { paragraph: FIRST, byte: 0 }, PageLength(1800), PageLength(1200), &png).unwrap();
+        let complex = document.encode(format).unwrap();
+        assert!(document.inspect_single_png_body_page(1, owner).is_err());
+        assert_eq!(document.encode(format).unwrap(), complex);
+    }
+}

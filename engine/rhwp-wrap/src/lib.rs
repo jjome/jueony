@@ -1827,6 +1827,13 @@ impl Document {
     }
 
     /// Return the UTF-8 body byte position of a direct picture's text anchor.
+    /// Identify one complete plain body page carrying a single embedded direct PNG.
+    pub fn inspect_single_png_body_page(&self, page: u32, owner: PictureAddress)
+        -> Result<SinglePngBodyPage, PictureError>
+    {
+        self.inner.inspect_single_png_body_page(page, owner)
+    }
+
     pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
         self.inner.body_picture_anchor(address)
     }
@@ -2313,3 +2320,14 @@ pub struct PagePngBackground {
 
 pub use rhwp::page_hide::{PageHideFlags, PageHideTarget};
 pub use rhwp::page_remove::BodyPageRemoval;
+
+/// Read-only source identity for a single direct PNG and its complete body paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinglePngBodyPage {
+    pub page: u32,
+    pub owner: PictureAddress,
+    pub text: String,
+    pub anchor: TextPosition,
+    pub embedded_resource_position: u16,
+    pub picture: BodyPngPicture,
+}

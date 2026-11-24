@@ -1,13 +1,14 @@
 use ::rhwp::model::{
     control::Control,
-    document::Section,
+    document::{Document as EngineModel, Section},
     header_footer::{Footer, Header, HeaderFooterApply},
     paragraph::Paragraph,
-    raw_provenance::{record_digest, section_model_digest},
-    style::{Alignment, ParaShapeMods, ParagraphTextDirection},
+    raw_provenance::{bytes_digest, record_digest, section_model_digest},
+    style::{Alignment, CharShapeMods, ParaShapeMods, ParagraphTextDirection},
 };
 use ::rhwp::DocumentCore;
-use ::rhwp::renderer::render_tree::HeaderFooterKind as RenderedStoryKind;
+use ::rhwp::renderer::render_tree::{HeaderFooterKind as RenderedStoryKind, RenderNode, RenderNodeType};
+use ::rhwp::serializer::doc_info::serialize_char_shape;
 use std::ops::Range;
 
 use super::preservation::{
@@ -255,6 +256,77 @@ impl EngineDocument {
         Ok(true)
     }
 
+    pub(crate) fn bold_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        let paragraph = plain_paragraph(&self.core, address)?;
+        let [run] = paragraph.char_shapes.as_slice() else { return Err(HeaderFooterError::UnsupportedContent) };
+        if paragraph.text.is_empty() || run.start_pos != 0 || paragraph.line_segs.len() > 1 {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let index = address.anchor.section;
+        let header = address.kind == HeaderFooterKind::Header;
+        let marker = page_marker(address.pages);
+        self.core.stored_style_hf_state(index, header, marker)
+            .map_err(|_| HeaderFooterError::UnsupportedContent)?;
+        if !story_renders_in_one_line(&self.core, address) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let document = self.core.document();
+        let section = &document.sections[index];
+        let info = &document.doc_info;
+        let shape = info.char_shapes.get(run.char_shape_id as usize).ok_or(HeaderFooterError::UnsupportedContent)?;
+        if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+            || shape.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(shape))
+        {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        if shape.bold {
+            return Ok(false);
+        }
+        let length = paragraph.text.chars().count();
+        let mut expected_model = EngineModel::default();
+        expected_model.doc_info = info.clone();
+        let mods = CharShapeMods { bold: Some(true), ..CharShapeMods::default() };
+        let shape_id = expected_model.find_or_create_char_shape(run.char_shape_id, &mods);
+        if expected_model.doc_info.char_shapes.len() != info.char_shapes.len() && !doc_info_can_rebuild(document) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let expected_resources = document_resource_state_with_doc_info(document, &expected_model.doc_info);
+        let raw_doc_info = info.raw_stream.as_deref().map(bytes_digest);
+        let doc_info_seal = info.raw_provenance.clone();
+        let mut expected = copy_section_model(section);
+        if !raw_section_can_rebuild(section, &expected) {
+            return Err(HeaderFooterError::UnsupportedContent);
+        }
+        let mut formatted = remove_story_paragraph(&mut expected, address).ok_or(HeaderFooterError::StoryNotFound)?;
+        formatted.char_shapes[0].char_shape_id = shape_id;
+        let expected_section = section_model_digest(&expected);
+        let neighbors = other_section_state(document, index);
+        self.atomic_edit(|core| {
+            core.apply_char_format_in_header_footer_native(index, header, marker, 0, 0, 0, length, r#"{"bold":true}"#)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let actual = plain_paragraph(core, address).map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let mut section = copy_section_model(&document.sections[index]);
+            formatted.line_segs.clone_from(&actual.line_segs);
+            if record_digest(&formatted) != record_digest(actual)
+                || !story_renders_in_one_line(core, address)
+                || remove_story_paragraph(&mut section, address).is_none()
+                || section_model_digest(&section) != expected_section
+                || other_section_state(document, index) != neighbors
+                || document_resource_state(document) != expected_resources
+                || document.doc_info.raw_stream.as_deref().map(bytes_digest) != raw_doc_info
+                || document.doc_info.raw_provenance != doc_info_seal
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => HeaderFooterError::RecoveryFailed,
+            _ => HeaderFooterError::UpdateFailed,
+        })?;
+        Ok(true)
+    }
+
     pub(crate) fn replace_header_footer_text(
         &mut self,
         address: HeaderFooterAddress,
@@ -322,6 +394,34 @@ impl EngineDocument {
         })?;
         Ok(result)
     }
+}
+
+fn story_renders_in_one_line(core: &DocumentCore, address: HeaderFooterAddress) -> bool {
+    fn count_lines(node: &RenderNode) -> usize {
+        usize::from(matches!(node.node_type, RenderNodeType::TextLine(_)))
+            + node.children.iter().map(count_lines).sum::<usize>()
+    }
+    let kind = match address.kind {
+        HeaderFooterKind::Header => RenderedStoryKind::Header,
+        HeaderFooterKind::Footer => RenderedStoryKind::Footer,
+    };
+    let mut rendered = false;
+    for page in 0..core.page_count() {
+        let Ok(tree) = core.build_page_render_tree(page) else { return false };
+        let mut matches = tree.root.children.iter().filter(|node| {
+            node.header_footer_source.as_ref().is_some_and(|(section, source)| {
+                *section == address.anchor.section && source.kind == kind
+                    && source.outer_para_index == address.anchor.paragraph && source.outer_control_index == address.control
+            })
+        });
+        if let Some(story) = matches.next() {
+            if matches.next().is_some() || count_lines(story) != 1 {
+                return false;
+            }
+            rendered = true;
+        }
+    }
+    rendered
 }
 
 struct Story<'a> {
@@ -621,6 +721,59 @@ mod tests {
     }
 
     #[test]
+    fn bold_story_preserves_the_single_run_and_changes_rendered_glyphs() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        for kind in [HeaderFooterKind::Header, HeaderFooterKind::Footer] {
+            let address = fixture.create_header_footer(0, kind, HeaderFooterPages::All).unwrap();
+            let text = if kind == HeaderFooterKind::Header { "Header sample" } else { "Footer sample" };
+            fixture.replace_header_footer_text(address, 0..0, text).unwrap();
+        }
+        for format in FORMATS {
+            let source = fixture.encode(format).unwrap();
+            let mut document = open_document(&source).unwrap();
+            let original = document.encode(format).unwrap();
+            let before = document.inner.core.render_page_svg_native(0).unwrap();
+            let [header, footer] = document.section_header_footers(0).unwrap().try_into().unwrap();
+            let invalid = HeaderFooterAddress { control: footer.control, ..header };
+            assert_eq!(document.bold_header_footer(invalid), Err(HeaderFooterError::StoryNotFound));
+            assert_eq!(document.encode(format).unwrap(), original);
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.bold_header_footer(header), Ok(true));
+            let saved = document.encode(format).unwrap();
+            assert_eq!(document.bold_header_footer(header), Ok(false));
+            assert_eq!(document.encode(format).unwrap(), saved);
+            let reopened = open_document(&saved).unwrap();
+            assert_eq!(reopened.section_header_footers(0).unwrap(), [header, footer]);
+            let rendered = reopened.inner.core.render_page_svg_native(0).unwrap();
+            assert_ne!(rendered, before, "{format:?} text drawing should change");
+            for (address, expected) in [(header, true), (footer, false)] {
+                let paragraph = plain_paragraph(&reopened.inner.core, address).unwrap();
+                let [run] = paragraph.char_shapes.as_slice() else { panic!("expected one run") };
+                assert_eq!(reopened.inner.core.document().doc_info.char_shapes[run.char_shape_id as usize].bold, expected);
+            }
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert_eq!(document.encode(format).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn bold_story_rejects_a_wrapped_single_run_without_writing() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        let header = fixture.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All).unwrap();
+        let text = "Wrap me ".repeat(120);
+        fixture.replace_header_footer_text(header, 0..0, text.trim_end()).unwrap();
+        for format in FORMATS {
+            let source = fixture.encode(format).unwrap();
+            let mut document = open_document(&source).unwrap();
+            let before = document.encode(format).unwrap();
+            let header = document.section_header_footers(0).unwrap()[0];
+            assert_eq!(plain_paragraph(&document.inner.core, header).unwrap().char_shapes.len(), 1);
+            assert_eq!(document.bold_header_footer(header), Err(HeaderFooterError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn styled_header_edit_keeps_exact_suffix_and_other_section_declarations_in_both_formats() {
         let original = fixture();
         let (synthetic, _, _) = assert_current_declarations(&original);
@@ -629,6 +782,9 @@ mod tests {
             let mut document = open_document(&original.encode(format).unwrap()).unwrap();
             let (header, _, _) = assert_current_declarations(&document);
             assert_eq!(document.header_footer_text(header).unwrap(), "가🙂다");
+            let before = document.encode(format).unwrap();
+            assert_eq!(document.bold_header_footer(header), Err(HeaderFooterError::UnsupportedContent));
+            assert_eq!(document.encode(format).unwrap(), before);
             let applied = document.replace_header_footer_text(header, "가".len().."가🙂".len(), "한글😀").unwrap();
             assert_eq!(applied, AppliedHeaderFooterEdit { changed: true, caret_byte: "가한글😀".len() });
             assert_eq!(document.header_footer_text(header).unwrap(), "가한글😀다");
@@ -720,6 +876,7 @@ mod tests {
             let complex = document.section_header_footers(0).unwrap()[0];
             assert_eq!(document.delete_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.center_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
+            assert_eq!(document.bold_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All), Err(HeaderFooterError::AlreadyDeclared));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(1, HeaderFooterKind::Footer, HeaderFooterPages::All), Err(HeaderFooterError::SectionNotFound));

@@ -13,6 +13,39 @@ pub(super) struct FormattingTarget {
 }
 
 impl WindowState {
+    pub(super) fn change_paragraph_outline(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let target = self.preview.borrow().current_paragraph_outline();
+        let Ok((paragraph, outline)) = target else {
+            return self.set_notice(hwnd, "유효한 구역 개요 정의를 가진 일반 본문 문단을 확인하세요.");
+        };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let initial = outline.level.map_or(0, |level| level + 1).to_string();
+        let levels: Vec<_> = (0..7).filter(|&level| outline.supports_level(level))
+            .map(|level| (level + 1).to_string()).collect();
+        let label = format!("구역 개요 {} · 지원 수준 {} · 해제 0", outline.definition_id, levels.join(", "));
+        self.file_prompt.set(true);
+        let edited = crate::story_dialog::edit_single_line(hwnd, "문단 개요 수준", &label, &initial);
+        self.file_prompt.set(false);
+        let value = match edited {
+            Ok(Some(value)) => value,
+            Ok(None) => return,
+            Err(_) => return self.set_notice(hwnd, "문단 개요 수준 창을 열 수 없습니다."),
+        };
+        let level = match value.trim().parse::<u8>() {
+            Ok(0) => None,
+            Ok(level) if outline.supports_level(level - 1) => Some(level - 1),
+            _ => return self.set_notice(hwnd, "저장된 구역 개요 정의의 지원 수준을 입력하세요."),
+        };
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            if preview.apply_paragraph_outline(paragraph, level).is_err() {
+                preview.show_notice("현재 문단의 개요 수준을 바꿀 수 없습니다.");
+            }
+        });
+    }
+
     fn formatting_workspace(&self) -> Result<Option<(Option<WorkspaceId>, u64)>, Box<dyn std::error::Error>> {
         let profile = self.view_profile.borrow();
         let Some(profile) = profile.as_ref() else { return Ok(None) };

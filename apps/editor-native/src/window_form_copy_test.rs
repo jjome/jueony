@@ -43,7 +43,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 622 | 630 | 631 | 632 | 633) {
+            if matches!(command, 619 | 622 | 630 | 631 | 632 | 633 | 634) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -424,6 +424,112 @@ fn native_blank_table_recipe_creates_one_undoable_table() {
             unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
             assert_eq!(version(), undone);
             assert_eq!(std::fs::read(source).unwrap(), baseline);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_cell_recording_replays_in_both_formats_and_rejects_complex_cell() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, ReplaceCellText, TableSpanEdit, TextPosition};
+    use jueony_editor_native::{macro_recipe::MacroRecipeError, macro_replay::ReplayError};
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+
+    on_test_desktop("RecordedCell", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        window.state.enable_document_tabs(window.hwnd).unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let run = |steps: &[(&str, usize)]| run_macro_steps(&window, steps.iter().copied().collect(),
+            Some((scratch.path().join("unexpected.hwpx"), true)), false);
+        let record_action = ("저장된 반복 치환", 619);
+        let replay_action = ("저장된 반복 치환", 634);
+        let input = ("본문 반복 치환", IDOK.0 as usize);
+        let review = |accept| ("표 셀 반복 치환 확인", if accept { IDOK.0 } else { IDCANCEL.0 } as usize);
+        let click = |merged| super::window_tabs_test::click_table_cell(&window, 0, 0, merged);
+        let version = || window.state.preview.borrow().text_snapshot().unwrap().version;
+        let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+        let mut previous_workspace = None;
+
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = "셀 정의";
+            macros.save(workspace, name, "원본", "${term}").unwrap();
+            if let Some(previous) = previous_workspace {
+                assert!(macros.load_recording(previous, name).unwrap().is_some());
+                assert!(macros.load_recording(workspace, name).unwrap().is_none());
+            }
+            previous_workspace = Some(workspace);
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let table_version = editor.insert_table(blank, TextPosition { paragraph, byte: 0 }, 2, 2).unwrap();
+            let table = editor.tables(table_version, paragraph).unwrap()[0];
+            let target = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+            let filled = editor.replace_cell_text(ReplaceCellText {
+                version: table_version, range: CellTextRange { paragraph: target, bytes: 0..0 }, replacement: "원본",
+            }).unwrap().version;
+            let source = scratch.path().join(format!("cell-source.{ext}"));
+            let twin = scratch.path().join(format!("cell-twin.{ext}"));
+            editor.save_new_file(filled, source.clone()).unwrap();
+            let baseline = std::fs::read(&source).unwrap();
+            std::fs::write(&twin, &baseline).unwrap();
+            let merged = editor.edit_table_span(filled, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+            let complex = scratch.path().join(format!("merged.{ext}"));
+            editor.save_new_file(merged, complex.clone()).unwrap();
+            let complex_bytes = std::fs::read(&complex).unwrap();
+
+            window.state.open_document_path(window.hwnd, source.clone());
+            click(false);
+            let before = version();
+            run(&[record_action, input, review(true)]);
+            assert_eq!(version().revision, before.revision + 1);
+            let saved_record = macros.load_recording(workspace, name).unwrap().unwrap();
+            undo();
+            click(false);
+
+            let foreign = window.state.preview.borrow().preview_recorded_cell(&saved_record).unwrap().approve();
+            assert!(window.state.create_document_tab(window.hwnd, Some(twin.clone())));
+            click(false);
+            let other = version();
+            assert!(matches!(window.state.preview.borrow_mut().apply_cell_macro(foreign),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleDocument))));
+            assert_eq!(version(), other);
+            window.state.close_active_tab(window.hwnd);
+
+            assert!(window.state.create_document_tab(window.hwnd, Some(complex.clone())));
+            click(true);
+            let rejected = version();
+            run(&[replay_action]);
+            assert_eq!(version(), rejected);
+            assert_eq!(std::fs::read(complex).unwrap(), complex_bytes);
+            window.state.close_active_tab(window.hwnd);
+
+            click(false);
+            let before = version();
+            run(&[replay_action, review(false)]);
+            assert_eq!(version(), before);
+            run(&[replay_action, review(true)]);
+            assert_eq!(version().revision, before.revision + 1);
+            let output = scratch.path().join(format!("cell-replayed.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.cell_paragraph(reopened, target), Ok("검토 완료"));
+            assert!(editor.encode_document(reopened, format).is_ok());
+            undo();
+            let undone = version();
+            assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, "원본");
+            undo();
+            assert_eq!(version(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), baseline);
+            assert_eq!(macros.load_recording(workspace, name).unwrap(), Some(saved_record));
         }
     });
 }

@@ -1,11 +1,11 @@
 use std::os::windows::ffi::OsStringExt;
-use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::{Path, PathBuf}};
+use std::{cell::{Cell, RefCell}, fmt, path::{Path, PathBuf}};
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentSourceLocation, open,
+    DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
     temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
-    reference_index::{Citation, ReferenceError, ReferenceIndex},
+    reference_index::{Citation, ReferenceError},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
@@ -14,6 +14,8 @@ pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceC
 
 #[path = "reference_office_selection.rs"]
 mod office;
+#[path = "reference_native_selection.rs"]
+mod native;
 use windows::{
     Win32::{
         Foundation::{E_FAIL, HINSTANCE, HWND, LPARAM, WPARAM},
@@ -65,8 +67,6 @@ pub(crate) enum ReferenceSelectionDialogError {
     NoWorkspace,
     InsufficientEvidence,
     WrongFormat,
-    Read(LinkedFolderError),
-    Document(DocumentError),
     Reference(ReferenceError),
     Temporary(TemporaryReferenceError),
     Picker(Box<dyn std::error::Error>),
@@ -80,11 +80,6 @@ impl fmt::Display for ReferenceSelectionDialogError {
             Self::NoWorkspace => output.write_str("참고 자료를 검색할 업무를 먼저 선택하세요."),
             Self::InsufficientEvidence => output.write_str("자료 부족으로 인용을 선택하지 않았습니다. AI 요청을 보내지 않았습니다."),
             Self::WrongFormat => output.write_str("선택한 파일의 확장자와 참고 자료 형식을 확인하세요."),
-            Self::Read(error) => write!(output, "{error}"),
-            Self::Document(DocumentError::ProtectedDocument) => {
-                output.write_str("보호된 참고 문서에서 원문을 검색할 수 없습니다.")
-            }
-            Self::Document(_) => output.write_str("선택한 참고 문서를 읽을 수 없습니다."),
             Self::Reference(error) => write!(output, "{error}"),
             Self::Temporary(error) => write!(output, "{error}"),
             Self::Picker(error) => write!(output, "{error}"),
@@ -95,7 +90,6 @@ impl fmt::Display for ReferenceSelectionDialogError {
 impl std::error::Error for ReferenceSelectionDialogError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Read(error) => Some(error),
             Self::Reference(error) => Some(error),
             Self::Windows(error) => Some(error),
             _ => None,
@@ -145,46 +139,34 @@ pub(crate) fn select_workspace_citation(
     if paths.iter().all(|path| is_office(path.as_path())) {
         return office::select(owner, store, folder, paths, pdf, revision);
     }
-    let mut index = ReferenceIndex::new(workspace).map_err(Reference)?;
-    let mut sources = BTreeMap::new();
-    for path in paths {
-        let label = path.as_path().file_name().and_then(|name| name.to_str()).ok_or(WrongFormat)?;
-        let bytes = load_file(store, workspace, folder, &path).map_err(Read)?;
-        if path_format(path.as_path()).zip(bytes_format(&bytes)).is_none_or(|(name, actual)| name != actual) {
-            return Err(WrongFormat);
-        }
-        let digest: [u8; 32] = Sha256::digest(&bytes).into();
-        let mut editor = open();
-        let document = editor.open_document(&bytes).map_err(Document)?;
-        let reference = index.attach(workspace, label.to_owned(), &editor, document).map_err(Reference)?;
-        sources.insert(reference, (path, digest));
+    if paths.iter().any(|path| path_format(path.as_path()).is_none()) {
+        return Err(WrongFormat);
     }
-    let ids: Vec<_> = sources.keys().copied().collect();
+    let count = paths.len();
+    let sources = RefCell::new(native::NativeSources::new(workspace, revision, folder, paths).map_err(Reference)?);
+    let store = RefCell::new(store);
     let find = |query: &str, question| {
-        let matches = if question { index.find_question(workspace, &ids, query) }
-            else { index.find(workspace, &ids, query) }.map_err(|error| error.to_string())?;
+        let mut sources = sources.borrow_mut();
+        let matches = sources.search(&mut store.borrow_mut(), &load_file, query, question)?;
         let rows = matches.citations.into_iter().map(|citation| {
-            let (label, _) = index.read(workspace, &citation).map_err(|error| error.to_string())?;
+            let (label, _) = sources.read(&citation)?;
             let row = format!("{} · {}", visible_text(label), citation_location(&citation));
             Ok((row, SearchCitation::Native(citation)))
         }).collect::<Result<Vec<_>, String>>()?;
         Ok((rows, matches.has_more))
     };
     let preview = |hit: &SearchCitation| match hit {
-        SearchCitation::Native(citation) => index.read(workspace, citation)
-            .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
+        SearchCitation::Native(citation) => sources.borrow().preview(&mut store.borrow_mut(), &load_file, citation),
         _ => Err(WrongFormat.to_string()),
     };
-    let citation = match search_citation(owner, ids.len(), true, &find, &preview)? {
+    let citation = match search_citation(owner, count, true, &find, &preview)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
     };
-    let (relative_path, source_sha256) = sources.remove(&citation.reference())
-        .ok_or_else(|| Windows(display_error()))?;
-    Ok(Some(SelectedReference::Native(SelectedWorkspaceCitation {
-        workspace, workspace_revision: revision, folder, relative_path, source_sha256, index, citation,
-    })))
+    let selected = sources.into_inner().into_selection(citation)
+        .map_err(|error| Windows(Error::new(E_FAIL, error)))?;
+    Ok(Some(SelectedReference::Native(selected)))
 }
 
 fn select_temporary(

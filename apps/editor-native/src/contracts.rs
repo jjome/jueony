@@ -174,6 +174,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paragraph_outline(&self, _: &Self::Document, _: Paragraph) -> Result<crate::ParagraphOutline, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_paragraph_outline(
+        &self, _: &mut Self::Document, _: Paragraph, _: Option<u8>,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -417,6 +427,10 @@ pub(crate) trait DocumentEngine {
     }
 
     fn center_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn bold_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

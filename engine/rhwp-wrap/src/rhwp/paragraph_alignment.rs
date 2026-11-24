@@ -103,19 +103,72 @@ impl EngineDocument {
         &mut self, target: BodyParagraph, numbering: Option<ParagraphNumbering>,
     ) -> Result<AppliedEdit, EditDocumentError> {
         let before = self.body_paragraph_numbering(target)?;
-        let (head, name, id, level) = match numbering {
-            None => (HeadType::None, "None", 0, 0),
+        let (head, id, level) = match numbering {
+            None => (HeadType::None, 0, 0),
             Some(value) if value.level <= 6 && value.definition_id != 0
                 && usize::from(value.definition_id) <= self.core.document().doc_info.numberings.len() =>
-                (HeadType::Number, "Number", value.definition_id, value.level),
+                (HeadType::Number, value.definition_id, value.level),
             Some(_) => return Err(EditDocumentError::InvalidRange),
         };
+        self.set_body_paragraph_list(target, head, id, level, before == numbering)
+    }
+
+    pub(crate) fn body_paragraph_bullet(&self, target: BodyParagraph) -> Result<Option<u16>, EditDocumentError> {
+        let (_, shape) = supported_shape(&self.core, target)?;
+        match shape.head_type {
+            HeadType::None => Ok(None),
+            HeadType::Bullet if shape.para_level == 0 => {
+                self.validate_basic_bullet(shape.numbering_id)
+                    .map_err(|_| EditDocumentError::UnsupportedContent)?;
+                Ok(Some(shape.numbering_id))
+            }
+            _ => Err(EditDocumentError::UnsupportedContent),
+        }
+    }
+
+    pub(crate) fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {
+        self.core.document().doc_info.bullets.iter().take(usize::from(u16::MAX)).enumerate()
+            .filter_map(|(index, bullet)| {
+                let id = (index + 1) as u16;
+                self.validate_basic_bullet(id).ok().map(|()| (id, bullet.bullet_char))
+            }).collect()
+    }
+
+    pub(crate) fn set_body_paragraph_bullet(
+        &mut self, target: BodyParagraph, definition: Option<u16>,
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        let before = self.body_paragraph_bullet(target)?;
+        let (head, id) = match definition {
+            Some(id) => {
+                self.validate_basic_bullet(id)?;
+                (HeadType::Bullet, id)
+            }
+            None => (HeadType::None, 0),
+        };
+        self.set_body_paragraph_list(target, head, id, 0, before == definition)
+    }
+
+    fn validate_basic_bullet(&self, id: u16) -> Result<(), EditDocumentError> {
+        let resources = &self.core.document().doc_info;
+        let bullet = id.checked_sub(1).and_then(|index| resources.bullets.get(usize::from(index)))
+            .ok_or(EditDocumentError::InvalidRange)?;
+        if bullet.image_bullet != 0 || bullet.image_data != [0; 4] || bullet.check_bullet_char != '\0'
+            || (bullet.char_shape_id != u32::MAX && bullet.char_shape_id as usize >= resources.char_shapes.len())
+        {
+            return Err(EditDocumentError::UnsupportedContent);
+        }
+        Ok(())
+    }
+
+    fn set_body_paragraph_list(
+        &mut self, target: BodyParagraph, head: HeadType, id: u16, level: u8, unchanged: bool,
+    ) -> Result<AppliedEdit, EditDocumentError> {
         let state: serde_json::Value = serde_json::from_str(
             &self.core.get_agent_paragraph_list_native(target.section, target.paragraph),
         ).map_err(|_| EditDocumentError::EditFailed)?;
         let token = state.get("token").and_then(serde_json::Value::as_str)
             .ok_or(EditDocumentError::UnsupportedContent)?;
-        if before == numbering {
+        if unchanged {
             return Ok(applied(target, false));
         }
         let mods = ParaShapeMods {
@@ -123,7 +176,7 @@ impl EngineDocument {
             ..ParaShapeMods::default()
         };
         let request = serde_json::json!({
-            "token": token, "headType": name, "numberingId": id, "paraLevel": level
+            "token": token, "headType": format!("{head:?}"), "numberingId": id, "paraLevel": level
         }).to_string();
         self.apply_body_paragraph_shape_with(target, &mods, None, |core| {
             core.set_agent_paragraph_list_native(target.section, target.paragraph, &request)
@@ -778,6 +831,42 @@ mod tests {
             reopened.restore_checkpoint(&checkpoint).unwrap();
             assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(previous));
             assert_eq!(reopened.encode(format).unwrap(), original_file);
+        }
+    }
+
+    #[test]
+    fn basic_character_bullet_applies_clears_and_roundtrips() {
+        let mut source = EngineDocument::create(NewDocument::default()).unwrap();
+        source.core.insert_text_native(0, 0, 0, "한🙂글").unwrap();
+        source.set_body_paragraph_alignment(BODY, ParagraphAlignment::Center).unwrap();
+        let resources = &mut source.core.document_mut().doc_info;
+        resources.bullets.push(::rhwp::model::style::Bullet {
+            bullet_char: '●', char_shape_id: 0, ..Default::default()
+        });
+        resources.bullet_count = resources.bullets.len() as u32;
+        let definition = resources.bullet_count as u16;
+        resources.raw_stream_dirty = true;
+        for format in FORMATS {
+            let mut document = EngineDocument::open(&source.encode(format).unwrap()).unwrap();
+            let before = document.encode(format).unwrap();
+            let style = document.body_paragraph_style(BODY).unwrap();
+            let checkpoint = document.checkpoint().unwrap();
+            assert_eq!(document.body_paragraph_bullet(BODY), Ok(None));
+            assert_eq!(document.set_body_paragraph_bullet(BODY, Some(u16::MAX)), Err(EditDocumentError::InvalidRange));
+            assert!(document.encode(format).unwrap() == before);
+            assert!(document.set_body_paragraph_bullet(BODY, Some(definition)).unwrap().changed);
+            assert!(!document.set_body_paragraph_bullet(BODY, Some(definition)).unwrap().changed);
+            let mut reopened = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            assert_eq!(reopened.body_paragraph_bullet(BODY), Ok(Some(definition)));
+            assert_eq!(reopened.body_paragraph_style(BODY), Ok(style));
+            assert_eq!(reopened.body_paragraph_alignment(BODY), Ok(ParagraphAlignment::Center));
+            assert_eq!(reopened.paragraph_text(BODY), Ok("한🙂글"));
+            assert_eq!(reopened.set_body_paragraph_numbering(BODY, None), Err(EditDocumentError::UnsupportedContent));
+            assert!(reopened.set_body_paragraph_bullet(BODY, None).unwrap().changed);
+            let cleared = EngineDocument::open(&reopened.encode(format).unwrap()).unwrap();
+            assert_eq!(cleared.body_paragraph_bullet(BODY), Ok(None));
+            document.restore_checkpoint(&checkpoint).unwrap();
+            assert!(document.encode(format).unwrap() == before);
         }
     }
 

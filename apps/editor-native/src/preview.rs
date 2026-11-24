@@ -799,6 +799,17 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn delete_body_memo(
+        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo,
+    ) -> Result<(), DocumentError> {
+        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_body_memo(version, memo.address)?;
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
+        Ok(())
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;
@@ -1639,6 +1650,34 @@ impl Preview {
             Ok(_) => self.show_notice(unchanged_notice),
             Err(_) => self.show_notice(failure_notice),
         }
+    }
+
+    pub(crate) fn bullet_target(&self) -> Result<(DocumentVersion, Paragraph, Option<u16>), DocumentError> {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.has_body_span() {
+            return Err(DocumentError::Unsupported);
+        }
+        let paragraph = self.caret.paragraph;
+        Ok((self.version, paragraph, self.editor.paragraph_bullet(self.version, paragraph)?))
+    }
+
+    pub(crate) fn bullet_choices(&self, version: DocumentVersion) -> Result<Vec<(u16, String)>, DocumentError> {
+        let mut choices = vec![(0, "글머리표 해제".to_owned())];
+        choices.extend(self.editor.paragraph_bullet_declarations(version)?.into_iter()
+            .map(|(id, mark)| (id, format!("{mark} 글머리표"))));
+        Ok(choices)
+    }
+
+    pub(crate) fn apply_bullet(
+        &mut self, version: DocumentVersion, paragraph: Paragraph, id: Option<u16>,
+    ) -> Result<(), DocumentError> {
+        if self.bullet_target().map(|(current, at, _)| (current, at)) != Ok((version, paragraph)) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_paragraph_bullet(version, paragraph, id)?;
+        if updated != version {
+            self.refresh_formatted_body(updated);
+        }
+        Ok(())
     }
 
     pub(crate) fn current_paragraph_numbering(

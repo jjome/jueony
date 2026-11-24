@@ -104,11 +104,81 @@ impl EngineDocument {
     pub(crate) fn append_single_png_body_page(
         &mut self, source: &crate::SinglePngBodyPage, at: TextPosition,
     ) -> Result<TextPosition, EditDocumentError> {
+        let current = self.inspect_single_png_body_page(source.page, source.owner)
+            .map_err(|_| EditDocumentError::UnsupportedContent)?;
+        if &current != source { return Err(EditDocumentError::InvalidRange); }
+        let original = self.layout(crate::PageRange(source.page..source.page + 1))
+            .map_err(|_| EditDocumentError::EditFailed)?.pages.remove(0);
+        self.default_png_page_style(source.owner.anchor)?;
+        self.default_png_page_style(at.paragraph)?;
+        self.append_verified_png_page(source, original, at)
+    }
+
+    fn default_png_page_style(&self, paragraph: BodyParagraph) -> Result<[u8; 32], EditDocumentError> {
+        use ::rhwp::model::raw_provenance::record_digest;
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let p = body_paragraph(&self.core, paragraph).ok_or(unsupported)?;
+        let info = &self.core.document().doc_info;
+        if p.para_shape_id != 0 || p.style_id != 0
+            || character_shapes(p).is_none_or(|ids| ids.iter().any(|&id| id != 0))
+        {
+            return Err(unsupported);
+        }
+        let para = info.para_shapes.first().ok_or(unsupported)?;
+        let chars = info.char_shapes.first().ok_or(unsupported)?;
+        let style = info.styles.first().ok_or(unsupported)?;
+        Ok(record_digest(&(para, chars, style, &info.font_faces, &info.tab_defs, &info.border_fills)))
+    }
+
+    pub(crate) fn export_png_body_page(
+        &self, page: u32, owner: PictureAddress,
+    ) -> Result<crate::PortablePngBodyPage, EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        Ok(crate::PortablePngBodyPage {
+            format: self.opened_format.ok_or(unsupported)?,
+            source: self.inspect_single_png_body_page(page, owner).map_err(|_| unsupported)?,
+            style: self.default_png_page_style(owner.anchor)?,
+            paper: self.section_page_setup(owner.anchor.section).map_err(|_| unsupported)?,
+            projection: self.layout(crate::PageRange(page..page + 1)).map_err(|_| unsupported)?.pages.remove(0),
+        })
+    }
+
+    pub(crate) fn check_portable_png_body_page(
+        &self, evidence: &crate::PortablePngBodyPage, at: TextPosition,
+    ) -> Result<(), EditDocumentError> {
+        let unsupported = EditDocumentError::UnsupportedContent;
+        if self.opened_format != Some(evidence.format)
+            || self.default_png_page_style(at.paragraph)? != evidence.style
+            || self.section_page_setup(at.paragraph.section).map_err(|_| unsupported)? != evidence.paper
+        {
+            return Err(unsupported);
+        }
+        let count = self.core.page_count();
+        if !(3..=32).contains(&count) { return Err(unsupported); }
+        let layout = self.layout(crate::PageRange(0..count)).map_err(|_| unsupported)?;
+        let mut pictures = layout.pages.iter().flat_map(|p| p.pictures.iter().map(move |picture| (p.index, picture.address)));
+        if let Some((page, owner)) = pictures.next() {
+            if pictures.next().is_some() { return Err(unsupported); }
+            self.inspect_single_png_body_page(page, owner).map_err(|_| unsupported)?;
+        } else {
+            self.preview_body_page_removal(1)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn append_portable_png_body_page(
+        &mut self, evidence: &crate::PortablePngBodyPage, at: TextPosition,
+    ) -> Result<TextPosition, EditDocumentError> {
+        self.check_portable_png_body_page(evidence, at)?;
+        self.append_verified_png_page(&evidence.source, evidence.projection.clone(), at)
+    }
+
+    fn append_verified_png_page(
+        &mut self, source: &crate::SinglePngBodyPage, source_projection: crate::Page, at: TextPosition,
+    ) -> Result<TextPosition, EditDocumentError> {
         let unsupported = EditDocumentError::UnsupportedContent;
         let failed = EditDocumentError::EditFailed;
         let count = self.core.page_count();
-        let current = self.inspect_single_png_body_page(source.page, source.owner).map_err(|_| unsupported)?;
-        if &current != source { return Err(EditDocumentError::InvalidRange); }
         let document = self.core.document();
         let section = &document.sections[0];
         let last = section.paragraphs.last().ok_or(unsupported)?;
@@ -117,16 +187,6 @@ impl EngineDocument {
             || at.byte != last.text.len()
         {
             return Err(EditDocumentError::InvalidRange);
-        }
-        let origin = &section.paragraphs[source.owner.anchor.paragraph];
-        // This narrow append inherits the final paragraph's existing default formatting.
-        if origin.para_shape_id != last.para_shape_id || origin.style_id != last.style_id
-            || origin.para_shape_id != 0 || origin.style_id != 0
-            || [origin, last].into_iter().any(|p| {
-                character_shapes(p).is_none_or(|ids| ids.iter().any(|&id| id != 0))
-            })
-        {
-            return Err(unsupported);
         }
         let expected_resource = u16::try_from(document.bin_data_content.len() + 1).map_err(|_| unsupported)?;
         let previous = self.layout(crate::PageRange(0..count)).map_err(|_| failed)?;
@@ -139,7 +199,7 @@ impl EngineDocument {
             let owner = self.insert_inline_png(anchor, source.picture.width, source.picture.height, &source.picture.png)
                 .map_err(|_| failed)?;
             let next = self.layout(crate::PageRange(0..count + 1)).map_err(|_| failed)?;
-            let mut new_page = previous.pages[source.page as usize].clone();
+            let mut new_page = source_projection;
             new_page.index = count;
             new_page.pictures[0].address = owner;
             // HWPX can store text line metrics computed before the inline picture

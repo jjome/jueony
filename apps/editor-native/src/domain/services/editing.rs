@@ -786,6 +786,17 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn bold_header_footer(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.bold_header_footer(document, address).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_object_owners(
         &self, document: &EngineDocument<E>, anchor: Paragraph, story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {

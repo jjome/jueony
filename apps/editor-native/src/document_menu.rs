@@ -154,6 +154,8 @@ pub(crate) enum MenuCommand {
     CenterHeader = 1584,
     CenterFooter = 1585,
     WorkspaceChatPane = 1586,
+    BoldFooter = 1587,
+    BoldHeader = 1588,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -298,6 +300,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::DeleteFooter, w!("현재 구역 꼬리말 삭제...")),
         (MenuCommand::CenterHeader, w!("표시된 머리말 가운데 정렬...")),
         (MenuCommand::CenterFooter, w!("표시된 꼬리말 가운데 정렬...")),
+        (MenuCommand::BoldHeader, w!("표시된 머리말 굵게...")),
+        (MenuCommand::BoldFooter, w!("표시된 꼬리말 굵게...")),
     ]),
     (w!("보기(&V)"), &[
         (MenuCommand::PreviousPage, w!("이전 쪽\tCtrl+PageUp")),
@@ -508,6 +512,8 @@ mod tests {
             (1584, MenuCommand::CenterHeader),
             (1585, MenuCommand::CenterFooter),
             (1586, MenuCommand::WorkspaceChatPane),
+            (1587, MenuCommand::BoldFooter),
+            (1588, MenuCommand::BoldHeader),
             (1741, MenuCommand::CaptureBodyFormat),
             (1742, MenuCommand::ApplyBodyFormat),
         ] {

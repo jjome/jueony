@@ -599,7 +599,7 @@ impl Preview {
         self.header_footer_selection(kind, true)
     }
 
-    pub(crate) fn header_footer_for_alignment(
+    pub(crate) fn header_footer_for_format(
         &self, kind: HeaderFooterKind,
     ) -> Result<Option<HeaderFooterSelection>, DocumentError> {
         self.header_footer_selection(kind, false)
@@ -643,6 +643,16 @@ impl Preview {
     pub(crate) fn center_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
         self.verify_header_footer_selection(&target, false)?;
         let updated = self.editor.center_header_footer(target.version, target.address)?;
+        if updated == target.version {
+            return Ok(false);
+        }
+        self.refresh_story_page(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn bold_header_footer(&mut self, target: HeaderFooterSelection) -> Result<bool, DocumentError> {
+        self.verify_header_footer_selection(&target, false)?;
+        let updated = self.editor.bold_header_footer(target.version, target.address)?;
         if updated == target.version {
             return Ok(false);
         }

@@ -506,6 +506,12 @@ impl Jueony {
         self.host.center_header_footer(version, address)
     }
 
+    pub fn bold_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.bold_header_footer(version, address)
+    }
+
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_header_footer_text(request)
     }

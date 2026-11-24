@@ -430,6 +430,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn bold_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_object_owners(
         &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {

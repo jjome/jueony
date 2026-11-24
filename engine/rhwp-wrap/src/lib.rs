@@ -1240,6 +1240,11 @@ impl Document {
         self.inner.center_header_footer(address)
     }
 
+    /// Make the exact single-line, single-run declaration bold.
+    pub fn bold_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
+        self.inner.bold_header_footer(address)
+    }
+
     /// Replace a half-open UTF-8 byte range in one existing plain header or footer.
     pub fn replace_header_footer_text(
         &mut self,

@@ -233,8 +233,14 @@ enum FileCommand {
     InspectEquation,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
-    CenterStory(HeaderFooterKind),
+    FormatStory(HeaderFooterKind, StoryFormat),
     Close,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StoryFormat {
+    Center,
+    Bold,
 }
 
 fn file_shortcut(key: u16, control: bool, shift: bool) -> Option<FileCommand> {
@@ -717,8 +723,10 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
             MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
-            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Header)),
-            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Footer)),
+            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Center)),
+            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Center)),
+            MenuCommand::BoldHeader => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Header, StoryFormat::Bold)),
+            MenuCommand::BoldFooter => self.run_file_command(hwnd, FileCommand::FormatStory(HeaderFooterKind::Footer, StoryFormat::Bold)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -2027,7 +2035,7 @@ impl WindowState {
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
-            FileCommand::CenterStory(kind) => self.center_header_footer(hwnd, kind),
+            FileCommand::FormatStory(kind, format) => self.format_header_footer(hwnd, kind, format),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2591,10 +2599,14 @@ impl WindowState {
         }
     }
 
-    fn center_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
-        let target = self.preview.borrow().header_footer_for_alignment(kind);
+    fn format_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind, format: StoryFormat) {
+        let (action, already) = match format {
+            StoryFormat::Center => ("가운데 정렬할까요?", "이미 가운데 정렬되어 있습니다."),
+            StoryFormat::Bold => ("굵게 표시할까요?", "이미 굵게 표시되어 있습니다."),
+        };
+        let target = self.preview.borrow().header_footer_for_format(kind);
         let Ok(Some(target)) = target else {
-            return self.set_notice(hwnd, "현재 쪽에는 정렬할 단순 머리말 또는 꼬리말이 없습니다.");
+            return self.set_notice(hwnd, "현재 쪽에는 서식을 적용할 단순 머리말 또는 꼬리말이 없습니다.");
         };
         let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
         let pages = match target.address.pages {
@@ -2603,24 +2615,27 @@ impl WindowState {
             HeaderFooterPages::Even => "짝수 쪽",
         };
         let section = target.address.anchor.section + 1;
-        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 가운데 정렬할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 {action} 이 정의를 이어받는 쪽에도 반영됩니다.")
             .encode_utf16().chain([0]).collect();
         let confirmed = unsafe {
-            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 정렬"),
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 서식"),
                 MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
         } == IDYES;
         let _ = unsafe { SetFocus(Some(hwnd)) };
         if !confirmed {
             return;
         }
-        let result = self.preview.borrow_mut().center_header_footer(target);
+        let result = match format {
+            StoryFormat::Center => self.preview.borrow_mut().center_header_footer(target),
+            StoryFormat::Bold => self.preview.borrow_mut().bold_header_footer(target),
+        };
         match result {
             Ok(true) => {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => self.set_notice(hwnd, "이미 가운데 정렬되어 있습니다."),
-            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 문단을 정렬할 수 없습니다."),
+            Ok(false) => self.set_notice(hwnd, already),
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말에 서식을 적용할 수 없습니다."),
         }
     }
 

@@ -41,6 +41,9 @@ impl WindowState {
         if !(2..=3).contains(&replacements.len()) {
             return Err("본문 후보는 두 개 또는 세 개여야 합니다.".into());
         }
+        if replacements.iter().enumerate().any(|(index, text)| replacements[..index].contains(text)) {
+            return Err("같은 문구의 후보가 둘 이상 있습니다.".into());
+        }
         if self.model_session.has_request() || self.model_session.has_review() || self.tsf_is_composing() {
             return Err("진행 중인 AI 요청 또는 입력을 먼저 마치세요.".into());
         }

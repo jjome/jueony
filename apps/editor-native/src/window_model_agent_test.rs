@@ -16,6 +16,9 @@ mod window_hyperclova_agent_test;
 #[cfg(feature = "model-loopback-tests")]
 #[path = "window_agent_error_test.rs"]
 mod window_agent_error_test;
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_delete_test.rs"]
+mod window_agent_delete_test;
 use crate::model_dialog::chat_model_win32_test::with_review_driver;
 use jueony_editor_native::{
     DocumentFormat, Paragraph, ReplaceText, TextRange,

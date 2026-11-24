@@ -1373,6 +1373,9 @@ fn collect_preview(
 mod terminal_page_owner_tests;
 
 #[cfg(test)]
+mod paragraph_direction_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

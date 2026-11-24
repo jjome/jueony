@@ -19,7 +19,7 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub struct WorkspaceId(u64);
 
 impl WorkspaceId {
-    pub(crate) fn get(self) -> u64 {
+    pub fn get(self) -> u64 {
         self.0
     }
 }

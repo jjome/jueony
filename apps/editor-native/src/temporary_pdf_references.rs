@@ -84,7 +84,7 @@ impl TemporaryReferences {
             return Err(TemporaryReferenceError::InvalidPath);
         }
         let bytes = read_source(path)?;
-        self.insert_pdf(session, path, &bytes, extractor, None)
+        self.insert_pdf(session, path, &bytes, extractor, None, None)
     }
 
     pub fn attach_linked_pdf(
@@ -94,24 +94,49 @@ impl TemporaryReferences {
         let session = self.checked_index(store)?.identity();
         let bytes = store.read_linked_document(self.workspace, folder, path)
             .map_err(TemporaryReferenceError::LinkedRead)?;
-        self.insert_pdf(session, path.as_path(), &bytes, extractor, Some((folder, path.clone())))
+        self.insert_pdf(session, path.as_path(), &bytes, extractor, Some((folder, path.clone())), None)
+    }
+
+    /// Reindexes a changed linked PDF and retires its old attachment ID.
+    pub fn refresh_linked_pdf(
+        &mut self, store: &mut WorkspaceStore, id: MixedReferenceId, extractor: &PopplerPdfExtractor,
+    ) -> Result<MixedReferenceId, TemporaryReferenceError> {
+        let index = self.checked_index(store)?;
+        check_session(index, id)?;
+        let AttachmentKind::Pdf(key) = id.kind else { return Err(unknown_reference()) };
+        let (source, _, linked) = self.pdfs.documents.get(&key).ok_or_else(unknown_reference)?;
+        let (folder, path) = linked.clone().ok_or(TemporaryReferenceError::InvalidPath)?;
+        let bytes = store.read_linked_document(self.workspace, folder, &path)
+            .map_err(TemporaryReferenceError::LinkedRead)?;
+        match check_fingerprint(source, &bytes) {
+            Ok(()) => Ok(id),
+            Err(TemporaryReferenceError::SourceChanged) => self.insert_pdf(
+                id.session, path.as_path(), &bytes, extractor, Some((folder, path.clone())), Some(key),
+            ),
+            Err(error) => Err(error),
+        }
     }
 
     fn insert_pdf(
         &mut self, session: u64, path: &Path, bytes: &[u8], extractor: &PopplerPdfExtractor,
         linked: Option<(FolderId, FolderRelativePath)>,
+        replacing: Option<u64>,
     ) -> Result<MixedReferenceId, TemporaryReferenceError> {
-        if self.pdfs.documents.len() >= MAX_PDFS {
+        if replacing.is_none() && self.pdfs.documents.len() >= MAX_PDFS {
             return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
         }
         let index = extractor.extract(bytes).map_err(TemporaryReferenceError::Pdf)?;
-        let text_used: usize = self.pdfs.documents.values().map(|(_, index, _)| index.text_bytes()).sum();
+        let text_used: usize = self.pdfs.documents.iter().filter(|(id, _)| Some(**id) != replacing)
+            .map(|(_, (_, index, _))| index.text_bytes()).sum();
         if index.text_bytes() > MAX_PDF_TEXT_BYTES - text_used {
             return Err(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached));
         }
         let id = self.pdfs.next;
         self.pdfs.next = id.checked_add(1).ok_or(TemporaryReferenceError::Pdf(PdfReferenceError::LimitReached))?;
         let source = Source { path: path.to_owned(), fingerprint: Sha256::digest(bytes).into() };
+        if let Some(old) = replacing {
+            self.pdfs.documents.remove(&old);
+        }
         self.pdfs.documents.insert(id, (source, index, linked));
         Ok(MixedReferenceId { session, kind: AttachmentKind::Pdf(id) })
     }

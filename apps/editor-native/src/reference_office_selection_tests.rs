@@ -74,7 +74,33 @@ fn office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits() {
     let (_, SearchCitation::Office(old)) = &results[6] else { panic!("word citation") };
     std::fs::write(&word, corpus::replaced_document()).unwrap();
     assert!(matches!(batch.preview(&mut store, old), Err(TemporaryReferenceError::SourceChanged)));
-    let fresh = Sources::attach(&mut store, folder, paths.to_vec(), Some(&extractor), revision).unwrap();
+    let mut fresh = Sources::attach(&mut store, folder, paths.to_vec(), Some(&extractor), revision).unwrap();
     assert!(matches!(fresh.preview(&mut store, old), Err(TemporaryReferenceError::Index(ReferenceError::StaleCitation))));
     assert_eq!(fresh.find(&mut store, corpus::QUERY).unwrap().0.len(), corpus::ROWS.len());
+
+    for (changed, name, bytes) in [
+        (0, "a.xlsx", corpus::replaced_workbook()),
+        (1, "b.pdf", corpus::replaced_pdf()),
+        (2, "c.docx", corpus::document()),
+    ] {
+        let (before, _) = fresh.find(&mut store, corpus::QUERY).unwrap();
+        std::fs::write(linked.join(name), &bytes).unwrap();
+        let (after, more) = fresh.search(&mut store, corpus::QUERY, folder, Some(&extractor), revision).unwrap();
+        assert!(!more);
+        assert_eq!(after.iter().map(|(row, _)| row.as_str()).collect::<Vec<_>>(), corpus::ROWS);
+        for ((_, prior), (_, current)) in before.iter().zip(&after) {
+            let (SearchCitation::Office(prior), SearchCitation::Office(current)) = (prior, current)
+                else { panic!("expected Office citations") };
+            assert_eq!(prior.source, current.source);
+            if prior.source == changed {
+                assert!(prior.hit != current.hit);
+                assert!(matches!(fresh.preview(&mut store, prior),
+                    Err(TemporaryReferenceError::Index(ReferenceError::StaleCitation))));
+            } else {
+                assert!(prior.hit == current.hit);
+                assert_eq!(fresh.preview(&mut store, prior).unwrap(), corpus::QUERY);
+            }
+        }
+        assert_eq!(std::fs::read(linked.join(name)).unwrap(), bytes);
+    }
 }

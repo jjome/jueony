@@ -1,5 +1,15 @@
 # NR-22 Windows 표적 검증
 
+## 혼합 검색의 세션 내 증분 색인
+
+`8a566a23` 기준 후보에서는 실제 Win32 검색 창을 열어 둔 채 DOCX를 바꿨다. 이전 결과를 선택하려 하면 미리보기가 비워지고 선택 단추가 비활성화됐다. 다시 검색해 같은 문단의 새 텍스트를 확인한 뒤 취소했고, 송신 작업은 시작되지 않았다. 세 형식의 인용 ID 재사용을 대조하는 코퍼스와 날짜·판본 테스트를 함께 실행해 3개 통과했다. 로그 `build/rhwp-wrap/nr22-incremental-8a56-final/regression.log`의 SHA-256은 `1a748a210fdefee0e13ff00ffc43adfd9443b738bcd968c58b98486b8de8d881`이다.
+
+검색을 다시 실행하면 선택한 연결 파일의 SHA-256을 확인한다. 그대로인 파일은 이미 추출한 텍스트와 인용 ID를 재사용한다. 바뀐 파일만 다시 추출하고 같은 정렬 위치에서 새 인용 ID를 발급한다. 미리보기와 승인에서는 기존대로 원본을 재검사하며, 이전 판본의 인용을 새 판본에 적용하지 않는다. 이 갱신은 현재 검색 세션에서 동작한다.
+
+Windows GNU 테스트 바이너리에서 아래 세 필터를 실행해 3개 통과, 0개 실패를 확인했다. 로그는 `build/rhwp-wrap/nr22-incremental/regression.log`이며 SHA-256은 `20e15bc6c6a58d4cae2d3db3da18977fee3e0e5f27246c4335fd445b108690fd`다. 기존 Poppler와 로컬 루프백을 사용했다.
+
+신뢰된 로컬 `JUEONY_PDFTOTEXT`가 설정된 Windows에서 `office_ranked_corpus_checks_exact_ranges_and_rejects_old_batch_hits`를 실행한다. 합성 XLSX·PDF·DOCX를 하나씩 바꿔 순서 유지, 바뀐 파일의 이전 인용 거절, 나머지 파일의 인용 재사용과 원본 보존을 검사한다. `native_ranked_office_reference_dispatch`와 `native_version_conflict_and_insufficient_evidence`는 격리 Win32에서 선택한 발췌 한 건의 로컬 송신과 원본 교체·근거 부족의 송신 차단을 검사한다.
+
 준비 엔진은 원래 작업 폴더의 `build/rhwp-wrap/pinned-rhwp`에서 현재 worktree의 같은 상대 경로로 복원한다. 기준 커밋의 엔진 패치 253개를 준비 매니페스트의 이름·SHA-256과 대조했다. 복원한 `.jueony-prepared.json`의 SHA-256은 `817cd1afbe95a30a4190b9587476966120e989e0e82e358b43140f3ef3766bbe`다.
 
 ```powershell

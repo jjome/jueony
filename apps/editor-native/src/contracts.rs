@@ -1,3 +1,4 @@
+use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabs};
 use crate::model::{
     BodyObjectAddress, BodyObjectStory, ReplaceBodyObjectText,
@@ -66,6 +67,28 @@ pub(crate) trait DocumentEngine {
     fn replace_body_note_text(
         &self, _document: &mut Self::Document, _address: BodyNoteAddress, _bytes: Range<usize>, _replacement: &str,
     ) -> Result<(usize, TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_bookmarks(&self, _document: &Self::Document) -> Result<Vec<BodyBookmark>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn add_body_bookmark(
+        &self, _document: &mut Self::Document, _position: TextPosition, _name: &str,
+    ) -> Result<BodyBookmarkAddress, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn rename_body_bookmark(
+        &self, _document: &mut Self::Document, _address: BodyBookmarkAddress, _name: &str,
+    ) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn delete_body_bookmark(
+        &self, _document: &mut Self::Document, _address: BodyBookmarkAddress,
+    ) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

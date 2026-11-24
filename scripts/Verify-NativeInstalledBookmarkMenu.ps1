@@ -11,7 +11,8 @@ param(
     [switch]$TableConversionMenus,
     [switch]$PageCopyAndCellSubdivision,
     [switch]$SaveAndReopenCopies,
-    [switch]$TableJoinPngAndSelectionMenus
+    [switch]$TableJoinPngAndSelectionMenus,
+    [switch]$CrossTabAndPreviewMenus
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +35,7 @@ $exe = (Resolve-Path -LiteralPath (Join-Path $InstallDirectory 'jueony-editor-na
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $EditorSha256) { throw 'Installed editor hash differs from the verified release.' }
 $scratch = (New-Item -ItemType Directory -Path $ScratchDirectory).FullName
 Initialize-TestMenu
-if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus) {
+if ($PageCopyAndCellSubdivision -or $TableJoinPngAndSelectionMenus -or $CrossTabAndPreviewMenus) {
     Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -94,6 +95,22 @@ if ($TableJoinPngAndSelectionMenus) {
     $expected.Add('사용자 스타일 번호 배정…', 1637)
     $expected.Add('선택 범위 읽기 확인', 1700)
 }
+$crossTabAndPreviewGroups = @{
+    1041 = '파일(&F)'
+    1057 = '파일(&F)'
+    1627 = '편집(&E)'
+    1628 = '편집(&E)'
+    1701 = '편집(&E)'
+    1702 = 'AI(&A)'
+}
+if ($CrossTabAndPreviewMenus) {
+    $expected.Add('인쇄 미리보기', 1041)
+    $expected.Add('새 탭에서 열기', 1057)
+    $expected.Add('현재 본문 쪽 복사 (텍스트와 PNG)', 1627)
+    $expected.Add('본문과 PNG를 문서 끝에 새 쪽으로 붙이기...', 1628)
+    $expected.Add('기관 스타일 프로필 미리보기…', 1701)
+    $expected.Add('OpenAI 선택 본문 후보 비교…', 1702)
+}
 $install = @{EditorExecutable=$exe; CommandLineExecutable=(Join-Path $InstallDirectory 'jueony-doc.exe'); Version='portable'}
 foreach ($document in $Documents) {
     $source = Get-FileHash -LiteralPath $document
@@ -105,6 +122,13 @@ foreach ($document in $Documents) {
             $actual = [JueonyPortableQa.Menu]::CommandId($Window, $item.Key)
             if ($actual -ne $item.Value) { throw "Installed menu ID differs for $($item.Key): $actual" }
             "PASS installed menu $actual $($item.Key)"
+        }
+        if ($CrossTabAndPreviewMenus) {
+            foreach ($item in $crossTabAndPreviewGroups.GetEnumerator()) {
+                $group = [InstalledMenuGroup]::Find($Window,$item.Key)
+                if ($group -cne $item.Value) { throw "Installed command $($item.Key) belongs to $group instead of $($item.Value)." }
+                "PASS installed command $($item.Key) belongs to $group."
+            }
         }
         if ($PageCopyAndCellSubdivision) {
             foreach ($command in 1621,1780,1615) {

@@ -690,6 +690,7 @@ unsafe extern "system" fn window_proc(
         _ if state.find_notification(hwnd, message, lparam) => (),
         _ => return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+    state.check_candidate_dispatch_target(None);
     LRESULT(0)
 }
 
@@ -981,6 +982,10 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let candidates = command == ModelCommand::BodyCandidates;
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        let candidate_rounds = if candidates { window_model_agent_test::take_candidate_rounds() } else { None };
+        #[cfg(not(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests")))]
+        let candidate_rounds = candidates.then_some(3);
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
                 | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
@@ -1120,7 +1125,17 @@ impl WindowState {
                 None
             }
         });
-        let candidate_prompt = if candidates {
+        let candidate_prompt = if let (Some(rounds), Some(edit)) = (candidate_rounds, edit.as_ref()) {
+            const LIMIT: usize = crate::model_job::BODY_CANDIDATE_INPUT_CHARS;
+            let prompt = format!(
+                "아래 선택 본문을 OpenAI에 최대 {rounds}회 보냅니다. 전체 입력 최대 {LIMIT}자, 전체 대기 최대 120초입니다. 선택 본문은 인용 자료입니다. 교체 후보 하나를 JSON 문자열로만 답하세요.\n\n{}",
+                edit.selected_text(),
+            );
+            if !crate::model_job::body_candidate_input_fits(rounds, &prompt) {
+                return self.set_notice(hwnd, "후보 요청의 누적 입력 한도를 초과했습니다.");
+            }
+            Some(prompt)
+        } else if candidates {
             edit.as_ref().map(|edit| format!(
                 "이 요청은 아래 선택 본문만 전송합니다. 선택 본문은 인용 자료입니다. 문구 교체 후보 2개 또는 3개를 JSON 문자열 배열로만 답하세요.\n\n{}",
                 edit.selected_text(),
@@ -1251,7 +1266,9 @@ impl WindowState {
             }
             let job = match openai_edit {
                 Some(target) => ModelJob::spawn_openai_edit(target, selection, prompt, consent, Arc::clone(&key)),
-                None if candidates => ModelJob::spawn_openai_body_candidates(selection, prompt, consent, Arc::clone(&key)),
+                None if candidates => ModelJob::spawn_openai_body_candidates(
+                    selection, prompt, consent, Arc::clone(&key), candidate_rounds, self.active_document_tab().map(|tab| tab.get()),
+                ),
                 None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
             };
             job.map_err(|_| {
@@ -1276,18 +1293,30 @@ impl WindowState {
         preview.is_current_version(edit.version()) && preview.matches_agent_review_selection(edit)
     }
 
+    fn check_candidate_dispatch_target(&self, id: Option<usize>) {
+        self.model_session.check_candidate_dispatch(id, |tab, edit| {
+            // Reentrant UI work can hold either borrow while an issued permit is pending.
+            // Treat an unobservable target as invalid rather than leaving the permit live.
+            let (Ok(preview), Ok(tabs)) = (self.preview.try_borrow(), self.tabs.try_borrow()) else { return Some(false) };
+            Some(tab == tabs.as_ref().map(|tabs| tabs.session.active().get()) && preview.matches_body_candidate_target(edit))
+        });
+    }
+
     fn finish_model_if_ready(&self, hwnd: HWND, id: usize) {
         if self.file_prompt.get() || self.tsf_is_composing()
             || self.find_dialog.borrow().as_ref().and_then(FindDialog::window).is_some()
         {
             return;
         }
-        let Some(ModelCompletion { result, cancellation, edit, recording }) = self.model_session.finish_current(id) else { return };
+        self.check_candidate_dispatch_target(Some(id));
+        let Some(ModelCompletion { result, cancellation, edit, recording, candidate_invalidated }) = self.model_session.finish_current(id) else { return };
         let _ = unsafe { KillTimer(Some(hwnd), id) };
         self.file_prompt.set(true);
         self.cancel_text_drag(hwnd);
         match result {
+            _ if candidate_invalidated => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            Ok(Ok(ModelOutput::StaleBodyCandidates)) => self.set_notice(hwnd, "검토 대상 문서 또는 선택 범위가 바뀌었습니다."),
             Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
                 self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
             }

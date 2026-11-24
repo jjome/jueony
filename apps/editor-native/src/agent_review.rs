@@ -10,6 +10,10 @@ use jueony_editor_native::model_runtime::{
 pub(crate) use jueony_editor_native::model_runtime::REPLACE_BODY_TOOL;
 use sha2::{Digest, Sha256};
 
+#[path = "agent_bookmark.rs"]
+mod agent_bookmark;
+pub(crate) use agent_bookmark::{AddBookmarkCall, ApprovedBookmarkReview, BookmarkReview, BookmarkTarget};
+
 #[cfg(all(test, windows, feature = "native-isolated-desktop-tests"))]
 #[path = "agent_review/desktop_tests.rs"]
 mod desktop_tests;
@@ -320,15 +324,26 @@ fn preflight_copy(
     editor: &Jueony, current: DocumentVersion, requests: &[ReplaceText<'_>], format: DocumentFormat,
     save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
 ) -> Result<(), AgentEditError> {
+    preflight_document(editor, current, format, |copy, version| {
+        let copied_requests = requests.iter().map(|request| ReplaceText {
+            version, range: request.range.clone(), replacement: request.replacement,
+        }).collect();
+        copy.replace_text_batch(version, copied_requests).map_err(document_error)
+    }, save, verify_copy)
+}
+
+fn preflight_document(
+    editor: &Jueony, current: DocumentVersion, format: DocumentFormat,
+    edit: impl FnOnce(&mut Jueony, DocumentVersion) -> Result<DocumentVersion, AgentEditError>,
+    save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
+    verify: impl Fn(&Jueony, DocumentVersion, &Jueony, DocumentVersion) -> Result<(), AgentEditError>,
+) -> Result<(), AgentEditError> {
     verify_bound_source(editor, current)?;
     let shadow = editor.encode_document(current, format).map_err(|_| AgentEditError::PreflightSave)?;
     let mut copy = open();
     let version = copy.open_document(&shadow).map_err(|_| AgentEditError::PreflightReadback)?;
-    verify_copy(editor, current, &copy, version)?;
-    let copied_requests = requests.iter().map(|request| ReplaceText {
-        version, range: request.range.clone(), replacement: request.replacement,
-    }).collect();
-    let edited = copy.replace_text_batch(version, copied_requests).map_err(document_error)?;
+    verify(editor, current, &copy, version)?;
+    let edited = edit(&mut copy, version)?;
     let scratch = tempfile::tempdir().map_err(|_| AgentEditError::PreflightSave)?;
     let target = scratch.path().join(match format {
         DocumentFormat::Hwp => "review.hwp",
@@ -337,7 +352,7 @@ fn preflight_copy(
     save(&mut copy, edited, target.clone())?;
     let mut reopened = open();
     let reopened_version = reopened.open_file(target).map_err(|_| AgentEditError::PreflightReadback)?;
-    verify_copy(&copy, edited, &reopened, reopened_version)?;
+    verify(&copy, edited, &reopened, reopened_version)?;
     verify_bound_source(editor, current)
 }
 

@@ -2495,6 +2495,26 @@ impl Preview {
         WindowAgentReview::capture(&self.editor, self.version, selection, slots)
     }
 
+    pub(crate) fn capture_agent_bookmark(&self) -> Result<crate::agent_review::BookmarkTarget, AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        crate::agent_review::BookmarkTarget::capture(&self.editor, version, at)
+    }
+
+    pub(crate) fn propose_agent_bookmark(
+        &self, target: crate::agent_review::BookmarkTarget, calls: Vec<crate::agent_review::AddBookmarkCall>,
+    ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        target.propose(&self.editor, version, at, calls)
+    }
+
+    pub(crate) fn apply_agent_bookmark(&mut self, review: crate::agent_review::ApprovedBookmarkReview) -> Result<(), AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let format = self.preferred_format();
+        let receipt = review.apply(&mut self.editor, version, at, format)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
+    }
+
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         let selection = self.agent_selection().ok().flatten();
         let format = self.preferred_format();

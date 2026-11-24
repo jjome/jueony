@@ -18,6 +18,7 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
     }).unwrap();
     let at = TextPosition { paragraph: Paragraph { section: 1, index: 0 }, byte: 0 };
     let mut editor = open();
+    let scratch = tempfile::tempdir().unwrap();
     for (wire, format) in [
         (rhwp_wrap::DocumentFormat::Hwp, DocumentFormat::Hwp),
         (rhwp_wrap::DocumentFormat::Hwpx, DocumentFormat::Hwpx),
@@ -25,6 +26,16 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         let source = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
         let baseline = editor.encode_document(source, format).unwrap();
         let before = editor.page_layout(source, 0..3).unwrap();
+        assert_eq!(before.total_pages, 3);
+        let previous_paper = editor.section_page_setup(source, 0).unwrap();
+        let next_paper = editor.section_page_setup(source, 2).unwrap();
+        for section in [0, 2] {
+            let boundary = TextPosition { paragraph: Paragraph { section, index: 0 }, byte: 0 };
+            assert!(!editor.can_remove_empty_section(source, boundary));
+            assert_eq!(editor.remove_empty_section(source, boundary), Err(DocumentError::Unsupported));
+        }
+        assert_eq!(editor.encode_document(source, format).unwrap(), baseline);
+        assert_eq!(editor.undo(source), Err(DocumentError::HistoryUnavailable));
         assert!(!editor.can_remove_empty_section(source, TextPosition { byte: 1, ..at }));
         assert!(editor.can_remove_empty_section(source, at), "{format:?}");
         let rect = editor.caret_rect(source, at).unwrap();
@@ -34,15 +45,47 @@ fn empty_section_requires_exact_anchor_and_compatible_ownership() {
         assert_eq!(removed.caret, at);
         assert_eq!(removed.version.revision, source.revision + 1);
         assert_eq!(editor.remove_empty_section(source, at), Err(DocumentError::StaleVersion));
-        let bytes = editor.encode_document(removed.version, format).unwrap();
-        let reopened = editor.open_document(&bytes).unwrap();
-        let after = editor.page_layout(reopened, 0..2).unwrap().pages;
+        let extension = match format {
+            DocumentFormat::Hwp => "hwp",
+            DocumentFormat::Hwpx => "hwpx",
+        };
+        let path = scratch.path().join(format!("removed.{extension}"));
+        editor.save_new_file(removed.version, path.clone()).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let reopened = editor.open_file(path).unwrap();
+        let after = editor.page_layout(reopened, 0..2).unwrap();
+        assert_eq!(after.total_pages, 2);
+        assert_eq!(editor.section_page_setup(reopened, 0).unwrap(), previous_paper);
+        assert_eq!(editor.section_page_setup(reopened, 1).unwrap(), next_paper);
+        let after = after.pages;
         assert_eq!(after[0], before.pages[0]);
         let mut next = before.pages[2].clone();
         next.index = 1;
         assert_eq!(after[1], next);
         let restored = editor.undo(removed.version).unwrap();
         assert_eq!(editor.encode_document(restored, format).unwrap(), baseline);
+        assert_eq!(editor.undo(restored), Err(DocumentError::HistoryUnavailable));
+        let redone = editor.redo(restored).unwrap();
+        assert_eq!(editor.encode_document(redone, format).unwrap(), bytes);
+
+        let blank = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let single = editor.open_document(&blank.encode(wire).unwrap()).unwrap();
+        let single_at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        let single_baseline = editor.encode_document(single, format).unwrap();
+        assert!(!editor.can_remove_empty_section(single, single_at));
+        assert_eq!(editor.remove_empty_section(single, single_at), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(single, format).unwrap(), single_baseline);
+        assert_eq!(editor.undo(single), Err(DocumentError::HistoryUnavailable));
+
+        let columns = editor.open_document(&baseline).unwrap();
+        let columns = editor.set_section_columns(columns, 1, 2, PageLength(1200)).unwrap();
+        let stable = editor.encode_document(columns, format).unwrap();
+        let columns = editor.open_document(&stable).unwrap();
+        let stable = editor.encode_document(columns, format).unwrap();
+        assert!(!editor.can_remove_empty_section(columns, at));
+        assert_eq!(editor.remove_empty_section(columns, at), Err(DocumentError::Unsupported));
+        assert_eq!(editor.encode_document(columns, format).unwrap(), stable);
+        assert_eq!(editor.undo(columns), Err(DocumentError::HistoryUnavailable));
 
         let changed = editor.open_document(&baseline).unwrap();
         let mut paper = editor.section_page_setup(changed, 1).unwrap();

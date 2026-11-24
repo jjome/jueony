@@ -1,0 +1,5 @@
+PASS default kit without a policy file.
+PASS rejected Institution asset SHA-256 mismatch before installation.
+PASS rejected Required institution asset is missing before installation.
+PASS rejected Managed policy destination is not a declared service URL before installation.
+PASS installed 0.1.0 with the kit-side policy preserved at C:\Users\jjome\.codex\worktrees\c923\jueony\build\n045-policy-b3d0c0a6\run\kit\institution\policy.json (SHA-256 44B5BE9EACC374BE31BE04F39CEE9796F0FE5E59ACC8C20CB725AF08D00C3CF9).

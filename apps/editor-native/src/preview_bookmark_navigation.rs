@@ -38,12 +38,17 @@ impl Preview {
         (self.formatting_owner.clone(), self.version)
     }
 
-    pub(crate) fn navigate_to_named_bookmark(
-        &mut self, owner: (Arc<()>, DocumentVersion), name: &str,
-    ) -> Result<bool, DocumentError> {
+    pub(super) fn verify_bookmark_owner(&self, owner: &(Arc<()>, DocumentVersion)) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&owner.0, &self.formatting_owner) || owner.1 != self.version {
             return Err(DocumentError::StaleVersion);
         }
+        Ok(())
+    }
+
+    pub(crate) fn navigate_to_named_bookmark(
+        &mut self, owner: (Arc<()>, DocumentVersion), name: &str,
+    ) -> Result<bool, DocumentError> {
+        self.verify_bookmark_owner(&owner)?;
         self.body_insertion()?;
         let bookmarks = self.editor.body_bookmarks(self.version)?;
         let Some(target) = bookmarks.iter().find(|bookmark| bookmark.name == name) else {

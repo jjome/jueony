@@ -785,6 +785,37 @@ impl Preview {
         Ok(target.map(|memo| (version, memo)))
     }
 
+    pub(crate) fn navigate_body_memo(
+        &mut self, query: Option<&str>, forward: bool,
+    ) -> Result<Option<BodyCaretRect>, DocumentError> {
+        let (version, caret) = self.body_insertion()?;
+        let mut memos = self.editor.body_memos(version)?;
+        memos.sort_by_key(|memo| body_order(memo.position));
+        let target = match query {
+            Some(query) => {
+                let query = query.trim().to_lowercase();
+                if query.is_empty() {
+                    return Err(DocumentError::InvalidRange);
+                }
+                memos.iter().find(|memo| {
+                    memo.text.to_lowercase().contains(&query) || memo.author.to_lowercase().contains(&query)
+                })
+            }
+            None if forward => memos.iter().find(|memo| body_order(memo.position) > body_order(caret)),
+            None => memos.iter().rev().find(|memo| body_order(memo.position) < body_order(caret)),
+        };
+        let Some(target) = target else { return Ok(None) };
+        let position = target.position;
+        if memos.iter().filter(|memo| memo.position == position).count() != 1 {
+            return Err(DocumentError::Unsupported);
+        }
+        let bounds = self.editor.caret_rect(version, position)?;
+        let page = document_page(&self.editor, version, bounds.page_index)?;
+        self.set_pointer_selection(position, position).ok_or(DocumentError::InvalidRange)?;
+        self.page = Some(page);
+        Ok(Some(bounds))
+    }
+
     pub(crate) fn update_body_memo(
         &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo, text: &str,
     ) -> Result<bool, DocumentError> {

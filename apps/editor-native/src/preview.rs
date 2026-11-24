@@ -1626,6 +1626,48 @@ impl Preview {
         DocumentMacro::center_paragraph(&self.editor, version, at.paragraph)
     }
 
+    pub(crate) fn preview_paragraph_style_macro(
+        &self, target: (DocumentVersion, TextPosition), recording: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::ParagraphStyleProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(target) {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        if let Some(recording) = recording {
+            return recording.preview_recorded_paragraph_style(&self.editor, target.0, target.1.paragraph);
+        }
+        let catalog = self.editor.paragraph_style_declarations(target.0)
+            .map_err(|error| ReplayError::Recipe(MacroRecipeError::Document(error)))?;
+        let mut body = catalog.iter().filter(|(_, name)| name == "본문");
+        let (id, name) = body.next().ok_or(ReplayError::ChangedParagraphStyle)?;
+        if body.next().is_some() {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        jueony_editor_native::macro_replay::ParagraphStyleProposal::preview(
+            &self.editor, target.0, target.1.paragraph, (*id, name),
+        )
+    }
+
+    pub(crate) fn apply_paragraph_style_macro(
+        &mut self, target: (DocumentVersion, TextPosition),
+        approved: jueony_editor_native::macro_replay::ApprovedParagraphStyle,
+        publish: Option<impl FnOnce(&DocumentMacro) -> Result<(), jueony_editor_native::macro_store::MacroStoreError>>,
+    ) -> Result<Result<(), jueony_editor_native::macro_store::MacroStoreError>, ReplayError> {
+        if self.body_insertion().ok() != Some(target) {
+            return Err(ReplayError::ChangedParagraphStyle);
+        }
+        let updated = if let Some(publish) = publish {
+            match approved.record(&mut self.editor, target.0, publish)? {
+                Ok(updated) => updated,
+                Err(error) => return Ok(Err(error)),
+            }
+        } else {
+            approved.apply(&mut self.editor, target.0)?
+        };
+        self.cancel_pending_input();
+        self.refresh_formatted_body(updated);
+        Ok(Ok(()))
+    }
+
     pub(crate) fn preview_center_paragraph(
         &self, recipe: &DocumentMacro,
     ) -> Result<jueony_editor_native::macro_replay::CenterParagraphProposal, ReplayError> {

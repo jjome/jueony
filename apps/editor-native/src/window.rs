@@ -3210,6 +3210,55 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some("빈 표를 만들었습니다."))
                 }
+                MacroLibraryAction::RecordParagraphStyle(index) | MacroLibraryAction::RunParagraphStyle(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordParagraphStyle(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    if !record && saved.is_none() {
+                        return Ok(Some("이 정의에 저장된 문단 스타일 기록이 없습니다."));
+                    }
+                    let tab = self.active_document_tab();
+                    let (target, format, text, proposal) = {
+                        let preview = self.preview.borrow();
+                        let target = preview.body_insertion().map_err(|_| "본문 문단에 커서를 두세요.")?;
+                        let snapshot = preview.paragraph_snapshot().map_err(|_| "대상 문단을 읽을 수 없습니다.")?;
+                        let proposal = preview.preview_paragraph_style_macro(target, saved.as_ref())
+                            .map_err(|_| "기록과 일치하는 문단과 현재 스타일을 확인하세요.")?;
+                        (target, preview.preferred_format(), snapshot.text.chars().take(240).collect::<String>(), proposal)
+                    };
+                    let [before, after] = proposal.review();
+                    let paragraph = target.1.paragraph;
+                    let describe = |(id, name): (u8, &str)| format!(
+                        "구역 {} · 문단 {}
+스타일 {name} (ID {id})
+{text}",
+                        paragraph.section + 1, paragraph.index + 1,
+                    );
+                    if !crate::model_dialog::confirm_paragraph_style_macro(hwnd, &describe(before), &describe(after))? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                    {
+                        return Ok(Some("문서 탭, 형식 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording(workspace, definition.name(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_paragraph_style_macro(target, proposal.approve(), publish)
+                        .map_err(|_| "대상 문단 또는 스타일이 변경됐거나 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 문단 스타일 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "본문 스타일을 적용하고 업무에 기록했습니다." } else { "문단 스타일 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordPngResize(index) | MacroLibraryAction::RunPngResize(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

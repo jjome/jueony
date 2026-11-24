@@ -45,7 +45,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642) {
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1152,6 +1152,111 @@ fn native_png_resize_macro_menu_preserves_picture_and_history() {
             assert_eq!(current().1, before);
             assert_eq!(std::fs::read(source).unwrap(), source_bytes);
             assert_eq!(std::fs::read(recording).unwrap(), saved);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_paragraph_style_macro_menu_reviews_and_replays() {
+    use jueony_editor_native::macro_replay::DocumentMacro;
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    on_test_desktop("ParagraphStyleMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let version = || window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+        let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
+        let run = |command, approved: Option<bool>| {
+            MASTER_REVIEW.set(None);
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if let Some(approved) = approved {
+                steps.push_back(("문단 스타일 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            let review = MASTER_REVIEW.take();
+            if approved.is_some() {
+                let (before, after) = review.unwrap();
+                assert!(before.contains("구역 1 · 문단 1") && before.contains("합성 본문") && before.contains("(ID "));
+                assert!(after.contains("스타일 본문 (ID ") && after.contains("합성 본문"));
+            } else {
+                assert!(review.is_none());
+            }
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(workspace, "스타일", "old", "new").unwrap();
+            let mut legacy = DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "legacy", &legacy).unwrap();
+            let recording = directory.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let initial_recording = std::fs::read(&recording).unwrap();
+
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let seeded = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성 본문",
+            }).unwrap();
+            let source = scratch.path().join(format!("style-source.{ext}"));
+            editor.save_new_file(seeded, source.clone()).unwrap();
+            let source_bytes = std::fs::read(&source).unwrap();
+            let styles = editor.paragraph_style_declarations(seeded).unwrap();
+            let after = styles.iter().find(|(_, name)| name == "본문").unwrap().0;
+
+            open(&source);
+            let initial = version();
+            run(643, Some(false));
+            assert_eq!(version(), initial);
+            assert_eq!(std::fs::read(&recording).unwrap(), initial_recording);
+            let blocker = OpenOptions::new().read(true).share_mode(1).open(&recording).unwrap();
+            run(643, Some(true));
+            assert_eq!(version(), initial);
+            assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 문단 스타일 변경을 취소했습니다."));
+            assert_eq!(std::fs::read(&recording).unwrap(), initial_recording);
+            drop(blocker);
+            run(643, Some(true));
+            assert_eq!(version().revision, initial.revision + 1);
+            let bytes = std::fs::read(&recording).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["schema"], 11);
+
+            let wrong = scratch.path().join(format!("style-wrong.{ext}"));
+            let altered = editor.replace_text(ReplaceText {
+                version: seeded, range: TextRange { paragraph, bytes: 0.."합성 본문".len() }, replacement: "바뀐 문단",
+            }).unwrap();
+            editor.save_new_file(altered, wrong.clone()).unwrap();
+            open(&wrong);
+            let stale = version();
+            run(644, None);
+            assert_eq!(version(), stale);
+
+            open(&source);
+            let before = version();
+            run(644, Some(false));
+            assert_eq!(version(), before);
+            run(644, Some(true));
+            assert_eq!(version().revision, before.revision + 1);
+            let output = scratch.path().join(format!("style-result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.paragraph_style(reopened, paragraph), Ok(after));
+            assert_eq!(editor.paragraph(reopened, paragraph), Ok("합성 본문"));
+            assert!(editor.encode_document(reopened, format).is_ok());
+            let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+            undo();
+            let undone = version();
+            assert_eq!(undone.revision, before.revision + 2);
+            undo();
+            assert_eq!(version(), undone);
+            assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(recording).unwrap(), bytes);
         }
     });
 }

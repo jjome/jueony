@@ -3624,6 +3624,52 @@ mod tests {
     }
 
     #[test]
+    fn stale_disk_approval_preserves_selection_caret_and_prior_undo_in_both_formats() {
+        use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+
+        for extension in ["hwp", "hwpx"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("work.{extension}"));
+            let mut preview = Preview::new().unwrap();
+            for unit in "원문 목표".encode_utf16() {
+                preview.committed_unit(unit);
+            }
+            preview.save_new_file(source.clone()).unwrap();
+            preview.open_file(source.clone()).unwrap();
+            preview.insert_character('전');
+            assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+            let before_text = preview.paragraph_snapshot().unwrap().text.to_owned();
+            let before_selection = preview.selected_bytes().unwrap();
+            let before_version = preview.version;
+            let before_caret = preview.caret;
+            let mut review = preview.capture_agent_tool_review(None).unwrap();
+            review.receive(vec![AgentToolCall {
+                id: "local-stale-source".into(),
+                name: REPLACE_BODY_TOOL.into(),
+                slot: 0,
+                replacement: "제안".into(),
+            }]).unwrap();
+            review.confirm().unwrap();
+
+            let mut external = Preview::new().unwrap();
+            external.open_file(source.clone()).unwrap();
+            external.insert_character('외');
+            external.save_file().unwrap();
+            let bytes = std::fs::read(&source).unwrap();
+            assert_eq!(preview.apply_agent_tool_review(review), Err(AgentToolPortError::Edit(AgentEditError::SourceChanged)));
+            assert_eq!(preview.version, before_version);
+            assert_eq!(preview.caret, before_caret);
+            assert_eq!(preview.selected_bytes().unwrap(), before_selection);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, before_text);
+            assert_eq!(preview.file_path(), Some(source.as_path()));
+            assert!(preview.has_unsaved_changes());
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "원문 목표");
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
+    }
+
+    #[test]
     fn failed_save_as_preserves_the_dirty_file_binding_and_existing_target() {
         let directory = tempfile::tempdir().unwrap();
         let original = directory.path().join("현재.hwpx");

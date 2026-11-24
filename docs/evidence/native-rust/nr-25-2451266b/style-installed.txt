@@ -1,0 +1,7 @@
+Style pre-command: ID=1515 enabled=True foreground=True; Right x3, Shift+Left x2.
+Window capture: style-before-command.png
+Window capture: style-after-command.png
+The editor did not open '새 문단 스타일'.
+SHA256 C1CF7B2136E71C216C0DD91F3EFD55941E1145FE4CFEF70F3A5C00C01F1C3925 style-input.hwpx
+SHA256 C1CF7B2136E71C216C0DD91F3EFD55941E1145FE4CFEF70F3A5C00C01F1C3925 style.hwpx
+PASS installed manifest and package entries after style run.

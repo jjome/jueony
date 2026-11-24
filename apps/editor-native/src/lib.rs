@@ -7,6 +7,7 @@ pub mod document_compare;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;
+pub mod field_editing;
 #[path = "adapters/file_storage.rs"]
 mod file_storage;
 mod host;
@@ -62,3 +63,4 @@ pub use model::{
     SectionPageSetup, TableAddress, TableCellRegion, TableColumnReceipt, TableColumnSide, TableCreationReceipt,
     TableDimensions, TableRowReceipt, TableSpanEdit, TableDateStep, TablePrecision, TableValueEdit, TableValueOutcome, TableValueReceipt, TableIntegerFillReceipt, TableFormulaFill, TextPosition, TextRange,
 };
+pub use rhwp_wrap::BackgroundParity;

@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentEngine, DocumentError, DocumentFormat};
@@ -520,6 +521,21 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::note_editing::BodyNoteEditReceipt { version, caret_byte, return_to })
     }
 
+    pub(crate) fn body_fields(&self, document: &EngineDocument<E>) -> Result<Vec<BodyField>, DocumentError> {
+        self.engine.body_fields(&document.document)
+    }
+
+    pub(crate) fn replace_body_field_value(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            engine.replace_body_field_value(document, address, value).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn body_bookmarks(&self, document: &EngineDocument<E>) -> Result<Vec<BodyBookmark>, DocumentError> {
         self.engine.body_bookmarks(&document.document)
     }
@@ -935,6 +951,24 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn section_parity_background(
+        &self, document: &EngineDocument<E>, section: usize, parity: crate::BackgroundParity,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.engine.section_parity_background(&document.document, section, parity)
+    }
+
+    pub(crate) fn set_section_parity_background(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_parity_background(document, section, parity, color)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn section_page_setup(
         &self,
         document: &EngineDocument<E>,
@@ -1108,6 +1142,14 @@ mod tests {
         }
 
         fn set_section_solid_background(&self, _: &mut String, _: usize, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn section_parity_background(&self, _: &String, _: usize, _: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_parity_background(&self, _: &mut String, _: usize, _: crate::BackgroundParity, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

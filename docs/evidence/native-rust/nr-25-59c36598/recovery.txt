@@ -1,0 +1,5 @@
+Window capture: workspace-1-recovery-prompt.png
+PASS workspace 1 restored its own body and both fixture hashes were preserved.
+Window capture: workspace-3-recovery-prompt.png
+PASS workspace 3 restored its own body and both fixture hashes were preserved.
+PASS source and installed package hashes preserved.

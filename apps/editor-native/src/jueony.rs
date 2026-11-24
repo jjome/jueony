@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::contracts::{DocumentError, DocumentFormat};
@@ -317,6 +318,16 @@ impl Jueony {
         &mut self, request: crate::note_editing::ReplaceBodyNoteText<'_>,
     ) -> Result<crate::note_editing::BodyNoteEditReceipt, DocumentError> {
         self.host.replace_body_note_text(request)
+    }
+
+    pub fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.host.body_fields(version)
+    }
+
+    pub fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_body_field_value(version, address, value)
     }
 
     pub fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
@@ -657,6 +668,14 @@ impl Jueony {
 
     pub fn set_section_solid_background(&mut self, version: DocumentVersion, section: usize, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_solid_background(version, section, color)
+    }
+
+    pub fn section_parity_background(&self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.host.section_parity_background(version, section, parity)
+    }
+
+    pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_parity_background(version, section, parity, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

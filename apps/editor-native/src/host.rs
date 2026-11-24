@@ -1,3 +1,4 @@
+use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
 use crate::adapters::RhwpWrap;
@@ -354,6 +355,17 @@ impl Host {
         self.editing.replace_body_note_text(document, request)
     }
 
+    pub(crate) fn body_fields(&self, version: DocumentVersion) -> Result<Vec<BodyField>, DocumentError> {
+        self.editing.body_fields(self.current_document(version)?)
+    }
+
+    pub(crate) fn replace_body_field_value(
+        &mut self, version: DocumentVersion, address: BodyFieldAddress, value: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_body_field_value(document, version, address, value)
+    }
+
     pub(crate) fn body_bookmarks(&self, version: DocumentVersion) -> Result<Vec<BodyBookmark>, DocumentError> {
         self.editing.body_bookmarks(self.current_document(version)?)
     }
@@ -703,6 +715,19 @@ impl Host {
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_solid_background(document, version, section, color)
+    }
+
+    pub(crate) fn section_parity_background(
+        &self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity,
+    ) -> Result<Option<[u8; 3]>, DocumentError> {
+        self.editing.section_parity_background(self.current_document(version)?, section, parity)
+    }
+
+    pub(crate) fn set_section_parity_background(
+        &mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_parity_background(document, version, section, parity, color)
     }
 
     pub(crate) fn section_page_setup(

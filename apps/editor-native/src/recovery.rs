@@ -1,4 +1,4 @@
-use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoveryReadEvidence, RecoverySnapshot, RecoveryStore};
+use crate::recovery_store::{RecoveryError, RecoveryErrorKind, RecoveryId, RecoveryReadEvidence, RecoverySnapshot, RecoveryStore, encode_captured_page_candidate};
 use crate::{BodyObjectAddress, Paragraph, DocumentError, DocumentFormat, DocumentVersion, Jueony};
 use std::fmt;
 use std::path::Path;
@@ -46,7 +46,7 @@ impl fmt::Display for DraftRecoveryError {
 
 impl std::error::Error for DraftRecoveryError {}
 
-pub struct DraftSnapshot(RecoverySnapshot, RecoveryReadEvidence);
+pub struct DraftSnapshot(RecoverySnapshot, RecoveryReadEvidence, Option<(u32, DraftTextBoxSelection)>);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DraftRecoveryMetadata {
@@ -117,7 +117,7 @@ impl DraftRecovery {
 
     pub fn read(&self, id: &DraftId) -> Result<Option<DraftSnapshot>, DraftRecoveryError> {
         self.store.read_with_integrity(&id.0)
-            .map(|snapshot| snapshot.map(|(snapshot, verified)| DraftSnapshot(snapshot, verified)))
+            .map(|snapshot| snapshot.map(|(snapshot, verified)| DraftSnapshot(snapshot, verified, None)))
             .map_err(DraftRecoveryError)
     }
 
@@ -134,6 +134,24 @@ impl DraftRecovery {
     pub fn discard(&self, id: &DraftId) -> Result<bool, DraftRecoveryError> {
         self.store.discard(&id.0).map_err(DraftRecoveryError)
     }
+
+    /// Publishes only optional selection evidence. The exact v3 head must already exist.
+    pub fn publish_prepared_selection<G>(
+        &self, id: &DraftId, snapshot: &DraftSnapshot, activation: impl FnOnce() -> Option<G>,
+    ) -> bool {
+        let Some((page, selection)) = snapshot.2 else { return false };
+        let mut editor = crate::open();
+        let Ok(version) = snapshot.restore(&mut editor) else { return false };
+        let Ok(layout) = editor.page_layout(version, page..page + 1) else { return false };
+        let owner = selection.owner();
+        let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
+        let mut candidate = snapshot.0.clone();
+        candidate.text_box = Some(selection);
+        let Some(bytes) = encode_captured_page_candidate(&id.0, &candidate, page, layout.total_pages, owner, value) else { return false };
+        self.store.publish_companion_candidate(&id.0, &candidate, page, &bytes, activation, |stage, path| {
+            stage.persist(path).map(|_| ()).map_err(|error| error.error)
+        }).is_ok()
+    }
 }
 
 impl DraftSnapshot {
@@ -143,12 +161,13 @@ impl DraftSnapshot {
         format: DocumentFormat,
     ) -> Result<Self, DocumentError> {
         let bytes = editor.encode_document(version, format)?;
-        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, RecoveryReadEvidence::default()))
+        Ok(Self(RecoverySnapshot { version, format, bytes, text_box: None, metadata: None }, RecoveryReadEvidence::default(), None))
     }
 
     pub fn with_text_box_selection(mut self, selection: Option<DraftTextBoxSelection>) -> Self {
         self.0.text_box = selection;
         self.1 = RecoveryReadEvidence::default();
+        self.2 = None;
         self
     }
 
@@ -159,6 +178,32 @@ impl DraftSnapshot {
     /// Separately exposes a v4 selection with its verified zero-based capture page.
     pub fn captured_text_box_selection(&self) -> Option<(u32, DraftTextBoxSelection)> {
         self.1.captured_text_box
+    }
+
+    /// Validates the later-page evidence against the serialized draft before staging it.
+    pub fn prepare_later_text_box_selection(&mut self, page: u32, selection: DraftTextBoxSelection) {
+        self.2 = None;
+        let Some(end) = page.checked_add(1).filter(|_| page >= 2 && self.0.text_box.is_none()) else { return };
+        let mut editor = crate::open();
+        let Ok(version) = self.restore(&mut editor) else { return };
+        let owner = selection.owner();
+        let Ok(layout) = editor.page_layout(version, page..end) else { return };
+        let [rendered] = layout.pages.as_slice() else { return };
+        if rendered.index != page || !matches!(rendered.text_boxes.as_slice(), [item]
+            if item.owner == owner && item.restorable_selection)
+        {
+            return;
+        }
+        let Some(index) = owner.anchor.index.checked_add(1) else { return };
+        let following = Paragraph { index, ..owner.anchor };
+        if [owner.anchor, following].into_iter().any(|paragraph| {
+            editor.caret_rect(version, crate::TextPosition { paragraph, byte: 0 })
+                .is_ok_and(|rect| rect.page_index == page)
+        }) && editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0)
+            .is_ok_and(|text| selection.restore(owner, text).is_some())
+        {
+            self.2 = Some((page, selection));
+        }
     }
 
     pub fn with_metadata(mut self, metadata: DraftRecoveryMetadata) -> Self {

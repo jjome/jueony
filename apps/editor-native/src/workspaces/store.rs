@@ -121,6 +121,14 @@ impl WorkspaceStore {
         &self.state
     }
 
+    /// Pins a conservative activation generation until the caller finishes publishing.
+    pub fn guard_recovery_activation(&mut self, workspace: u64, generation: u64) -> Option<File> {
+        let guard = self.lock_for_write().ok()?;
+        self.refresh().ok()?;
+        (self.state.revision() == generation
+            && self.state.active_workspace().map(|id| id.get()) == Some(workspace)).then_some(guard)
+    }
+
     /// Canonical directory of the active profile store.
     pub fn directory(&self) -> &Path {
         &self.directory

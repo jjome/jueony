@@ -1964,38 +1964,9 @@ fn draft_text_box_crash_writer() {
         let snapshot = preview.recovery_snapshot(dirty).unwrap();
         if v4 {
             assert!(snapshot.text_box_selection().is_none());
-            let utf16_to_byte = |index| selection.original.char_indices().map(|(byte, _)| byte)
-                .chain([selection.original.len()])
-                .find(|&byte| selection.original[..byte].encode_utf16().count() == index).unwrap();
-            let bounds = (utf16_to_byte(range.0), utf16_to_byte(range.1));
-            let (draft, captured_page, evidence) = preview.capture_later_text_box_evidence(&selection, bounds).unwrap();
-            assert_eq!((captured_page, evidence.owner()), (page, owner));
-            drop(preview);
-            let dir = location.ensure().unwrap();
-            let store = DraftRecovery::open(&dir).unwrap();
-            let mut metadata = snapshot.metadata().unwrap().clone();
-            metadata.workspace_id = Some(workspaces.state().active_workspace().unwrap().get());
-            let id = store.publish(None, &snapshot.with_metadata(metadata.clone())).unwrap();
-            let entry = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
-                .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
-            let primary = std::fs::read(&entry).unwrap();
-            assert_eq!(&primary[8..10], &3_u16.to_le_bytes());
-            let auxiliary = store.publish(None, &draft.with_metadata(metadata).with_text_box_selection(Some(evidence))).unwrap();
-            let auxiliary_path = std::fs::read_dir(&dir).unwrap().map(|entry| entry.unwrap().path())
-                .find(|path| *path != entry && path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
-            let mut record = std::fs::read(auxiliary_path).unwrap();
-            record[12..36].copy_from_slice(&primary[12..36]);
-            add_test_v4_page(&mut record, captured_page);
-            assert!(store.discard(&auxiliary).unwrap());
-            std::fs::write(entry.with_extension("selection-v4"), record).unwrap();
-            assert_eq!(std::fs::read(entry).unwrap(), primary);
-            assert_eq!(store.read(&id).unwrap().unwrap().captured_text_box_selection(), Some((page, evidence)));
-            assert_eq!(std::fs::read(&source).unwrap(), bytes);
-            std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();
-            std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
-            loop { std::thread::park(); }
+        } else {
+            assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
         }
-        assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
         drop(preview);
         let location_path = location.ensure().unwrap();
         let store = DraftRecovery::open(&location_path).unwrap();
@@ -2003,7 +1974,11 @@ fn draft_text_box_crash_writer() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         let id = loop {
             unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
-            if let Some(id) = store.drafts().unwrap().into_iter().next() { break id; }
+            if let Some(id) = store.drafts().unwrap().into_iter().next()
+                && (!v4 || store.read(&id).unwrap().unwrap().captured_text_box_selection().is_some())
+            {
+                break id;
+            }
             assert!(std::time::Instant::now() < deadline, "dirty textbox was not published");
             std::thread::sleep(std::time::Duration::from_millis(25));
         };
@@ -2104,6 +2079,27 @@ fn draft_text_box_restart_probe() {
                 for _ in 0..page { command(hwnd, MenuCommand::NextPage); }
                 assert_eq!(select_text_box_for_view(&window), owner);
                 assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+                if v4 {
+                    let original_dir = profile.clone().scope_recovery().unwrap().ensure().unwrap();
+                    let foreign_id = workspaces.state().workspaces().iter()
+                        .find(|workspace| workspace.id() != selection_workspace).unwrap().id();
+                    workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace: foreign_id }).unwrap();
+                    let foreign_dir = profile.clone().scope_recovery().unwrap().ensure().unwrap();
+                    let primary = std::fs::read_dir(&original_dir).unwrap().map(|entry| entry.unwrap().path())
+                        .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+                    let companion = primary.with_extension("selection-v4");
+                    let copied = foreign_dir.join(primary.file_name().unwrap());
+                    std::fs::copy(&primary, &copied).unwrap();
+                    std::fs::copy(&companion, foreign_dir.join(companion.file_name().unwrap())).unwrap();
+                    let foreign = DraftRecovery::open(&foreign_dir).unwrap();
+                    let foreign_snapshot = foreign.read(&id).unwrap().unwrap();
+                    assert!(foreign_snapshot.captured_text_box_selection().is_none());
+                    state.preview.borrow_mut().restore_untitled(&foreign_snapshot).unwrap();
+                    assert_eq!(state.preview.borrow().page().unwrap().index, 0);
+                    assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+                    std::fs::remove_file(copied).unwrap();
+                    assert!(foreign.drafts().unwrap().is_empty());
+                }
                 eprintln!("{ext}: {} recovered owner, caret, and modal range on page {}; original SHA-256 unchanged",
                     if v4 { "v4" } else { "v3" }, page + 1);
                 drop(window);
@@ -2396,15 +2392,7 @@ fn third_page_text_box_fixture() -> Vec<u8> {
     })
 }
 
-fn add_test_v4_page(record: &mut Vec<u8>, page: u32) {
-    use sha2::{Digest, Sha256};
-    let payload_len = u64::from_le_bytes(record[52..60].try_into().unwrap()) as usize;
-    let page_offset = 92 + payload_len + 52;
-    record[8..10].copy_from_slice(&4_u16.to_le_bytes());
-    record.splice(page_offset..page_offset, page.to_le_bytes());
-    let hash = Sha256::digest([&record[..60], &record[92..]].concat());
-    record[60..92].copy_from_slice(&hash);
-}
+
 
 fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
     use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection, ReplaceBodyObjectText};

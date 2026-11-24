@@ -849,30 +849,67 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an interactive Windows desktop"]
+    #[cfg(feature = "native-isolated-desktop-tests")]
     fn modal_commands_restore_and_edit_exact_workspace_and_thread_ids() {
+        run_workspace_desktop_probe("modal_commands_restore_and_edit_exact_workspace_and_thread_ids", verify_chat_isolation);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_chat_isolation() {
+        const REOPEN: &str = "JUEONY_G006_REOPEN";
+        let show = |store: &mut WorkspaceStore, exercise| {
+            let driver = Driver { exercise, attempts: Cell::new(0), result: RefCell::new(None) };
+            let owner = Owner::new(&driver).unwrap();
+            assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+            show_workspace_dialog(owner.0, store).unwrap();
+            driver.result.borrow_mut().take().unwrap().unwrap();
+            assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
+        };
+        if let Some(profile) = std::env::var_os(REOPEN) {
+            let profile = Path::new(&profile);
+            let snapshot = profile.join("workspaces.json");
+            let before = std::fs::read(&snapshot).unwrap();
+            let mut store = WorkspaceStore::open(profile).unwrap();
+            let [first, second] = store.state().workspaces() else { panic!("expected two workspaces") };
+            assert_eq!(store.state().active_workspace(), Some(first.id()));
+            assert_eq!(first.active_thread(), first.threads()[0].id());
+            assert_eq!(second.active_thread(), second.threads()[1].id());
+            for (workspace, prefix) in [(first, "A"), (second, "B")] {
+                for (index, thread) in workspace.threads()[..2].iter().enumerate() {
+                    let messages: Vec<_> = thread.messages().iter().map(|message| message.text()).collect();
+                    assert_eq!(messages, [format!("{prefix}{index} question"), format!("{prefix}{index} answer")]);
+                }
+            }
+            assert_eq!(first.threads()[1].title(), "검토 📝");
+            assert!(first.threads()[2].messages().is_empty());
+            assert_eq!(second.threads()[1].title(), "같은 채팅");
+            show(&mut store, drive_cancel_chat_rename);
+            assert_eq!(std::fs::read(snapshot).unwrap(), before);
+            return;
+        }
+
         let scratch = tempfile::tempdir().unwrap();
         let mut store = WorkspaceStore::open(scratch.path()).unwrap();
-        let first = add_workspace(&mut store, "같은 업무");
-        let second = add_workspace(&mut store, "같은 업무");
-        let original_thread = store.state().workspace(first).unwrap().active_thread();
-        let driver = Driver { exercise: drive_dialog, attempts: Cell::new(0), result: RefCell::new(None) };
-        let owner = Owner::new(&driver).unwrap();
-        assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
-        show_workspace_dialog(owner.0, &mut store).unwrap();
-        driver.result.borrow_mut().take().expect("received native commands").unwrap();
-        assert!(unsafe { IsWindowEnabled(owner.0) }.as_bool());
+        for prefix in ["A", "B"] {
+            let workspace = add_workspace(&mut store, "같은 업무");
+            for index in 0..2 {
+                if index == 1 {
+                    store.apply(WorkspaceCommand::CreateThread { workspace, title: "같은 채팅" }).unwrap();
+                }
+                let thread = store.state().workspace(workspace).unwrap().active_thread();
+                store.append_exchange(workspace, thread, store.state().revision(),
+                    &format!("{prefix}{index} question"), &format!("{prefix}{index} answer")).unwrap();
+            }
+        }
 
-        let reopened = WorkspaceStore::open(scratch.path()).unwrap();
-        assert_eq!(reopened.state(), store.state());
-        assert_eq!(reopened.state().active_workspace(), Some(first));
-        let renamed = reopened.state().workspace(first).unwrap();
-        assert_eq!(renamed.name(), "회의 📝");
-        assert_eq!(renamed.active_thread(), original_thread);
-        assert_eq!(renamed.threads()[1].title(), "검토 📝");
-        assert_eq!(reopened.state().workspace(second).unwrap().name(), "같은 업무");
-        assert_eq!(reopened.state().workspace(second).unwrap().threads().len(), 1);
-        assert_eq!(reopened.state().workspaces()[2].name(), "새 업무");
+        show(&mut store, drive_dialog);
+        let before = std::fs::read(scratch.path().join("workspaces.json")).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workspace_dialog::tests::modal_commands_restore_and_edit_exact_workspace_and_thread_ids"])
+            .env(REOPEN, scratch.path()).output().unwrap();
+        assert!(child.status.success(), "{}{}", String::from_utf8_lossy(&child.stdout),
+            String::from_utf8_lossy(&child.stderr));
+        assert_eq!(std::fs::read(scratch.path().join("workspaces.json")).unwrap(), before);
     }
 
     #[test]
@@ -1312,6 +1349,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "native-isolated-desktop-tests")]
     fn drive_dialog(dialog: HWND) -> Result<(), String> {
         let send = |id| {
             unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(id))), None) };
@@ -1325,30 +1363,37 @@ mod tests {
         let expect = |list, selected, count, text| check_list(dialog, list, selected, count, text);
 
         expect(WORKSPACES, 1, 2, "같은 업무 · 현재")?;
+        expect(THREADS, 1, 2, "같은 채팅 · 현재")?;
         choose(WORKSPACES, 0)?;
-        name(WORKSPACE_NAME, "회의 📝")?;
-        send(RENAME_WORKSPACE);
-        expect(WORKSPACES, 0, 2, "회의 📝")?;
         send(SWITCH_WORKSPACE);
-        expect(WORKSPACES, 0, 2, "회의 📝 · 현재")?;
-        expect(THREADS, 0, 1, "첫 채팅 · 현재")?;
-        name(THREAD_NAME, "작업")?;
+        expect(THREADS, 1, 2, "같은 채팅 · 현재")?;
+        name(THREAD_NAME, "새 대화")?;
         send(ADD_THREAD);
-        expect(THREADS, 1, 2, "작업 · 현재")?;
-        name(THREAD_NAME, "검토 📝")?;
-        send(RENAME_THREAD);
-        expect(THREADS, 1, 2, "검토 📝 · 현재")?;
+        expect(THREADS, 2, 3, "새 대화 · 현재")?;
         choose(THREADS, 0)?;
         send(SWITCH_THREAD);
-        expect(THREADS, 0, 2, "첫 채팅 · 현재")?;
-        send(ADD_WORKSPACE);
-        expect(WORKSPACES, 2, 3, "새 업무 · 현재")?;
+        choose(THREADS, 1)?;
+        name(THREAD_NAME, "검토 📝")?;
+        send(RENAME_THREAD);
+        expect(THREADS, 1, 3, "검토 📝")?;
+        choose(WORKSPACES, 1)?;
+        send(SWITCH_WORKSPACE);
+        expect(THREADS, 1, 2, "같은 채팅 · 현재")?;
         choose(WORKSPACES, 0)?;
         send(SWITCH_WORKSPACE);
-        send(RENAME_WORKSPACE);
-        send(REFRESH);
-        expect(WORKSPACES, 0, 3, "회의 📝 · 현재")?;
-        expect(THREADS, 0, 2, "첫 채팅 · 현재")
+        expect(THREADS, 0, 3, "첫 채팅 · 현재")
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_cancel_chat_rename(dialog: HWND) -> Result<(), String> {
+        check_list(dialog, THREADS, 0, 3, "첫 채팅 · 현재")?;
+        let send = |id| unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(usize::from(id))), None) };
+        set_text(dialog, THREAD_NAME, "   ").map_err(|error| error.to_string())?;
+        send(RENAME_THREAD);
+        check_list(dialog, THREADS, 0, 3, "첫 채팅 · 현재")?;
+        set_text(dialog, THREAD_NAME, "저장하지 않은 이름").map_err(|error| error.to_string())?;
+        // Driver closes the modal without submitting the edited field.
+        Ok(())
     }
 
     #[cfg(feature = "native-isolated-desktop-tests")]

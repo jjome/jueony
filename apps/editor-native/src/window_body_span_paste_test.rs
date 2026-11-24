@@ -673,6 +673,27 @@ fn native_final_paragraph_two_line_paste_is_not_a_single_range_recording() {
             assert_eq!(editor.paragraph(opened, position.paragraph), Ok("굵은 끝"));
             assert_eq!(editor.undo(opened), Err(DocumentError::HistoryUnavailable));
 
+            // A failed postcondition can discard a private edit without touching the consumer.
+            let mut staged = open();
+            let private = staged.open_document(&bytes).unwrap();
+            let projected = staged.paste_body(private, position, position, inserted).unwrap();
+            assert_eq!(staged.paragraph(projected.version, position.paragraph), Ok("굵은 끝첫 줄"));
+            assert_eq!(staged.paragraph(projected.version, at(2, 0).paragraph), Ok("둘째 줄"));
+            assert_eq!(staged.body_character_format_at(projected.version, at(1, 0)).unwrap(),
+                editor.body_character_format_at(opened, at(1, 0)).unwrap());
+            let output_bytes = staged.encode_document(projected.version, format).unwrap();
+            let reopened_candidate = staged.open_document(&output_bytes).unwrap();
+            assert_eq!(staged.paragraph(reopened_candidate, at(2, 0).paragraph), Ok("둘째 줄"));
+            let rejected = scratch.path().join(format!("rejected.{ext}"));
+            let expected_second = "불일치 주입";
+            if staged.paragraph(reopened_candidate, at(2, 0).paragraph) == Ok(expected_second) {
+                std::fs::write(&rejected, output_bytes).unwrap();
+            }
+            assert!(!rejected.exists());
+            assert_eq!(editor.paragraph(opened, position.paragraph), Ok("굵은 끝"));
+            assert_eq!(editor.undo(opened), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
+
             window.state.open_document_path(window.hwnd, source.clone());
             let mut preview = window.state.preview.borrow_mut();
             preview.return_from_story(position);

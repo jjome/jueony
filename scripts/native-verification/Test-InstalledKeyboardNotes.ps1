@@ -273,9 +273,12 @@ if ($Mode -eq 'NewStyle') {
         Set-Content "$workspaces/workspaces.json" -Encoding utf8NoBOM
     '{"schema":1,"workspace":1,"definitions":[{"name":"합성 양식","needle_template":"CITE-48000","replacement_template":"합성 승인"}]}' |
         Set-Content "$macros/macro-definitions-1.json" -Encoding utf8NoBOM
-    $source = (Resolve-Path "$root/build/nr25/main-837175fd/import-retry/docx.hwpx").Path
-    $originals += Get-FileHash -LiteralPath $source
-    $hwpx = Copy-TestFixture $source 'form.hwpx'
+    $source = (Resolve-Path "$PSScriptRoot/fixtures/business-form.docx").Path
+    $fixtureHash = Get-FileHash -LiteralPath $source
+    $originals += $fixtureHash
+    $hwpx = [IO.Path]::Combine($scratch,'form.hwpx')
+    $null = & $install.CommandLineExecutable import-docx --accept-text-loss $source $hwpx $fixtureHash.Hash.ToLowerInvariant()
+    if ($LASTEXITCODE) { throw 'Could not import the synthetic HWPX form.' }
     $hwp = "$scratch/form.hwp"
     $null = & $install.CommandLineExecutable convert $hwpx $hwp
     if ($LASTEXITCODE) { throw 'Could not prepare synthetic HWP form.' }

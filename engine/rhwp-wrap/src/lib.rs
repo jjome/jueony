@@ -1834,6 +1834,13 @@ impl Document {
         self.inner.inspect_single_png_body_page(page, owner)
     }
 
+    /// Append an approved body paragraph and PNG on a new final page in one transaction.
+    pub fn append_single_png_body_page(&mut self, source: &SinglePngBodyPage, at: TextPosition)
+        -> Result<TextPosition, EditDocumentError>
+    {
+        self.inner.append_single_png_body_page(source, at)
+    }
+
     pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
         self.inner.body_picture_anchor(address)
     }

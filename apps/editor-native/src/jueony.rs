@@ -97,6 +97,15 @@ impl BodyPageWeightCopyPreview {
     pub fn text(&self) -> &str { &self.text }
 }
 
+/// Approval for appending one verified source to a specific caret in the same revision.
+#[derive(Debug)]
+pub struct PngBodyPageAppendPreview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    at: TextPosition,
+    source: rhwp_wrap::SinglePngBodyPage,
+}
+
 impl Jueony {
     #[cfg(windows)]
     pub(crate) fn picture_document(&self, version: DocumentVersion) -> Result<&rhwp_wrap::Document, DocumentError> {
@@ -711,6 +720,25 @@ impl Jueony {
             return Err(DocumentError::Unsupported);
         }
         self.insert_inline_png(version, at, width, height, &png)
+    }
+
+    pub fn preview_png_body_page_append(
+        &self, version: DocumentVersion, page: u32, owner: BodyObjectAddress, at: TextPosition,
+    ) -> Result<PngBodyPageAppendPreview, DocumentError> {
+        let source = self.host.inspect_png_body_page(version, page, owner)?;
+        let count = self.page_layout(version, page..page + 1)?.total_pages as usize;
+        if at.paragraph.section != source.owner.anchor.section
+            || at.paragraph.index.checked_add(1) != Some(count)
+            || self.paragraph(version, at.paragraph)?.len() != at.byte
+        {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(PngBodyPageAppendPreview { owner: self.host_identity(), version, at, source })
+    }
+
+    pub fn append_png_body_page(&mut self, approved: PngBodyPageAppendPreview) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) { return Err(DocumentError::StaleVersion); }
+        self.host.append_png_body_page(approved.version, &approved.source, approved.at)
     }
 
     pub fn inline_png_for_cut(&self, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {

@@ -799,6 +799,17 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn delete_body_memo(
+        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo,
+    ) -> Result<(), DocumentError> {
+        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_body_memo(version, memo.address)?;
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
+        Ok(())
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;

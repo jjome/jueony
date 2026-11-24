@@ -212,7 +212,6 @@ enum FileCommand {
     SectionLineNumbers,
     SectionPageBorderPolicy,
 
-    SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
     SectionMasterPosition,
@@ -297,6 +296,7 @@ enum ModelCommand {
     BookmarkRename,
     BookmarkDelete,
     SplitPrimary,
+    ReplacePrimary,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -686,7 +686,7 @@ impl WindowState {
             MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
-            MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             MenuCommand::SectionMasterPosition => self.run_file_command(hwnd, FileCommand::SectionMasterPosition),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
@@ -853,6 +853,7 @@ impl WindowState {
             MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelBookmarkDelete => self.run_model_command(hwnd, ModelCommand::BookmarkDelete, None),
             MenuCommand::ModelSplitPrimary => self.run_model_command(hwnd, ModelCommand::SplitPrimary, None),
+            MenuCommand::ModelReplacePrimary => self.run_model_command(hwnd, ModelCommand::ReplacePrimary, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -907,10 +908,30 @@ impl WindowState {
         self.tsf_update(hwnd);
     }
 
+    fn capture_replace_primary_request(&self, hwnd: HWND) -> std::result::Result<Option<crate::agent_review::ReplacePrimaryTarget>, String> {
+        let target = self.preview.borrow().merged_paragraph_target()
+            .ok_or("문구를 바꿀 가로 병합 셀을 선택하세요.")?;
+        let input = crate::story_dialog::edit_single_line(
+            hwnd, "병합 셀 교체 범위", "문단 번호와 바꿀 문구를 입력하세요 (예: 2:기존 문구). 이 입력은 전송되지 않습니다.", "",
+        ).map_err(|error| error.to_string())?;
+        let Some(input) = input else { return Ok(None) };
+        let (number, old) = input.split_once(':').filter(|(_, old)| !old.is_empty())
+            .ok_or("문단 번호와 바꿀 문구를 콜론으로 구분하세요.")?;
+        let paragraph = number.trim().parse::<usize>().ok().and_then(|number| number.checked_sub(1))
+            .ok_or("문단 번호는 1부터 입력하세요.")?;
+        let preview = self.preview.borrow();
+        let original = preview.merged_paragraph_original(&target, paragraph)
+            .map_err(|_| "현재 병합 셀에서 지정한 문단을 편집할 수 없습니다.")?;
+        let start = original.find(old).filter(|&start| !original[start + old.chars().next().unwrap().len_utf8()..].contains(old))
+            .ok_or("지정한 문구가 문단에 정확히 한 번 있어야 합니다.")?;
+        preview.capture_agent_replace_primary(paragraph, start..start + old.len()).map(Some).map_err(|error| error.to_string())
+    }
+
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
             ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark
-                | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary => None,
+                | ModelCommand::BookmarkRename | ModelCommand::BookmarkDelete
+                | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -939,15 +960,23 @@ impl WindowState {
         );
         use crate::model_job::OpenAiEditRequest;
         let split = command == ModelCommand::SplitPrimary;
+        let replace_primary = command == ModelCommand::ReplacePrimary;
         let openai_edit = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename
-            | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary)
+            | ModelCommand::BookmarkDelete | ModelCommand::SplitPrimary | ModelCommand::ReplacePrimary)
         {
             if provider != ProviderId::OpenAiResponses {
-                let notice = if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
+                let notice = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI 모델을 선택하세요." }
+                    else if split { "가로 병합 셀 분할 제안에는 OpenAI 모델을 선택하세요." }
                     else { "점 책갈피 제안에는 OpenAI 모델을 선택하세요." };
                 return self.set_notice(hwnd, notice);
             }
-            let captured = {
+            let captured = if replace_primary {
+                match self.capture_replace_primary_request(hwnd) {
+                    Ok(Some(target)) => Ok(OpenAiEditRequest::ReplacePrimary(target)),
+                    Ok(None) => return,
+                    Err(error) => return self.set_notice(hwnd, error),
+                }
+            } else {
                 let preview = self.preview.borrow();
                 match command {
                     ModelCommand::SplitPrimary => preview.capture_agent_split_primary().map(OpenAiEditRequest::SplitPrimary),
@@ -966,7 +995,8 @@ impl WindowState {
         } else {
             None
         };
-        let unsupported_openai_model = if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+        let unsupported_openai_model = if replace_primary { "병합 셀 문구 교체 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
+            else if split { "가로 병합 셀 분할 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." }
             else { "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다." };
         let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
@@ -1013,6 +1043,9 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        if replace_primary && prompt.trim() == openai_edit.as_ref().unwrap().prompt() {
+            return self.set_notice(hwnd, "바꿀 문구 또는 작성 조건을 입력하세요.");
+        }
         if openai_edit.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {
             return self.set_notice(hwnd, unsupported_openai_model);
         }
@@ -1121,6 +1154,9 @@ impl WindowState {
             }
             Ok(Ok(ModelOutput::OpenAiSplitPrimary(target))) => {
                 self.review_agent_split_primary(hwnd, target, &[crate::agent_review::SplitPrimaryCall { slot: 0 }]);
+            }
+            Ok(Ok(ModelOutput::OpenAiReplacePrimary(target, replacement))) => {
+                self.review_agent_replace_primary(hwnd, target, &[crate::agent_review::ReplacePrimaryCall { slot: 0, replacement }]);
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
@@ -2155,7 +2191,6 @@ impl WindowState {
             FileCommand::SectionPageBorderPolicy => self.change_section_page_border_policy(hwnd),
             FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
 
-            FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
@@ -3175,12 +3210,16 @@ impl WindowState {
                     }
                     let (target, before) = self.preview.borrow().current_master_position()
                         .map_err(|_| "현재 구역에 편집 가능한 한 줄 바탕쪽이 필요합니다.")?;
+                    let format = self.preview.borrow().preferred_format();
                     let proposal = if record {
                         let Some(input) = crate::story_dialog::edit_single_line(
                             hwnd, "바탕쪽 위치 기록", "가로 위치 (HWPUNIT 정수)", &before.0.to_string(),
                         )? else { return Ok(None) };
                         let position = input.trim().parse::<u32>()
                             .map_err(|_| "가로 위치를 0 이상의 정수로 입력하세요.")?;
+                        if self.preview.borrow().preferred_format() != format {
+                            return Ok(Some("문서 형식이 변경되었습니다. 다시 검토하세요."));
+                        }
                         self.preview.borrow().preview_master_position_macro(target, jueony_editor_native::PageLength(position))
                     } else {
                         let recording = saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 위치 기록이 없습니다.")?;
@@ -3194,7 +3233,7 @@ impl WindowState {
                         return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
                     }
                     let save = record.then(|| (&store, workspace, definition.name()));
-                    let result = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve(), save)
+                    let result = self.preview.borrow_mut().apply_master_position_macro(proposal.approve(), save)
                         .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
                     if result.is_err() {
                         return Ok(Some("업무 기록을 저장하지 못해 위치 변경을 취소했습니다."));
@@ -3632,12 +3671,25 @@ impl WindowState {
     }
 
     fn change_section_tabs(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        self.cancel_text_drag(hwnd);
+        let find_closed = self.close_find_dialog();
+        self.file_prompt.set(false);
+        if !find_closed {
+            return self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let Ok(captured) = self.preview.borrow().current_section_tabs() else {
             return self.set_notice(hwnd, "구역 기본 탭 간격을 읽을 수 없습니다.");
         };
+        self.file_prompt.set(true);
         let value = crate::story_dialog::edit_single_line(
             hwnd, "구역 기본 탭 간격", "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string(),
         );
+        self.file_prompt.set(false);
         let value = match value {
             Ok(Some(value)) => value,
             Ok(None) => return,
@@ -3646,11 +3698,14 @@ impl WindowState {
         let Ok(value) = value.trim().parse::<u32>() else {
             return self.set_notice(hwnd, "탭 간격을 HWPUNIT 정수로 입력하세요.");
         };
-        let result = self.preview.borrow_mut().apply_section_tabs(captured, jueony_editor_native::PageLength(value));
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        let mut applied = false;
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            applied = preview.apply_section_tabs(captured, jueony_editor_native::PageLength(value)).is_ok();
+            if !applied {
+                preview.show_notice("현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
+            }
+        });
+        if applied {
             self.refresh_file_view(hwnd);
         }
     }

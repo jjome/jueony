@@ -1874,6 +1874,10 @@ fn native_directed_body_drag_delete_roundtrips_both_formats() {
 fn native_section_default_tab_dialog_preserves_selection_and_neighbor() {
     on_test_desktop("SectionTabs", |_| {
         use jueony_editor_native::{DocumentFormat, PageLength};
+        fn move_selection(hwnd: HWND) {
+            let state = unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState) };
+            state.preview.borrow_mut().move_horizontal(Direction::Left, false);
+        }
 
         let window = Window::create().unwrap();
         let state = &window.state;
@@ -1890,6 +1894,16 @@ fn native_section_default_tab_dialog_preserves_selection_and_neighbor() {
             let neighbor = editor.page_layout(source, 1..2).unwrap();
             let original = editor.section_default_tab_spacing(source, 0).unwrap();
             state.open_document_path(window.hwnd, input.clone());
+            let before = state.preview.borrow().current_section_tabs().unwrap();
+            let text = state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
+            shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
+            drive_single_line_dialog(&window, MenuCommand::SectionDefaultTabs, "구역 기본 탭 간격",
+                Some("6400"), Some(move_selection));
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            assert_eq!(state.preview.borrow().current_section_tabs().unwrap(), before);
+            assert_eq!(state.preview.borrow().paragraph_snapshot().unwrap().text, text);
+            command(window.hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().current_section_tabs().unwrap(), before);
             shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
             shortcut(state, window.hwnd, VK_RIGHT.0, false, false);
             shortcut(state, window.hwnd, VK_LEFT.0, false, true);

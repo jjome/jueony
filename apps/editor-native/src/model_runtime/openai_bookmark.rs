@@ -95,13 +95,19 @@ impl OpenAiResponses {
     pub fn generate_replace_primary_loopback(
         port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
+        Self::loopback(port).generate_replace_primary(request, key, cancellation, timeout)
+    }
+
+    pub fn generate_replace_primary(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Arguments {
             slot: usize,
             replacement: String,
         }
-        let arguments = Self::loopback(port).send_strict_tool(
+        let arguments = self.send_strict_tool(
             request, key, cancellation, timeout, "replace_primary_cell_range",
             "Propose replacement text for the locally captured merged primary cell range.",
             json!({

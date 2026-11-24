@@ -54,6 +54,10 @@ pub(crate) use table_calculation::CalculationFormat;
 #[path = "preview_table_formula_fill.rs"]
 mod table_formula_fill;
 
+#[path = "preview_bookmark_navigation.rs"]
+mod bookmark_navigation;
+pub(crate) use bookmark_navigation::BookmarkNavigation;
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
@@ -62,6 +66,7 @@ pub struct Preview {
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
+    bookmark_history: bookmark_navigation::BookmarkHistory,
     caret: TextPosition,
     selection: BodySelection,
     block_selection: Option<BlockSelection>,
@@ -185,6 +190,7 @@ impl Preview {
             editor,
             version,
             saved_version: Some(version),
+            bookmark_history: bookmark_navigation::BookmarkHistory::default(),
             caret: START,
             selection: BodySelection::default(),
             block_selection: None,
@@ -2312,6 +2318,7 @@ impl Preview {
         };
         self.version = version;
         self.caret = START;
+        self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();
         self.cell_focus = None;
         self.page = Some(page);

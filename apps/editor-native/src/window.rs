@@ -210,6 +210,7 @@ enum FileCommand {
     RenameBodyBookmark,
     DeleteBodyBookmark,
     AddBodyBookmark,
+    NavigateBookmark(crate::preview::BookmarkNavigation),
     EditBodyInputField,
     EditBodyMemo,
     DeleteBodyMemo,
@@ -666,6 +667,11 @@ impl WindowState {
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
+            MenuCommand::FindBodyBookmark => self.run_file_command(hwnd, FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Named)),
+            MenuCommand::PreviousBodyBookmark | MenuCommand::NextBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::Adjacent { forward: command == MenuCommand::NextBodyBookmark })),
+            MenuCommand::BackBodyBookmark | MenuCommand::ForwardBodyBookmark => self.run_file_command(hwnd,
+                FileCommand::NavigateBookmark(crate::preview::BookmarkNavigation::History { forward: command == MenuCommand::ForwardBodyBookmark })),
             MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
             MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
             MenuCommand::FindBodyMemo => self.run_file_command(hwnd, FileCommand::FindBodyMemo),
@@ -1947,6 +1953,7 @@ impl WindowState {
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
+            FileCommand::NavigateBookmark(mode) => self.navigate_bookmark(hwnd, mode),
             FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
             FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::FindBodyMemo => self.find_body_memo(hwnd),
@@ -2295,6 +2302,37 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 누름틀에 이 값을 적용할 수 없습니다."),
+        }
+    }
+
+    fn navigate_bookmark(&self, hwnd: HWND, mode: crate::preview::BookmarkNavigation) {
+        use crate::preview::BookmarkNavigation;
+
+        let result = match mode {
+            BookmarkNavigation::Named => {
+                let owner = self.preview.borrow().bookmark_navigation_owner();
+                let name = crate::story_dialog::edit_single_line(hwnd, "책갈피 이름으로 이동", "찾을 책갈피 이름", "");
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                match name {
+                    Ok(Some(name)) => self.preview.borrow_mut().navigate_to_named_bookmark(owner, &name),
+                    Ok(None) => return,
+                    Err(_) => return self.set_notice(hwnd, "책갈피 이동 창을 열 수 없습니다."),
+                }
+            }
+            BookmarkNavigation::Adjacent { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, false),
+            BookmarkNavigation::History { forward } => self.preview.borrow_mut().navigate_bookmarks(forward, true),
+        };
+        match result {
+            Ok(true) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                let mut view = self.view.get();
+                view.reset_scroll();
+                self.view.set(view);
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "이동할 책갈피가 없습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 문서에서 하나의 본문 책갈피 위치를 확인할 수 없습니다."),
         }
     }
 

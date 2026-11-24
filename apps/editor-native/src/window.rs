@@ -2814,6 +2814,24 @@ impl WindowState {
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
                 }
+                MacroLibraryAction::RunRecordedCell(index) => {
+                    let definition = definitions.get(index).ok_or("실행할 치환 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let recording = store.load_recording(workspace, definition.name())?
+                        .ok_or("이 정의에 저장된 셀 기록이 없습니다.")?;
+                    let proposal = self.preview.borrow().preview_recorded_cell(&recording)
+                        .map_err(|_| "기록과 같은 표 셀 문단, 원문 및 표 배치를 확인하세요.")?;
+                    let review = proposal.review();
+                    if !confirm_cell_macro_edit(hwnd, &review.before, &review.after)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.preview.borrow_mut().apply_cell_macro(proposal.approve())
+                        .map_err(|_| "승인한 셀 변경을 적용하지 못했습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("저장된 셀 기록을 실행했습니다."))
+                }
                 MacroLibraryAction::SaveBlankTable(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

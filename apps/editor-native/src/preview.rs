@@ -2381,6 +2381,13 @@ impl Preview {
         CellParagraphProposal::preview(&self.editor, self.version, target, &replacement)
     }
 
+    pub(crate) fn preview_recorded_cell(
+        &self, recording: &DocumentMacro,
+    ) -> Result<CellParagraphProposal, ReplayError> {
+        let target = self.cell_focus.ok_or(ReplayError::ChangedCellText)?.caret.paragraph;
+        recording.preview_recorded_cell(&self.editor, self.version, target)
+    }
+
     pub(crate) fn apply_cell_macro(
         &mut self, approved: ApprovedCellParagraph,
     ) -> Result<DocumentMacro, ReplayError> {

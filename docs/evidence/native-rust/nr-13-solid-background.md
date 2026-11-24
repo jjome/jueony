@@ -11,3 +11,9 @@ Windows GNU 래퍼의 `solid_background` 테스트가 통과했다. HWP와 HWPX�
 `c5b8214e` 기준 파일 메뉴 **구역 단색 배경...**의 ID는 1519다. 현재 본문 구역에서 `#RRGGBB`를 적용하고 빈 입력은 채우기를 지운다. 적용 직전에 리비전·본문 캐럿을 재확인한다. Win32 미리보기는 엔진이 선택한 실제 쪽의 단색과 채우기 사각형을 그린다.
 
 격리 데스크톱 테스트는 HWP·HWPX 각각에서 취소·잘못된 색 거절, 적용, 별도 저장본 재열기, 바탕쪽 및 인접 구역 조판 보존, Undo/Redo 및 채우기 지우기를 확인했다. 미리보기의 색 투영을 비교했으며 화면 픽셀 검사는 실행하지 않았다. 배경 메뉴, 바탕쪽 메뉴, 명령 ID 회귀가 각각 통과했다. 로그는 `build/rhwp-wrap/nr-13-solid-bg-*.log`에 있다.
+
+## 홀짝 공개 래퍼
+
+section_parity_background와 set_section_parity_background는 표시 쪽 번호의 Even/Odd를 지정한다. 공통색은 선택한 슬롯이 없을 때의 기본값이며 None은 선택한 홀짝의 채우기를 지운다. 같은 값은 변경하지 않는다.
+
+Windows GNU cargo test --lib page_background에서 HWP·HWPX 재열기, 공통 및 반대쪽 색 유지, 인접 조판, 체크포인트 Undo/Redo의 저장 바이트를 확인했다. 2개 통과. 로그는 build/rhwp-wrap/nr-13-parity-api.log에 있다.

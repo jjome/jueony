@@ -531,6 +531,7 @@ mod tests {
             (1529, MenuCommand::ParagraphBullet),
             (1592, MenuCommand::CreateBasicBullet),
             (1593, MenuCommand::RemoveEmptySection),
+            (1620, MenuCommand::RemoveBodyPage),
             (1612, MenuCommand::ParagraphSolidBackground),
             (1613, MenuCommand::ParagraphSolidBorder),
             (1530, MenuCommand::ExportParagraphStyle),

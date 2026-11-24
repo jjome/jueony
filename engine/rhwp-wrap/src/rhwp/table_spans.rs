@@ -1,16 +1,73 @@
 use ::rhwp::model::{
     document::Section,
     raw_provenance::{record_digest, section_model_digest},
-    table::Table,
+    table::{Table, TablePageBreak},
 };
 use ::rhwp::DocumentCore;
 
 use super::preservation::{copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild};
-use super::table_rows::{complete_grid_on_one_page, simple_table_anchor, supports_simple_table, take_table};
+use super::table_rows::{complete_grid_page, simple_table_anchor, supports_simple_table, take_table};
 use super::{body_table, EngineDocument};
-use crate::{EditDocumentError, TableAddress, TableStructureError};
+use crate::{CellParagraph, EditDocumentError, TableAddress, TableStructureError};
 
 impl EngineDocument {
+    pub(crate) fn replace_merged_primary_paragraph(
+        &mut self, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
+        if original == replacement || original.is_empty() || replacement.is_empty()
+            || [original, replacement].into_iter().any(|text| text.chars().count() > 4000
+                || text.chars().any(char::is_control))
+        {
+            return Err(InvalidRange);
+        }
+        let address = target.table;
+        let table = body_table(&self.core, address).ok_or(InvalidRange)?;
+        if !simple_table_anchor(&self.core, address) || table.caption.is_some() || table.repeat_header
+            || table.page_break != TablePageBreak::None || table.cells.iter().any(|cell| cell.is_header)
+            || !table.zones.is_empty() || table.common.locked || table.common.size_protect
+            || table.common.treat_as_char
+        {
+            return Err(UnsupportedContent);
+        }
+        let index = table.cell_index_at(target.row, target.column).ok_or(InvalidRange)?;
+        let cell = table.cells.get(index).filter(|cell| (cell.row, cell.col) == (target.row, target.column)
+            && cell.row_span == 1 && cell.col_span > 1 && !cell.cell_protect() && !cell.is_header
+            && cell.field_name.is_none() && cell.text_direction == 0)
+            .ok_or(UnsupportedContent)?;
+        let source = cell.paragraphs.get(target.paragraph).ok_or(InvalidRange)?;
+        if source.text != original {
+            return Err(InvalidRange);
+        }
+        if cell.paragraphs.iter().any(|paragraph| !paragraph.controls.is_empty()
+            || super::has_unmapped_annotations(paragraph))
+            || source.char_shapes.is_empty()
+            || source.char_shapes.iter().any(|shape| shape.char_shape_id != source.char_shapes[0].char_shape_id)
+        {
+            return Err(UnsupportedContent);
+        }
+        let mut expected = table.clone();
+        let paragraph = &mut expected.cells[index].paragraphs[target.paragraph];
+        let count = original.chars().count();
+        if paragraph.delete_text_at(0, count) != count {
+            return Err(EditFailed);
+        }
+        paragraph.insert_text_at(0, replacement);
+        let original_page = grid_page(&self.core, address, table)?.ok_or(UnsupportedContent)?;
+        self.apply_table_geometry(address, expected, |cell| cell == index, |core| {
+            let (section, host, control) = (address.anchor.section, address.anchor.paragraph, address.control);
+            core.delete_text_in_cell_native(section, host, control, index, target.paragraph, 0, count)
+                .map_err(|_| EditFailed)?;
+            core.insert_text_in_cell_native(section, host, control, index, target.paragraph, 0, replacement)
+                .map_err(|_| EditFailed)?;
+            let table = body_table(core, address).ok_or(EditFailed)?;
+            if grid_page(core, address, table)? != Some(original_page) {
+                return Err(EditFailed);
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn can_edit_table_span(
         &self, address: TableAddress, start: (u16, u16), end: Option<(u16, u16)>,
     ) -> bool {
@@ -145,8 +202,12 @@ pub(super) fn clear_reflow_state(table: &mut Table, (row, col): (u16, u16), (las
 }
 
 fn complete_grid(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<bool, EditDocumentError> {
+    Ok(grid_page(core, address, table)?.is_some())
+}
+
+fn grid_page(core: &DocumentCore, address: TableAddress, table: &Table) -> Result<Option<u32>, EditDocumentError> {
     let coordinates: Vec<_> = table.cells.iter().map(|cell| (cell.row, cell.col)).collect();
-    complete_grid_on_one_page(core, address, table.row_count, table.col_count, &coordinates)
+    complete_grid_page(core, address, table.row_count, table.col_count, &coordinates)
 }
 
 #[cfg(test)]

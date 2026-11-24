@@ -322,6 +322,13 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    /// Check that one editable nested paragraph range can be represented by clipboard HTML.
+    pub fn nested_text_cut_bold_runs(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.host.nested_text_cut_bold_runs(version, address, bytes)
+    }
+
     /// Return selection-relative UTF-8 ranges that can be represented as bold in clipboard HTML.
     pub fn text_cut_bold_runs(
         &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
@@ -866,6 +873,13 @@ impl Jueony {
         &mut self, version: DocumentVersion, needle: &str, replacement: &str,
     ) -> Result<crate::CellReplacementReceipt, DocumentError> {
         self.host.replace_all_cell_text(version, needle, replacement)
+    }
+
+    /// Replaces exactly one paragraph in a verified horizontal merged primary cell.
+    pub fn replace_merged_primary_paragraph(
+        &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_merged_primary_paragraph(version, target, original, replacement)
     }
 
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {

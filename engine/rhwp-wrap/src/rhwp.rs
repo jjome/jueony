@@ -1608,3 +1608,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod page_delete_probe;

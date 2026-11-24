@@ -356,6 +356,12 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn nested_text_cut_bold_runs(
+        &self, version: DocumentVersion, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.editing.nested_text_cut_bold_runs(self.current_document(version)?, address, bytes)
+    }
+
     pub(crate) fn text_cut_bold_runs(
         &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
     ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
@@ -924,6 +930,13 @@ impl Host {
     ) -> Result<crate::CellReplacementReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_all_cell_text(doc, version, needle, replacement)
+    }
+
+    pub(crate) fn replace_merged_primary_paragraph(
+        &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_merged_primary_paragraph(document, version, target, original, replacement)
     }
 
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {

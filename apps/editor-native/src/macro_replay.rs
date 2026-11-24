@@ -21,6 +21,7 @@ pub enum ReplayError {
     ChangedText,
     ChangedSectionPageSetup,
     ChangedSectionBackground,
+    ChangedMasterPosition,
     ChangedAlignmentTarget,
     InvalidTableSize,
     ChangedTableTarget,
@@ -51,6 +52,7 @@ enum Command {
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
     SetSectionBackground(SectionBackgroundChange),
+    SetMasterPosition(MasterPositionChange),
     CenterParagraph(CenterParagraphRecipe),
     InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
@@ -256,6 +258,68 @@ pub struct ApprovedSectionBackground(SectionBackgroundProposal);
 
 impl ApprovedSectionBackground {
     pub fn section(&self) -> usize { self.0.change.section }
+}
+
+/// Moves one supported shared master line, guarded by its original text and position.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub struct MasterPositionChange {
+    pub section: usize,
+    pub before: crate::PageLength,
+    pub after: crate::PageLength,
+    text_digest: [u8; 32],
+}
+
+impl MasterPositionChange {
+    fn valid_offsets(self) -> bool {
+        self.before != self.after && self.after.0 <= i32::MAX as u32 / 2
+    }
+
+    fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let checked = MasterPositionProposal::preview(editor, version, self.section, self.after)?;
+        if checked.change != self {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        editor.set_section_master_position(version, self.section, self.after).map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct MasterPositionProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: MasterPositionChange,
+}
+
+impl MasterPositionProposal {
+    pub fn preview(editor: &Jueony, version: DocumentVersion, section: usize, after: crate::PageLength) -> Result<Self, ReplayError> {
+        let before = editor.section_master_position(version, section).map_err(document_error).map_err(ReplayError::Recipe)?;
+        let text = editor.section_master_line(version, section).map_err(document_error).map_err(ReplayError::Recipe)?
+            .ok_or(ReplayError::ChangedMasterPosition)?;
+        let setup = editor.section_page_setup(version, section).map_err(document_error).map_err(ReplayError::Recipe)?;
+        let width = match setup.orientation {
+            crate::PageOrientation::Portrait => setup.paper_width,
+            crate::PageOrientation::Landscape => setup.paper_height,
+        };
+        let change = MasterPositionChange { section, before, after, text_digest: Sha256::digest(text.as_bytes()).into() };
+        if !change.valid_offsets() || after.0 >= width.0 {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        Ok(Self { owner: editor.host_identity(), version, change })
+    }
+
+    pub fn review(&self) -> MasterPositionChange { self.change }
+
+    pub fn approve(self) -> ApprovedMasterPosition { ApprovedMasterPosition(self) }
+}
+
+pub struct ApprovedMasterPosition(MasterPositionProposal);
+
+impl ApprovedMasterPosition {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        let proposal = self.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        proposal.change.apply(editor, version)
+    }
 }
 
 /// A blank table anchored to a specific empty body paragraph.
@@ -521,6 +585,31 @@ impl DocumentMacro {
         }
         Ok(updated)
     }
+    pub fn preview_recorded_master_position(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<MasterPositionProposal, ReplayError> {
+        let [Command::SetMasterPosition(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedMasterPosition);
+        };
+        if !self.variables.is_empty() || section != change.section {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        let proposal = MasterPositionProposal::preview(editor, version, section, change.after)?;
+        if proposal.change != *change {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        Ok(proposal)
+    }
+
+    pub fn record_master_position(
+        &mut self, editor: &mut Jueony, version: DocumentVersion, approved: ApprovedMasterPosition,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let change = approved.0.change;
+        let updated = approved.apply(editor, version)?;
+        self.commands.push(Command::SetMasterPosition(change));
+        Ok(updated)
+    }
+
     pub fn preview_recorded_body(
         &self, editor: &Jueony, version: DocumentVersion, selected: TextRange,
     ) -> Result<BodySelectionProposal, ReplayError> {
@@ -591,6 +680,7 @@ impl DocumentMacro {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
             Command::SetSectionBackground(_) => 5,
+            Command::SetMasterPosition(_) => 8,
             Command::CenterParagraph(_) => 7,
             Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
@@ -654,6 +744,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
                 Command::SetSectionBackground(change) => change.before != change.after,
+                Command::SetMasterPosition(change) => change.valid_offsets(),
                 Command::CenterParagraph(recipe) => !recipe.before_text.is_empty() && recipe.before_alignment != crate::ParagraphAlignment::Center,
                 Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
@@ -724,6 +815,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
+                Command::SetMasterPosition(change) => change.apply(&mut editor, version)?,
                 Command::CenterParagraph(recipe) => recipe.apply(&mut editor, version)?,
                 Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,

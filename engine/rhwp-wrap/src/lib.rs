@@ -397,6 +397,7 @@ pub struct CellTextRange {
 pub enum ClipboardTextRange {
     Body(TextRange),
     Cell(CellTextRange),
+    Nested(NestedCellRange),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1626,6 +1627,13 @@ impl Document {
         &mut self, table: TableAddress, start: (u16, u16), end: (u16, u16),
     ) -> Result<(), TableStructureError> {
         self.inner.edit_table_span(table, start, Some(end))
+    }
+
+    /// Replaces one verified paragraph of a first-level horizontal merged primary.
+    pub fn replace_merged_primary_paragraph(
+        &mut self, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<(), EditDocumentError> {
+        self.inner.replace_merged_primary_paragraph(target, original, replacement)
     }
 
     /// Restore the grid of a merged cell, leaving its paragraphs in the primary cell.

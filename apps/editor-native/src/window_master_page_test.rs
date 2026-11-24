@@ -144,3 +144,86 @@ fn submit_dialog(window: &Window, menu: MenuCommand, initial: &'static str, inpu
     let _ = unsafe { KillTimer(Some(window.hwnd), 194) };
     assert!(PASSED.get(), "the registered dialog displayed and accepted its expected fields");
 }
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn master_position_recipe_guards_source_and_approval_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, macro_replay::{DocumentMacro, MasterPositionProposal, ReplayError}};
+    use std::collections::BTreeMap;
+
+    on_test_desktop("MasterPositionRecipe", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        let macros = MacroStore::open(scratch.path()).unwrap();
+        let mut workspaces = WorkspaceStore::open(scratch.path()).unwrap();
+        let jueony_editor_native::workspaces::WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+            jueony_editor_native::workspaces::WorkspaceCommand::CreateWorkspace { name: "합성 바탕쪽" },
+        ).unwrap() else { panic!("workspace creation") };
+        let mut legacy = DocumentMacro::default();
+        legacy.add_replacement("old", "new").unwrap();
+        macros.save_recording(workspace, "legacy", &legacy).unwrap();
+        let initial_store = scratch.path().join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+        let legacy_bytes = std::fs::read(&initial_store).unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&legacy_bytes).unwrap()["schema"], 1);
+
+        for (format, suffix) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let seeded = editor.set_section_master_line(blank, 0, Some("바탕🙂")).unwrap();
+            let source = scratch.path().join(format!("source.{suffix}"));
+            editor.save_new_file(seeded, source.clone()).unwrap();
+            let before = std::fs::read(&source).unwrap();
+            let current = editor.open_file(source.clone()).unwrap();
+            assert!(MasterPositionProposal::preview(&editor, current, 0, PageLength(u32::MAX)).is_err());
+            assert!(MasterPositionProposal::preview(&editor, current, 0, PageLength(1200)).is_err());
+            let proposal = || MasterPositionProposal::preview(&editor, current, 0, PageLength(2600)).unwrap();
+            let review = proposal();
+            assert_eq!(review.review().before, PageLength(1200));
+            assert_eq!(review.review().after, PageLength(2600));
+            drop(review);
+            let approved = proposal().approve();
+            let stale = proposal().approve();
+            let mut recipe = DocumentMacro::default();
+            let moved = recipe.record_master_position(&mut editor, current, approved).unwrap();
+            assert_eq!(moved.revision, current.revision + 1);
+            assert!(stale.apply(&mut editor, moved).is_err());
+            macros.save_recording(workspace, suffix, &recipe).unwrap();
+            let loaded = macros.load_recording(workspace, suffix).unwrap().unwrap();
+            assert_eq!(loaded, recipe);
+            assert_eq!(macros.load_recording(workspace, "legacy").unwrap(), Some(legacy.clone()));
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&initial_store).unwrap()).unwrap()["schema"], 8);
+            let original = editor.open_document(&before).unwrap();
+            assert!(matches!(loaded.preview_recorded_master_position(&editor, original, 1), Err(ReplayError::ChangedMasterPosition)));
+            let replay = loaded.preview_recorded_master_position(&editor, original, 0).unwrap().approve();
+            let replayed = replay.apply(&mut editor, original).unwrap();
+            let undone = editor.undo(replayed).unwrap();
+            assert_eq!(editor.section_master_position(undone, 0), Ok(PageLength(1200)));
+            let redone = editor.redo(undone).unwrap();
+            assert_eq!(editor.section_master_position(redone, 0), Ok(PageLength(2600)));
+
+            let output = scratch.path().join(format!("result.{suffix}"));
+            std::fs::write(&output, loaded.replay(&before, format, &BTreeMap::new()).unwrap()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.section_master_position(reopened, 0), Ok(PageLength(2600)));
+            assert_eq!(editor.section_master_line(reopened, 0).unwrap().as_deref(), Some("바탕🙂"));
+            assert_eq!(std::fs::read(source).unwrap(), before);
+            let original = editor.open_document(&before).unwrap();
+            let shifted = editor.set_section_master_position(original, 0, PageLength(1800)).unwrap();
+            assert!(matches!(loaded.preview_recorded_master_position(&editor, shifted, 0), Err(ReplayError::ChangedMasterPosition)));
+            let altered = editor.set_section_master_line(shifted, 0, Some("다른 바탕")).unwrap();
+            let restored = editor.set_section_master_position(altered, 0, PageLength(1200)).unwrap();
+            assert!(matches!(loaded.preview_recorded_master_position(&editor, restored, 0), Err(ReplayError::ChangedMasterPosition)));
+
+            let mut complex = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+            complex.set_section_master_text(0, Some(&rhwp_wrap::MasterPageText {
+                text: "첫 줄\n둘째 줄".into(), x: rhwp_wrap::PageLength(1200), y: rhwp_wrap::PageLength(3000),
+                font_size: 1000, color: [0; 3], bold: false,
+            })).unwrap();
+            let wrapped = match format {
+                DocumentFormat::Hwp => rhwp_wrap::DocumentFormat::Hwp,
+                DocumentFormat::Hwpx => rhwp_wrap::DocumentFormat::Hwpx,
+            };
+            let compound = editor.open_document(&complex.encode(wrapped).unwrap()).unwrap();
+            assert!(loaded.preview_recorded_master_position(&editor, compound, 0).is_err());
+        }
+    });
+}

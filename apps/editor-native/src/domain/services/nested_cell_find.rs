@@ -36,6 +36,12 @@ pub struct NestedCellTextMatches {
 }
 
 impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn nested_text_cut_bold_runs(
+        &self, doc: &EngineDocument<E>, address: &NestedCellAddress, bytes: Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        self.engine.nested_text_cut_bold_runs(&doc.document, address, bytes)
+    }
+
     pub(crate) fn nested_cell_text<'a>(
         &self, doc: &'a EngineDocument<E>, address: &NestedCellAddress,
     ) -> Result<&'a str, DocumentError> {

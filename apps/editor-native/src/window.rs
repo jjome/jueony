@@ -1868,7 +1868,7 @@ impl WindowState {
     }
 
     fn run_clipboard(&self, hwnd: HWND, command: ClipboardCommand) {
-        if self.cell_view_active() {
+        if command != ClipboardCommand::Cut && self.cell_view_active() {
             return;
         }
         #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

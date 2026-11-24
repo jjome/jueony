@@ -21,6 +21,12 @@ impl EngineDocument {
                 }
                 (target.paragraph, range.bytes)
             }
+            ClipboardTextRange::Nested(range) => {
+                if range.address.path.len() < 2 {
+                    return Err(unsupported);
+                }
+                (super::nested_cell::resolve_leaf_model(&self.core, &range.address)?.0, range.bytes)
+            }
         };
         let (before, selected) = replacement_source(&paragraph.text, &bytes, "")?;
         if selected.is_empty() || selected.len() > 256 * 1024 {

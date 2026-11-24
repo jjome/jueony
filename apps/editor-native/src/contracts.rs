@@ -377,6 +377,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn nested_text_cut_bold_runs(
+        &self, _document: &Self::Document, _address: &crate::NestedCellAddress, _bytes: Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paste_inline_body(
         &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
     ) -> Result<(TextPosition, bool), DocumentError> {
@@ -648,6 +654,12 @@ pub(crate) trait DocumentEngine {
     ) -> Result<&'a str, DocumentError>;
 
     /// Returns the caret and whether the engine changed the document.
+    fn replace_merged_primary_paragraph(
+        &self, _document: &mut Self::Document, _target: CellParagraph, _original: &str, _replacement: &str,
+    ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_cell_text(
         &self,
         document: &mut Self::Document,

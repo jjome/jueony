@@ -2646,6 +2646,9 @@ impl Preview {
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+        if cut && self.cell_view.is_some() {
+            return self.cut_nested_text(clipboard);
+        }
         if cut && self.picture_focus.is_some() {
             let owner = self.selected_caption_owner()
                 .filter(|_| self.picture_selection_bounds().is_some())
@@ -2698,6 +2701,45 @@ impl Preview {
         }
         self.cancel_pending_input();
         self.replace(target.range, "");
+        Ok(())
+    }
+
+    fn cut_nested_text(&mut self, clipboard: &mut impl TextClipboard) -> Result<(), ClipboardError> {
+        let focus = self.active_cell_view().ok_or(ClipboardError::UnsupportedTarget)?;
+        let version = focus.version;
+        let path = focus.path.clone();
+        let location = focus.location;
+        let page = focus.page;
+        let anchor = focus.text_anchor.ok_or(ClipboardError::UnsupportedTarget)?;
+        let (address, caret) = body_style_selection::nested_text_position(&path, location)
+            .ok_or(ClipboardError::UnsupportedTarget)?;
+        let text = self.editor.nested_cell_text(version, &address).map_err(|_| ClipboardError::UnsupportedTarget)?;
+        let bytes = text_span(caret, Some(anchor as usize), text).map_err(|_| ClipboardError::InvalidText)?
+            .ok_or(ClipboardError::InvalidText)?;
+        let selected = text.get(bytes.clone()).ok_or(ClipboardError::InvalidText)?.to_owned();
+        let bold = self.editor.nested_text_cut_bold_runs(version, &address, bytes.clone())
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_confirmed_text_cut(&selected, &bold)?;
+
+        if !self.active_cell_view().is_some_and(|focus| {
+            focus.version == version && focus.path == path && focus.location == location
+                && focus.text_anchor == Some(anchor) && focus.page == page
+        }) || self.editor.nested_cell_text(version, &address).ok().and_then(|text| text.get(bytes.clone()))
+            != Some(selected.as_str())
+        {
+            return Err(ClipboardError::InvalidText);
+        }
+        let Some((version, byte)) = self.editor.delete_cell_word(version, &address, Some(bytes), false)
+            .map_err(|_| ClipboardError::UnsupportedTarget)? else { return Err(ClipboardError::InvalidText) };
+        self.cancel_pending_input();
+        self.version = version;
+        self.cell_view = None;
+        if let CellViewLocation::Caret { cell, paragraph, .. } = location {
+            if self.set_cell_view(path, CellViewLocation::Caret { cell, paragraph, byte: byte as u32 }).is_some() {
+                return Ok(());
+            }
+        }
+        self.apply_edit(Ok(EditReceipt { version, caret: self.caret }));
         Ok(())
     }
 

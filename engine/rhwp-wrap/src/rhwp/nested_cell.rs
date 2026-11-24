@@ -215,6 +215,29 @@ mod tests {
     }
 
     #[test]
+    fn nested_clipboard_preflight_rejects_protected_parent_and_complex_weight_in_both_formats() {
+        let mut document = sample();
+        let address = document.nested_cell_sources().find(|(_, text)| *text == "한📝한").unwrap().0;
+        let mut protected = address.clone();
+        protected.path[0].column = 1;
+        let (_, path) = resolve_leaf(&document.core, &address).unwrap();
+        let anchor = address.anchor;
+        document.core.apply_char_format_in_cell_by_path(anchor.section, anchor.paragraph, &path, 1, 2,
+            r#"{"italic":true}"#).unwrap();
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let bytes = document.encode(format).unwrap();
+            let reopened = crate::open_document(&bytes).unwrap();
+            let preflight = |address, bytes| reopened.text_cut_bold_runs(crate::ClipboardTextRange::Nested(
+                NestedCellRange { address, bytes },
+            ));
+            assert_eq!(preflight(address.clone(), 0..3), Ok(vec![]));
+            assert!(preflight(address.clone(), 3..7).is_err());
+            assert!(preflight(protected.clone(), 0..3).is_err());
+            assert_eq!(reopened.nested_cell_text(&address), Ok("한📝한"));
+        }
+    }
+
+    #[test]
     fn nested_character_style_copies_only_the_selected_shape_in_both_formats() {
         use crate::CharacterStyleRange;
         use super::super::body_fonts::effective_shape_ids;

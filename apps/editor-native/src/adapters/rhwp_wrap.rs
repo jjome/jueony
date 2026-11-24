@@ -1201,6 +1201,14 @@ impl DocumentEngine for RhwpWrap {
         Ok((returned_caret(edit)?, changed))
     }
 
+    fn nested_text_cut_bold_runs(
+        &self, document: &Document, address: &crate::NestedCellAddress, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        document.text_cut_bold_runs(rhwp_wrap::ClipboardTextRange::Nested(rhwp_wrap::NestedCellRange {
+            address: engine_nested_cell(address), bytes,
+        })).map_err(edit_error)
+    }
+
     fn can_insert_page_break(&self, document: &Document, at: TextPosition) -> bool {
         document.can_insert_page_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }
@@ -1544,6 +1552,12 @@ impl DocumentEngine for RhwpWrap {
 
     fn cell_paragraph<'a>(&self, document: &'a Document, address: CellParagraph) -> Result<&'a str, DocumentError> {
         document.cell_paragraph_text(engine_cell(address)).map_err(read_error)
+    }
+
+    fn replace_merged_primary_paragraph(
+        &self, document: &mut Document, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<(), DocumentError> {
+        document.replace_merged_primary_paragraph(engine_cell(target), original, replacement).map_err(edit_error)
     }
 
     fn replace_cell_text(

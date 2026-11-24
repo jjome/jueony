@@ -1246,6 +1246,8 @@ impl WindowState {
                 || character_shortcut(key, control, shift).is_some()
                 || page_shortcut(key, control, shift).is_some()
                 || (word_delete_direction(key, control, shift).is_some() && !self.tsf_is_composing())
+                || (!control && (key == VK_UP.0 || key == VK_DOWN.0) && !self.tsf_is_composing()
+                    && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active()))
                 || (!control && !shift && !self.tsf_is_composing()
                     && (key == VK_F3.0 || (key == VK_ESCAPE.0 && self.preview.try_borrow()
                         .is_ok_and(|preview| preview.block_selection_active()))))
@@ -1718,6 +1720,14 @@ impl WindowState {
                 });
                 return true;
             }
+        }
+        if !control && (key == VK_UP.0 || key == VK_DOWN.0)
+            && self.preview.try_borrow().is_ok_and(|preview| preview.block_selection_active())
+        {
+            if !self.tsf_is_composing() && self.paint_error.get().is_none() {
+                self.run_edit_key(hwnd, |preview| preview.extend_block_visual_line(key == VK_DOWN.0));
+            }
+            return true;
         }
         if key == VK_TAB.0 && control {
             if state.0 & PREVIOUS_KEY_STATE == 0 {

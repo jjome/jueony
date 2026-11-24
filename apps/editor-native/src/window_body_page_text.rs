@@ -286,6 +286,103 @@ mod tests {
             };
             assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(weight_original, format).unwrap());
             assert_eq!(std::fs::read(weight_path).unwrap(), weight_bytes);
+
+            let draft = editor.open_document(&fixture.encode(wire).unwrap()).unwrap();
+            let mut png_bytes = Vec::new();
+            {
+                let mut encoder = png::Encoder::new(&mut png_bytes, 2, 1);
+                encoder.set_color(png::ColorType::Rgb);
+                let mut writer = encoder.write_header().unwrap();
+                writer.write_image_data(&[8, 64, 255, 7, 12, 184]).unwrap();
+                writer.finish().unwrap();
+            }
+            let origin = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: "복사본문".len() };
+            let size = (jueony_editor_native::PageLength(1800), jueony_editor_native::PageLength(1200));
+            let draft = editor.insert_inline_png(draft, origin, size.0, size.1, &png_bytes).unwrap();
+            let first_page = editor.page_layout(draft, 1..2).unwrap();
+            let bounds = first_page.pages[0].pictures[0].bounds;
+            let png_path = scratch.path().join(format!("inline.{suffix}"));
+            let baseline = editor.encode_document(draft, format).unwrap();
+            std::fs::write(&png_path, &baseline).unwrap();
+            state.preview.borrow_mut().open_file(png_path.clone()).unwrap();
+            dispatch(hwnd, MenuCommand::CaptureInlinePng);
+            assert!(state.inline_png.get().is_none());
+            let before = state.preview.borrow().body_insertion().unwrap().0;
+            state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
+            state.preview.borrow_mut().begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+            dispatch(hwnd, MenuCommand::CaptureInlinePng);
+            assert!(state.inline_png.get().is_some());
+            state.cycle_document_tab(hwnd, false);
+            let other = state.preview.borrow().body_insertion().unwrap().0;
+            dispatch(hwnd, MenuCommand::PasteInlinePng);
+            assert!(state.preview.borrow().is_current_version(other));
+            state.cycle_document_tab(hwnd, false);
+            place_caret(state, "뒤쪽");
+            answer_for(hwnd, Reply::Cancel, MenuCommand::PasteInlinePng);
+            assert!(state.preview.borrow().is_current_version(before));
+            let captured = state.inline_png.get().unwrap();
+            let mut wrong_page = captured;
+            wrong_page.page = 0;
+            state.inline_png.set(Some(wrong_page));
+            answer_for(hwnd, Reply::Approve, MenuCommand::PasteInlinePng);
+            assert!(state.preview.borrow().is_current_version(before));
+            state.inline_png.set(Some(captured));
+            answer_for(hwnd, Reply::Approve, MenuCommand::PasteInlinePng);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+            let output = scratch.path().join(format!("png-copy.{suffix}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+            let destination = BodyParagraph { section: 0, paragraph: 2 };
+            let addresses = reopened.pictures_in_paragraph(destination).unwrap();
+            assert_eq!(addresses.len(), 1);
+            let copied = reopened.body_png_picture(addresses[0]).unwrap();
+            assert_eq!(copied.png, png_bytes);
+            assert_eq!((copied.width.0, copied.height.0), (size.0.0, size.1.0));
+            assert_eq!(reopened.body_picture_anchor(addresses[0]).unwrap().byte, 0);
+            assert_eq!(reopened.pictures_in_paragraph(BodyParagraph { section: 0, paragraph: 1 }).unwrap().len(), 1);
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                let version = preview.body_insertion().unwrap().0;
+                preview.recovery_snapshot(version).unwrap().restore(&mut editor).unwrap()
+            };
+            let canonical = editor.open_document(&baseline).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(canonical, format).unwrap());
+            assert_eq!(std::fs::read(png_path).unwrap(), baseline);
+            let caption = match format {
+                DocumentFormat::Hwp => include_bytes!("../tests/fixtures/picture-caption.hwp").as_slice(),
+                DocumentFormat::Hwpx => include_bytes!("../tests/fixtures/picture-caption.hwpx").as_slice(),
+            };
+            let caption_path = scratch.path().join(format!("caption.{suffix}"));
+            std::fs::write(&caption_path, caption).unwrap();
+            state.preview.borrow_mut().open_file(caption_path).unwrap();
+            let caption_bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+            state.preview.borrow_mut().begin_text_drag(caption_bounds.x + 1.0, caption_bounds.y + 1.0);
+            assert!(state.preview.borrow().picture_selection_bounds().is_some());
+            dispatch(hwnd, MenuCommand::CaptureInlinePng);
+            assert!(state.inline_png.get().is_none());
+
+            let multiple = editor.create_document().unwrap();
+            let multiple = editor.paste_body(multiple, TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 },
+                TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 }, "앞쪽뒤쪽").unwrap().version;
+            let front = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: "앞쪽".len() };
+            let multiple = editor.split_paragraph(multiple, front).unwrap().version;
+            let back = TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: "뒤쪽".len() };
+            let multiple = editor.insert_inline_png(multiple, front, size.0, size.1, &png_bytes).unwrap();
+            let multiple = editor.insert_inline_png(multiple, back, size.0, size.1, &png_bytes).unwrap();
+            let multi_path = scratch.path().join(format!("multiple.{suffix}"));
+            std::fs::write(&multi_path, editor.encode_document(multiple, format).unwrap()).unwrap();
+            state.preview.borrow_mut().open_file(multi_path).unwrap();
+            let multi_bounds = {
+                let preview = state.preview.borrow();
+                let page = preview.page().unwrap();
+                assert_eq!(page.pictures.len(), 2);
+                page.pictures[0].bounds
+            };
+            state.preview.borrow_mut().begin_text_drag(multi_bounds.x + 1.0, multi_bounds.y + 1.0);
+            assert!(state.preview.borrow().picture_selection_bounds().is_some());
+            dispatch(hwnd, MenuCommand::CaptureInlinePng);
+            assert!(state.inline_png.get().is_none());
         }
     }
 

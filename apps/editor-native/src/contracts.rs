@@ -429,6 +429,10 @@ pub(crate) trait DocumentEngine {
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
 
+    fn page_hide_target(&self, doc: &Self::Document, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError>;
+    fn set_page_hide_flags(&self, doc: &mut Self::Document, page: u32, target: &rhwp_wrap::PageHideTarget,
+        flags: crate::PageHideFlags) -> Result<bool, DocumentError>;
+
     fn preview_body_page_removal(&self, document: &Self::Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError>;
     fn remove_body_page(&self, document: &mut Self::Document, page: u32, plan: &rhwp_wrap::BodyPageRemoval) -> Result<TextPosition, DocumentError>;
 

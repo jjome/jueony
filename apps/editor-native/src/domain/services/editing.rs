@@ -621,6 +621,17 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(EditReceipt { version, caret })
     }
 
+    pub(crate) fn page_hide_target(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+        self.engine.page_hide_target(&doc.document, page)
+    }
+
+    pub(crate) fn set_page_hide_flags(&self, doc: &mut EngineDocument<E>, page: u32,
+        target: &rhwp_wrap::PageHideTarget, flags: crate::PageHideFlags) -> Result<DocumentVersion, DocumentError> {
+        self.record_optional_change(doc, |engine, doc| {
+            engine.set_page_hide_flags(doc, page, target, flags).map(|changed| ((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn preview_body_page_removal(&self, doc: &EngineDocument<E>, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
         self.engine.preview_body_page_removal(&doc.document, page)
     }
@@ -2002,6 +2013,15 @@ mod tests {
         }
 
         fn insert_section_break(&self, _: &mut String, _: TextPosition) -> Result<TextPosition, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn page_hide_target(&self, _: &String, _: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_page_hide_flags(&self, _: &mut String, _: u32, _: &rhwp_wrap::PageHideTarget,
+            _: crate::PageHideFlags) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

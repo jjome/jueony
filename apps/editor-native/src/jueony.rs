@@ -30,6 +30,20 @@ pub fn open() -> Jueony {
 }
 
 #[derive(Debug)]
+pub struct PageHidePreview {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    page: u32,
+    target: rhwp_wrap::PageHideTarget,
+    source: Option<(PathBuf, crate::view_preferences::DocumentContentFingerprint)>,
+}
+
+impl PageHidePreview {
+    pub fn page(&self) -> u32 { self.page }
+    pub fn flags(&self) -> crate::PageHideFlags { self.target.flags() }
+}
+
+#[derive(Debug)]
 pub struct BodyPageRemovalPreview {
     owner: Arc<()>,
     version: DocumentVersion,
@@ -422,6 +436,38 @@ impl Jueony {
     /// history entry. The receipt's caret is at the start of the new section.
     pub fn insert_section_break(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.insert_section_break(version, at)
+    }
+
+    /// Captures the supported physical page and its current hide flags.
+    pub fn preview_page_hide(&self, version: DocumentVersion, page: u32) -> Result<PageHidePreview, DocumentError> {
+        let target = self.host.page_hide_target(version, page)?;
+        let source = self.page_hide_source(version)?;
+        Ok(PageHidePreview { owner: self.host_identity(), version, page, target, source })
+    }
+
+    /// Applies one approved page setting as a single history change.
+    pub fn set_page_hide_flags(&mut self, version: DocumentVersion, page: u32,
+        approved: PageHidePreview, flags: crate::PageHideFlags) -> Result<DocumentVersion, DocumentError> {
+        if !Arc::ptr_eq(&approved.owner, &self.identity) || approved.version != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        if approved.page != page {
+            return Err(DocumentError::InvalidRange);
+        }
+        if self.page_hide_source(version)? != approved.source {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.host.set_page_hide_flags(version, page, &approved.target, flags)
+    }
+
+    fn page_hide_source(&self, version: DocumentVersion)
+        -> Result<Option<(PathBuf, crate::view_preferences::DocumentContentFingerprint)>, DocumentError>
+    {
+        match self.view_source(version) {
+            Ok(source) => Ok(Some(source)),
+            Err(FileError::NoFileBinding) => Ok(None),
+            Err(_) => Err(DocumentError::StaleVersion),
+        }
     }
 
     /// Verifies one complete interior body page for explicit removal.

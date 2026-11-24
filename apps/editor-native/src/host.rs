@@ -440,6 +440,17 @@ impl Host {
         self.editing.insert_section_break(document, version, at)
     }
 
+    pub(crate) fn page_hide_target(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+        self.editing.page_hide_target(self.current_document(version)?, page)
+    }
+
+    pub(crate) fn set_page_hide_flags(&mut self, version: DocumentVersion, page: u32,
+        target: &rhwp_wrap::PageHideTarget, flags: crate::PageHideFlags) -> Result<DocumentVersion, DocumentError> {
+        self.current_document(version)?;
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_page_hide_flags(doc, page, target, flags)
+    }
+
     pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
         self.editing.preview_body_page_removal(self.current_document(version)?, page)
     }

@@ -253,15 +253,21 @@ fn complete_table_on_one_page(
 pub(super) fn complete_grid_on_one_page(
     core: &DocumentCore, address: TableAddress, rows: u16, columns: u16, coordinates: &[(u16, u16)],
 ) -> Result<bool, EditDocumentError> {
-    let mut found = false;
+    Ok(complete_grid_page(core, address, rows, columns, coordinates)?.is_some())
+}
+
+pub(super) fn complete_grid_page(
+    core: &DocumentCore, address: TableAddress, rows: u16, columns: u16, coordinates: &[(u16, u16)],
+) -> Result<Option<u32>, EditDocumentError> {
+    let mut found = None;
     for page in 0..core.page_count() {
         let tree = core.build_page_render_tree(page).map_err(|_| EditDocumentError::EditFailed)?;
         let mut fragment = None;
         let result = inspect_table_layout(&tree.root, address, page_rect(tree.root.bbox), rows, columns, coordinates, &mut fragment);
         match result.map(|()| fragment) {
             Ok(None) => (),
-            Ok(Some(_)) if !found => found = true,
-            _ => return Ok(false),
+            Ok(Some(_)) if found.is_none() => found = Some(page),
+            _ => return Ok(None),
         }
     }
     Ok(found)

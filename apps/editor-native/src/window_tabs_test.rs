@@ -1,4 +1,88 @@
 use super::*;
+
+#[test]
+fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, PageLength, Paragraph, ReplaceCellText, TableSpanEdit, TextPosition};
+    on_test_desktop("MergedPrimaryParagraph", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let blank = editor.create_document().unwrap();
+        let paragraph = |index| Paragraph { section: 0, index };
+        let at = |index| TextPosition { paragraph: paragraph(index), byte: 0 };
+        let body = editor.paste_body(blank, at(0), at(0), "\n사이\n").unwrap().version;
+        let created = editor.insert_table_with_width(body, at(0), 2, 2, PageLength(24000)).unwrap();
+        let separator = (1..=3).find(|&index| editor.paragraph(created.version, paragraph(index)) == Ok("사이")).unwrap();
+        let sibling = editor.insert_table_with_width(created.version, at(separator + 1), 1, 1, PageLength(12000)).unwrap();
+        let table = created.table;
+        let cell = |row, column, paragraph| CellParagraph { table, row, column, paragraph };
+        let foreign = CellParagraph { table: sibling.table, ..cell(0, 0, 0) };
+        let mut seed = sibling.version;
+        for (paragraph, replacement) in [(cell(0, 0, 0), "유지"), (cell(0, 1, 0), "원래"), (cell(1, 0, 0), "원래"), (foreign, "원래")] {
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        let seed = editor.edit_table_span(seed, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("input.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            click_table_cell(&window, 0, 0, true);
+            let selected = state.preview.borrow().selected_merged_cell().unwrap();
+            assert_eq!(selected, cell(0, 0, 0));
+            assert!(!state.preview.borrow().cell_has_focus());
+            let target = CellParagraph { paragraph: 1, ..selected };
+            let version = editor.open_file(input.clone()).unwrap();
+            let before = editor.encode_document(version, format).unwrap();
+            let wrong_table = jueony_editor_native::TableAddress { control: table.control + 1, ..table };
+            for (target, original, replacement) in [
+                (cell(0, 1, 1), "원래", "교체"),
+                (cell(0, 0, 2), "원래", "교체"),
+                (cell(1, 0, 0), "원래", "교체"),
+                (foreign, "원래", "교체"),
+                (CellParagraph { table: wrong_table, ..target }, "원래", "교체"),
+                (target, "다름", "교체"),
+                (target, "원래", "원래"),
+                (target, "원래", "다음\n문단"),
+            ] {
+                assert!(editor.replace_merged_primary_paragraph(version, target, original, replacement).is_err());
+                assert_eq!(editor.encode_document(version, format).unwrap(), before);
+            }
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            let applied = editor.replace_merged_primary_paragraph(version, target, "원래", "교체").unwrap();
+            assert_eq!(applied.revision, version.revision + 1);
+            assert_eq!(editor.replace_merged_primary_paragraph(version, target, "원래", "교체"), Err(DocumentError::StaleVersion));
+            let undone = editor.undo(applied).unwrap();
+            assert_eq!(editor.encode_document(undone, format).unwrap(), before);
+            assert_eq!(editor.undo(undone), Err(DocumentError::HistoryUnavailable));
+            let redone = editor.redo(undone).unwrap();
+            let output = scratch.path().join(format!("output.{ext}"));
+            editor.save_new_file(redone, output.clone()).unwrap();
+            let reopened = editor.open_file(output.clone()).unwrap();
+            assert_eq!(editor.cell_paragraph(reopened, cell(1, 0, 0)), Ok("원래"));
+            assert_eq!(editor.cell_paragraph(reopened, foreign), Ok("원래"));
+            assert_eq!(editor.paragraph(reopened, paragraph(separator)), Ok("사이"));
+            state.open_document_path(hwnd, output);
+            let preview = state.preview.borrow();
+            let page = preview.page().unwrap();
+            let bounds = page.merged_cells[0].bounds;
+            let lines: Vec<_> = page.text.iter().filter(|run| {
+                let center = run.bounds.y + run.bounds.height / 2.0;
+                (bounds.y..bounds.y + bounds.height).contains(&center)
+                    && (bounds.x..bounds.x + bounds.width).contains(&run.bounds.x)
+            }).map(|run| run.text.as_str()).collect();
+            assert_eq!(lines, ["유지", "교체"]);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}
 #[path = "window_agent_review_test.rs"]
 mod window_agent_review_test;
 #[path = "window_table_caption_test.rs"]

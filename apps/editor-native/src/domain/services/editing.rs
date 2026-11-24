@@ -1230,6 +1230,19 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.hit_test_cell(&document.document, page_index, x, y)
     }
 
+    pub(crate) fn replace_merged_primary_paragraph(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| {
+            engine.replace_merged_primary_paragraph(document, target, original, replacement)
+        })?;
+        Ok(version)
+    }
+
     pub(crate) fn replace_cell_text(
         &self,
         document: &mut EngineDocument<E>,

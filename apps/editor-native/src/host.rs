@@ -926,6 +926,13 @@ impl Host {
         self.editing.replace_all_cell_text(doc, version, needle, replacement)
     }
 
+    pub(crate) fn replace_merged_primary_paragraph(
+        &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.replace_merged_primary_paragraph(document, version, target, original, replacement)
+    }
+
     pub(crate) fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&request.version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.replace_cell_text(doc, request)

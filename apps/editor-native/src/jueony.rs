@@ -868,6 +868,13 @@ impl Jueony {
         self.host.replace_all_cell_text(version, needle, replacement)
     }
 
+    /// Replaces exactly one paragraph in a verified horizontal merged primary cell.
+    pub fn replace_merged_primary_paragraph(
+        &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_merged_primary_paragraph(version, target, original, replacement)
+    }
+
     pub fn replace_cell_text(&mut self, request: ReplaceCellText<'_>) -> Result<CellEditReceipt, DocumentError> {
         self.host.replace_cell_text(request)
     }

@@ -49,9 +49,11 @@ impl NativeSources {
         if query.trim().is_empty() || query.len() > MAX_QUERY_BYTES {
             return Err(ReferenceError::InvalidQuery.to_string());
         }
-        self.check_scope(store)?;
-        for source in &mut self.slots {
-            let bytes = reader(store, self.workspace, self.folder, &source.path).ok();
+        for position in 0..self.slots.len() {
+            self.check_scope(store)?;
+            let bytes = reader(store, self.workspace, self.folder, &self.slots[position].path).ok();
+            self.check_scope(store)?;
+            let source = &mut self.slots[position];
             let digest = bytes.as_ref().map(|bytes| Sha256::digest(bytes).into());
             if digest == source.digest {
                 continue;
@@ -594,5 +596,49 @@ mod tests {
         assert_eq!(reopened.preview(&mut store, &reader, &current[0]).unwrap(), "재추가 30");
         assert_eq!(store.state().revision(), revision);
         assert_eq!(std::fs::read(stable).unwrap(), stable_bytes);
+    }
+
+    #[test]
+    fn linked_refresh_stops_after_a_read_switches_the_active_workspace() {
+        let scratch = tempfile::tempdir().unwrap();
+        let linked = scratch.path().join("linked");
+        std::fs::create_dir(&linked).unwrap();
+        let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+        let WorkspaceChange::WorkspaceCreated(other) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap()
+        else { panic!("workspace") };
+        let WorkspaceChange::WorkspaceCreated(workspace) =
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "선택 업무" }).unwrap()
+        else { panic!("workspace") };
+        let folder = store.attach_folder(workspace, &linked).unwrap();
+        for name in ["first.hwp", "second.hwpx", "excluded.hwp"] {
+            write(&linked.join(name), "합성 근거 이전 값");
+        }
+        let paths = ["first.hwp", "second.hwpx"].map(|name| FolderRelativePath::parse(Path::new(name)).unwrap());
+        let mut sources = NativeSources::new(&store, workspace, store.state().revision(), folder, paths.to_vec()).unwrap();
+        let opened = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            assert!(paths.contains(path));
+            store.read_linked_document(owner, root, path)
+        };
+        let original = sources.search(&mut store, &opened, "합성 근거", false).unwrap().citations;
+        assert_eq!(original.len(), 2);
+        write(&linked.join("first.hwp"), "합성 근거 새 값");
+        let reads = Cell::new(0);
+        let competing = RefCell::new(WorkspaceStore::open(scratch.path()).unwrap());
+        let interrupted = |store: &WorkspaceStore, owner, root, path: &FolderRelativePath| {
+            reads.set(reads.get() + 1);
+            let result = opened(store, owner, root, path);
+            if reads.get() == 1 {
+                competing.borrow_mut().apply(WorkspaceCommand::SwitchWorkspace { workspace: other }).unwrap();
+            }
+            result
+        };
+        assert!(sources.search(&mut store, &interrupted, "합성 근거", false).is_err());
+        assert_eq!(reads.get(), 1);
+        assert_eq!(store.state().active_workspace(), Some(other));
+        assert!(sources.preview(&mut store, &interrupted, &original[0]).is_err());
+        assert_eq!(reads.get(), 1);
+        assert_eq!(sources.read(&original[0]).unwrap().0, "first.hwp");
+        assert_eq!(sources.read(&original[1]).unwrap().0, "second.hwpx");
     }
 }

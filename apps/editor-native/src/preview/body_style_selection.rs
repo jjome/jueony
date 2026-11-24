@@ -119,6 +119,14 @@ impl Preview {
         keys.claims(&self.editor, self.version, digit)
     }
 
+    pub(crate) fn restore_user_style_shortcuts(
+        &self, store: &mut WorkspaceStore, slots: &[Option<StyleChoice>; 10],
+    ) -> Result<UserStyleShortcuts, ShortcutError> {
+        let mut keys = UserStyleShortcuts::capture(&self.editor, store, self.version)?;
+        keys.restore_slots(&self.editor, store, self.version, slots)?;
+        Ok(keys)
+    }
+
     pub(crate) fn user_style_configuration(
         &self, current: Option<&UserStyleShortcuts>, store: &mut WorkspaceStore, digit: u8,
     ) -> Result<(UserStyleShortcuts, Option<StyleChoice>, Vec<StyleChoice>, bool), ShortcutError> {

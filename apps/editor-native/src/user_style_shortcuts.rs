@@ -1,4 +1,4 @@
-//! Session-scoped user paragraph-style number assignments. The host chooses
+//! User paragraph-style number assignments. The host chooses
 //! how to present or confirm a number action before calling this model.
 
 use std::{path::PathBuf, sync::Arc};
@@ -9,6 +9,7 @@ use crate::{
     workspaces::{WorkspaceId, WorkspaceStore},
 };
 
+#[cfg_attr(windows, derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StyleChoice {
     pub id: u8,
@@ -47,6 +48,28 @@ pub struct UserStyleShortcuts {
 }
 
 impl UserStyleShortcuts {
+    #[cfg(windows)]
+    pub fn saved_slots(&self) -> [Option<StyleChoice>; 10] {
+        self.slots.clone()
+    }
+
+    #[cfg(windows)]
+    pub fn restore_slots(
+        &mut self, editor: &Jueony, store: &mut WorkspaceStore, version: DocumentVersion,
+        slots: &[Option<StyleChoice>; 10],
+    ) -> Result<(), ShortcutError> {
+        let catalog = self.checked_catalog(editor, store, version)?;
+        let mut assigned = [false; 256];
+        for style in slots.iter().flatten() {
+            validate_style(&catalog, style)?;
+            if std::mem::replace(&mut assigned[usize::from(style.id)], true) {
+                return Err(ShortcutError::AlreadyAssigned);
+            }
+        }
+        self.slots = slots.clone();
+        Ok(())
+    }
+
     pub fn capture(
         editor: &Jueony, store: &mut WorkspaceStore, version: DocumentVersion,
     ) -> Result<Self, ShortcutError> {

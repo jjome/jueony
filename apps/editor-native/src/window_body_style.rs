@@ -4,6 +4,7 @@ use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, POINT, WindowState};
 use jueony_editor_native::{user_style_shortcuts::{AssignmentChange, ShortcutError, UserStyleShortcuts}, workspaces::WorkspaceStore};
+use jueony_editor_native::view_preferences::{DocumentContentFingerprint, ViewPreferencesStore, style_shortcuts::StyleShortcutSnapshot};
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 thread_local! {
@@ -28,6 +29,38 @@ impl super::WindowState {
             self.run_body_format_shortcut(hwnd, |preview| {
                 let digit = (key.0 - usize::from(b'0')) as u8;
                 let mut keys = self.user_style_shortcuts.borrow_mut();
+                let claimed = keys.as_ref().filter(|keys| preview.user_style_claims(keys, digit));
+                if let Some(mut store) = self.user_style_workspace() {
+                    match self.saved_user_style_scope(preview, &mut store, false) {
+                        Ok(Some(scope)) => {
+                            if scope.snapshot.as_ref().is_some_and(|saved| {
+                                saved.claims(digit) && saved.slots(&scope.content).is_none()
+                            }) {
+                                return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
+                            }
+                            if let Some(claimed) = claimed {
+                                if scope.snapshot.as_ref().and_then(|saved| saved.slots(&scope.content))
+                                    != Some(&claimed.saved_slots())
+                                {
+                                    return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
+                                }
+                            } else {
+                                match scope.restore(preview, &mut store) {
+                                    Ok(Some(restored)) if preview.user_style_claims(&restored, digit) => {
+                                        *keys = Some(restored);
+                                    }
+                                    Ok(_) => {}
+                                    Err(message) => return preview.show_notice(message),
+                                }
+                            }
+                        }
+                        Ok(None) if claimed.is_some() && preview.file_path().is_some() && preview.dirty_version().is_none() => {
+                            return preview.show_notice(user_style_error(ShortcutError::ScopeChanged));
+                        }
+                        Ok(None) => {}
+                        Err(message) => return preview.show_notice(message),
+                    }
+                }
                 if let Some(keys) = keys.as_mut().filter(|keys| preview.user_style_claims(keys, digit)) {
                     let result = self.user_style_workspace().ok_or(ShortcutError::WorkspaceUnavailable)
                         .and_then(|mut store| preview.apply_user_style_shortcut(keys, &mut store, digit));
@@ -46,6 +79,29 @@ impl super::WindowState {
 }
 
 const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
+const STYLE_PROFILE_ERROR: &str = "프로필의 사용자 스타일 번호 배정을 읽거나 저장할 수 없습니다.";
+
+struct SavedStyleScope {
+    store: ViewPreferencesStore,
+    workspace: jueony_editor_native::workspaces::WorkspaceId,
+    path: std::path::PathBuf,
+    content: DocumentContentFingerprint,
+    snapshot: Option<StyleShortcutSnapshot>,
+}
+
+impl SavedStyleScope {
+    fn restore(&self, preview: &crate::preview::Preview, workspace: &mut WorkspaceStore)
+        -> Result<Option<UserStyleShortcuts>, &'static str>
+    {
+        let restored = self.snapshot.as_ref().and_then(|saved| saved.slots(&self.content))
+            .map(|slots| preview.restore_user_style_shortcuts(workspace, slots).map_err(user_style_error))
+            .transpose()?;
+        if workspace.state().active_workspace() != Some(self.workspace) {
+            return Err(user_style_error(ShortcutError::ScopeChanged));
+        }
+        Ok(restored)
+    }
+}
 
 fn user_style_error(error: ShortcutError) -> &'static str {
     match error {
@@ -67,6 +123,36 @@ fn style_menu_position() -> Result<POINT, &'static str> {
 }
 
 impl WindowState {
+    fn saved_user_style_scope(
+        &self, preview: &crate::preview::Preview, workspace: &mut WorkspaceStore, for_save: bool,
+    ) -> Result<Option<SavedStyleScope>, &'static str> {
+        let Some(file) = preview.file_path() else { return Ok(None) };
+        if preview.dirty_version().is_some() {
+            return Ok(None);
+        }
+        workspace.refresh().map_err(|_| STYLE_PROFILE_ERROR)?;
+        let Some(id) = workspace.state().active_workspace() else { return Ok(None) };
+        let profile = self.view_profile.borrow();
+        let profile = profile.as_ref().ok_or(STYLE_PROFILE_ERROR)?;
+        let directory = if for_save {
+            profile.ensure().map_err(|_| STYLE_PROFILE_ERROR)?
+        } else {
+            let Some(directory) = profile.existing().map_err(|_| STYLE_PROFILE_ERROR)? else { return Ok(None) };
+            directory
+        };
+        let path = file.canonicalize().map_err(|_| STYLE_PROFILE_ERROR)?;
+        let store = ViewPreferencesStore::open_document(&directory, id, &path).map_err(|_| STYLE_PROFILE_ERROR)?;
+        let snapshot = store.load_style_shortcuts().map_err(|_| STYLE_PROFILE_ERROR)?;
+        if snapshot.is_none() && !for_save {
+            return Ok(None);
+        }
+        let (bound_path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
+        if bound_path != path {
+            return Err(STYLE_PROFILE_ERROR);
+        }
+        Ok(Some(SavedStyleScope { store, workspace: id, path, content, snapshot }))
+    }
+
     fn user_style_workspace(&self) -> Option<WorkspaceStore> {
         let profile = self.view_profile.borrow();
         let directory = profile.as_ref()?.with_area(super::ProfileArea::Workspaces).existing().ok()??;
@@ -109,16 +195,19 @@ impl WindowState {
         }
         let digit = digit - b'0';
         let stale = "문서 또는 활성 업무가 변경되었습니다.";
-        let (mut keys, old, choices, replaces_scope, document) = {
+        let (mut keys, old, choices, replaces_scope, document, saved_scope) = {
             let preview = self.preview.borrow();
             if !self.formatting_target_matches(&preview, scope) { return Err(stale) }
+            let saved_scope = self.saved_user_style_scope(&preview, store, true)?;
+            let restored = saved_scope.as_ref().map(|saved| saved.restore(&preview, store)).transpose()?.flatten();
+            let current = self.user_style_shortcuts.borrow();
             let (keys, old, choices, replaces_scope) = preview.user_style_configuration(
-                self.user_style_shortcuts.borrow().as_ref(), store, digit,
+                if saved_scope.is_some() { restored.as_ref() } else { current.as_ref() }, store, digit,
             ).map_err(user_style_error)?;
             let document = preview.file_path().map_or_else(
                 || "제목 없는 현재 문서".into(), |path| path.display().to_string(),
             );
-            (keys, old, choices, replaces_scope, document)
+            (keys, old, choices, replaces_scope, document, saved_scope)
         };
         let workspace = store.state().active_workspace().and_then(|id| store.state().workspace(id))
             .ok_or(stale)?.name().to_owned();
@@ -133,7 +222,8 @@ impl WindowState {
         let old_name = old.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
         let new_name = replacement.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
         let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
-        let question = format!("업무: {workspace}\n문서: {document}\nCtrl+{digit}: {old_name} → {new_name}{reset}\n이번 세션에 적용할까요?");
+        let lifetime = if saved_scope.is_some() { "이 문서의 현재 저장본에 배정을 저장할까요?" } else { "이번 세션에 적용할까요?" };
+        let question = format!("업무: {workspace}\n문서: {document}\nCtrl+{digit}: {old_name} → {new_name}{reset}\n{lifetime}");
         let question: Vec<_> = question.encode_utf16().chain([0]).collect();
         if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
             return Ok(None);
@@ -147,6 +237,16 @@ impl WindowState {
         preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
             digit, expected: old.map(|choice| choice.id), replacement,
         }).map_err(user_style_error)?;
+        if let Some(saved) = saved_scope {
+            let (path, content) = preview.view_source().map_err(|_| STYLE_PROFILE_ERROR)?;
+            if path != saved.path || content != saved.content
+                || store.state().active_workspace() != Some(saved.workspace)
+            {
+                return Err(stale);
+            }
+            saved.store.save_style_shortcuts(saved.snapshot.as_ref(), content, keys.saved_slots())
+                .map_err(|_| STYLE_PROFILE_ERROR)?;
+        }
         Ok(Some(keys))
     }
 
@@ -466,6 +566,47 @@ mod tests {
     use crate::selection::Direction;
 
     #[test]
+    fn n013_native_restart_child() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+
+        if std::env::var_os("JUEONY_N013_RESTART_ROOT").is_none() { return }
+        on_test_desktop("N013Restart", |_| {
+            let root = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_ROOT").unwrap());
+            let source = std::path::PathBuf::from(std::env::var_os("JUEONY_N013_RESTART_SOURCE").unwrap());
+            let expected: u8 = std::env::var("JUEONY_N013_RESTART_STYLE").unwrap().parse().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(&root, ProfileArea::ViewPreferences).unwrap();
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            window.draw_initial_frame().unwrap();
+            state.load_view_profile(profile);
+            state.open_document_path(hwnd, source.clone());
+            let scratch = tempfile::tempdir_in(root).unwrap();
+            let extension = source.extension().unwrap();
+            let output = scratch.path().join("restart").with_extension(extension);
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let mut reader = jueony_editor_native::open();
+            let before = state.preview.borrow().page_with_version().unwrap().0;
+            shortcut(state, hwnd, u16::from(b'2'), true, false);
+            if expected == 0 {
+                assert_eq!(state.preview.borrow().page_with_version().unwrap().0, before);
+                assert!(state.preview.borrow().notice().unwrap().contains("만료"));
+            }
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = reader.open_file(output).unwrap();
+            assert_eq!(reader.paragraph_style(saved, paragraph), Ok(expected));
+            assert_eq!(reader.paragraph(saved, paragraph), Ok("합성🙂 원문"));
+            send_command(hwnd, MenuCommand::Undo);
+            let output = scratch.path().join("undo").with_extension(extension);
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = reader.open_file(output).unwrap();
+            assert_eq!(reader.paragraph_style(saved, paragraph), Ok(0));
+        });
+    }
+
+    #[test]
     fn n013_native_user_style_digits_require_confirmation_and_preserve_scope() {
         use crate::profile_directory::{ProfileArea, ProfileDirectory};
         use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
@@ -525,7 +666,7 @@ mod tests {
             let mut editor = jueony_editor_native::open();
             let paragraph = Paragraph { section: 0, index: 0 };
             let initial = editor.create_document().unwrap();
-            let (initial, _) = editor.create_paragraph_style(initial, 0, "N013 먼저 등록한 서식").unwrap();
+            let (initial, earlier) = editor.create_paragraph_style(initial, 0, "N013 먼저 등록한 서식").unwrap();
             let (initial, user) = editor.create_paragraph_style(initial, 0, "N013 기업 서식").unwrap();
             let initial = editor.replace_text(ReplaceText {
                 version: initial, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성🙂 원문",
@@ -546,6 +687,17 @@ mod tests {
                 let input = scratch.path().join(format!("source.{ext}"));
                 let bytes = editor.encode_document(initial, format).unwrap();
                 std::fs::write(&input, &bytes).unwrap();
+                let restart = |scenario: &str, expected: u8| {
+                    let child = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["n013_native_restart_child", "--nocapture"])
+                        .env("JUEONY_N013_RESTART_ROOT", scratch.path())
+                        .env("JUEONY_N013_RESTART_SOURCE", &input)
+                        .env("JUEONY_N013_RESTART_STYLE", expected.to_string())
+                        .output().unwrap();
+                    assert!(child.status.success() && String::from_utf8_lossy(&child.stdout).contains("1 passed"),
+                        "{}\n{}", String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr));
+                    println!("N013 {ext} separate process: {scenario}");
+                };
                 state.open_document_path(hwnd, input.clone());
                 let read = |label, expected| {
                     let path = scratch.path().join(format!("{label}.{ext}"));
@@ -562,9 +714,11 @@ mod tests {
                 read("default", default);
                 send_command(hwnd, MenuCommand::Undo);
                 read("default-undo", 0);
+                state.open_document_path(hwnd, input.clone());
 
                 choose(2, 3, true);
                 choose(2, 2, true);
+                restart("confirmed style and Undo", user);
                 choose(3, 2, true);
                 assert!(state.preview.borrow().notice().unwrap().contains("이미 다른 번호"));
                 press(2);
@@ -580,13 +734,29 @@ mod tests {
 
                 choose(2, 2, true);
                 store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+                restart("other workspace uses default and Undo", default);
                 press(2);
                 assert_eq!(version(), undone);
                 choose(2, 2, true);
                 choose(2, 1, true);
                 press(2);
                 read("cleared", default);
-                assert_eq!(std::fs::read(input).unwrap(), bytes);
+                assert_eq!(std::fs::read(&input).unwrap(), bytes);
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                let mut different = jueony_editor_native::open();
+                let revised = different.open_document(&bytes).unwrap();
+                let next = if different.next_paragraph_style(revised, user) == Ok(Some(earlier)) { user } else { earlier };
+                let revised = different.set_next_paragraph_style(revised, user, next).unwrap();
+                assert_eq!(different.next_paragraph_style(revised, user), Ok(Some(next)));
+                let changed = different.encode_document(revised, format).unwrap();
+                let mut reopened = jueony_editor_native::open();
+                let reopened_version = reopened.open_document(&changed).unwrap();
+                assert_eq!(reopened.paragraph_style_declarations(reopened_version),
+                    editor.paragraph_style_declarations(initial));
+                assert_eq!(reopened.next_paragraph_style(reopened_version, user), Ok(Some(next)));
+                std::fs::write(&input, &changed).unwrap();
+                restart("same name and ID with changed definition is rejected", 0);
+                assert_eq!(std::fs::read(&input).unwrap(), changed);
             }
         });
     }

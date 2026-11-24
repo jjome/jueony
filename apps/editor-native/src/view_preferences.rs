@@ -867,6 +867,9 @@ pub mod recent_fonts;
 #[path = "view_preferences_representative_fonts.rs"]
 pub mod representative_fonts;
 
+#[path = "view_preferences_style_shortcuts.rs"]
+pub mod style_shortcuts;
+
 #[path = "footnote_view.rs"]
 pub mod footnote_view;
 #[path = "input_field_view.rs"]

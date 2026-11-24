@@ -1,5 +1,5 @@
 use sha2::{Digest, Sha256};
-use std::{fs, io::{self, Read, Write}, path::{Path, PathBuf}};
+use std::{fs, io::{self, Read, Seek, Write}, path::{Path, PathBuf}};
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
@@ -114,11 +114,26 @@ fn validate_write_size(size: u64) -> io::Result<()> {
     Ok(())
 }
 
-fn stage_write(path: &Path, bytes: &[u8]) -> io::Result<(tempfile::NamedTempFile, EntryIdentity)> {
+fn stage_write(
+    path: &Path, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+) -> io::Result<(tempfile::NamedTempFile, EntryIdentity)> {
     let parent = path.parent().ok_or_else(|| invalid("저장 폴더가 없습니다."))?;
     let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-    staged.write_all(bytes)?;
+    write(staged.as_file_mut(), bytes)?;
     staged.as_file().sync_all()?;
+    let file = staged.as_file_mut();
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Err(invalid("임시 저장 파일의 크기가 올바르지 않습니다."));
+    }
+    file.rewind()?;
+    let mut buffer = [0; 8192];
+    for expected in bytes.chunks(buffer.len()) {
+        let observed = &mut buffer[..expected.len()];
+        file.read_exact(observed)?;
+        if observed != expected {
+            return Err(invalid("임시 저장 파일의 내용이 올바르지 않습니다."));
+        }
+    }
     let identity = entry_identity(staged.as_file())?;
     Ok((staged, identity))
 }
@@ -140,7 +155,7 @@ pub fn write_new_output(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "출력 파일의 절대 경로를 선택해 주세요."));
     }
     validate_write_size(bytes.len() as u64)?;
-    let (staged, identity) = stage_write(path, bytes)?;
+    let (staged, identity) = stage_write(path, bytes, Write::write_all)?;
     staged.persist_noclobber(path).map_err(|error| error.error)?;
     verify_written_bytes(identity, bytes, read_optional(path))
 }
@@ -229,10 +244,16 @@ impl DocumentFile {
     }
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.write_with(bytes, Write::write_all)
+    }
+
+    fn write_with(
+        &mut self, bytes: &[u8], write: impl FnOnce(&mut fs::File, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         validate_write_size(bytes.len() as u64)?;
         let actual = read_optional(&self.path)?.as_ref().map(FileContents::fingerprint);
         if actual != self.fingerprint { return Err(io::Error::other(BoundDocumentSourceConflict::Changed)); }
-        let (staged, written_identity) = stage_write(&self.path, bytes)?;
+        let (staged, written_identity) = stage_write(&self.path, bytes, write)?;
         // 새 파일은 다른 프로세스가 먼저 만들었을 때 덮어쓰지 않는다.
         if self.fingerprint.is_none() {
             staged.persist_noclobber(&self.path).map_err(|e| e.error)?;
@@ -317,6 +338,34 @@ mod tests {
         assert!(!error.get_ref().is_some_and(|cause| cause.is::<BoundDocumentSourceConflict>()));
         drop(lock);
         assert_eq!(file.read_bound().unwrap(), b"original");
+    }
+
+    #[test]
+    fn partial_or_corrupt_staging_leaves_the_bound_file_and_baseline_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("bound.hwp");
+        fs::write(&path, b"original").unwrap();
+        let mut bound = DocumentFile::open(path.clone()).unwrap();
+        let expected = b"replacement";
+        let before = bound.fingerprint;
+        for fault in 0..3 {
+            let result = bound.write_with(expected, |staged, bytes| {
+                match fault {
+                    0 => {
+                        staged.write_all(&bytes[..3])?;
+                        Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                    }
+                    1 => staged.write_all(&bytes[..3]),
+                    _ => staged.write_all(b"corruptxxxx"),
+                }
+            });
+            assert!(result.is_err());
+            assert!(bound.fingerprint == before);
+            assert_eq!(fs::read(&path).unwrap(), b"original");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        bound.write(expected).unwrap();
+        assert_eq!(bound.read_bound().unwrap(), expected);
     }
 
     #[test]

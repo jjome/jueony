@@ -876,9 +876,32 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an interactive Windows desktop"]
+    #[cfg(feature = "native-isolated-desktop-tests")]
     fn modal_folder_browser_attaches_browses_and_confirms_detach_by_root_id() {
+        run_workspace_desktop_probe("modal_folder_browser_attaches_browses_and_confirms_detach_by_root_id", verify_folder_browser);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn verify_folder_browser() {
         use std::fs;
+        const REOPEN: &str = "JUEONY_G007_REOPEN";
+        if let Some(profile) = std::env::var_os(REOPEN) {
+            let mut store = WorkspaceStore::open(Path::new(&profile)).unwrap();
+            let active = store.state().active_workspace().unwrap();
+            let separate = store.state().workspaces().iter().find(|workspace| workspace.id() != active).unwrap().id();
+            for (workspace, roots) in [(active, 2), (separate, 1)] {
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                let driver = Driver {
+                    exercise: if roots == 2 { drive_two_inline_roots } else { drive_one_inline_root },
+                    attempts: Cell::new(0), result: RefCell::new(None),
+                };
+                let owner = Owner::new(&driver).unwrap();
+                assert_ne!(unsafe { SetTimer(Some(owner.0), 1, 30, Some(drive)) }, 0);
+                show_workspace_dialog(owner.0, &mut store).unwrap();
+                driver.result.borrow_mut().take().unwrap().unwrap();
+            }
+            return;
+        }
 
         let scratch = tempfile::tempdir().unwrap();
         let alpha = scratch.path().join("원본 한");
@@ -892,7 +915,10 @@ mod tests {
             fs::create_dir(path).unwrap();
         }
         fs::write(alpha.join("하위/한글.txt"), b"nested contents").unwrap();
-        fs::write(beta.join("둘.txt"), b"second source").unwrap();
+        fs::create_dir_all(beta.join("하위/깊이")).unwrap();
+        fs::create_dir(beta.join("형제")).unwrap();
+        fs::write(beta.join("하위/깊이/한글.txt"), b"second source").unwrap();
+        fs::write(beta.join("형제/한글.txt"), b"sibling source").unwrap();
         fs::write(missing.join("이동.txt"), b"moved source").unwrap();
         fs::write(other.join("다른.txt"), b"separate source").unwrap();
 
@@ -934,8 +960,14 @@ mod tests {
         let active_roots = reopened.state().workspace(active).unwrap().linked_folders();
         assert_eq!(active_roots.iter().map(|folder| folder.id()).collect::<Vec<_>>(), [first, second]);
         assert_eq!(reopened.state().workspace(separate).unwrap().linked_folders().len(), 1);
+        let restarted = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workspace_dialog::tests::modal_folder_browser_attaches_browses_and_confirms_detach_by_root_id"])
+            .env(REOPEN, &session).output().unwrap();
+        assert!(restarted.status.success(), "{}{}", String::from_utf8_lossy(&restarted.stdout),
+            String::from_utf8_lossy(&restarted.stderr));
         assert_eq!(fs::read(alpha.join("하위/한글.txt")).unwrap(), b"nested contents");
-        assert_eq!(fs::read(beta.join("둘.txt")).unwrap(), b"second source");
+        assert_eq!(fs::read(beta.join("하위/깊이/한글.txt")).unwrap(), b"second source");
+        assert_eq!(fs::read(beta.join("형제/한글.txt")).unwrap(), b"sibling source");
         assert_eq!(fs::read(moved.join("이동.txt")).unwrap(), b"moved source");
         assert_eq!(fs::read(other.join("다른.txt")).unwrap(), b"separate source");
     }
@@ -962,14 +994,19 @@ mod tests {
     #[cfg(feature = "native-isolated-desktop-tests")]
     #[test]
     fn workspace_folder_split_preserves_native_lists_and_sources() {
+        run_workspace_desktop_probe("workspace_folder_split_preserves_native_lists_and_sources", verify_folder_split);
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn run_workspace_desktop_probe(test: &str, verify: fn()) {
         use windows::{Win32::Foundation::HANDLE, core::BOOL};
         use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
         use std::ffi::c_void;
 
-        const CHILD: &str = "JUEONY_G014_DESKTOP_CHILD";
+        const CHILD: &str = "JUEONY_WORKSPACE_DESKTOP_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "workspace_dialog::tests::workspace_folder_split_preserves_native_lists_and_sources"])
+                .args(["--exact", &format!("workspace_dialog::tests::{test}")])
                 .env(CHILD, "1")
                 .output().unwrap();
             assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout),
@@ -993,11 +1030,12 @@ mod tests {
         assert!(!desktop.is_invalid(), "{}", Error::from_thread());
         assert!(unsafe { SetThreadDesktop(desktop) }.as_bool(), "{}", Error::from_thread());
         let dpi = unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        let outcome = std::panic::catch_unwind(verify_folder_split);
+        let outcome = std::panic::catch_unwind(verify);
         unsafe { SetThreadDpiAwarenessContext(dpi) };
-        assert!(unsafe { SetThreadDesktop(original) }.as_bool(), "{}", Error::from_thread());
-        if !unsafe { CloseDesktop(desktop) }.as_bool() {
-            // User32 can retain the desktop until this dedicated test process exits.
+        // User32 can retain the desktop until this dedicated test process exits.
+        if !unsafe { SetThreadDesktop(original) }.as_bool()
+            || !unsafe { CloseDesktop(desktop) }.as_bool()
+        {
             let error = Error::from_thread();
             assert_eq!(error.code().0 as u32, 0x8007_00AA, "{error}");
         }
@@ -1229,6 +1267,24 @@ mod tests {
         expect(THREADS, 0, 2, "첫 채팅 · 현재")
     }
 
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_two_inline_roots(dialog: HWND) -> Result<(), String> {
+        expect_inline_roots(dialog, 2)
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn drive_one_inline_root(dialog: HWND) -> Result<(), String> {
+        expect_inline_roots(dialog, 1)
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    fn expect_inline_roots(dialog: HWND, expected: isize) -> Result<(), String> {
+        let folders = control(dialog, INLINE_FOLDERS).map_err(|error| error.to_string())?;
+        let count = unsafe { SendMessageW(folders, LB_GETCOUNT, None, None) }.0;
+        (count == expected).then_some(()).ok_or_else(|| format!("Expected {expected} linked roots, found {count}."))
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
     fn drive_folders(dialog: HWND) -> Result<(), String> {
         let command = |id, code: u32| {
             let word = usize::from(id) | ((code as usize) << 16);
@@ -1277,7 +1333,20 @@ mod tests {
         command(ATTACH_ROOT, 0);
         expect_status("폴더를 연결했습니다.")?;
         expect_count(ROOTS, 3)?;
-        check_list(dialog, FOLDER_ENTRIES, 0, 1, "둘.txt")?;
+        check_list(dialog, FOLDER_ENTRIES, 0, 2, "폴더 · 하위")?;
+        command(OPEN_CHILD, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 깊이")?;
+        command(OPEN_CHILD, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "한글.txt")?;
+        command(ROOT_FOLDER, 0);
+        let entries = control(dialog, FOLDER_ENTRIES).map_err(|error| error.to_string())?;
+        unsafe { SendMessageW(entries, LB_SETCURSEL, Some(WPARAM(1)), None) };
+        check_list(dialog, FOLDER_ENTRIES, 1, 2, "폴더 · 형제")?;
+        command(OPEN_CHILD, 0);
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "한글.txt")?;
+        root_select(0)?;
+        check_list(dialog, FOLDER_ENTRIES, 0, 1, "폴더 · 하위")?;
+        root_select(2)?;
         command(DETACH_ROOT, 0);
         expect_status("유지했습니다.")?;
         expect_count(ROOTS, 3)?;

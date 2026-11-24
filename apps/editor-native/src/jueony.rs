@@ -866,6 +866,13 @@ impl Jueony {
         self.host.delete_table_strip(version, cell, by_row)
     }
 
+    /// Splits the supported HWPX table as one history entry and returns the rear table address.
+    pub fn split_table_at_row(
+        &mut self, version: DocumentVersion, table: TableAddress, row: u16,
+    ) -> Result<(DocumentVersion, TableAddress), DocumentError> {
+        self.host.split_table_at_row(version, table, row)
+    }
+
     pub fn insert_table_row(
         &mut self,
         version: DocumentVersion,

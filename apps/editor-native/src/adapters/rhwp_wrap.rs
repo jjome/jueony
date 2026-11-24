@@ -740,6 +740,10 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn split_table_at_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableAddress, DocumentError> {
+        document.split_table_at_row(engine_table(table), row).map(app_table).map_err(edit_error)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;
         let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {

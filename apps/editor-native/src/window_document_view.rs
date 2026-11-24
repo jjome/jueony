@@ -1,4 +1,5 @@
 use jueony_editor_native::view_preferences::{DocumentViewState, VersionedViewPreferences, ViewPreferencesStore};
+use jueony_editor_native::DocumentFormat;
 
 use super::*;
 
@@ -10,7 +11,30 @@ pub(super) struct DocumentViewBinding {
     workspace: WorkspaceId,
 }
 
+pub(super) enum FileSaveOutcome {
+    Unchanged,
+    Written,
+}
+
+pub(super) struct DocumentFileSession<'a> {
+    preview: &'a RefCell<Preview>,
+    view: &'a Cell<View>,
+    startup_view: &'a Cell<View>,
+    profile: &'a RefCell<Option<ProfileDirectory>>,
+    binding: &'a RefCell<Option<DocumentViewBinding>>,
+}
+
 impl WindowState {
+    pub(super) fn document_file_session(&self) -> DocumentFileSession<'_> {
+        DocumentFileSession {
+            preview: &self.preview,
+            view: &self.view,
+            startup_view: &self.startup_view,
+            profile: &self.view_profile,
+            binding: &self.document_view,
+        }
+    }
+
     pub(super) fn restored_story_selection(
         &self, owner: jueony_editor_native::HeaderFooterAddress,
     ) -> Option<jueony_editor_native::view_preferences::RestoredHeaderFooterSelection> {
@@ -39,7 +63,53 @@ impl WindowState {
     pub(super) fn open_document_view(
         &self, hwnd: HWND, preview: &mut Preview, restore: bool, workspace: Option<WorkspaceId>,
     ) -> Option<(DocumentViewBinding, View)> {
-        let profile = self.view_profile.borrow();
+        self.document_file_session().open_view(preview, restore, workspace, self.document_viewport(hwnd))
+    }
+
+    pub(super) fn persist_document_view(&self) {
+        self.document_file_session().persist_view();
+    }
+
+    pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
+        let size = client_size(hwnd)?;
+        let scale = 96.0 / dpi(hwnd) as f32;
+        let height = size.height.checked_sub(self.tab_height.get())?;
+        Some((size.width as f32 * scale, height as f32 * scale))
+    }
+}
+
+impl DocumentFileSession<'_> {
+    pub(super) fn open(&self, path: PathBuf, viewport: Option<(f32, f32)>) -> std::result::Result<(), FileError> {
+        self.persist_view();
+        self.preview.borrow_mut().open_file(path)?;
+        self.replace_view(true, viewport);
+        Ok(())
+    }
+
+    pub(super) fn save_dialog_format(&self, new_path: bool) -> Option<DocumentFormat> {
+        let preview = self.preview.borrow();
+        (new_path || preview.file_path().is_none()).then(|| preview.preferred_format())
+    }
+
+    pub(super) fn save(&self, new_path: Option<PathBuf>) -> std::result::Result<FileSaveOutcome, FileError> {
+        if let Some(path) = new_path {
+            self.persist_view();
+            self.preview.borrow_mut().save_new_file(path)?;
+            self.replace_view(false, None);
+        } else if self.preview.borrow().has_unsaved_changes() {
+            self.preview.borrow_mut().save_file()?;
+        } else {
+            self.persist_view();
+            return Ok(FileSaveOutcome::Unchanged);
+        }
+        self.persist_view();
+        Ok(FileSaveOutcome::Written)
+    }
+
+    fn open_view(
+        &self, preview: &mut Preview, restore: bool, workspace: Option<WorkspaceId>, viewport: Option<(f32, f32)>,
+    ) -> Option<(DocumentViewBinding, View)> {
+        let profile = self.profile.borrow();
         let profile = profile.as_ref()?;
         let source = preview.file_path()?.to_path_buf();
         let workspace = workspace.or_else(|| {
@@ -63,29 +133,29 @@ impl WindowState {
             {
                 preview.restore_cell_view(fingerprint, selection);
             }
-            if let (Some(scroll), Some((width, height))) = (state.scroll, self.document_viewport(hwnd)) {
+            if let (Some(scroll), Some((width, height))) = (state.scroll, viewport) {
                 view.restore_scroll(scroll, width, height, preview.sheet());
             }
         }
         Some((DocumentViewBinding { store, snapshot, source, canonical, workspace }, view))
     }
 
-    pub(super) fn replace_document_view(&self, hwnd: HWND, restore: bool) {
+    fn replace_view(&self, restore: bool, viewport: Option<(f32, f32)>) {
         let workspace = if restore {
             None
         } else {
-            self.document_view.borrow().as_ref().map(|binding| binding.workspace)
+            self.binding.borrow().as_ref().map(|binding| binding.workspace)
         };
-        let binding = self.open_document_view(hwnd, &mut self.preview.borrow_mut(), restore, workspace);
+        let binding = self.open_view(&mut self.preview.borrow_mut(), restore, workspace, viewport);
         match binding {
             Some((binding, view)) => {
-                self.document_view.replace(Some(binding));
+                self.binding.replace(Some(binding));
                 if restore {
                     self.view.set(view);
                 }
             }
             None => {
-                self.document_view.take();
+                self.binding.take();
                 if restore {
                     self.view.set(self.startup_view.get());
                 }
@@ -93,8 +163,8 @@ impl WindowState {
         }
     }
 
-    pub(super) fn persist_document_view(&self) {
-        let mut binding = self.document_view.borrow_mut();
+    fn persist_view(&self) {
+        let mut binding = self.binding.borrow_mut();
         let Some(binding) = binding.as_mut() else { return };
         let preview = self.preview.borrow();
         if preview.file_path() != Some(binding.source.as_path()) {
@@ -146,12 +216,6 @@ impl WindowState {
         }
     }
 
-    pub(super) fn document_viewport(&self, hwnd: HWND) -> Option<(f32, f32)> {
-        let size = client_size(hwnd)?;
-        let scale = 96.0 / dpi(hwnd) as f32;
-        let height = size.height.checked_sub(self.tab_height.get())?;
-        Some((size.width as f32 * scale, height as f32 * scale))
-    }
 }
 
 impl DocumentViewBinding {

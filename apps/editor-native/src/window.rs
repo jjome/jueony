@@ -55,7 +55,7 @@ use window_tabs::WindowTabs;
 mod document_tab_session;
 #[path = "window_document_view.rs"]
 mod window_document_view;
-use window_document_view::DocumentViewBinding;
+use window_document_view::{DocumentViewBinding, FileSaveOutcome};
 #[path = "window_paragraph_tabs.rs"]
 mod window_paragraph_tabs;
 #[path = "window_body_font.rs"]
@@ -2641,11 +2641,8 @@ impl WindowState {
     }
 
     fn open_document_path(&self, hwnd: HWND, path: PathBuf) {
-        self.persist_document_view();
-        let result = self.preview.borrow_mut().open_file(path);
-        match result {
+        match self.document_file_session().open(path, self.document_viewport(hwnd)) {
             Ok(()) => {
-                self.replace_document_view(hwnd, true);
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
@@ -2983,33 +2980,22 @@ impl WindowState {
     }
 
     fn save_file(&self, hwnd: HWND, new_path: bool) -> bool {
-        let (has_path, modified, format) = {
-            let preview = self.preview.borrow();
-            (preview.file_path().is_some(), preview.has_unsaved_changes(), preview.preferred_format())
-        };
-        let result = if new_path || !has_path {
-            let path = match file_dialog::save_new_document(hwnd, format) {
-                Ok(Some(path)) => path,
+        let session = self.document_file_session();
+        let target = if let Some(format) = session.save_dialog_format(new_path) {
+            match file_dialog::save_new_document(hwnd, format) {
+                Ok(Some(path)) => Some(path),
                 Ok(None) => return false,
                 Err(error) => {
                     show_file_error(hwnd, &error.to_string());
                     return false;
                 }
-            };
-            self.persist_document_view();
-            self.preview.borrow_mut().save_new_file(path)
-        } else if modified {
-            self.preview.borrow_mut().save_file()
+            }
         } else {
-            self.persist_document_view();
-            return true;
+            None
         };
-        match result {
-            Ok(()) => {
-                if new_path || !has_path {
-                    self.replace_document_view(hwnd, false);
-                }
-                self.persist_document_view();
+        match session.save(target) {
+            Ok(FileSaveOutcome::Unchanged) => true,
+            Ok(FileSaveOutcome::Written) => {
                 self.refresh_file_view(hwnd);
                 self.record_recent_document(hwnd);
                 true

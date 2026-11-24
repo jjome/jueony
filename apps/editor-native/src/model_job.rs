@@ -16,6 +16,7 @@ pub(crate) enum ModelOutput {
     OpenAiBookmarkRename(crate::agent_review::RenameBookmarkTarget, String),
     OpenAiBookmarkDelete(crate::agent_review::DeleteBookmarkTarget),
     OpenAiSplitPrimary(crate::agent_review::SplitPrimaryTarget),
+    OpenAiJoinTables(crate::agent_review::JoinTablesTarget),
     OpenAiSubdivision(crate::agent_review::SubdivisionTarget),
     OpenAiReplacePrimary(crate::agent_review::ReplacePrimaryTarget, String),
     Text(GenerationOutcome),
@@ -30,6 +31,7 @@ pub(crate) enum OpenAiEditRequest {
     Rename(crate::agent_review::RenameBookmarkTarget),
     Delete(crate::agent_review::DeleteBookmarkTarget),
     SplitPrimary(crate::agent_review::SplitPrimaryTarget),
+    JoinTables(crate::agent_review::JoinTablesTarget),
     Subdivision(crate::agent_review::SubdivisionTarget),
     ReplacePrimary(crate::agent_review::ReplacePrimaryTarget),
 }
@@ -41,6 +43,7 @@ impl OpenAiEditRequest {
             Self::Rename(_) => "현재 점 책갈피의 새 이름 하나를 제안하세요.",
             Self::Delete(_) => "현재 본문 캐럿의 점 책갈피 하나를 삭제하는 도구를 제안하세요.",
             Self::SplitPrimary(_) => "현재 선택한 가로 병합 주 셀의 분할을 제안하세요.",
+            Self::JoinTables(_) => OpenAiResponses::JOIN_TABLES_PROMPT,
             Self::Subdivision(_) => "로컬에서 지정한 셀 분할을 제안하세요.",
             Self::ReplacePrimary(_) => "원문은 전송하지 않습니다. 이 지시를 편집해 바꿀 문구 또는 작성 조건을 입력하세요.",
         }
@@ -107,6 +110,8 @@ impl ModelJob {
                     .map(|()| ModelOutput::OpenAiBookmarkDelete(target)),
                 OpenAiEditRequest::SplitPrimary(target) => provider.generate_split_primary(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSplitPrimary(target)),
+                OpenAiEditRequest::JoinTables(target) => provider.generate_join_tables(request, &key, cancellation, REQUEST_TIMEOUT)
+                    .map(|()| ModelOutput::OpenAiJoinTables(target)),
                 OpenAiEditRequest::Subdivision(target) => provider.generate_subdivision(request, &key, cancellation, REQUEST_TIMEOUT)
                     .map(|()| ModelOutput::OpenAiSubdivision(target)),
                 OpenAiEditRequest::ReplacePrimary(target) => provider.generate_replace_primary(request, &key, cancellation, REQUEST_TIMEOUT)

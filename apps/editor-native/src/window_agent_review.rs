@@ -160,7 +160,7 @@ impl WindowState {
         self.confirm_staged_agent_review(hwnd, staged);
     }
 
-    fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
+    pub(super) fn confirm_staged_agent_review(&self, hwnd: HWND, staged: Result<(usize, AgentReviewText), String>) {
         let (id, comparison) = match staged {
             Ok(staged) => staged,
             Err(message) => return self.set_notice(hwnd, message),

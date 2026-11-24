@@ -141,6 +141,20 @@ impl OpenAiResponses {
         Self::loopback(port).generate_subdivision(request, key, cancellation, timeout)
     }
 
+    pub const JOIN_TABLES_PROMPT: &'static str = "로컬에서 지정한 다음 표 붙이기를 제안하세요.";
+
+    pub fn generate_join_tables(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        if request.prompt != Self::JOIN_TABLES_PROMPT {
+            return Err(ModelFailure::InvalidPrompt);
+        }
+        self.send_single_slot_tool(
+            request, key, cancellation, timeout, "join_table_with_next",
+            "Propose joining the locally validated tables at slot 0.",
+        )
+    }
+
     pub fn generate_subdivision(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {

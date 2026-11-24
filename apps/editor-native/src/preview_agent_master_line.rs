@@ -1,0 +1,48 @@
+use std::sync::Arc;
+
+use jueony_editor_native::{DocumentError, DocumentVersion, TextPosition};
+
+use super::Preview;
+
+pub(crate) struct MasterLineAgentReview {
+    owner: Arc<()>,
+    target: (DocumentVersion, TextPosition),
+    before: Option<String>,
+    after: String,
+}
+
+pub(crate) struct ApprovedMasterLine(MasterLineAgentReview);
+
+impl MasterLineAgentReview {
+    pub(crate) fn comparison(&self) -> (Option<&str>, &str) {
+        (self.before.as_deref(), &self.after)
+    }
+
+    pub(crate) fn respond(self, accepted: bool) -> Option<ApprovedMasterLine> {
+        accepted.then_some(ApprovedMasterLine(self))
+    }
+}
+
+impl Preview {
+    pub(crate) fn review_agent_master_line(&self, after: String) -> Result<MasterLineAgentReview, DocumentError> {
+        if after.is_empty() || after.chars().count() > 4000 || after.chars().any(char::is_control) {
+            return Err(DocumentError::InvalidRange);
+        }
+        let (target, before) = self.current_master_line()?;
+        if before.as_deref() == Some(after.as_str()) {
+            return Err(DocumentError::InvalidRange);
+        }
+        Ok(MasterLineAgentReview { owner: self.editor.review_identity(), target, before, after })
+    }
+
+    pub(crate) fn apply_agent_master_line(&mut self, approval: ApprovedMasterLine) -> Result<(), DocumentError> {
+        let review = approval.0;
+        if !Arc::ptr_eq(&review.owner, &self.editor.review_identity()) {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.current_master_line()? != (review.target, review.before) {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.apply_master_line(review.target, Some(&review.after))
+    }
+}

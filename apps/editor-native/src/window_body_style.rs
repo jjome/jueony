@@ -325,17 +325,54 @@ impl WindowState {
         });
         self.file_prompt.set(false);
         match chosen {
-            Ok(Some((id, name))) => self.run_formatting_edit(hwnd, scope, |preview| {
-                use jueony_editor_native::DocumentError;
-                match preview.rename_body_style(id, &name) {
-                    Ok(()) => preview.show_notice("문단 스타일 이름을 변경했습니다."),
-                    Err(DocumentError::InvalidRange) => preview.show_notice("새 이름의 길이, 공백, 중복 여부를 확인하세요."),
-                    Err(_) => preview.show_notice("선택한 문단 스타일의 이름을 바꿀 수 없습니다."),
-                }
-            }),
+            Ok(Some((id, name))) => self.confirm_current_style_rename(hwnd, scope, id, &name),
             Ok(None) => {}
             Err(message) => self.set_notice(hwnd, message),
         }
+    }
+
+    fn confirm_current_style_rename(
+        &self, hwnd: HWND, scope: super::window_paragraph_tabs::FormattingTarget, id: u8, name: &str,
+    ) {
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, &scope) {
+            drop(preview);
+            return self.set_notice(hwnd, "서식을 열었을 때의 대상이 변경되었습니다.");
+        }
+        let review = self.active_document_tab().map(|tab| preview.review_current_style_rename(tab, id, name))
+            .transpose().map(Option::flatten);
+        drop(preview);
+        let review = match review {
+            Ok(Some((review, comparison))) => {
+                self.file_prompt.set(true);
+                let confirmed = crate::model_dialog::confirm_style_rename(hwnd, &comparison.before, &comparison.after);
+                self.file_prompt.set(false);
+                match confirmed {
+                    Ok(true) => match review.approve(name) {
+                        Ok(approved) => Some(approved),
+                        Err(error) => return self.set_notice(hwnd, error.to_string()),
+                    },
+                    Ok(false) => return,
+                    Err(error) => return self.set_notice(hwnd, error.to_string()),
+                }
+            }
+            Ok(None) => None,
+            Err(_) => return self.set_notice(hwnd, "새 이름의 길이, 공백, 중복 여부를 확인하세요."),
+        };
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            use jueony_editor_native::DocumentError;
+            let result = match review {
+                Some(approved) => self.active_document_tab()
+                    .ok_or(DocumentError::StaleVersion)
+                    .and_then(|tab| preview.apply_reviewed_style_rename(tab, approved).map_err(|_| DocumentError::StaleVersion)),
+                None => preview.rename_body_style(id, name),
+            };
+            match result {
+                Ok(()) => preview.show_notice("문단 스타일 이름을 변경했습니다."),
+                Err(DocumentError::InvalidRange) => preview.show_notice("새 이름의 길이, 공백, 중복 여부를 확인하세요."),
+                Err(_) => preview.show_notice("선택한 문단 스타일의 이름을 바꿀 수 없습니다."),
+            }
+        });
     }
 
     pub(super) fn choose_character_style(&self, hwnd: HWND) {
@@ -1538,9 +1575,24 @@ mod tests {
         static STYLE_DIALOG_INITIAL: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_CONTEXT: RefCell<String> = const { RefCell::new(String::new()) };
         static STYLE_DIALOG_BEFORE_REPLY: std::cell::Cell<Option<fn(HWND)>> = const { std::cell::Cell::new(None) };
+        static RENAME_CONFIRM: std::cell::Cell<Option<(bool, Option<fn(HWND)>)>> = const { std::cell::Cell::new(None) };
     }
 
     unsafe extern "system" fn answer_style_dialog(owner: HWND, _: u32, _: usize, _: u32) {
+        if RENAME_CONFIRM.get().is_some() {
+            if let Ok(dialog) = unsafe { FindWindowExW(None, None, w!("#32770"), w!("문단 스타일 이름 변경 확인")) } {
+                let (accept, before) = RENAME_CONFIRM.take().unwrap();
+                if let Some(before) = before { before(owner); }
+                let button = if accept { IDOK.0 as usize } else { 2 };
+                unsafe {
+                    SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
+                    if accept {
+                        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button)), None);
+                    }
+                }
+                return;
+            }
+        }
         let action = STYLE_DIALOG_ANSWERS.with(|answers| {
             let mut answers = answers.borrow_mut();
             let answer = answers.as_mut()?;
@@ -1778,6 +1830,8 @@ mod tests {
             let body = editor.set_paragraph_style(body, first, id).unwrap();
             let body = editor.set_paragraph_style(body, second, id).unwrap();
             let marked = editor.set_body_underline(body, TextRange { paragraph: first, bytes: 0..3 }, true).unwrap();
+            let canonical = editor.encode_document(marked, DocumentFormat::Hwpx).unwrap();
+            let marked = editor.open_document(&canonical).unwrap();
             for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
                 let input = scratch.path().join(format!("rename-source.{ext}"));
                 let other = scratch.path().join(format!("other.{ext}"));
@@ -1824,7 +1878,19 @@ mod tests {
                 assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
                 state.open_document_path(hwnd, input.clone());
                 let before = version();
+                RENAME_CONFIRM.set(Some((false, None)));
                 rename(Some(NEW));
+                assert!(RENAME_CONFIRM.take().is_none());
+                assert_eq!(version(), before);
+                RENAME_CONFIRM.set(Some((true, Some(change_tab))));
+                rename(Some(NEW));
+                assert!(RENAME_CONFIRM.take().is_none());
+                assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+                state.open_document_path(hwnd, input.clone());
+                let before = version();
+                RENAME_CONFIRM.set(Some((true, None)));
+                rename(Some(NEW));
+                assert!(RENAME_CONFIRM.take().is_none());
                 let updated = version();
                 assert_eq!(updated.revision, before.revision + 1);
                 let check = |editor: &mut Jueony, label, name: &str| {

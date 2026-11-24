@@ -196,6 +196,33 @@ impl Preview {
         self.editor.next_paragraph_style(version, id)
     }
 
+    pub(crate) fn review_current_style_rename(
+        &self, tab: crate::document_tabs::DocumentTabId, id: u8, name: &str,
+    ) -> Result<Option<(crate::agent_review::style_rename::RenameReview, crate::agent_review::AgentReviewText)>,
+        crate::agent_review::AgentEditError>
+    {
+        use crate::agent_review::{AgentEditError, style_rename::RenameReview};
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selected_bytes().is_err()
+            || self.editor.paragraph_style(self.version, self.caret.paragraph) != Ok(id)
+        {
+            return Ok(None);
+        }
+        match self.editor.paragraph_style_owners(self.version, id) {
+            Ok(_) => RenameReview::capture(&self.editor, self.version, tab, self.caret.paragraph, name,
+                self.preferred_format()).map(Some),
+            Err(DocumentError::Unsupported) => Ok(None),
+            Err(error) => Err(AgentEditError::Engine(error)),
+        }
+    }
+
+    pub(crate) fn apply_reviewed_style_rename(
+        &mut self, tab: crate::document_tabs::DocumentTabId, approval: crate::agent_review::style_rename::ApprovedRename,
+    ) -> Result<(), crate::agent_review::AgentEditError> {
+        let version = approval.apply(&mut self.editor, self.version, tab)?;
+        self.refresh_formatted_body(version);
+        Ok(())
+    }
+
     pub(crate) fn rename_body_style(&mut self, id: u8, name: &str) -> Result<(), DocumentError> {
         let version = self.editor.rename_paragraph_style(self.version, id, name)?;
         self.refresh_formatted_body(version);

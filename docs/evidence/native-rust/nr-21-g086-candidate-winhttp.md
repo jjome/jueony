@@ -9,6 +9,13 @@
 고정 기준의 메뉴 ID 1637 충돌 때문에 검수 빌드에만 `ff477bdc65f9fa9b0dd056b67cb1cdee18892417`의 `document_menu.rs` 보정을 적용했다. 기능 커밋은 계속 `d7d7deb9` 기준이며 메뉴 보정을 포함하지 않는다.
 
 ```powershell
+$tools = 'C:/Users/jjome/Documents/work/projects/jueony/jueony/.tools'
+$target = 'x86_64-pc-windows-gnu'
+$rust = "$tools/rustup/toolchains/1.93.1-$target"
+$env:CARGO_HOME = "$tools/cargo"
+$env:RUSTC = "$rust/bin/rustc.exe"
+$env:PATH = "$tools/downloads/llvm-mingw-20261117-ucrt-x86_64/bin;$env:PATH"
+$env:LIBRARY_PATH = "$rust/lib/rustlib/$target/lib/self-contained"
 $profile = Join-Path $PWD 'build/rhwp-wrap/n045-app/g086-wire-profile'
 $env:APPDATA = Join-Path $profile 'roaming'
 $env:LOCALAPPDATA = Join-Path $profile 'local'
@@ -17,5 +24,11 @@ $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force $env:APPDATA,$env:LOCALAPPDATA,$env:TEMP | Out-Null
 Remove-Item Env:JUEONY_INSTITUTION_POLICY -ErrorAction SilentlyContinue
 $env:CARGO_TARGET_DIR = Join-Path $PWD 'build/rhwp-wrap/g086-wire-target'
-cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests native_agent_candidate_winhttp_roundtrip -- --ignored --nocapture --test-threads=1
+& "$rust/bin/cargo.exe" test --offline --locked -j 4 --manifest-path apps/editor-native/Cargo.toml --target x86_64-pc-windows-gnu --bin jueony-editor-native --features native-isolated-desktop-tests,model-loopback-tests native_agent_candidate_winhttp_roundtrip -- --ignored --nocapture --test-threads=1
 ```
+
+## 독립 검증
+
+`Test-NativePreparedEngine.ps1`을 격리 준비 엔진과 기존 정식 준비 소스 `source-14adbbf83c779371`에 실행했다. ID `14adbbf83c779371`, 패치 255개, 소스 파일 2,117개를 확인했다. 출력은 `build/rhwp-wrap/n045-app/g086-wire-engine.log`에 보관했다.
+
+기존 독립 비교창 하니스 `native_agent_local_candidate_review`는 이전 고정 바이너리에서 1건 통과했다. 당시 출력 `build/rhwp-wrap/n045-app/g086-final-app.log`는 합성 WinHTTP 추가 시험의 결과와 별개다.

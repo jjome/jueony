@@ -908,8 +908,16 @@ impl DocumentEngine for RhwpWrap {
         doc.section_parity_background(section, parity).map_err(page_setup_error)
     }
 
+    fn section_page_gradient(&self, doc: &Document, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        doc.section_page_gradient(section, parity).map_err(page_setup_error)
+    }
+
     fn set_section_parity_background(&self, doc: &mut Document, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, DocumentError> {
         doc.set_section_parity_background(section, parity, color).map_err(page_setup_error)
+    }
+
+    fn set_section_page_gradient(&self, doc: &mut Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<bool, DocumentError> {
+        doc.set_section_page_gradient(section, parity, gradient).map_err(page_setup_error)
     }
 
     fn section_page_setup(&self, document: &Document, section: usize) -> Result<SectionPageSetup, DocumentError> {
@@ -1503,6 +1511,7 @@ impl DocumentEngine for RhwpWrap {
 
 fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
         let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            gradient_background: page.gradient_background,
             index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
             size: page_rect(page.size),
             text: page.text.into_iter().map(|run| PageTextRun {

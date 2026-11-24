@@ -327,6 +327,29 @@ impl Preview {
         Ok(recording)
     }
 
+    pub(crate) fn current_page_gradient(
+        &self, parity: Option<jueony_editor_native::BackgroundParity>,
+    ) -> Result<((DocumentVersion, TextPosition), Option<jueony_editor_native::PageGradient>), DocumentError> {
+        let target = self.body_insertion()?;
+        let gradient = self.editor.section_page_gradient(target.0, target.1.paragraph.section, parity)?;
+        Ok((target, gradient))
+    }
+
+    pub(crate) fn apply_page_gradient(
+        &mut self, target: (DocumentVersion, TextPosition), parity: Option<jueony_editor_native::BackgroundParity>,
+        gradient: jueony_editor_native::PageGradient,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_page_gradient(target.0, target.1.paragraph.section, parity, gradient)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
         let section = target.1.paragraph.section;

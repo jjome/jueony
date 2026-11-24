@@ -907,11 +907,24 @@ impl Host {
         self.editing.section_parity_background(self.current_document(version)?, section, parity)
     }
 
+    pub(crate) fn section_page_gradient(
+        &self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.editing.section_page_gradient(self.current_document(version)?, section, parity)
+    }
+
     pub(crate) fn set_section_parity_background(
         &mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {
         let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.set_section_parity_background(document, version, section, parity, color)
+    }
+
+    pub(crate) fn set_section_page_gradient(
+        &mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_section_page_gradient(document, version, section, parity, gradient)
     }
 
     pub(crate) fn section_page_setup(

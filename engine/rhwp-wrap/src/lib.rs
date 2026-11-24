@@ -489,6 +489,7 @@ pub struct CaretRect {
 pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
+    pub gradient_background: Option<PageGradientPaint>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -1858,6 +1859,14 @@ impl Document {
     }
 
     /// Returns the section's uniform page background as RGB, or no fill.
+    pub fn section_page_gradient(&self, section: usize, parity: Option<BackgroundParity>) -> Result<Option<PageGradient>, PageSetupError> {
+        self.inner.section_page_gradient(section, parity)
+    }
+
+    pub fn set_section_page_gradient(&mut self, section: usize, parity: Option<BackgroundParity>, gradient: PageGradient) -> Result<bool, PageSetupError> {
+        self.inner.set_section_page_gradient(section, parity, gradient)
+    }
+
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
         self.inner.section_solid_background(section)
     }
@@ -1936,4 +1945,21 @@ impl Document {
     pub fn encode(&self, format: DocumentFormat) -> Result<Vec<u8>, EncodeDocumentError> {
         self.inner.encode(format)
     }
+}
+
+
+/// Two distinct RGB endpoints and the HWP linear gradient angle in degrees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageGradient {
+    pub start: [u8; 3],
+    pub end: [u8; 3],
+    pub angle: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageGradientPaint {
+    pub bounds: Rect,
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub stops: Vec<(f64, [u8; 3])>,
 }

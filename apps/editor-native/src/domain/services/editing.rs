@@ -1213,6 +1213,12 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.section_parity_background(&document.document, section, parity)
     }
 
+    pub(crate) fn section_page_gradient(
+        &self, document: &EngineDocument<E>, section: usize, parity: Option<crate::BackgroundParity>,
+    ) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.engine.section_page_gradient(&document.document, section, parity)
+    }
+
     pub(crate) fn set_section_parity_background(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>,
     ) -> Result<DocumentVersion, DocumentError> {
@@ -1221,6 +1227,18 @@ impl<E: DocumentEngine> Editing<E> {
         }
         self.record_optional_change(document, |engine, document| {
             let changed = engine.set_section_parity_background(document, section, parity, color)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
+    pub(crate) fn set_section_page_gradient(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.set_section_page_gradient(document, section, parity, gradient)?;
             Ok(((), changed))
         }).map(|(version, ())| version)
     }
@@ -1444,7 +1462,15 @@ mod tests {
             Err(DocumentError::Unsupported)
         }
 
+        fn section_page_gradient(&self, _: &String, _: usize, _: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
         fn set_section_parity_background(&self, _: &mut String, _: usize, _: crate::BackgroundParity, _: Option<[u8; 3]>) -> Result<bool, DocumentError> {
+            Err(DocumentError::Unsupported)
+        }
+
+        fn set_section_page_gradient(&self, _: &mut String, _: usize, _: Option<crate::BackgroundParity>, _: crate::PageGradient) -> Result<bool, DocumentError> {
             Err(DocumentError::Unsupported)
         }
 

@@ -196,6 +196,7 @@ enum FileCommand {
     SectionColumnsDialog,
     SectionMasterLine,
     SectionMasterPosition,
+    SectionPageGradient(Option<jueony_editor_native::BackgroundParity>),
     SectionSolidBackground(Option<jueony_editor_native::BackgroundParity>),
     InsertPng,
     InsertSymbol,
@@ -638,6 +639,9 @@ impl WindowState {
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
             MenuCommand::SectionEvenBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Even))),
+            MenuCommand::SectionPageGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(None)),
+            MenuCommand::SectionOddGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Odd))),
+            MenuCommand::SectionEvenGradient => self.run_file_command(hwnd, FileCommand::SectionPageGradient(Some(jueony_editor_native::BackgroundParity::Even))),
             MenuCommand::SectionSolidBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(None)),
             MenuCommand::SectionTwoColumns => self.apply_section_columns(hwnd, 2, jueony_editor_native::PageLength(1200)),
             MenuCommand::SectionOneColumn => self.apply_section_columns(hwnd, 1, jueony_editor_native::PageLength(0)),
@@ -1953,6 +1957,7 @@ impl WindowState {
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
+            FileCommand::SectionPageGradient(parity) => self.change_section_page_gradient(hwnd, parity),
             FileCommand::SectionSolidBackground(parity) => self.change_section_solid_background(hwnd, parity),
             FileCommand::InsertPng => self.insert_png(hwnd),
             FileCommand::InsertSymbol => self.insert_symbol(hwnd),
@@ -4457,3 +4462,6 @@ mod window_page_border_policy;
 
 #[path = "window_master_position.rs"]
 mod window_master_position;
+
+#[path = "window_page_gradient.rs"]
+mod window_page_gradient;

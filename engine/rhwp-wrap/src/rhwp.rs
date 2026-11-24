@@ -627,6 +627,23 @@ impl EngineDocument {
         }.map_err(|_| LayoutDocumentError::LayoutFailed)?;
         let size = page_rect(tree.root.bbox);
         let mut page = Page {
+            gradient_background: tree.root.children.iter().find_map(|node| {
+                let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
+                let gradient = background.gradient.as_ref()?;
+                let bounds = page_rect(node.bbox);
+                if gradient.gradient_type != 1 || bounds.width <= 0.0 || bounds.height <= 0.0
+                    || gradient.colors.len() != gradient.positions.len() || gradient.colors.len() < 2
+                {
+                    return None;
+                }
+                let (x1, y1, x2, y2) = ::rhwp::renderer::linear_gradient_axis(
+                    gradient.angle, bounds.x, bounds.y, bounds.width, bounds.height,
+                );
+                Some(crate::PageGradientPaint {
+                    bounds, start: (x1, y1), end: (x2, y2),
+                    stops: gradient.positions.iter().copied().zip(gradient.colors.iter().copied().map(page_background::rgb)).collect(),
+                })
+            }),
             solid_background: tree.root.children.iter().find_map(|node| {
                 let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
                 if background.gradient.is_some() || background.image.is_some() {

@@ -839,8 +839,16 @@ impl Jueony {
         self.host.section_parity_background(version, section, parity)
     }
 
+    pub fn section_page_gradient(&self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.host.section_page_gradient(version, section, parity)
+    }
+
     pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_parity_background(version, section, parity, color)
+    }
+
+    pub fn set_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_gradient(version, section, parity, gradient)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

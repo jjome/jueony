@@ -423,6 +423,19 @@ impl Host {
         self.editing.inline_png_size(self.current_document(version)?, owner)
     }
 
+    pub(crate) fn inline_png_for_cut(
+        &self, version: DocumentVersion, owner: BodyObjectAddress,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.editing.inline_png_for_cut(self.current_document(version)?, owner)
+    }
+
+    pub(crate) fn remove_cut_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.remove_cut_inline_png(document, version, owner, png)
+    }
+
     pub(crate) fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),
     ) -> Result<DocumentVersion, DocumentError> {

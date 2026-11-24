@@ -626,6 +626,25 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn inline_png_for_cut(
+        &self, document: &EngineDocument<E>, owner: BodyObjectAddress,
+    ) -> Result<Vec<u8>, DocumentError> {
+        self.engine.inline_png_for_cut(&document.document, owner)
+    }
+
+    pub(crate) fn remove_cut_inline_png(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, caret) = self.record_change(document, |engine, document| {
+            engine.remove_cut_inline_png(document, owner, png)
+        })?;
+        Ok(EditReceipt { version, caret })
+    }
+
     pub(crate) fn insert_inline_png(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition,
         width: crate::model::PageLength, height: crate::model::PageLength, png: &[u8],

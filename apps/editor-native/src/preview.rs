@@ -2542,7 +2542,7 @@ impl Preview {
                 ClipboardError::TransferFailed => "클립보드 내용을 전달하지 못했습니다.",
                 ClipboardError::InvalidText => "클립보드 텍스트나 선택을 읽을 수 없습니다.",
                 ClipboardError::UnsupportedFormat => "현재 클립보드 형식은 붙여넣을 수 없습니다.",
-                ClipboardError::UnsupportedTarget => "현재 선택에는 클립보드 내용을 붙여넣을 수 없습니다.",
+                ClipboardError::UnsupportedTarget => "현재 선택은 이 클립보드 명령을 지원하지 않습니다.",
                 ClipboardError::TooLarge => "클립보드 텍스트가 붙여넣기 크기 제한을 초과했습니다.",
                 ClipboardError::UnsupportedMultiline => "표 셀에는 한 문단의 일반 텍스트를 붙여넣을 수 있습니다.",
             });
@@ -2550,6 +2550,27 @@ impl Preview {
     }
 
     fn copy_or_cut(&mut self, clipboard: &mut impl TextClipboard, cut: bool) -> Result<(), ClipboardError> {
+        if cut && self.picture_focus.is_some() {
+            let owner = self.selected_caption_owner()
+                .filter(|_| self.picture_selection_bounds().is_some())
+                .ok_or(ClipboardError::UnsupportedTarget)?;
+            let version = self.version;
+            let png = self.editor.inline_png_for_cut(version, owner)
+                .map_err(|_| ClipboardError::UnsupportedTarget)?;
+            clipboard.write_png(&png)?;
+            let result = self.editor.remove_cut_inline_png(version, owner, &png);
+            if result.is_ok() {
+                self.cancel_pending_input();
+                self.picture_focus = None;
+            }
+            self.apply_edit(result);
+            return Ok(());
+        }
+        if self.picture_focus.is_some() || self.rectangle_focus.is_some() || self.text_box_focus.is_some()
+            || self.equation_focus.is_some() || self.merged_cell.is_some() || self.cell_view_active()
+        {
+            return Err(ClipboardError::UnsupportedTarget);
+        }
         if self.has_body_span() {
             return Err(ClipboardError::InvalidText);
         }

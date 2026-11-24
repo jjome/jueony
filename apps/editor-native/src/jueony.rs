@@ -379,6 +379,16 @@ impl Jueony {
         self.host.inline_png_size(version, owner)
     }
 
+    pub fn inline_png_for_cut(&self, version: DocumentVersion, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        self.host.inline_png_for_cut(version, owner)
+    }
+
+    pub fn remove_cut_inline_png(
+        &mut self, version: DocumentVersion, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_cut_inline_png(version, owner, png)
+    }
+
     /// Resize one inline PNG. A size change creates one history entry.
     pub fn resize_inline_png(
         &mut self, version: DocumentVersion, owner: BodyObjectAddress, size: (PageLength, PageLength),

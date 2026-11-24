@@ -426,6 +426,16 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn inline_png_for_cut(&self, _document: &Self::Document, _owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn remove_cut_inline_png(
+        &self, _document: &mut Self::Document, _owner: BodyObjectAddress, _png: &[u8],
+    ) -> Result<TextPosition, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_inline_png(
         &self, document: &mut Self::Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError>;

@@ -27,6 +27,67 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 mod placement;
 
 impl EngineDocument {
+    pub(crate) fn inline_png_for_cut(&self, address: PictureAddress) -> Result<Vec<u8>, PictureError> {
+        let picture = body_picture(&self.core, address)?;
+        let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;
+        let section = &self.core.document().sections[address.anchor.section];
+        if !picture.common.treat_as_char || picture.caption.is_some() || picture.common.locked
+            || picture.common.size_protect
+            || !parent.field_ranges.is_empty() || super::has_unmapped_annotations(parent)
+            || parent.text.chars().any(char::is_control)
+            || parent.controls.iter().enumerate().any(|(index, control)| index != address.control
+                && !matches!(control, Control::SectionDef(_) | Control::ColumnDef(_)))
+            || parent.char_count < 8
+            || self.body_picture_anchor(address)?.byte != parent.text.len()
+            || !raw_section_can_rebuild(section, &copy_section_model(section))
+        {
+            return Err(PictureError::UnsupportedContent);
+        }
+        self.body_png_picture(address).map(|picture| picture.png)
+    }
+
+    pub(crate) fn remove_cut_inline_png(
+        &mut self, address: PictureAddress, published: &[u8],
+    ) -> Result<TextPosition, PictureError> {
+        if self.inline_png_for_cut(address)? != published {
+            return Err(PictureError::UnsupportedContent);
+        }
+        let position = self.body_picture_anchor(address)?;
+        let BodyParagraph { section, paragraph } = address.anchor;
+        let source = self.core.document();
+        let resources = document_resource_state(source);
+        let neighbors = other_section_state(source, section);
+        let mut expected = copy_section_model(&source.sections[section]);
+        let parent = &mut expected.paragraphs[paragraph];
+        parent.controls.remove(address.control);
+        if address.control < parent.ctrl_data_records.len() {
+            parent.ctrl_data_records.remove(address.control);
+        }
+        parent.char_count -= 8;
+        self.atomic_edit(|core| {
+            core.delete_picture_control_native(section, paragraph, address.control)
+                .map_err(|_| EditDocumentError::EditFailed)?;
+            let document = core.document();
+            let actual = &document.sections[section];
+            for (before, after) in expected.paragraphs.iter_mut().zip(&actual.paragraphs) {
+                before.line_segs.clone_from(&after.line_segs);
+                before.layout_only_fill_lines = after.layout_only_fill_lines;
+                before.hwpx_axis_shift = after.hwpx_axis_shift;
+            }
+            if section_model_digest(&expected) != section_model_digest(actual)
+                || document_resource_state(document) != resources
+                || other_section_state(document, section) != neighbors
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(())
+        }).map_err(|error| match error {
+            EditDocumentError::RecoveryFailed => PictureError::RecoveryFailed,
+            _ => PictureError::UpdateFailed,
+        })?;
+        Ok(position)
+    }
+
     pub(crate) fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
         body_picture(&self.core, address)?;
         let parent = body_paragraph(&self.core, address.anchor).ok_or(PictureError::ParagraphNotFound)?;

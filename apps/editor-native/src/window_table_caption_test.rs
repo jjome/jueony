@@ -827,6 +827,113 @@ fn exercise_png_placement(format: DocumentFormat, ext: &str) {
     assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
+#[test]
+fn native_inline_png_cut_requires_confirmed_publication_in_both_formats() {
+    use crate::clipboard::{ClipboardError, SYNTHETIC_PNG_WRITE};
+    use jueony_editor_native::{ReplaceText, TextRange};
+
+    on_test_desktop("InlinePngCut", |_| {
+        let mut editor = jueony_editor_native::open();
+        let sample = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+        let png = editor.page_layout(sample, 0..1).unwrap().pages[0].pictures[0].png.clone();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let text = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph: anchor, bytes: 0..0 }, replacement: "앞🙂",
+        }).unwrap();
+        let end = TextPosition { paragraph: anchor, byte: "앞🙂".len() };
+        let split = editor.split_paragraph(text, end).unwrap();
+        let neighbor = editor.replace_text(ReplaceText {
+            version: split.version, range: TextRange { paragraph: split.caret.paragraph, bytes: 0..0 },
+            replacement: "이웃",
+        }).unwrap();
+        let neighbor = editor.insert_inline_png(neighbor, split.caret, PageLength(2500), PageLength(1600), &png).unwrap();
+        let authored = editor.insert_inline_png(neighbor, end, PageLength(6000), PageLength(3500), &png).unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let cut = || shortcut(state, hwnd, VK_X.0, true, false);
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("input.{ext}"));
+            let bytes = editor.encode_document(authored, format).unwrap();
+            let baseline = editor.open_document(&bytes).unwrap();
+            let canonical = editor.encode_document(baseline, format).unwrap();
+            let hash = |bytes: &[u8]| {
+                use sha2::{Digest, Sha256};
+                Sha256::digest(bytes)
+            };
+            let source_hash = hash(&bytes);
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(hwnd, input.clone());
+            window.draw_initial_frame().unwrap();
+            let (version, pictures) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                (version, page.pictures.clone())
+            };
+            assert_eq!(pictures.len(), 2);
+            let picture = pictures.iter().find(|item| item.owner.unwrap().anchor == anchor).unwrap();
+            let other = pictures.iter().find(|item| item.owner.unwrap().anchor != anchor).unwrap();
+            let select = |picture: &jueony_editor_native::PagePicture| click(hwnd, point_for_bounds(&window, picture.bounds).0);
+            select(picture);
+            let before = state.preview.borrow().picture_selection_bounds();
+            assert_eq!(before, Some(picture.bounds));
+            for error in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+                SYNTHETIC_PNG_WRITE.set(Some(Err(error)));
+                cut();
+                assert!(SYNTHETIC_PNG_WRITE.take().is_none());
+                let preview = state.preview.borrow();
+                assert!(preview.is_current_version(version));
+                assert_eq!(preview.page().unwrap().pictures, pictures);
+                assert_eq!(preview.picture_selection_bounds(), before);
+                assert_eq!(hash(&std::fs::read(&input).unwrap()), source_hash);
+            }
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            select(other);
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other.bounds));
+            SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_PNG_WRITE.take(), Some(Ok(())), "unsupported picture must not publish");
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(other.bounds));
+
+            select(picture);
+            SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+            cut();
+            assert!(SYNTHETIC_PNG_WRITE.take().is_none());
+            let edited = {
+                let preview = state.preview.borrow();
+                let (edited, page) = preview.page_with_version().unwrap();
+                assert_eq!(edited.revision, version.revision + 1, "{ext}: {:?}", preview.notice());
+                assert_eq!(page.pictures.len(), 1);
+                assert_eq!(page.pictures[0].owner, other.owner);
+                assert_eq!(preview.picture_selection_bounds(), None);
+                assert_eq!(preview.paragraph_snapshot().unwrap().caret, end.byte);
+                edited
+            };
+            SYNTHETIC_PNG_WRITE.set(Some(Ok(())));
+            cut();
+            assert_eq!(SYNTHETIC_PNG_WRITE.take(), Some(Ok(())));
+            assert!(state.preview.borrow().is_current_version(edited));
+            let result = scratch.path().join(format!("cut.{ext}"));
+            state.preview.borrow_mut().save_new_file(result.clone()).unwrap();
+            let reopened = editor.open_document(&std::fs::read(result).unwrap()).unwrap();
+            assert_eq!(editor.paragraph(reopened, anchor), Ok("앞🙂"));
+            assert_eq!(editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures[0].png, png);
+            command(hwnd, MenuCommand::Undo);
+            let restored = scratch.path().join(format!("undo.{ext}"));
+            state.preview.borrow_mut().save_new_file(restored.clone()).unwrap();
+            assert_eq!(std::fs::read(restored).unwrap(), canonical);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(state.preview.borrow().page().unwrap().pictures.len(), 1);
+            assert_eq!(hash(&std::fs::read(input).unwrap()), source_hash);
+        }
+    });
+}
+
 fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     use jueony_editor_native::{DocumentSourceLocation, ReplaceText, TextRange};
     let mut editor = jueony_editor_native::open();

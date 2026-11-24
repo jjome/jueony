@@ -1277,6 +1277,17 @@ impl DocumentEngine for RhwpWrap {
         Ok(true)
     }
 
+    fn inline_png_for_cut(&self, document: &Document, owner: BodyObjectAddress) -> Result<Vec<u8>, DocumentError> {
+        document.inline_png_for_cut(picture_address(owner)).map_err(picture_error)
+    }
+
+    fn remove_cut_inline_png(
+        &self, document: &mut Document, owner: BodyObjectAddress, png: &[u8],
+    ) -> Result<TextPosition, DocumentError> {
+        let at = document.remove_cut_inline_png(picture_address(owner), png).map_err(picture_error)?;
+        Ok(TextPosition { paragraph: Paragraph { section: at.paragraph.section, index: at.paragraph.paragraph }, byte: at.byte })
+    }
+
     fn insert_inline_png(
         &self, document: &mut Document, at: TextPosition, width: PageLength, height: PageLength, png: &[u8],
     ) -> Result<(), DocumentError> {

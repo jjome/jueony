@@ -1695,6 +1695,14 @@ impl Document {
         self.inner.body_png_picture(address)
     }
 
+    pub fn inline_png_for_cut(&self, address: PictureAddress) -> Result<Vec<u8>, PictureError> {
+        self.inner.inline_png_for_cut(address)
+    }
+
+    pub fn remove_cut_inline_png(&mut self, address: PictureAddress, png: &[u8]) -> Result<TextPosition, PictureError> {
+        self.inner.remove_cut_inline_png(address, png)
+    }
+
     /// Return the UTF-8 body byte position of a direct picture's text anchor.
     pub fn body_picture_anchor(&self, address: PictureAddress) -> Result<TextPosition, PictureError> {
         self.inner.body_picture_anchor(address)

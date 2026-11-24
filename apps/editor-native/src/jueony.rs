@@ -506,7 +506,20 @@ impl Jueony {
         self.host.edit_table_values(version, edit)
     }
 
-    /// Check whether the selected span can be edited.
+    /// Read the selected cell's declared width and height in HWP units.
+    pub fn table_cell_size(
+        &self, version: DocumentVersion, cell: CellParagraph,
+    ) -> Result<(crate::PageLength, crate::PageLength), DocumentError> {
+        self.host.table_cell_size(version, cell)
+    }
+
+    /// Resize the selected cell's column and row together on a simple grid.
+    pub fn set_table_cell_size(
+        &mut self, version: DocumentVersion, cell: CellParagraph, size: (crate::PageLength, crate::PageLength),
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_size(version, cell, size)
+    }
+
     pub fn table_pagination(&self, version: DocumentVersion, table: TableAddress) -> Result<crate::TablePagination, DocumentError> {
         self.host.table_pagination(version, table)
     }
@@ -515,6 +528,7 @@ impl Jueony {
         self.host.set_table_pagination(version, table, options)
     }
 
+    /// Check whether the selected span can be edited.
     pub fn can_edit_table_span(
         &self, version: DocumentVersion, table: TableAddress, edit: crate::model::TableSpanEdit,
     ) -> bool {
@@ -726,6 +740,12 @@ impl Jueony {
         self.host.section_line_numbers(version, section)
     }
 
+    pub fn section_page_border_policy(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::SectionPageBorderPolicy, DocumentError> {
+        self.host.section_page_border_policy(version, section)
+    }
+
     /// Returns the effective default tab interval in HWPUNIT (1/100 pt).
     pub fn section_default_tab_spacing(
         &self, version: DocumentVersion, section: usize,
@@ -738,6 +758,12 @@ impl Jueony {
         &mut self, version: DocumentVersion, section: usize, settings: crate::SectionLineNumbers,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_line_numbers(version, section, settings)
+    }
+
+    pub fn set_section_page_border_policy(
+        &mut self, version: DocumentVersion, section: usize, settings: crate::SectionPageBorderPolicy,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_border_policy(version, section, settings)
     }
 
     /// Changes the default tab interval in one undoable edit.
@@ -791,11 +817,25 @@ impl Jueony {
         self.host.section_master_line(version, section)
     }
 
+    /// Reads the horizontal offset of a supported shared master-page line.
+    pub fn section_master_position(
+        &self, version: DocumentVersion, section: usize,
+    ) -> Result<crate::PageLength, DocumentError> {
+        self.host.section_master_position(version, section)
+    }
+
     /// Changes or clears a basic one-line master as one undoable edit.
     pub fn set_section_master_line(
         &mut self, version: DocumentVersion, section: usize, text: Option<&str>,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_master_line(version, section, text)
+    }
+
+    /// Moves a supported shared master-page line horizontally in one edit.
+    pub fn set_section_master_position(
+        &mut self, version: DocumentVersion, section: usize, position: crate::PageLength,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_master_position(version, section, position)
     }
 
     pub fn section_page_setup(

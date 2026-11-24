@@ -19,6 +19,9 @@ impl EngineDocument {
                 let positions = owner.control_text_positions();
                 for (control, element) in owner.controls.iter().enumerate() {
                     let Control::Bookmark(bookmark) = element else { continue };
+                    if has_unmapped_annotations(owner) || !record_is_supported(owner, control, &bookmark.name) {
+                        return Err(BodyBookmarkError::UnsupportedContent);
+                    }
                     let scalar = *positions.get(control).ok_or(BodyBookmarkError::UnsupportedContent)?;
                     let byte = scalar_byte(owner, scalar).ok_or(BodyBookmarkError::UnsupportedContent)?;
                     bookmarks.push(BodyBookmark {

@@ -20,6 +20,7 @@ pub enum ReplayError {
     InvalidVariable(String),
     ChangedText,
     ChangedSectionPageSetup,
+    ChangedSectionBackground,
     ChangedCellText,
     MissingCellGeometry,
     ChangedCellGeometry,
@@ -46,6 +47,7 @@ enum Command {
     },
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
+    SetSectionBackground(SectionBackgroundChange),
     ReplaceCellParagraph(CellParagraphChange),
 }
 
@@ -207,7 +209,141 @@ impl ApprovedSectionPageSetup {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub struct SectionBackgroundChange {
+    pub section: usize,
+    pub before: Option<[u8; 3]>,
+    pub after: Option<[u8; 3]>,
+}
+
+impl SectionBackgroundChange {
+    fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        if editor.section_solid_background(version, self.section).map_err(document_error).map_err(ReplayError::Recipe)? != self.before {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        editor.set_section_solid_background(version, self.section, self.after)
+            .map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct SectionBackgroundProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    change: SectionBackgroundChange,
+}
+
+impl SectionBackgroundProposal {
+    pub fn preview(editor: &Jueony, version: DocumentVersion, section: usize, after: Option<[u8; 3]>) -> Result<Self, ReplayError> {
+        let before = editor.section_solid_background(version, section).map_err(document_error).map_err(ReplayError::Recipe)?;
+        if before == after {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        Ok(Self { owner: editor.host_identity(), version, change: SectionBackgroundChange { section, before, after } })
+    }
+
+    pub fn review(&self) -> SectionBackgroundChange { self.change }
+
+    pub fn approve(self) -> ApprovedSectionBackground { ApprovedSectionBackground(self) }
+}
+
+pub struct ApprovedSectionBackground(SectionBackgroundProposal);
+
+impl ApprovedSectionBackground {
+    pub fn section(&self) -> usize { self.0.change.section }
+}
+
+pub struct BodySelectionProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    range: TextRange,
+    before: String,
+    after: String,
+}
+
+impl BodySelectionProposal {
+    pub fn preview(
+        editor: &Jueony, version: DocumentVersion, range: TextRange, expected: &str, after: &str,
+    ) -> Result<Self, ReplayError> {
+        let paragraph = editor.paragraph(version, range.paragraph)
+            .map_err(|error| ReplayError::Recipe(document_error(error)))?;
+        if expected.is_empty() || expected == after || paragraph.get(range.bytes.clone()) != Some(expected) {
+            return Err(ReplayError::ChangedText);
+        }
+        Ok(Self { owner: editor.host_identity(), version, range, before: expected.into(), after: after.into() })
+    }
+
+    pub fn review(&self) -> (&str, &str) {
+        (&self.before, &self.after)
+    }
+
+    pub fn approve(self) -> ApprovedBodySelection {
+        ApprovedBodySelection(self)
+    }
+}
+
+pub struct ApprovedBodySelection(BodySelectionProposal);
+
+impl ApprovedBodySelection {
+    pub fn range(&self) -> &TextRange {
+        &self.0.range
+    }
+}
+
 impl DocumentMacro {
+    pub fn preview_recorded_background(
+        &self, editor: &Jueony, version: DocumentVersion, section: usize,
+    ) -> Result<SectionBackgroundProposal, ReplayError> {
+        let [Command::SetSectionBackground(change)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedSectionBackground);
+        };
+        if !self.variables.is_empty() || change.section != section {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let proposal = SectionBackgroundProposal::preview(editor, version, section, change.after)?;
+        if proposal.review() != *change {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        Ok(proposal)
+    }
+
+    pub fn record_section_background(
+        &mut self, editor: &mut Jueony, version: DocumentVersion, approved: ApprovedSectionBackground,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let proposal = approved.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        let updated = proposal.change.apply(editor, version)?;
+        if updated != version {
+            self.commands.push(Command::SetSectionBackground(proposal.change));
+        }
+        Ok(updated)
+    }
+    pub fn preview_recorded_body(
+        &self, editor: &Jueony, version: DocumentVersion, selected: TextRange,
+    ) -> Result<BodySelectionProposal, ReplayError> {
+        let [Command::Replace { section, paragraph, start, end, paragraph_before, replacement }] =
+            self.commands.as_slice() else { return Err(ReplayError::ChangedText) };
+        let expected_range = TextRange {
+            paragraph: Paragraph { section: *section, index: *paragraph },
+            bytes: *start..*end,
+        };
+        if !self.variables.is_empty() || selected != expected_range
+            || editor.paragraph(version, selected.paragraph)
+                .map_err(|error| ReplayError::Recipe(document_error(error)))? != paragraph_before
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let expected = paragraph_before.get(selected.bytes.clone()).ok_or(ReplayError::ChangedText)?;
+        BodySelectionProposal::preview(editor, version, selected, expected, replacement)
+    }
+
+    pub fn record_approved_body(
+        &mut self, editor: &mut Jueony, version: DocumentVersion, approved: ApprovedBodySelection,
+    ) -> Result<DocumentVersion, ReplayError> {
+        let proposal = approved.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        self.record_replace(editor, ReplaceText { version, range: proposal.range, replacement: &proposal.after })
+    }
     /// Prepares a fresh approval for a stored, single-section command.
     pub fn preview_recorded_section(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
@@ -251,6 +387,7 @@ impl DocumentMacro {
         self.commands.iter().map(|command| match command {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
+            Command::SetSectionBackground(_) => 5,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
         }).max().unwrap_or(1)
     }
@@ -311,6 +448,7 @@ impl DocumentMacro {
                         .is_ok_and(|recipe| recipe.variables_declared_in(&self.variables))
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
+                Command::SetSectionBackground(change) => change.before != change.after,
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
             })
     }
@@ -378,6 +516,7 @@ impl DocumentMacro {
                         .map_err(ReplayError::Recipe)?.version
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
+                Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
             };
         }

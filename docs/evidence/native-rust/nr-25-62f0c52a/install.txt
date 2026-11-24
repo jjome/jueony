@@ -1,0 +1,11 @@
+PASS default kit without a policy file.
+PASS rejected Institution asset SHA-256 mismatch before installation.
+PASS rejected Required institution asset is missing before installation.
+PASS rejected Managed policy destination is not a declared service URL before installation.
+PASS installed 0.1.0-main.62f0c52a with the kit-side policy preserved at C:\Users\jjome\.codex\worktrees\c923\jueony\build\nr25\main-62f0c52a\policy-install\kit\institution\policy.json (SHA-256 44B5BE9EACC374BE31BE04F39CEE9796F0FE5E59ACC8C20CB725AF08D00C3CF9).
+Installed 0.1.0-main.62f0c52a CLI inspected hwp (2 pages).
+Installed 0.1.0-main.62f0c52a CLI inspected hwpx (2 pages).
+PASS installed GUI opened and closed .hwp in the disposable Known Folder.
+PASS installed GUI opened and closed .hwpx in the disposable Known Folder.
+PASS original synthetic inputs and temporary document copies preserved.
+PASS 8 source notices and the installed package inventory verified.

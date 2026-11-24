@@ -71,6 +71,13 @@ pub fn drive_refresh_and_cancel<T>(
     result
 }
 
+pub fn with_file_input<T>(input: impl FnOnce(HWND) + 'static, invoke: impl FnOnce() -> T) -> T {
+    FILE_INPUT.set(Some(Box::new(input)));
+    let result = invoke();
+    assert!(FILE_INPUT.take().is_none(), "reference browser never received file input");
+    result
+}
+
 pub fn drive_close_search<T>(owner: HWND, scenario: Scenario, invoke: impl FnOnce() -> T) -> (T, u8) {
     CLOSE_SEARCH.set(true);
     let result = drive_reference(owner, scenario, || false, invoke);
@@ -82,6 +89,7 @@ const CHECK: u32 = WM_APP + 91;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
+    static FILE_INPUT: Cell<Option<Box<dyn FnOnce(HWND)>>> = const { Cell::new(None) };
     static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
     static DRIVE: RefCell<Option<(Scenario, Box<dyn FnMut() -> bool>)>> = const { RefCell::new(None) };
     static REFRESH: Cell<Option<(Box<dyn FnOnce() -> bool>, &'static str)>> = const { Cell::new(None) };
@@ -131,7 +139,11 @@ fn exercise(dialog: HWND) -> bool {
         }
         if scenario.files == 0 {
             PASSED.set(PASSED.get() + 1);
-            command(dialog, 113, 0);
+            if let Some(input) = FILE_INPUT.take() {
+                input(dialog);
+            } else {
+                command(dialog, 113, 0);
+            }
             return true;
         }
         unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };

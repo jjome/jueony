@@ -3,10 +3,16 @@ param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][string]$ExpectedManifestSha256,
     [Parameter(Mandatory)][string]$PolicyFixture,
-    [Parameter(Mandatory)][string]$ScratchDirectory
+    [Parameter(Mandatory)][string]$ScratchDirectory,
+    [string]$HwpFixture,
+    [string]$HwpxFixture,
+    [switch]$GuiSmoke
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ([bool]$HwpFixture -ne [bool]$HwpxFixture -or ($GuiSmoke -and !$HwpFixture)) {
+    throw 'Supply both document fixtures for the CLI or GUI smoke test.'
+}
 if (Test-Path -LiteralPath $ScratchDirectory) { throw 'Use a new scratch directory.' }
 $scratch = (New-Item -Path $ScratchDirectory -ItemType Directory).FullName
 $fixture = (Resolve-Path -LiteralPath $PolicyFixture).Path
@@ -74,3 +80,46 @@ if ((Get-FileHash -LiteralPath $path).Hash -cne $fixtureHash -or (Get-FileHash -
     (Test-Path -LiteralPath (Join-Path $install.Directory 'institution'))) { throw 'Portable installation changed the policy or copied it into the app payload.' }
 $null = Invoke-Audit (Save-Declaration)
 "PASS installed $($install.Version) with the kit-side policy preserved at $path (SHA-256 $fixtureHash)."
+
+if ($HwpFixture) {
+    $helper = Join-Path $PSScriptRoot 'test-native-editor-portable-install.ps1'
+    $ast = [scriptblock]::Create((Get-Content -LiteralPath $helper -Raw)).Ast
+    foreach ($name in 'Start-TestProcess','Stop-TestProcess','Assert-InstalledCli','Assert-InstalledGui','Get-EffectiveLocalAppData') {
+        $node = $ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -ceq $name},$true)
+        . ([scriptblock]::Create($node.Extent.Text))
+    }
+    $originals = @(Get-FileHash -LiteralPath @((Resolve-Path -LiteralPath $HwpFixture).Path,(Resolve-Path -LiteralPath $HwpxFixture).Path))
+    $documents = foreach ($original in $originals) {
+        $copy = Join-Path $scratch ([IO.Path]::GetFileName($original.Path))
+        [IO.File]::Copy($original.Path,$copy)
+        Get-FileHash -LiteralPath $copy
+    }
+    Assert-InstalledCli $install $documents.Path $scratch
+    if ($GuiSmoke) {
+        $profile = Get-EffectiveLocalAppData
+        if ($profile -notmatch '\\openai\.codex_2p2nqsd0c76g0\\AC\\#!sandbox\.\{[0-9a-f-]+\}$' -or
+            (Test-Path -LiteralPath (Join-Path $profile 'Jueony')) -or (Test-Path Env:JUEONY_INSTITUTION_POLICY)) {
+            throw 'GUI smoke requires an empty disposable Known Folder and no inherited institution policy setting.'
+        }
+        foreach ($doc in $documents) {
+            Assert-InstalledGui $install $doc.Path $scratch
+            "PASS installed GUI opened and closed $([IO.Path]::GetExtension($doc.Path)) in the disposable Known Folder."
+        }
+    }
+    foreach ($protected in @($originals) + @($documents)) {
+        if ((Get-FileHash -LiteralPath $protected.Path).Hash -cne $protected.Hash) { throw "Synthetic document changed: $($protected.Path)" }
+    }
+    'PASS original synthetic inputs and temporary document copies preserved.'
+}
+$sourceNotices = @(Get-ChildItem -LiteralPath $PackageDirectory -File | Where-Object Name -match 'LICENSE|NOTICE|COPYRIGHT')
+foreach ($notice in $sourceNotices) {
+    $before = (Get-FileHash -LiteralPath $notice.FullName).Hash
+    foreach ($directory in $kit.PackageDirectory,$install.Directory) {
+        if ((Get-FileHash -LiteralPath (Join-Path $directory $notice.Name)).Hash -cne $before) {
+            throw "Notice bytes changed: $($notice.Name)"
+        }
+    }
+}
+if ((Get-FileHash -LiteralPath $path).Hash -cne $fixtureHash) { throw 'Policy changed after install verification.' }
+$null = & (Join-Path $PSScriptRoot 'Package-NativeEditor.ps1') -VerifyDirectory $install.Directory -ExpectedManifestSha256 $kit.ManifestSha256
+"PASS $($sourceNotices.Count) source notices and the installed package inventory verified."

@@ -74,7 +74,7 @@ fn exercise_dispatch() {
         move || std::fs::write(changed_path, changed_bytes).is_ok(), "REPLACED",
         || menu(owner, MenuCommand::ModelWithReference));
     assert_eq!(visited, 2, "same-window refresh and cancellation");
-    assert!(state.model_job.borrow().is_none());
+    assert!(!state.model_session.has_request());
     assert!(observed.try_recv().is_err());
     assert_eq!(std::fs::read(&path).unwrap(), replaced);
 
@@ -132,12 +132,12 @@ fn exercise_dispatch() {
         assert_eq!(visited, 3, "{case:?}");
         assert!(decision.get(), "{case:?}");
         if matches!(case, Pdf | Word | Excel) {
-            let pending = state.model_job.borrow_mut().take().expect("approved mixed source worker");
-            unsafe { let _ = KillTimer(Some(owner), MODEL_TIMER); }
+            let (id, worker) = state.model_session.take_test_worker().expect("approved mixed source worker");
+            unsafe { let _ = KillTimer(Some(owner), id); }
             let (request, server) = wire.take().expect("loopback endpoint for an approved citation");
             let request: Value = serde_json::from_slice(&request.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
             server.join().unwrap();
-            let crate::model_job::ModelOutput::Text(outcome) = pending.worker.finish().unwrap().unwrap()
+            let crate::model_job::ModelOutput::Text(outcome) = worker.finish().unwrap().unwrap()
             else { panic!("expected reference text response") };
             assert_eq!(outcome.text, "합성 참고 응답");
             assert_eq!(request["model"], model.name());
@@ -163,7 +163,7 @@ fn exercise_dispatch() {
             assert!(observed.try_recv().is_err());
         } else {
             assert!(wire.take().is_none());
-            assert!(state.model_job.borrow().is_none(), "{case:?}");
+            assert!(!state.model_session.has_request(), "{case:?}");
             assert!(observed.try_recv().is_err(), "{case:?}");
         }
         assert_eq!(&std::fs::read(&path).unwrap(), if case == ReplacedWord { &replaced } else { &word });

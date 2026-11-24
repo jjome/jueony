@@ -15,6 +15,7 @@ pub struct ParagraphTabs {
 }
 
 pub use rhwp::line_numbers::{LineNumberRestart, SectionLineNumbers};
+pub use rhwp::page_border_policy::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
 mod rhwp;
 
@@ -1395,6 +1396,18 @@ impl Document {
         self.inner.calculate_table_cell(target, formula, format)
     }
 
+    pub fn table_cell_size(
+        &self, table: TableAddress, cell: (u16, u16),
+    ) -> Result<(PageLength, PageLength), EditDocumentError> {
+        self.inner.table_cell_size(table, cell)
+    }
+
+    pub fn set_table_cell_size(
+        &mut self, table: TableAddress, cell: (u16, u16), size: (PageLength, PageLength),
+    ) -> Result<(), EditDocumentError> {
+        self.inner.set_table_cell_size(table, cell, size)
+    }
+
     pub fn table_pagination(&self, table: TableAddress) -> Result<TablePagination, TableStructureError> {
         self.inner.table_pagination(table)
     }
@@ -1759,12 +1772,20 @@ impl Document {
         self.inner.section_line_numbers(section)
     }
 
+    pub fn section_page_border_policy(&self, section: usize) -> Result<SectionPageBorderPolicy, PageSetupError> {
+        self.inner.section_page_border_policy(section)
+    }
+
     pub fn section_default_tab_spacing(&self, section: usize) -> Result<PageLength, PageSetupError> {
         self.inner.section_default_tab_spacing(section)
     }
 
     pub fn set_section_line_numbers(&mut self, section: usize, settings: SectionLineNumbers) -> Result<bool, PageSetupError> {
         self.inner.set_section_line_numbers(section, settings)
+    }
+
+    pub fn set_section_page_border_policy(&mut self, section: usize, settings: SectionPageBorderPolicy) -> Result<bool, PageSetupError> {
+        self.inner.set_section_page_border_policy(section, settings)
     }
 
     pub fn set_section_default_tab_spacing(

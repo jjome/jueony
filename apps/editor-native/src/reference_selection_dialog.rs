@@ -1,3 +1,4 @@
+use std::os::windows::ffi::OsStringExt;
 use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::{Path, PathBuf}};
 
 use jueony_editor_native::{
@@ -17,6 +18,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Controls::EM_SETLIMITTEXT,
+            Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             Input::KeyboardAndMouse::EnableWindow,
             WindowsAndMessaging::{
                 BS_DEFPUSHBUTTON, DLGTEMPLATE, DS_CENTER, DS_MODALFRAME, DS_SETFONT,
@@ -25,7 +27,7 @@ use windows::{
                 GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IDCANCEL, IDOK,
                 LBN_SELCHANGE, LBS_EXTENDEDSEL, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_GETSEL,
                 LB_RESETCONTENT, LB_SETCURSEL, SendMessageW, SetDlgItemTextW, SetWindowLongPtrW,
-                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_INITDIALOG, WS_BORDER,
+                WINDOW_LONG_PTR_INDEX, WM_CLOSE, WM_COMMAND, WM_DROPFILES, WM_INITDIALOG, WS_BORDER,
                 WS_CAPTION, WS_CHILD, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
             },
         },
@@ -49,6 +51,7 @@ const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
 const INSUFFICIENT: u16 = 112;
 const ATTACH: u16 = 113;
+const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
@@ -138,11 +141,15 @@ pub(crate) fn select_workspace_citation(
         cursor: RefCell::new(None),
         selected: RefCell::new(None),
         attach: Cell::new(false),
+        supplied_file: RefCell::new(None),
     }));
-    if !run_dialog(owner, &browser, "연결된 참고 문서 선택", 274, &BROWSER_CONTROLS)? {
+    if !run_dialog(owner, &browser, "연결된 참고 문서 선택", 289, &BROWSER_CONTROLS)? {
         return Ok(None);
     }
     let Stage::Browse(browser) = browser.stage else { unreachable!() };
+    if let Some(path) = browser.supplied_file.into_inner() {
+        return select_temporary(owner, store, &path, revision);
+    }
     if browser.attach.get() {
         let Some(path) = pick_file(owner).map_err(ReferenceSelectionDialogError::Picker)? else {
             return Ok(None);
@@ -198,7 +205,7 @@ fn select_temporary(
     owner: HWND, store: &mut WorkspaceStore, path: &Path, revision: u64,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::{Temporary, WrongFormat};
-    if !path.extension().is_some_and(|ext| ["hwp", "hwpx", "txt", "md"].iter().any(|format| ext.eq_ignore_ascii_case(format))) {
+    if !is_temporary_file(path) {
         return Err(WrongFormat);
     }
     let mut references = TemporaryReferences::new(store).map_err(Temporary)?;
@@ -284,6 +291,26 @@ fn bytes_format(bytes: &[u8]) -> Option<DocumentFormat> {
     }
 }
 
+fn is_temporary_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext|
+        ["hwp", "hwpx", "txt", "md"].iter().any(|format| ext.eq_ignore_ascii_case(format)))
+}
+
+fn single_drop_file(drop: HDROP) -> Option<PathBuf> {
+    if unsafe { DragQueryFileW(drop, u32::MAX, None) } != 1 {
+        return None;
+    }
+    let length = unsafe { DragQueryFileW(drop, 0, None) } as usize;
+    if !(1..=32_767).contains(&length) {
+        return None;
+    }
+    let mut units = vec![0; length + 1];
+    if unsafe { DragQueryFileW(drop, 0, Some(&mut units)) } as usize != length {
+        return None;
+    }
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&units[..length])))
+}
+
 struct Browser<'a> {
     store: &'a WorkspaceStore,
     workspace: WorkspaceId,
@@ -292,6 +319,7 @@ struct Browser<'a> {
     cursor: RefCell<Option<FolderCursor>>,
     selected: RefCell<Option<(FolderId, Vec<FolderRelativePath>)>>,
     attach: Cell<bool>,
+    supplied_file: RefCell<Option<PathBuf>>,
 }
 
 struct FolderCursor {
@@ -301,6 +329,15 @@ struct FolderCursor {
 }
 
 impl Browser<'_> {
+    fn supply_file(&self, window: HWND, path: Option<PathBuf>) -> windows::core::Result<bool> {
+        if let Some(path) = path.filter(|path| path.is_absolute() && is_temporary_file(path)) {
+            self.supplied_file.replace(Some(path));
+            return Ok(true);
+        }
+        set_text(window, STATUS, "HWP, HWPX, TXT, MD 파일 한 개를 놓거나 붙여넣으세요.")?;
+        Ok(false)
+    }
+
     fn initialize(&self, window: HWND) -> windows::core::Result<()> {
         let workspace = self.store.state().workspace(self.workspace).ok_or_else(display_error)?;
         set_text(window, WORKSPACE, &format!("현재 업무  {}", visible_text(workspace.name())))?;
@@ -347,6 +384,10 @@ impl Browser<'_> {
     }
 
     fn handle(&self, window: HWND, id: u16, notification: u32) -> windows::core::Result<bool> {
+        if id == PASTE_FILE && notification == 0 {
+            let path = crate::clipboard::with_file_drop(window, single_drop_file).ok().flatten();
+            return self.supply_file(window, path);
+        }
         if id == ATTACH && notification == 0 {
             self.attach.set(true);
             return Ok(true);
@@ -629,11 +670,27 @@ unsafe extern "system" fn dialog_proc(
         let state = unsafe { &*(parameter.0 as *const DialogState<'_>) };
         unsafe { SetWindowLongPtrW(window, DIALOG_STATE, parameter.0) };
         let result = match &state.stage {
-            Stage::Browse(browser) => browser.initialize(window),
+            Stage::Browse(browser) => {
+                unsafe { DragAcceptFiles(window, true) };
+                browser.initialize(window)
+            }
             Stage::Search(search) => search.initialize(window),
         };
         if let Err(error) = result {
             fail_dialog(window, state, error);
+        }
+        return 1;
+    }
+    if message == WM_DROPFILES {
+        let drop = HDROP(word.0 as *mut core::ffi::c_void);
+        let path = single_drop_file(drop);
+        unsafe { DragFinish(drop) };
+        let pointer = unsafe { GetWindowLongPtrW(window, DIALOG_STATE) } as *const DialogState<'_>;
+        if let Some(state) = unsafe { pointer.as_ref() }
+            && let Stage::Browse(browser) = &state.stage
+            && !state.busy.get()
+        {
+            finish_command(window, state, browser.supply_file(window, path));
         }
         return 1;
     }
@@ -660,6 +717,11 @@ unsafe extern "system" fn dialog_proc(
         Stage::Search(search) => search.handle(window, id, notification),
     };
     state.busy.set(false);
+    finish_command(window, state, result);
+    1
+}
+
+fn finish_command(window: HWND, state: &DialogState<'_>, result: windows::core::Result<bool>) {
     match result {
         Ok(true) => {
             if let Err(error) = unsafe { EndDialog(window, CHOOSE as isize) } {
@@ -669,7 +731,6 @@ unsafe extern "system" fn dialog_proc(
         Ok(false) => {}
         Err(error) => fail_dialog(window, state, error),
     }
-    1
 }
 
 fn fail_dialog(window: HWND, state: &DialogState<'_>, error: Error) {
@@ -747,7 +808,7 @@ const FIELD: u32 = TABS | WS_BORDER.0 | ES_AUTOHSCROLL as u32;
 const TEXT_BOX: u32 = TABS | WS_BORDER.0 | WS_VSCROLL.0
     | (ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY | ES_WANTRETURN) as u32;
 
-const BROWSER_CONTROLS: [Control; 12] = [
+const BROWSER_CONTROLS: [Control; 14] = [
     (CANCEL, BUTTON, [312, 248, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (WORKSPACE, STATIC, [12, 10, 372, 12], 0, ""),
     (LABEL, STATIC, [12, 30, 142, 10], 0, "연결된 폴더"),
@@ -759,6 +820,8 @@ const BROWSER_CONTROLS: [Control; 12] = [
     (OPEN_FOLDER, BUTTON, [94, 214, 76, 15], TABS, "폴더 열기"),
     (STATUS, STATIC, [12, 235, 372, 12], 0, ""),
     (ATTACH, BUTTON, [12, 248, 106, 16], TABS, "임시 참고 파일 선택"),
+    (PASTE_FILE, BUTTON, [124, 248, 90, 16], TABS, "파일 붙여넣기"),
+    (LABEL, STATIC, [12, 270, 372, 12], 0, "임시 참고 파일 한 개를 이 창에 놓을 수 있습니다."),
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 

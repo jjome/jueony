@@ -5,6 +5,8 @@ mod accessibility;
 #[cfg(windows)]
 mod agent_review;
 #[cfg(windows)]
+mod agent_edit_controller;
+#[cfg(windows)]
 mod auto_recovery;
 #[cfg(windows)]
 mod chat_record;
@@ -38,6 +40,8 @@ mod model_dialog;
 mod n_up;
 #[cfg(windows)]
 mod model_job;
+#[cfg(windows)]
+mod model_session;
 #[cfg(windows)]
 mod page;
 #[cfg(windows)]

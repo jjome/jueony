@@ -69,8 +69,8 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
             fixture_port.set(Some(declined_port));
             let before_review = store.state().revision();
             decline_network_review(owner, provider, model, || menu(owner, MenuCommand::ModelRewrite));
-            assert!(state.model_job.borrow().is_none());
-            assert!(state.agent_review.borrow().is_none());
+            assert!(!state.model_session.has_request());
+            assert!(!state.model_session.has_review());
             assert_eq!(fixture_port.take(), Some(declined_port));
             assert!(matches!(declined.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
             store.refresh().unwrap();
@@ -98,7 +98,7 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 store.refresh().unwrap();
                 let approved_revision = store.state().revision();
                 let deadline = Instant::now() + Duration::from_secs(15);
-                while !state.model_job.borrow().as_ref().unwrap().worker.is_finished() {
+                while !state.model_session.test_worker().unwrap().finished {
                     assert!(Instant::now() < deadline, "{provider:?}/{case}: response did not finish");
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -106,12 +106,12 @@ fn native_structured_errors_preserve_document_and_approved_chat() {
                 REVIEW_ACTION.set(Some((false, Instant::now() + Duration::from_secs(5))));
                 let timer = unsafe { SetTimer(Some(owner), 127, 25, Some(drive_tool_review)) };
                 assert_ne!(timer, 0);
-                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(MODEL_TIMER)), None); }
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(state.model_session.test_worker().unwrap().id)), None); }
                 unsafe { let _ = KillTimer(Some(owner), timer); }
                 assert_eq!(REVIEW_ACTION.take().is_none(), failure.is_none(), "{provider:?}/{case}: review visibility");
                 let notice = failure.map_or_else(|| "AI 제안 적용을 취소했습니다.".to_owned(), |error| error.to_string());
                 assert_eq!(state.preview.borrow().notice(), Some(notice.as_str()), "{provider:?}/{case}");
-                assert!(state.agent_review.borrow().is_none());
+                assert!(!state.model_session.has_review());
                 let mut message = MSG::default();
                 assert!(!unsafe {
                     PeekMessageW(&mut message, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE)

@@ -2,7 +2,7 @@ use std::{collections::HashSet, fmt, path::PathBuf};
 use std::sync::Arc;
 
 use jueony_editor_native::{
-    DocumentError, DocumentFormat, DocumentVersion, EditReceipt, Jueony, ReplaceText, TextPosition, TextRange, open,
+    DocumentError, DocumentFormat, DocumentVersion, EditReceipt, FileError, Jueony, ReplaceText, TextPosition, TextRange, open,
 };
 use jueony_editor_native::model_runtime::{
     AnthropicMessages, BodyToolCall, Cancellation, GeminiGenerateContent, HyperClovaChatCompletions, ModelFailure, OpenAiResponses,
@@ -26,6 +26,8 @@ pub(crate) enum AgentEditError {
     InvalidBatch,
     PreflightSave,
     PreflightReadback,
+    SourceChanged,
+    SourceUnavailable,
     Engine(DocumentError),
 }
 
@@ -42,6 +44,8 @@ impl fmt::Display for AgentEditError {
             Self::InvalidBatch => "도구 요청이 비어 있거나 허용된 개수를 초과했습니다.",
             Self::PreflightSave => "같은 형식의 임시 사본에 변경을 저장할 수 없습니다.",
             Self::PreflightReadback => "저장한 임시 사본을 다시 열거나 문서 구조를 검증할 수 없습니다.",
+            Self::SourceChanged => "디스크의 원본 파일이 바뀌었습니다. 다시 연 뒤 변경을 검토하세요.",
+            Self::SourceUnavailable => "디스크의 원본 파일을 확인할 수 없어 승인한 변경을 적용하지 않았습니다.",
             Self::Engine(_) => "선택한 본문 변경을 적용할 수 없습니다.",
         })
     }
@@ -316,6 +320,7 @@ fn preflight_copy(
     editor: &Jueony, current: DocumentVersion, requests: &[ReplaceText<'_>], format: DocumentFormat,
     save: impl FnOnce(&mut Jueony, DocumentVersion, PathBuf) -> Result<(), AgentEditError>,
 ) -> Result<(), AgentEditError> {
+    verify_bound_source(editor, current)?;
     let shadow = editor.encode_document(current, format).map_err(|_| AgentEditError::PreflightSave)?;
     let mut copy = open();
     let version = copy.open_document(&shadow).map_err(|_| AgentEditError::PreflightReadback)?;
@@ -332,7 +337,16 @@ fn preflight_copy(
     save(&mut copy, edited, target.clone())?;
     let mut reopened = open();
     let reopened_version = reopened.open_file(target).map_err(|_| AgentEditError::PreflightReadback)?;
-    verify_copy(&copy, edited, &reopened, reopened_version)
+    verify_copy(&copy, edited, &reopened, reopened_version)?;
+    verify_bound_source(editor, current)
+}
+
+fn verify_bound_source(editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
+    match editor.view_source(version) {
+        Ok(_) | Err(FileError::NoFileBinding) => Ok(()),
+        Err(FileError::ExternalChange | FileError::NotFound) => Err(AgentEditError::SourceChanged),
+        Err(_) => Err(AgentEditError::SourceUnavailable),
+    }
 }
 
 fn verify_copy(
@@ -1169,11 +1183,13 @@ mod tests {
                 let approved = batch(&editor, version, &ranges).unwrap().approve();
                 assert_eq!(approved.apply_checked(&mut editor, version, &ranges, |editor, version, requests| {
                     preflight_copy(editor, version, requests, format, |copy, edited, target| {
-                        fs::write(&target, b"synthetic occupied or damaged target").unwrap();
                         if expected == AgentEditError::PreflightSave {
+                            fs::write(&target, b"synthetic occupied target").unwrap();
                             assert_eq!(copy.save_new_file(edited, target), Err(jueony_editor_native::FileError::TargetExists));
                             return Err(AgentEditError::PreflightSave);
                         }
+                        copy.save_new_file(edited, target.clone()).unwrap();
+                        fs::OpenOptions::new().write(true).open(target).unwrap().set_len(8).unwrap();
                         Ok(())
                     })
                 }), Err(expected));
@@ -1195,6 +1211,36 @@ mod tests {
             assert_eq!(fs::read(&original).unwrap(), bytes);
             assert!(fs::metadata(&original).unwrap().permissions().readonly());
             fs::set_permissions(original, permissions).unwrap();
+        }
+    }
+
+    #[test]
+    fn source_changed_during_copy_verification_is_not_adopted() {
+        use std::fs;
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("work.{extension}"));
+            let (seed, seed_version) = reopened_fixture(format, BODY_TEXT);
+            let initial = seed.encode_document(seed_version, format).unwrap();
+            fs::write(&source, &initial).unwrap();
+            let mut editor = open();
+            let version = editor.open_file(source.clone()).unwrap();
+            let ranges = [selection(BODY_TEXT), range(BODY, BODY_TEXT.len()..BODY_TEXT.len())];
+            let approval = batch(&editor, version, &ranges).unwrap().approve();
+            let (other, other_version) = reopened_fixture(format, "외부 교체");
+            let external = other.encode_document(other_version, format).unwrap();
+            assert_eq!(approval.apply_checked(&mut editor, version, &ranges, |editor, version, requests| {
+                preflight_copy(editor, version, requests, format, |copy, edited, target| {
+                    copy.save_new_file(edited, target).unwrap();
+                    fs::write(&source, &external).unwrap();
+                    Ok(())
+                })
+            }), Err(AgentEditError::SourceChanged));
+            assert_eq!(editor.paragraph(version, BODY).unwrap(), BODY_TEXT);
+            assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            assert_eq!(editor.save_document(version), Err(FileError::ExternalChange));
+            assert_eq!(fs::read(source).unwrap(), external);
         }
     }
 

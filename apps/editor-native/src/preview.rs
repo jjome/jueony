@@ -2,6 +2,9 @@ use std::ops::Range;
 
 #[path = "preview_word_delete.rs"]
 mod word_delete;
+#[path = "preview_block_selection.rs"]
+mod block_selection;
+use block_selection::BlockSelection;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,22 +48,42 @@ use crate::text_store::ParagraphSnapshot;
 mod table_calculation;
 #[path = "preview_table_pagination.rs"]
 mod table_pagination;
+#[path = "preview_table_cell_size.rs"]
+mod table_cell_size;
 pub(crate) use table_calculation::CalculationFormat;
 
 
 #[path = "preview_table_formula_fill.rs"]
 mod table_formula_fill;
 
+#[path = "preview_bookmark_navigation.rs"]
+mod bookmark_navigation;
+pub(crate) use bookmark_navigation::BookmarkNavigation;
+
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
+
+pub(crate) struct BodyFormattingTarget {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    file: Option<PathBuf>,
+    caret: TextPosition,
+    anchor: Option<TextPosition>,
+    cell_view_active: bool,
+    picture: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    equation: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+}
 
 pub struct Preview {
     formatting_owner: Arc<()>,
     editor: Jueony,
     version: DocumentVersion,
     saved_version: Option<DocumentVersion>,
+    bookmark_history: bookmark_navigation::BookmarkHistory,
     caret: TextPosition,
     selection: BodySelection,
+    block_selection: Option<BlockSelection>,
     cell_focus: Option<CellFocus>,
     picture_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation_focus: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -161,6 +184,7 @@ impl TableFillKind {
 
 pub(crate) struct TableFillPreview {
     kind: TableFillKind,
+    editor: Arc<()>,
     selection: TableFillSelection,
     pub(crate) values: Vec<String>,
 }
@@ -181,8 +205,10 @@ impl Preview {
             editor,
             version,
             saved_version: Some(version),
+            bookmark_history: bookmark_navigation::BookmarkHistory::default(),
             caret: START,
             selection: BodySelection::default(),
+            block_selection: None,
             cell_focus: None,
             picture_focus: None,
             equation_focus: None,
@@ -240,6 +266,62 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn current_master_position(
+        &self,
+    ) -> Result<((DocumentVersion, TextPosition), PageLength), DocumentError> {
+        let target = self.body_insertion()?;
+        let position = self.editor.section_master_position(target.0, target.1.paragraph.section)?;
+        Ok((target, position))
+    }
+
+    pub(crate) fn apply_master_position(
+        &mut self, target: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_master_position(target.0, target.1.paragraph.section, position)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
+    pub(crate) fn preview_background_recording(
+        &self, captured: (DocumentVersion, TextPosition), color: Option<[u8; 3]>,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        jueony_editor_native::macro_replay::SectionBackgroundProposal::preview(
+            &self.editor, captured.0, captured.1.paragraph.section, color,
+        )
+    }
+
+    pub(crate) fn preview_recorded_background(
+        &self, recording: &DocumentMacro,
+    ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        recording.preview_recorded_background(&self.editor, version, at.paragraph.section)
+    }
+
+    pub(crate) fn apply_background_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedSectionBackground,
+    ) -> Result<DocumentMacro, ReplayError> {
+        let (version, at) = self.body_insertion().map_err(|_| ReplayError::ChangedSectionBackground)?;
+        if at.paragraph.section != approved.section() {
+            return Err(ReplayError::ChangedSectionBackground);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_section_background(&mut self.editor, version, approved)?;
+        if updated != version {
+            self.cancel_pending_input();
+            self.refresh_formatted_body(updated);
+        }
+        Ok(recording)
+    }
+
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
         let section = target.1.paragraph.section;
@@ -275,6 +357,14 @@ impl Preview {
         Ok((version, section, self.editor.section_line_numbers(version, section)?))
     }
 
+    pub(crate) fn current_section_page_border_policy(
+        &self,
+    ) -> Result<(DocumentVersion, usize, jueony_editor_native::SectionPageBorderPolicy), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let section = at.paragraph.section;
+        Ok((version, section, self.editor.section_page_border_policy(version, section)?))
+    }
+
     pub(crate) fn apply_section_line_numbers(
         &mut self,
         captured: (DocumentVersion, usize, jueony_editor_native::SectionLineNumbers),
@@ -284,6 +374,22 @@ impl Preview {
             return Err(DocumentError::StaleVersion);
         }
         let version = self.editor.set_section_line_numbers(captured.0, captured.1, settings)?;
+        if version == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(version);
+        Ok(true)
+    }
+
+    pub(crate) fn apply_section_page_border_policy(
+        &mut self,
+        captured: (DocumentVersion, usize, jueony_editor_native::SectionPageBorderPolicy),
+        settings: jueony_editor_native::SectionPageBorderPolicy,
+    ) -> Result<bool, DocumentError> {
+        if self.current_section_page_border_policy()? != captured {
+            return Err(DocumentError::StaleVersion);
+        }
+        let version = self.editor.set_section_page_border_policy(captured.0, captured.1, settings)?;
         if version == self.version {
             return Ok(false);
         }
@@ -758,8 +864,10 @@ impl Preview {
     }
 
     pub(crate) fn rename_body_bookmark(
-        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
+        &mut self, owner: (Arc<()>, DocumentVersion), bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
     ) -> Result<bool, DocumentError> {
+        self.verify_bookmark_owner(&owner)?;
+        let version = owner.1;
         if self.body_bookmark_at_caret()? != Some((version, bookmark.clone())) {
             return Err(DocumentError::StaleVersion);
         }
@@ -772,8 +880,10 @@ impl Preview {
     }
 
     pub(crate) fn delete_body_bookmark(
-        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark,
+        &mut self, owner: (Arc<()>, DocumentVersion), bookmark: jueony_editor_native::bookmark_editing::BodyBookmark,
     ) -> Result<(), DocumentError> {
+        self.verify_bookmark_owner(&owner)?;
+        let version = owner.1;
         if self.body_bookmark_at_caret()?.as_ref() != Some(&(version, bookmark.clone())) {
             return Err(DocumentError::StaleVersion);
         }
@@ -790,12 +900,13 @@ impl Preview {
     }
 
     pub(crate) fn add_body_bookmark(
-        &mut self, target: (DocumentVersion, TextPosition), name: &str,
+        &mut self, owner: (Arc<()>, DocumentVersion), at: TextPosition, name: &str,
     ) -> Result<(), DocumentError> {
-        if self.body_insertion()? != target {
+        self.verify_bookmark_owner(&owner)?;
+        if self.body_insertion()? != (owner.1, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let receipt = self.editor.add_body_bookmark(target.0, target.1, name)?;
+        let receipt = self.editor.add_body_bookmark(owner.1, at, name)?;
         self.refresh_story_page(receipt.version);
         Ok(())
     }
@@ -1057,6 +1168,7 @@ impl Preview {
     }
 
     pub fn move_horizontal(&mut self, direction: Direction, extend: bool) {
+        let extend = extend || self.block_selection_active();
         self.text_box_focus = None;
         self.picture_focus = None;
         self.equation_focus = None;
@@ -1128,6 +1240,7 @@ impl Preview {
     }
 
     pub fn begin_text_drag(&mut self, x: f64, y: f64) -> Option<TextDrag> {
+        self.block_selection = None;
         self.text_box_focus = None;
         let version = self.version;
         self.equation_focus = None;
@@ -1397,6 +1510,7 @@ impl Preview {
     }
 
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
+        self.block_selection = None;
         let Some((path, location)) = self.cell_view_location() else { return false };
         let location = match location {
             CellViewLocation::Caret { cell, .. } => CellViewLocation::Block { anchor: cell, focus: cell },
@@ -1489,11 +1603,13 @@ impl Preview {
             TableFillKind::Integers => self.editor.preview_table_integers(version, first, through),
             TableFillKind::Dates(step) => self.editor.preview_table_dates(version, first, through, step),
         }?;
-        Ok(TableFillPreview { kind, selection, values })
+        Ok(TableFillPreview { kind, editor: self.editor.review_identity(), selection, values })
     }
 
     pub(crate) fn apply_table_fill(&mut self, proposal: TableFillPreview) -> Result<(), DocumentError> {
-        if self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection) {
+        if !Arc::ptr_eq(&proposal.editor, &self.editor.review_identity())
+            || self.table_fill_selection(proposal.kind.minimum_distance()) != Some(proposal.selection)
+        {
             return Err(DocumentError::StaleVersion);
         }
         let TableFillSelection { version, first, through, .. } = proposal.selection;
@@ -2014,6 +2130,40 @@ impl Preview {
         recipe.preview(&self.editor, self.version, variables)
     }
 
+    pub(crate) fn preview_body_recording(
+        &self, input: Option<(&BodyReplacementRecipe, &BTreeMap<String, String>)>,
+        recording: Option<&DocumentMacro>,
+    ) -> Result<jueony_editor_native::macro_replay::BodySelectionProposal, ReplayError> {
+        if self.cell_focus.is_some() || self.cell_view_active() {
+            return Err(ReplayError::ChangedText);
+        }
+        let range = self.agent_selection().ok().flatten().ok_or(ReplayError::ChangedText)?;
+        if let Some(recording) = recording {
+            return recording.preview_recorded_body(&self.editor, self.version, range);
+        }
+        let (recipe, variables) = input.ok_or(ReplayError::ChangedText)?;
+        let (before, after) = recipe.resolve(variables).map_err(ReplayError::Recipe)?;
+        jueony_editor_native::macro_replay::BodySelectionProposal::preview(
+            &self.editor, self.version, range, &before, &after,
+        )
+    }
+
+    pub(crate) fn apply_body_recording(
+        &mut self, approved: jueony_editor_native::macro_replay::ApprovedBodySelection,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if self.cell_focus.is_some() || self.cell_view_active()
+            || self.agent_selection().ok().flatten().as_ref() != Some(approved.range())
+        {
+            return Err(ReplayError::ChangedText);
+        }
+        let mut recording = DocumentMacro::default();
+        let version = recording.record_approved_body(&mut self.editor, self.version, approved)?;
+        let caret = self.adjusted_caret(version);
+        self.cancel_pending_input();
+        self.apply_edit(Ok(EditReceipt { version, caret }));
+        Ok(recording)
+    }
+
     pub(crate) fn preview_cell_macro(
         &self, recipe: &BodyReplacementRecipe, variables: &BTreeMap<String, String>,
     ) -> Result<CellParagraphProposal, ReplayError> {
@@ -2219,6 +2369,33 @@ impl Preview {
         self.file.as_deref()
     }
 
+    pub(crate) fn body_formatting_target(&self) -> BodyFormattingTarget {
+        BodyFormattingTarget {
+            owner: self.formatting_owner.clone(),
+            version: self.version,
+            file: self.file.clone(),
+            caret: self.caret,
+            anchor: self.selection.anchor(),
+            cell_view_active: self.cell_view_active(),
+            picture: self.picture_focus,
+            equation: self.equation_focus,
+            text_box: self.text_box_focus,
+        }
+    }
+
+    pub(crate) fn matches_body_formatting_target(&self, target: &BodyFormattingTarget) -> bool {
+        Arc::ptr_eq(&self.formatting_owner, &target.owner)
+            && self.version == target.version
+            && self.file == target.file
+            && self.caret == target.caret
+            && self.selection.anchor() == target.anchor
+            && self.cell_focus.is_none()
+            && self.cell_view_active() == target.cell_view_active
+            && self.picture_focus == target.picture
+            && self.equation_focus == target.equation
+            && self.text_box_focus == target.text_box
+    }
+
     pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {
         self.editor.view_source(self.version)
     }
@@ -2304,6 +2481,7 @@ impl Preview {
         };
         self.version = version;
         self.caret = START;
+        self.bookmark_history = bookmark_navigation::BookmarkHistory::default();
         self.selection.clear();
         self.cell_focus = None;
         self.page = Some(page);
@@ -2423,6 +2601,9 @@ impl Preview {
     }
 
     fn backspace(&mut self) -> bool {
+        if self.exit_empty_block_selection() {
+            return true;
+        }
         if self.delete_body_selection() {
             return true;
         }
@@ -2459,6 +2640,9 @@ impl Preview {
 
     pub fn delete(&mut self) {
         self.cancel_pending_input();
+        if self.exit_empty_block_selection() {
+            return;
+        }
         if self.delete_body_selection() {
             return;
         }
@@ -2876,7 +3060,7 @@ mod tests {
             });
             if let Some((popup, command)) = action {
                 unsafe {
-                    if matches!(command, 619..=622) {
+                    if matches!(command, 619..=622 | 630 | 631) {
                         let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(0), LPARAM(0));
                         let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
                     } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 592).is_ok() {
@@ -3040,6 +3224,53 @@ mod tests {
             consumer.restore_history(false);
             assert_eq!(consumer.current_page_setup().unwrap().2, before);
             assert_eq!(consumer.editor.undo(consumer.version), Err(DocumentError::HistoryUnavailable));
+            let mut background = Preview::new().unwrap();
+            background.open_file(section_file.clone()).unwrap();
+            let (captured, before) = background.current_solid_background(None).unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 630, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RecordBackground(0)));
+            let color = Some([207, 229, 250]);
+            let proposal = background.preview_background_recording(captured, color).unwrap();
+            let stale = background.preview_background_recording(captured, color).unwrap().approve();
+            assert!(!modal(owner.0, "구역 단색 배경 기록 확인", IDCANCEL.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            assert_eq!(background.editor.undo(captured.0), Err(DocumentError::HistoryUnavailable));
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, proposal.review())).unwrap());
+            let recording = background.apply_background_recording(proposal.approve()).unwrap();
+            let applied = background.version;
+            assert_eq!(applied.revision, captured.0.revision + 1);
+            assert!(matches!(background.apply_background_recording(stale),
+                Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(background.version, applied);
+            assert_eq!(background.current_solid_background(None).unwrap().1, color);
+            let WorkspaceChange::WorkspaceCreated(other_workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("별도 배경 업무 {ext}") },
+            ).unwrap() else { panic!("workspace creation") };
+            let name = format!("구역 배경 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            assert!(store.load_recording(other_workspace, &name).unwrap().is_none());
+            let record = store.load_recording(workspace, &name).unwrap().unwrap();
+            assert_eq!(modal(owner.0, "저장된 반복 치환", 631, ||
+                show_macro_library(owner.0, "합성 업무", &definitions)).unwrap(), Some(MacroLibraryAction::RunBackground(0)));
+            let incompatible = background.editor.encode_document(applied, format).unwrap();
+            assert_eq!(record.replay(&incompatible, format, &BTreeMap::new()), Err(ReplayError::ChangedSectionBackground));
+            assert!(matches!(record.preview_recorded_background(&background.editor, applied, 1),
+                Err(ReplayError::ChangedSectionBackground)));
+            assert!(matches!(background.preview_recorded_background(&record), Err(ReplayError::ChangedSectionBackground)));
+            assert_eq!(background.version, applied);
+            background.restore_history(false);
+            assert_eq!(background.current_solid_background(None).unwrap().1, before);
+            assert_eq!(background.editor.undo(background.version), Err(DocumentError::HistoryUnavailable));
+            let replay = background.preview_recorded_background(&record).unwrap();
+            assert!(modal(owner.0, "구역 단색 배경 기록 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_background_macro(owner.0, replay.review())).unwrap());
+            background.apply_background_recording(replay.approve()).unwrap();
+            let output = scratch.path().join(format!("background-output.{ext}"));
+            background.save_new_file(output.clone()).unwrap();
+            let mut reader = jueony_editor_native::open();
+            let reopened = reader.open_file(output).unwrap();
+            assert_eq!(reader.section_solid_background(reopened, 0), Ok(color));
             assert_eq!(Sha256::digest(std::fs::read(section_file).unwrap()), section_hash);
 
             use jueony_editor_native::{business_form::BusinessForm, macro_replay::VariableType};
@@ -3050,6 +3281,49 @@ mod tests {
                 range: TextRange { paragraph: START.paragraph, bytes: 0..0 },
                 replacement: "보고 건수: COUNT",
             }).unwrap();
+            let mut body = Preview::new().unwrap();
+            let encoded = template.encode_document(filled, format).unwrap();
+            body.version = body.editor.open_document(&encoded).unwrap();
+            body.page = Some(first_page(&body.editor, body.version).unwrap());
+            let end = TextPosition { paragraph: START.paragraph, byte: "보고".len() };
+            body.set_body_selection(end, START, false).unwrap();
+            let recipe = BodyReplacementRecipe::new("보고", "확인").unwrap();
+            let vars = BTreeMap::new();
+            let version = body.version;
+            let preview = body.preview_body_recording(Some((&recipe, &vars)), None).unwrap();
+            let (before, after) = preview.review();
+            assert!(!modal(owner.0, "본문 선택 치환 확인", IDCANCEL.0 as usize, ||
+                crate::model_dialog::confirm_body_selection_macro(owner.0, before, after)).unwrap());
+            assert_eq!(body.version, version);
+            let stale = body.preview_body_recording(Some((&recipe, &vars)), None).unwrap().approve();
+            assert!(modal(owner.0, "본문 선택 치환 확인", IDOK.0 as usize, ||
+                crate::model_dialog::confirm_body_selection_macro(owner.0, before, after)).unwrap());
+            let recording = body.apply_body_recording(preview.approve()).unwrap();
+            let name = format!("본문 기록 {ext}");
+            store.save_recording(workspace, &name, &recording).unwrap();
+            body.set_body_selection(TextPosition { byte: "확인".len(), ..end }, START, false).unwrap();
+            let changed = body.version;
+            assert!(matches!(body.apply_body_recording(stale), Err(ReplayError::Recipe(MacroRecipeError::StaleRevision))));
+            assert_eq!(body.version, changed);
+            body.restore_history(false);
+            assert_eq!(body.paragraph_snapshot().unwrap().text, "보고 건수: COUNT");
+            assert_eq!(body.editor.undo(body.version), Err(DocumentError::HistoryUnavailable));
+            let loaded = store.load_recording(workspace, &name).unwrap().unwrap();
+            body.set_body_selection(TextPosition { byte: "보고 ".len(), ..end }, START, false).unwrap();
+            let before_replay = body.version;
+            assert!(matches!(body.preview_body_recording(None, Some(&loaded)), Err(ReplayError::ChangedText)));
+            assert_eq!(body.version, before_replay);
+            body.set_body_selection(end, START, false).unwrap();
+            let replay = body.preview_body_recording(None, Some(&loaded)).unwrap();
+            body.apply_body_recording(replay.approve()).unwrap();
+            let output = scratch.path().join(format!("body-replayed.{ext}"));
+            body.save_new_file(output.clone()).unwrap();
+            let reopened = template.open_file(output).unwrap();
+            assert_eq!(template.paragraph(reopened, START.paragraph).unwrap(), "확인 건수: COUNT");
+            body.restore_history(false);
+            assert_eq!(body.paragraph_snapshot().unwrap().text, "보고 건수: COUNT");
+            assert_eq!(template.encode_document(filled, format).unwrap(), encoded);
+
             let source_path = scratch.path().join(format!("template.{ext}"));
             template.save_new_file(filled, source_path.clone()).unwrap();
             let source_hash = Sha256::digest(std::fs::read(&source_path).unwrap());
@@ -3534,6 +3808,52 @@ mod tests {
         assert_eq!(preview.file_path(), Some(original.as_path()));
         assert_eq!(preview.editor.paragraph(version, FIRST_PARAGRAPH).unwrap(), "한");
         assert!(preview.has_unsaved_changes());
+    }
+
+    #[test]
+    fn stale_disk_approval_preserves_selection_caret_and_prior_undo_in_both_formats() {
+        use crate::agent_review::{AgentToolCall, REPLACE_BODY_TOOL};
+
+        for extension in ["hwp", "hwpx"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let source = scratch.path().join(format!("work.{extension}"));
+            let mut preview = Preview::new().unwrap();
+            for unit in "원문 목표".encode_utf16() {
+                preview.committed_unit(unit);
+            }
+            preview.save_new_file(source.clone()).unwrap();
+            preview.open_file(source.clone()).unwrap();
+            preview.insert_character('전');
+            assert!(preview.find_body("목표", FindDirection::Forward).is_some());
+            let before_text = preview.paragraph_snapshot().unwrap().text.to_owned();
+            let before_selection = preview.selected_bytes().unwrap();
+            let before_version = preview.version;
+            let before_caret = preview.caret;
+            let mut review = preview.capture_agent_tool_review(None).unwrap();
+            review.receive(vec![AgentToolCall {
+                id: "local-stale-source".into(),
+                name: REPLACE_BODY_TOOL.into(),
+                slot: 0,
+                replacement: "제안".into(),
+            }]).unwrap();
+            review.confirm().unwrap();
+
+            let mut external = Preview::new().unwrap();
+            external.open_file(source.clone()).unwrap();
+            external.insert_character('외');
+            external.save_file().unwrap();
+            let bytes = std::fs::read(&source).unwrap();
+            assert_eq!(preview.apply_agent_tool_review(review), Err(AgentToolPortError::Edit(AgentEditError::SourceChanged)));
+            assert_eq!(preview.version, before_version);
+            assert_eq!(preview.caret, before_caret);
+            assert_eq!(preview.selected_bytes().unwrap(), before_selection);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, before_text);
+            assert_eq!(preview.file_path(), Some(source.as_path()));
+            assert!(preview.has_unsaved_changes());
+            preview.restore_history(false);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, "원문 목표");
+            assert_eq!(std::fs::read(source).unwrap(), bytes);
+        }
     }
 
     #[test]

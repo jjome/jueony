@@ -849,6 +849,9 @@ fn native_paragraph_tab_dialog_preserves_caret_and_neighbor_in_both_formats() {
             assert_ne!(selection.start, selection.end);
             let snapshot = state.preview.borrow().current_paragraph_tabs().unwrap();
             let caret = state.preview.borrow().active_caret_at("앞".len()).unwrap();
+            answer_single_line_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치", None);
+            assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap(), snapshot);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, selection);
             submit_tab_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
                 "자동왼쪽:0; 자동오른쪽:1; 14400:오른쪽:1; 7200:왼쪽:0");
             assert_eq!(state.preview.borrow().current_paragraph_tabs().unwrap(), snapshot);
@@ -877,6 +880,164 @@ fn native_paragraph_tab_dialog_preserves_caret_and_neighbor_in_both_formats() {
     });
 }
 
+#[test]
+fn native_formatting_dialogs_reject_stale_targets_in_both_formats() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, workspaces::WorkspaceCommand};
+    use super::window_body_font::tests::{operate_popup, operate_popup_with};
+
+    fn state(hwnd: HWND) -> &'static WindowState {
+        unsafe { &*(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState) }
+    }
+
+    fn move_caret(hwnd: HWND) {
+        state(hwnd).preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    fn rename_workspace(hwnd: HWND) {
+        let directory = state(hwnd).view_profile.borrow().as_ref().unwrap()
+            .with_area(ProfileArea::Workspaces).existing().unwrap().unwrap();
+        let mut store = WorkspaceStore::open(&directory).unwrap();
+        let workspace = store.state().active_workspace().unwrap();
+        store.apply(WorkspaceCommand::RenameWorkspace { workspace, name: "새 업무 이름" }).unwrap();
+    }
+
+    fn edit_document(hwnd: HWND) {
+        assert!(state(hwnd).preview.borrow_mut().insert_character('X'));
+    }
+
+    fn replace_file(hwnd: HWND) {
+        let state = state(hwnd);
+        let path = state.preview.borrow().file_path().unwrap().to_path_buf();
+        let source = path.with_file_name(format!("source.{}", path.extension().unwrap().to_str().unwrap()));
+        state.open_document_path(hwnd, source);
+    }
+
+    fn open_other_tab(hwnd: HWND) {
+        let state = state(hwnd);
+        let path = state.preview.borrow().file_path().unwrap().to_path_buf();
+        let copy = path.with_file_name(format!("other.{}", path.extension().unwrap().to_str().unwrap()));
+        assert!(state.create_document_tab(hwnd, Some(copy)));
+    }
+
+    on_test_desktop("StaleFormatting", |_| {
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let window_state = &window.state;
+            window_state.enable_document_tabs(hwnd).unwrap();
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let directory = profile.with_area(ProfileArea::Workspaces).ensure().unwrap();
+            WorkspaceStore::open(&directory).unwrap().apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            window_state.load_view_profile(profile.clone());
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let at = |byte| TextPosition { paragraph, byte };
+            let blank = editor.create_document().unwrap();
+            let fixture = editor.paste_body(blank, at(0), at(0), "앞한📝끝\n이웃").unwrap().version;
+            let bytes = editor.encode_document(fixture, format).unwrap();
+            let input = scratch.path().join(format!("source.{extension}"));
+            let other = scratch.path().join(format!("other.{extension}"));
+            std::fs::write(&input, &bytes).unwrap();
+            std::fs::write(&other, &bytes).unwrap();
+            window_state.open_document_path(hwnd, input.clone());
+            let version = || window_state.preview.borrow().paragraph_snapshot().unwrap().version;
+            let tabs = || window_state.preview.borrow().current_paragraph_tabs().unwrap().2;
+            let before = version();
+            let original_tabs = tabs();
+            let stale = || assert_eq!(window_state.preview.borrow().notice(),
+                Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            let select = || {
+                for _ in 0..4 {
+                    shortcut(window_state, hwnd, VK_LEFT.0, false, false);
+                }
+                shortcut(window_state, hwnd, VK_RIGHT.0, false, false);
+                shortcut(window_state, hwnd, VK_RIGHT.0, false, true);
+                shortcut(window_state, hwnd, VK_RIGHT.0, false, true);
+            };
+            let input_tabs = "자동왼쪽:0; 자동오른쪽:1; 7200:왼쪽:0";
+            select();
+            operate_popup_with(hwnd, MenuCommand::FontLatin, Some(b'1'), Some(move_caret));
+            stale();
+            assert_eq!(version(), before);
+            select();
+            drive_single_line_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                Some(input_tabs), Some(move_caret));
+            stale();
+            assert_eq!(version(), before);
+            assert_eq!(tabs(), original_tabs);
+            select();
+            operate_popup_with(hwnd, MenuCommand::FontLatin, Some(b'1'), Some(rename_workspace));
+            stale();
+            assert_eq!(version(), before);
+            assert!(profile.existing().unwrap().is_none_or(|dir| !dir.join("recent-fonts.json").exists()));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), before);
+
+            select();
+            let selection = || window_state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            operate_popup(hwnd, MenuCommand::FontLatin, None);
+            assert_eq!(version(), before);
+            assert_eq!(selection(), selected);
+            operate_popup(hwnd, MenuCommand::FontLatin, Some(b'1'));
+            assert_eq!(version().revision, before.revision + 1);
+            assert_eq!(selection(), selected);
+            let font_copy = scratch.path().join(format!("font-edited.{extension}"));
+            window_state.preview.borrow_mut().save_new_file(font_copy.clone()).unwrap();
+            let reopened = editor.open_file(font_copy).unwrap();
+            let source = editor.open_document(&bytes).unwrap();
+            let mut expected = editor.body_font_ids_at(source, at(3)).unwrap();
+            expected[1] = editor.font_declarations(source, 1).unwrap()[0].0;
+            assert_ne!(editor.body_font_ids_at(source, at(3)), Ok(expected));
+            for byte in [3, 6] {
+                assert_eq!(editor.body_font_ids_at(reopened, at(byte)), Ok(expected));
+            }
+            assert_eq!(editor.body_font_ids_at(reopened, at(10)), editor.body_font_ids_at(source, at(10)));
+            assert_eq!(editor.paragraph(reopened, Paragraph { index: 1, ..paragraph }), Ok("이웃"));
+            command(hwnd, MenuCommand::Undo);
+            let undo_copy = scratch.path().join(format!("font-undone.{extension}"));
+            window_state.preview.borrow_mut().save_new_file(undo_copy.clone()).unwrap();
+            let undone = editor.open_file(undo_copy).unwrap();
+            assert_eq!(editor.body_font_ids_at(undone, at(3)), editor.body_font_ids_at(source, at(3)));
+
+            select();
+            let revision = version().revision;
+            drive_single_line_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                Some(input_tabs), Some(edit_document));
+            stale();
+            assert_eq!(version().revision, revision + 1);
+            assert_eq!(tabs(), original_tabs);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(window_state.preview.borrow().paragraph_snapshot().unwrap().text, "앞한📝끝");
+
+            let old_tab = window_state.active_document_tab();
+            select();
+            operate_popup_with(hwnd, MenuCommand::FontLatin, Some(b'1'), Some(replace_file));
+            stale();
+            assert_eq!(window_state.active_document_tab(), old_tab);
+            assert_eq!(window_state.preview.borrow().file_path(), Some(input.as_path()));
+            let reopened_version = version();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), reopened_version);
+
+            drive_single_line_dialog(&window, MenuCommand::ParagraphTabs, "문단 탭 위치",
+                Some(input_tabs), Some(open_other_tab));
+            stale();
+            assert_ne!(window_state.active_document_tab(), old_tab);
+            assert_eq!(window_state.preview.borrow().file_path(), Some(other.as_path()));
+            assert_eq!(tabs(), original_tabs);
+            let reopened_version = version();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(version(), reopened_version);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+            assert_eq!(std::fs::read(other).unwrap(), bytes);
+        }
+    });
+}
+
 fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, input: &'static str) {
     answer_single_line_dialog(window, menu, title, Some(input));
 }
@@ -884,11 +1045,19 @@ fn submit_tab_dialog(window: &Window, menu: MenuCommand, title: &'static str, in
 pub(super) fn answer_single_line_dialog(
     window: &Window, menu: MenuCommand, title: &'static str, input: Option<&'static str>,
 ) {
+    drive_single_line_dialog(window, menu, title, input, None);
+}
+
+fn drive_single_line_dialog(
+    window: &Window, menu: MenuCommand, title: &'static str, input: Option<&'static str>,
+    before_submit: Option<fn(HWND)>,
+) {
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
-    thread_local! { static SAMPLE: Cell<Option<(&'static str, Option<&'static str>)>> = const { Cell::new(None) }; }
+    type DialogAnswer = (&'static str, Option<&'static str>, Option<fn(HWND)>);
+    thread_local! { static SAMPLE: Cell<Option<DialogAnswer>> = const { Cell::new(None) }; }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Some((title, sample)) = SAMPLE.get() else { return };
+        let Some((title, sample, before_submit)) = SAMPLE.get() else { return };
         let title: Vec<_> = title.encode_utf16().chain([0]).collect();
         let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
         unsafe {
@@ -903,13 +1072,16 @@ pub(super) fn answer_single_line_dialog(
                 && SetDlgItemTextW(dialog, 610, PCWSTR(sample.as_ptr())).is_ok()
             {
                 SAMPLE.set(None);
+                if let Some(before_submit) = before_submit {
+                    before_submit(owner);
+                }
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             } else {
                 SendMessageW(dialog, WM_CLOSE, None, None);
             }
         }
     }
-    SAMPLE.set(Some((title, input)));
+    SAMPLE.set(Some((title, input, before_submit)));
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
     command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
@@ -1202,6 +1374,163 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
     });
 }
 
+#[test]
+fn native_date_fill_rejections_preserve_files_and_table_history_in_both_formats() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, DocumentFormat, Paragraph, ReplaceCellText};
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP};
+
+    #[derive(Clone, Copy)]
+    enum DuringReview { None, SwitchTab, ChangeVersion }
+    thread_local! {
+        static ACTION: Cell<Option<(*const Window, DuringReview)>> = const { Cell::new(None) };
+        static OBSERVED: Cell<bool> = const { Cell::new(false) };
+    }
+    unsafe extern "system" fn approve(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner { return; }
+        let Some((window, action)) = ACTION.take() else { return };
+        let _ = unsafe { KillTimer(Some(owner), timer) };
+        let window = unsafe { &*window };
+        match action {
+            DuringReview::None => {}
+            DuringReview::SwitchTab => window.state.cycle_document_tab(owner, true),
+            DuringReview::ChangeVersion => {
+                click_table_cell(window, 1, 2, false);
+                window.state.preview.borrow_mut().committed_unit(u16::from(b'X'));
+                command(owner, MenuCommand::Undo);
+                select_dates(window);
+            }
+        }
+        OBSERVED.set(true);
+        unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDYES.0 as usize)), None) };
+    }
+    fn attempt(window: &Window, action: DuringReview, expected_dialog: bool) {
+        OBSERVED.set(false);
+        ACTION.set(Some((window, action)));
+        assert_ne!(unsafe { SetTimer(Some(window.hwnd), 249, 20, Some(approve)) }, 0);
+        command(window.hwnd, MenuCommand::FillTableDatesMonthly);
+        let _ = unsafe { KillTimer(Some(window.hwnd), 249) };
+        ACTION.set(None);
+        assert_eq!(OBSERVED.get(), expected_dialog);
+    }
+    fn select_dates(window: &Window) {
+        click_table_cell(window, 0, 0, false);
+        for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+            shortcut(&window.state, window.hwnd, key.0, false, false);
+        }
+    }
+
+    on_test_desktop("DateFillRejections", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let current = || state.preview.borrow().page_with_version().unwrap().0;
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let mut fixture = |name, seed| {
+                let initial = editor.create_document().unwrap();
+                let mut version = editor.insert_table(initial, TextPosition { paragraph: anchor, byte: 0 }, 2, 3).unwrap();
+                let table = editor.tables(version, anchor).unwrap()[0];
+                for (row, column, replacement) in [(0, 0, seed), (0, 1, "가"), (0, 2, "나"), (1, 2, "보존")] {
+                    let paragraph = CellParagraph { table, row, column, paragraph: 0 };
+                    version = editor.replace_cell_text(ReplaceCellText {
+                        version, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+                    }).unwrap().version;
+                }
+                let path = scratch.path().join(format!("{name}.{ext}"));
+                let bytes = editor.encode_document(version, format).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                (path, bytes)
+            };
+            let invalid = fixture("invalid", "2023-02-29");
+            let grammar = fixture("grammar", "2024-2-09");
+            let overflow = fixture("overflow", "9999-11-30");
+            let first = fixture("first", "2024-01-31");
+            let other = fixture("other", "2024-02-29");
+            let mut check_saved = |name, seed, input: &(PathBuf, Vec<u8>)| {
+                let output = scratch.path().join(format!("{name}-verified.{ext}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+                let table = editor.tables(reopened, anchor).unwrap()[0];
+                for (row, column, value) in [(0, 0, seed), (0, 1, "가"), (0, 2, "나"), (1, 2, "보존")] {
+                    assert_eq!(editor.cell_paragraph(reopened, CellParagraph { table, row, column, paragraph: 0 }).unwrap(), value);
+                }
+                assert!(std::fs::read(&input.0).unwrap() == input.1);
+            };
+
+            for (name, seed, input) in [("invalid", "2023-02-29", &invalid), ("grammar", "2024-2-09", &grammar), ("overflow", "9999-11-30", &overflow)] {
+                state.open_document_path(hwnd, input.0.clone());
+                let original = current();
+                let start = table_cell_pointer(&window, 0, 0, false);
+                let end = table_cell_pointer(&window, 0, 2, false);
+                unsafe {
+                    SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(start));
+                    SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(1)), Some(end));
+                    SendMessageW(hwnd, WM_LBUTTONUP, None, Some(end));
+                }
+                assert!(!edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                attempt(&window, DuringReview::None, false);
+                select_dates(&window);
+                assert!(edit_menu_enabled(hwnd, MenuCommand::FillTableDatesMonthly));
+                attempt(&window, DuringReview::None, false);
+                assert!(state.preview.borrow().notice().unwrap().contains("날짜 범위"));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(current(), original);
+                check_saved(name, seed, input);
+                if name == "invalid" {
+                    click_table_cell(&window, 0, 0, false);
+                    for _ in seed.bytes() { shortcut(state, hwnd, VK_LEFT.0, false, false); }
+                    for _ in seed.bytes() { shortcut(state, hwnd, VK_RIGHT.0, false, true); }
+                    for unit in "2024-01-31".encode_utf16() {
+                        assert!(state.preview.borrow_mut().committed_unit(unit));
+                    }
+                    select_dates(&window);
+                    let corrected = current();
+                    attempt(&window, DuringReview::None, true);
+                    assert_eq!(current().revision, corrected.revision + 1);
+                    assert!(state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "2024-03-31"));
+                    command(hwnd, MenuCommand::Undo);
+                    assert!(!state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == "2024-03-31"));
+                }
+            }
+
+            assert!(state.create_document_tab(hwnd, Some(other.0.clone())));
+            select_dates(&window);
+            let other_tab = state.active_document_tab();
+            let original = current();
+            assert!(state.create_document_tab(hwnd, Some(first.0.clone())));
+            select_dates(&window);
+            assert_eq!(current(), original, "the two tabs must exercise colliding local versions");
+            attempt(&window, DuringReview::SwitchTab, true);
+            assert_eq!(state.active_document_tab(), other_tab);
+            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            let other_plan = state.preview.borrow()
+                .preview_table_fill(TableFillKind::Dates(TableDateStep::Months(1))).unwrap();
+            assert_eq!(other_plan.values, ["2024-03-29", "2024-04-29"]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(current(), original);
+            check_saved("other", "2024-02-29", &other);
+            state.cycle_document_tab(hwnd, false);
+            select_dates(&window);
+            let before = current();
+            attempt(&window, DuringReview::ChangeVersion, true);
+            assert_eq!(current().revision, before.revision + 2);
+            assert!(state.preview.borrow().notice().unwrap().contains("선택이 바뀌었습니다"));
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(current().revision, before.revision + 2);
+            command(hwnd, MenuCommand::Redo);
+            assert_eq!(current().revision, before.revision + 3);
+            command(hwnd, MenuCommand::Undo);
+            check_saved("first", "2024-01-31", &first);
+        }
+    });
+}
+
 fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answer: i32) {
     thread_local! { static RESPONSE: Cell<Option<(&'static str, i32)>> = const { Cell::new(None) }; }
     unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -1222,6 +1551,14 @@ fn answer_fill_dialog(owner: HWND, menu: MenuCommand, title: &'static str, answe
 }
 
 pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: bool) {
+    let point = table_cell_pointer(window, row, column, merged);
+    unsafe {
+        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
+    }
+}
+
+fn table_cell_pointer(window: &Window, row: u16, column: u16, merged: bool) -> LPARAM {
     let state = &window.state;
     let (width, height) = state.document_viewport(window.hwnd).unwrap();
     let (x, y) = {
@@ -1235,11 +1572,7 @@ pub(super) fn click_table_cell(window: &Window, row: u16, column: u16, merged: b
         let y = (f64::from(view.top) + (bounds.y + bounds.height / 2.0) * f64::from(view.zoom)) * pixels;
         (x.round() as u16, y.round() as u16 + state.tab_height.get() as u16)
     };
-    let point = LPARAM(((y as isize) << 16) | x as isize);
-    unsafe {
-        SendMessageW(window.hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
-        SendMessageW(window.hwnd, WM_LBUTTONUP, None, Some(point));
-    }
+    LPARAM(((y as isize) << 16) | x as isize)
 }
 
 fn edit_menu_enabled(hwnd: HWND, command: MenuCommand) -> bool {

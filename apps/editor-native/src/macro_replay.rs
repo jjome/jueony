@@ -21,6 +21,8 @@ pub enum ReplayError {
     ChangedText,
     ChangedSectionPageSetup,
     ChangedSectionBackground,
+    InvalidTableSize,
+    ChangedTableTarget,
     ChangedCellText,
     MissingCellGeometry,
     ChangedCellGeometry,
@@ -48,6 +50,7 @@ enum Command {
     ReplaceAll { needle: String, replacement: String },
     SetSectionPageSetup(SectionPageSetupChange),
     SetSectionBackground(SectionBackgroundChange),
+    InsertBlankTable(BlankTableRecipe),
     ReplaceCellParagraph(CellParagraphChange),
 }
 
@@ -253,6 +256,77 @@ impl ApprovedSectionBackground {
     pub fn section(&self) -> usize { self.0.change.section }
 }
 
+/// A blank table anchored to a specific empty body paragraph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(windows, derive(serde::Deserialize, serde::Serialize), serde(deny_unknown_fields))]
+pub struct BlankTableRecipe {
+    paragraph: Paragraph,
+    rows: u16,
+    columns: u16,
+    width: Option<crate::PageLength>,
+}
+
+impl BlankTableRecipe {
+    fn valid_size(self) -> bool {
+        (1..=256).contains(&self.rows) && (1..=256).contains(&self.columns)
+            && u32::from(self.rows) * u32::from(self.columns) <= 4096
+            && self.width.is_none_or(|width| width.0 > 0)
+    }
+
+    fn check_target(self, editor: &Jueony, version: DocumentVersion) -> Result<(), ReplayError> {
+        let read_error = |error| ReplayError::Recipe(document_error(error));
+        if !self.valid_size() {
+            return Err(ReplayError::InvalidTableSize);
+        }
+        if !editor.paragraph(version, self.paragraph).map_err(read_error)?.is_empty()
+            || !editor.tables(version, self.paragraph).map_err(read_error)?.is_empty()
+        {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        Ok(())
+    }
+
+    fn apply(self, editor: &mut Jueony, version: DocumentVersion) -> Result<DocumentVersion, ReplayError> {
+        self.check_target(editor, version)?;
+        let at = crate::TextPosition { paragraph: self.paragraph, byte: 0 };
+        let result = match self.width {
+            Some(width) => editor.insert_table_with_width(version, at, self.rows, self.columns, width)
+                .map(|receipt| receipt.version),
+            None => editor.insert_table(version, at, self.rows, self.columns),
+        };
+        result.map_err(document_error).map_err(ReplayError::Recipe)
+    }
+}
+
+pub struct BlankTableProposal {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    recipe: BlankTableRecipe,
+}
+
+impl BlankTableProposal {
+    pub fn review(&self) -> (Paragraph, u16, u16, Option<crate::PageLength>) {
+        (self.recipe.paragraph, self.recipe.rows, self.recipe.columns, self.recipe.width)
+    }
+
+    pub fn approve(self) -> ApprovedBlankTable {
+        ApprovedBlankTable(self)
+    }
+}
+
+pub struct ApprovedBlankTable(BlankTableProposal);
+
+impl ApprovedBlankTable {
+    pub fn apply(self, editor: &mut Jueony, version: DocumentVersion, at: crate::TextPosition) -> Result<DocumentVersion, ReplayError> {
+        let proposal = self.0;
+        check_approval(&proposal.owner, proposal.version, editor, version)?;
+        if at.paragraph != proposal.recipe.paragraph || at.byte != 0 {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        proposal.recipe.apply(editor, version)
+    }
+}
+
 pub struct BodySelectionProposal {
     owner: Arc<()>,
     version: DocumentVersion,
@@ -291,6 +365,32 @@ impl ApprovedBodySelection {
 }
 
 impl DocumentMacro {
+    pub fn blank_table(
+        editor: &Jueony, version: DocumentVersion, at: crate::TextPosition,
+        dimensions: crate::TableDimensions, width: Option<crate::PageLength>,
+    ) -> Result<Self, ReplayError> {
+        let recipe = BlankTableRecipe {
+            paragraph: at.paragraph, rows: dimensions.rows, columns: dimensions.columns, width,
+        };
+        if at.byte != 0 {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        recipe.check_target(editor, version)?;
+        Ok(Self { variables: BTreeMap::new(), commands: vec![Command::InsertBlankTable(recipe)] })
+    }
+
+    pub fn preview_blank_table(
+        &self, editor: &Jueony, version: DocumentVersion, at: crate::TextPosition,
+    ) -> Result<BlankTableProposal, ReplayError> {
+        let [Command::InsertBlankTable(recipe)] = self.commands.as_slice() else {
+            return Err(ReplayError::ChangedTableTarget);
+        };
+        if !self.variables.is_empty() || at.paragraph != recipe.paragraph || at.byte != 0 {
+            return Err(ReplayError::ChangedTableTarget);
+        }
+        recipe.check_target(editor, version)?;
+        Ok(BlankTableProposal { owner: editor.host_identity(), version, recipe: *recipe })
+    }
     pub fn preview_recorded_background(
         &self, editor: &Jueony, version: DocumentVersion, section: usize,
     ) -> Result<SectionBackgroundProposal, ReplayError> {
@@ -388,6 +488,7 @@ impl DocumentMacro {
             Command::Replace { .. } | Command::ReplaceAll { .. } => 1,
             Command::SetSectionPageSetup(_) => 2,
             Command::SetSectionBackground(_) => 5,
+            Command::InsertBlankTable(_) => 6,
             Command::ReplaceCellParagraph(change) => if change.geometry.is_some() { 4 } else { 3 },
         }).max().unwrap_or(1)
     }
@@ -449,6 +550,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.before != change.after,
                 Command::SetSectionBackground(change) => change.before != change.after,
+                Command::InsertBlankTable(recipe) => recipe.valid_size(),
                 Command::ReplaceCellParagraph(change) => change.before != change.after,
             })
     }
@@ -517,6 +619,7 @@ impl DocumentMacro {
                 }
                 Command::SetSectionPageSetup(change) => change.apply(&mut editor, version)?,
                 Command::SetSectionBackground(change) => change.apply(&mut editor, version)?,
+                Command::InsertBlankTable(recipe) => recipe.apply(&mut editor, version)?,
                 Command::ReplaceCellParagraph(change) => change.apply(&mut editor, version)?,
             };
         }

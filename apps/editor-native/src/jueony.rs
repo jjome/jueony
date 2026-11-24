@@ -471,6 +471,24 @@ impl Jueony {
     }
 
     /// Replaces one existing direct header or footer and records one history entry if it changes.
+    pub fn direct_page_header_footer(
+        &self, version: DocumentVersion, page: u32, kind: HeaderFooterKind,
+    ) -> Result<Option<HeaderFooterAddress>, DocumentError> {
+        self.host.direct_page_header_footer(version, page, kind)
+    }
+
+    pub fn delete_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_header_footer(version, address)
+    }
+
+    pub fn center_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.center_header_footer(version, address)
+    }
+
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_header_footer_text(request)
     }
@@ -533,6 +551,28 @@ impl Jueony {
         &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<crate::model::TableValueReceipt, DocumentError> {
         self.host.edit_table_values(version, edit)
+    }
+
+    pub fn table_default_padding(&self, version: DocumentVersion, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        self.host.table_default_padding(version, table)
+    }
+
+    /// Set the four default margins that inheriting cells use.
+    pub fn set_table_default_padding(
+        &mut self, version: DocumentVersion, table: TableAddress, padding: [i16; 4],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_default_padding(version, table, padding)
+    }
+
+    pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
+        self.host.table_cell_padding(version, cell)
+    }
+
+    /// Set four custom margins or use the table defaults while keeping the stored cell values.
+    pub fn set_table_cell_padding(
+        &mut self, version: DocumentVersion, cell: CellParagraph, padding: Option<[i16; 4]>,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_cell_padding(version, cell, padding)
     }
 
     /// Read the selected cell's declared width and height in HWP units.
@@ -835,8 +875,20 @@ impl Jueony {
         self.host.section_parity_background(version, section, parity)
     }
 
+    pub fn section_page_gradient(&self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>) -> Result<Option<crate::PageGradient>, DocumentError> {
+        self.host.section_page_gradient(version, section, parity)
+    }
+
     pub fn set_section_parity_background(&mut self, version: DocumentVersion, section: usize, parity: crate::BackgroundParity, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_parity_background(version, section, parity, color)
+    }
+
+    pub fn set_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_page_gradient(version, section, parity, gradient)
+    }
+
+    pub fn replace_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_section_page_gradient(version, section, parity, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

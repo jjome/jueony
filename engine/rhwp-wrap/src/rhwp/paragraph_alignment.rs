@@ -783,11 +783,11 @@ fn supported_shape(core: &DocumentCore, target: BodyParagraph) -> Result<(u16, &
     Ok((paragraph.para_shape_id, shape))
 }
 
-fn raw_shape_can_rebuild(shape: &ParaShape) -> bool {
+pub(super) fn raw_shape_can_rebuild(shape: &ParaShape) -> bool {
     shape.raw_data.as_deref().is_none_or(|raw| raw == serialize_para_shape(shape))
 }
 
-fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool {
+pub(super) fn same_target_shape(actual: &ParaShape, desired: &ParaShape) -> bool {
     if !raw_shape_can_rebuild(actual) {
         return false;
     }

@@ -179,6 +179,10 @@ pub(crate) fn confirm_background_macro(
     confirm_text_change(owner, "구역 단색 배경 기록 확인", &describe(review.before), &describe(review.after), &MACRO_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_blank_table_recipe(owner: HWND, detail: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "빈 표 레시피 실행 확인", "빈 본문 문단", detail, &MACRO_EDIT_CONTROLS)
+}
+
 fn confirm_text_change(
     owner: HWND, title: &str, before: &str, after: &str, controls: &[Control],
 ) -> Result<bool, ModelDialogError> {

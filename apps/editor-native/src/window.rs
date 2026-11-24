@@ -1307,6 +1307,7 @@ impl WindowState {
                         })
                     })
                 };
+                let body_span = preview.body_span_fragments();
                 let frame = Frame {
                     view: self.view.get(),
                     sheet: preview.sheet(),
@@ -1317,7 +1318,7 @@ impl WindowState {
                     anchor,
                     preedit: preedit.as_ref(),
                     search: if preview.has_body_span() {
-                        preview.body_span_fragments()
+                        body_span.as_ref()
                     } else {
                         preview.cell_search_fragments()
                     },
@@ -1536,7 +1537,18 @@ impl WindowState {
             }
         } else if key == VK_LEFT.0 || key == VK_RIGHT.0 {
             let direction = if key == VK_LEFT.0 { Direction::Left } else { Direction::Right };
-            self.run_edit_key(hwnd, |preview| preview.move_horizontal(direction, shift));
+            let mut reveal = None;
+            self.run_edit_key(hwnd, |preview| {
+                let previous = preview.page().map(|page| page.index);
+                preview.move_horizontal(direction, shift);
+                if previous != preview.page().map(|page| page.index) {
+                    reveal = preview.paragraph_snapshot().ok()
+                        .and_then(|snapshot| preview.active_caret_at(snapshot.caret).ok());
+                }
+            });
+            if let Some(rect) = reveal {
+                self.reveal_search_match(hwnd, rect.page_index, [rect; 2]);
+            }
             return true;
         } else if key == VK_DELETE.0 {
             self.run_edit_key(hwnd, Preview::delete);

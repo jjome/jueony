@@ -68,7 +68,7 @@ pub struct Preview {
     notice: Option<String>,
     pending_high_surrogate: Option<u16>,
     cell_search: Option<cell_search::CellSearch>,
-    body_span_overlay: Option<(DocumentVersion, Vec<jueony_editor_native::CellSearchFragment>)>,
+    body_span_overlay: Option<(DocumentVersion, u32, Vec<jueony_editor_native::CellSearchFragment>)>,
 }
 
 #[path = "preview_cell_search.rs"]
@@ -807,7 +807,7 @@ impl Preview {
         if self.has_body_span() && !extend {
             if let Ok(Some(span)) = self.selection.span(self.caret) {
                 let at = match direction { Direction::Left => span.start, Direction::Right => span.end };
-                self.set_pointer_selection(at, at);
+                self.set_body_selection(at, at, true);
             }
             return;
         }
@@ -857,7 +857,7 @@ impl Preview {
             let Ok(adjacent) = self.editor.paragraph(self.version, next.paragraph) else { return };
             next.byte = match direction { Direction::Left => adjacent.len(), Direction::Right => 0 };
         }
-        self.set_pointer_selection(next, anchor);
+        self.set_body_selection(next, anchor, true);
     }
 
     pub(crate) fn selected_equation(&self) -> Option<&jueony_editor_native::PageEquation> {
@@ -962,22 +962,30 @@ impl Preview {
     }
 
     fn set_pointer_selection(&mut self, caret: TextPosition, anchor: TextPosition) -> Option<bool> {
+        self.set_body_selection(caret, anchor, false)
+    }
+
+    fn set_body_selection(&mut self, caret: TextPosition, anchor: TextPosition, follow_caret: bool) -> Option<bool> {
         self.picture_focus = None;
         self.equation_focus = None;
         let text = self.editor.paragraph(self.version, caret.paragraph).ok()?;
         let anchor_text = self.editor.paragraph(self.version, anchor.paragraph).ok()?;
         let selection = BodySelection::between_paragraphs(caret, text, anchor, anchor_text).ok()?;
+        let page = self.editor.caret_rect(self.version, caret).ok().map(|rect| rect.page_index);
         let overlay = if caret.paragraph != anchor.paragraph {
             let span = selection.span(caret).ok()??;
-            let page = self.editor.caret_rect(self.version, caret).ok()?.page_index;
-            if page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
+            let page = page?;
+            if !follow_caret && page != self.editor.caret_rect(self.version, anchor).ok()?.page_index {
                 return None;
             }
             let fragments = self.editor.body_span_fragments(self.version, page, span.start, span.end).ok()?;
-            Some((self.version, fragments))
+            Some((self.version, page, fragments))
         } else {
             None
         };
+        if let Some(page) = page.filter(|index| follow_caret && self.page().map(|page| page.index) != Some(*index)) {
+            self.page = Some(document_page(&self.editor, self.version, page).ok()?);
+        }
         let changed = self.cell_focus.take().is_some() || self.caret != caret || self.selection.anchor() != selection.anchor();
         self.caret = caret;
         self.selection = selection;
@@ -993,10 +1001,19 @@ impl Preview {
         self.selection.anchor().is_some_and(|anchor| anchor.paragraph != self.caret.paragraph)
     }
 
-    pub(crate) fn body_span_fragments(&self) -> &[jueony_editor_native::CellSearchFragment] {
-        self.body_span_overlay.as_ref()
-            .filter(|(version, _)| *version == self.version && self.has_body_span())
-            .map_or(&[], |(_, fragments)| fragments)
+    pub(crate) fn body_span_fragments(&self) -> std::borrow::Cow<'_, [jueony_editor_native::CellSearchFragment]> {
+        use std::borrow::Cow;
+
+        let Some((_, cached_page, fragments)) = self.body_span_overlay.as_ref()
+            .filter(|(version, _, _)| *version == self.version && self.has_body_span()) else {
+            return Cow::Borrowed(&[]);
+        };
+        let Some(page) = self.page().map(|page| page.index) else { return Cow::Borrowed(&[]) };
+        if page == *cached_page {
+            return Cow::Borrowed(fragments);
+        }
+        let Ok(Some(span)) = self.selection.span(self.caret) else { return Cow::Borrowed(&[]) };
+        Cow::Owned(self.editor.body_span_fragments(self.version, page, span.start, span.end).unwrap_or_default())
     }
 
     fn set_cell_selection(&mut self, caret: CellTextPosition, anchor: usize) -> Option<bool> {
@@ -2046,7 +2063,7 @@ impl Preview {
 
     fn delete_body_selection(&mut self) -> bool {
         let Some(anchor) = self.selection.anchor().filter(|_| self.has_body_span()) else { return false };
-        if self.body_span_overlay.as_ref().is_some_and(|(version, _)| *version == self.version) {
+        if self.body_span_overlay.as_ref().is_some_and(|(version, _, _)| *version == self.version) {
             let result = self.editor.paste_body(self.version, anchor, self.caret, "");
             self.apply_edit(result);
         } else {

@@ -56,15 +56,15 @@ pub(crate) fn select_printer_with_order(
     if owner.is_invalid() || page_count == 0 {
         return Err(PrintDialogError::InvalidRequest);
     }
-    let Some(order) = select_page_order(owner)? else {
+    let Some(order) = select_page_order(owner, "프린터 선택")? else {
         return Ok(None);
     };
     Ok(select_printer(owner, page_count)?.map(|settings| (settings, order)))
 }
 
-fn select_page_order(owner: HWND) -> Result<Option<PageOrder>, PrintDialogError> {
+pub(crate) fn select_page_order(owner: HWND, apply: &str) -> Result<Option<PageOrder>, PrintDialogError> {
     let instance = unsafe { GetModuleHandleW(PCWSTR::null()) }.map_err(PrintDialogError::Dialog)?;
-    let template = page_order_template();
+    let template = page_order_template(apply);
     let mut order = PageOrder::default();
     let result = unsafe {
         DialogBoxIndirectParamW(
@@ -118,15 +118,15 @@ unsafe extern "system" fn page_order_proc(hwnd: HWND, message: u32, wparam: WPAR
     }
 }
 
-fn page_order_template() -> Vec<u32> {
+fn page_order_template(apply: &str) -> Vec<u32> {
     const BUTTON: u16 = 0x0080;
     let radio = BS_AUTORADIOBUTTON as u32;
     let controls = [
         (ALL_PAGES, [10, 10, 140, 13], radio | (WS_GROUP | WS_TABSTOP).0, "범위 내 모든 쪽"),
         (ODD_PAGES, [10, 26, 140, 13], radio, "홀수 쪽만"),
         (EVEN_PAGES, [10, 42, 140, 13], radio, "짝수 쪽만"),
-        (REVERSE_PAGES, [10, 62, 140, 13], BS_AUTOCHECKBOX as u32 | (WS_TABSTOP | WS_GROUP).0, "역순으로 인쇄"),
-        (APPLY_ORDER, [28, 83, 67, 17], BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, "프린터 선택"),
+        (REVERSE_PAGES, [10, 62, 140, 13], BS_AUTOCHECKBOX as u32 | (WS_TABSTOP | WS_GROUP).0, "역순"),
+        (APPLY_ORDER, [28, 83, 67, 17], BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, apply),
         (CANCEL_ORDER, [101, 83, 49, 17], WS_TABSTOP.0, "취소"),
     ];
     let style = (WS_POPUP | WS_CAPTION | WS_SYSMENU).0 | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32;
@@ -471,7 +471,7 @@ mod tests {
         }.unwrap();
         for (timer, expected) in [(1, Some(PageParity::Even)), (2, None)] {
             assert_ne!(unsafe { SetTimer(Some(owner), timer, 25, Some(click_page_order)) }, 0);
-            let result = select_page_order(owner);
+            let result = select_page_order(owner, "미리 보기");
             let _ = unsafe { KillTimer(Some(owner), timer) };
             match (result.unwrap(), expected) {
                 (Some(order), Some(PageParity::Even)) => {
@@ -723,5 +723,36 @@ mod tests {
     fn opaque_bytes(bytes: &[u8]) -> &[MaybeUninit<u8>] {
         // These representations have the same size and alignment.
         unsafe { slice::from_raw_parts(bytes.as_ptr().cast(), bytes.len()) }
+    }
+}
+
+/// Parse one-based page numbers and inclusive ranges into zero-based source indices.
+pub(crate) fn parse_page_list(input: &str, count: u32) -> Option<Vec<u32>> {
+    let parse = |value: &str| value.trim().parse::<u32>().ok().filter(|page| (1..=count).contains(page));
+    let mut seen = std::collections::HashSet::new();
+    let mut pages = Vec::new();
+    for part in input.split(',') {
+        let (first, last) = match part.split_once('-') {
+            Some((first, last)) => (parse(first)?, parse(last)?),
+            None => {
+                let page = parse(part)?;
+                (page, page)
+            }
+        };
+        if first > last {
+            return None;
+        }
+        pages.extend((first - 1..last).filter(|page| seen.insert(*page)));
+    }
+    Some(pages)
+}
+
+#[cfg(test)]
+#[test]
+fn preview_page_list_preserves_explicit_order_and_validates_the_entire_input() {
+    assert_eq!(parse_page_list("1, 3, 5", 5), Some(vec![0, 2, 4]));
+    assert_eq!(parse_page_list("5, 1-3, 2", 5), Some(vec![4, 0, 1, 2]));
+    for input in ["", " ", "1,", "5-1", "0", "1,6", "2--3", "2-"] {
+        assert_eq!(parse_page_list(input, 5), None, "{input}");
     }
 }

@@ -113,11 +113,17 @@ fn submit_pdf(
 
 pub(crate) fn subset_pages(approved: Range<u32>, order: PageOrder) -> Result<Vec<u32>, PrintWorkflowError> {
     let first = approved.start;
-    let mut pages: Vec<_> = approved.filter(|index| match order.parity {
+    ordered_pages(approved, order).map(|pages| pages.into_iter().map(|page| page - first).collect())
+}
+
+pub(crate) fn ordered_pages(
+    pages: impl IntoIterator<Item = u32>, order: PageOrder,
+) -> Result<Vec<u32>, PrintWorkflowError> {
+    let mut pages: Vec<_> = pages.into_iter().filter(|index| match order.parity {
         PageParity::All => true,
         PageParity::Odd => index % 2 == 0,
         PageParity::Even => index % 2 == 1,
-    }).map(|index| index - first).collect();
+    }).collect();
     if pages.is_empty() {
         return Err(PrintWorkflowError::NoPages);
     }
@@ -140,5 +146,8 @@ mod tests {
         assert_eq!(subset_pages(151..156, even_reverse).unwrap(), [4, 2, 0]);
         assert_eq!(subset_pages(u32::MAX - 1..u32::MAX, odd_reverse).unwrap(), [0]);
         assert!(matches!(subset_pages(151..152, odd_reverse), Err(PrintWorkflowError::NoPages)));
+        assert_eq!(ordered_pages([0, 2, 4], odd_reverse).unwrap(), [4, 2, 0]);
+        assert_eq!(ordered_pages([4, 1, 3, 0], even_reverse).unwrap(), [3, 1]);
+        assert!(matches!(ordered_pages([0, 2, 4], even_reverse), Err(PrintWorkflowError::NoPages)));
     }
 }

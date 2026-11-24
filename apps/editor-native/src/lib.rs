@@ -7,6 +7,7 @@ mod contracts;
 pub mod document_compare;
 pub mod document_context;
 pub mod document_read_loop;
+pub mod selection_read;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;

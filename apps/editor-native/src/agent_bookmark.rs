@@ -49,6 +49,20 @@ impl BookmarkTarget {
         self.context.validate_context(editor, version)
     }
 
+    /// Run the existing structural guard on an in-memory copy before requesting a name.
+    pub(crate) fn check_supported(&self, editor: &Jueony, format: DocumentFormat) -> Result<(), AgentEditError> {
+        let bytes = editor.encode_document(self.version, format).map_err(document_error)?;
+        let mut copy = super::open();
+        let version = copy.open_document(&bytes).map_err(document_error)?;
+        verify_copy(editor, self.version, &copy, version)?;
+        let existing = copy.body_bookmarks(version).map_err(document_error)?;
+        let name = (0..=existing.len()).map(|index| format!("Jueony Point Bookmark {index}"))
+            .find(|name| !existing.iter().any(|bookmark| &bookmark.name == name))
+            .expect("more candidate names than existing bookmarks");
+        copy.add_body_bookmark(version, self.at, &name).map_err(document_error)?;
+        Ok(())
+    }
+
     pub(crate) fn propose(
         self, editor: &Jueony, version: DocumentVersion, at: TextPosition, calls: Vec<AddBookmarkCall>,
     ) -> Result<(BookmarkReview, AgentReviewText), String> {

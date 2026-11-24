@@ -389,6 +389,13 @@ pub struct PageRange(pub Range<u32>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageLength(pub u32);
 
+/// Parity of the displayed page number used by page background records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundParity {
+    Even,
+    Odd,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MasterPageText {
     pub text: String,
@@ -1604,6 +1611,17 @@ impl Document {
     /// Returns the section's uniform page background as RGB, or no fill.
     pub fn section_solid_background(&self, section: usize) -> Result<Option<[u8; 3]>, PageSetupError> {
         self.inner.section_solid_background(section)
+    }
+
+    /// Reads the effective solid fill for one parity, including the common fallback.
+    pub fn section_parity_background(&self, section: usize, parity: BackgroundParity) -> Result<Option<[u8; 3]>, PageSetupError> {
+        self.inner.section_parity_background(section, parity)
+    }
+
+    /// Sets one parity's fill, leaving the common and opposite fills intact.
+    /// `None` clears the fill for that parity, including any inherited color.
+    pub fn set_section_parity_background(&mut self, section: usize, parity: BackgroundParity, color: Option<[u8; 3]>) -> Result<bool, PageSetupError> {
+        self.inner.update_solid_background(section, Some(parity), color)
     }
 
     /// Sets or clears the solid background of all pages of one section.

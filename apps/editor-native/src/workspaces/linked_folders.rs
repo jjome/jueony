@@ -283,6 +283,13 @@ impl CheckedDirectory {
         Self::open_shared(path, FILE_SHARE_READ | FILE_SHARE_WRITE)
     }
 
+    pub(super) fn open_local_for_preview(path: &Path) -> Result<Self, LinkedFolderError> {
+        if !is_local_drive(path) {
+            return Err(LinkedFolderError::InvalidRoot);
+        }
+        Self::open_for_store(path)
+    }
+
     fn open_shared(path: &Path, share_mode: u32) -> Result<Self, LinkedFolderError> {
         let (mut path, components) = absolute_parts(path).ok_or(LinkedFolderError::InvalidRoot)?;
         let mut ancestors = Vec::with_capacity(components.len().max(1));

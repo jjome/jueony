@@ -7,13 +7,17 @@ mod cli {
 
     use jueony_editor_native::workspaces::WorkspaceStore;
 
-    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
+    const USAGE: &str = "Usage:\n  jueony-workspace preview <absolute-export.json>\n  jueony-workspace import <absolute-export.json> <absolute-profile-directory> <preview-sha256>\n  jueony-workspace inspect <absolute-profile-directory>\n  jueony-workspace preview-style-gallery <absolute-gallery.json> <absolute-workspaces-directory> <active-workspace-id>\n\nExport: UTF-8 JSON with format \"jueony-webview-workspace-export\", exportVersion 1, and state.version 1.\nPreview provides the SHA-256 of the exact input bytes. Import requires an existing profile directory without a workspace snapshot.";
 
     pub fn run() -> Result<(), Box<dyn Error>> {
         let args: Vec<_> = std::env::args_os().skip(1).collect();
         match args.as_slice() {
             [command, source] if command == "preview" => {
                 print_json(&WorkspaceStore::preview_legacy_profile(Path::new(source))?)?;
+            }
+            [command, source, profile, workspace] if command == "preview-style-gallery" => {
+                let id = workspace.to_str().ok_or("Expected an active workspace ID")?.parse::<u64>()?;
+                print_json(&WorkspaceStore::preview_style_gallery_in(Path::new(profile), id, Path::new(source))?)?;
             }
             [command, source, profile, digest] if command == "import" => {
                 let digest = digest.to_str().filter(|value| {

@@ -1,0 +1,131 @@
+#![cfg(windows)]
+
+use std::fs;
+
+use jueony_editor_native::workspaces::{StyleGalleryPreviewError, WorkspaceCommand, WorkspaceStore};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+fn legacy_profile() -> Value {
+    let char_shape = json!({
+                        "fontFamilies": vec!["합성 글꼴"; 7], "fontSize": 1000,
+                        "bold": false, "italic": false, "underline": false, "strikethrough": false,
+                        "subscript": false, "superscript": false, "emboss": false, "engrave": false, "kerning": false,
+                        "underlineColor": "#000000", "strikeColor": "#000000", "textColor": "#000000",
+                        "shadeColor": "#ffffff", "shadowColor": "#000000", "underlineType": "None",
+                        "shadowType": 0, "outlineType": 0, "emphasisDot": 0, "underlineShape": 0, "strikeShape": 0,
+                        "shadowOffsetX": 0, "shadowOffsetY": 0,
+                        "ratios": vec![100; 7], "spacings": vec![0; 7],
+                        "relativeSizes": vec![100; 7], "charOffsets": vec![0; 7]
+    });
+    let para_shape = json!({
+                        "alignment": "justify", "lineSpacingType": "Percent", "lineSpacing": 160, "marginLeft": 0,
+                        "marginRight": 0, "indent": 0, "spacingBefore": 0, "spacingAfter": 0, "widowOrphan": false,
+                        "keepWithNext": false, "keepLines": false, "pageBreakBefore": false, "fontLineHeight": false,
+                        "singleLine": false, "autoSpaceKrEn": false, "autoSpaceKrNum": false, "verticalAlign": 0,
+                        "englishBreakUnit": 0, "koreanBreakUnit": 0
+    });
+    json!({
+        "format": "jueony-style-gallery-profile", "version": 1,
+        "id": "test.institution", "name": "합성 기관 보고서", "organization": "합성 기관",
+        "gallery": [{
+            "id": "report", "label": "보고서", "package": {
+                "format": "jueony-styles", "version": 1, "styles": [{
+                    "name": "기관 제목", "englishName": "AgencyTitle", "type": 0, "next": 0,
+                    "char": char_shape, "para": para_shape
+                }]
+            }
+        }],
+        "shortcuts": [{"slot": 2, "styleName": "기관 제목"}]
+    })
+}
+
+#[test]
+fn n013_style_gallery_preview_detects_content_and_scope_without_writes() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("workspaces");
+    fs::create_dir(&directory).unwrap();
+    let mut store = WorkspaceStore::open(&directory).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 기관 업무" }).unwrap();
+    let workspace = store.state().active_workspace().unwrap();
+    let source = root.path().join("gallery.json");
+    let snapshot = directory.join("workspaces.json");
+    let state_before = fs::read(&snapshot).unwrap();
+    let existing_shortcuts = root.path().join("document-view-example.style-shortcuts.json");
+    fs::write(&existing_shortcuts, b"existing shortcut bytes").unwrap();
+    let mut profile = legacy_profile();
+    let original = serde_json::to_vec(&profile).unwrap();
+    fs::write(&source, &original).unwrap();
+    let first = store.preview_style_gallery(workspace.get(), &source).unwrap();
+    assert_eq!(first.source_sha256, format!("{:x}", Sha256::digest(&original)));
+    assert_eq!(first.workspace_id, workspace.get());
+    assert_eq!(first.declared_shortcuts[0].slot, 2);
+    let executable = option_env!("CARGO_BIN_EXE_jueony-workspace").or(option_env!("JUEONY_N013_GALLERY_EXECUTABLE"))
+        .expect("the workspace CLI is required for the preview test");
+    let run_cli = |id: u64| std::process::Command::new(executable).arg("preview-style-gallery")
+        .arg(&source).arg(&directory).arg(id.to_string()).output().unwrap();
+    let output = run_cli(workspace.get());
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let cli_preview: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(cli_preview, serde_json::to_value(&first).unwrap());
+    let pretty = serde_json::to_vec_pretty(&profile).unwrap();
+    fs::write(&source, &pretty).unwrap();
+    let formatted = store.preview_style_gallery(workspace.get(), &source).unwrap();
+    assert_ne!(first.source_sha256, formatted.source_sha256);
+    assert_eq!(first.entries[0].styles[0].definition_sha256, formatted.entries[0].styles[0].definition_sha256);
+
+    profile["gallery"][0]["package"]["styles"][0]["char"]["fontSize"] = json!(1300);
+    let changed = serde_json::to_vec(&profile).unwrap();
+    fs::write(&source, &changed).unwrap();
+    let second = store.preview_style_gallery(workspace.get(), &source).unwrap();
+    assert_eq!(first.profile_id, second.profile_id);
+    assert_eq!(first.entries[0].styles[0].name, second.entries[0].styles[0].name);
+    assert_eq!(first.entries[0].styles[0].package_index, second.entries[0].styles[0].package_index);
+    assert_ne!(first.entries[0].styles[0].definition_sha256, second.entries[0].styles[0].definition_sha256);
+    assert_eq!(fs::read(&source).unwrap(), changed);
+    assert_eq!(fs::read(&snapshot).unwrap(), state_before);
+    assert_eq!(fs::read(&existing_shortcuts).unwrap(), b"existing shortcut bytes");
+
+    let mut other_window = WorkspaceStore::open(&directory).unwrap();
+    other_window.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+    let active = other_window.state().active_workspace().unwrap();
+    let after_switch = fs::read(&snapshot).unwrap();
+    assert!(matches!(store.preview_style_gallery(workspace.get(), &source), Err(StyleGalleryPreviewError::WorkspaceChanged)));
+    let output = run_cli(workspace.get());
+    assert!(!output.status.success() && output.stdout.is_empty());
+    assert!(matches!(
+        store.preview_style_gallery(active.get(), std::path::Path::new(r"\\example.invalid\share\gallery.json")),
+        Err(StyleGalleryPreviewError::Source(_))
+    ));
+    fs::write(&source, b"{broken").unwrap();
+    assert!(matches!(store.preview_style_gallery(active.get(), &source), Err(StyleGalleryPreviewError::CorruptJson)));
+    assert_eq!(fs::read(&source).unwrap(), b"{broken");
+    assert_eq!(fs::read(&snapshot).unwrap(), after_switch);
+}
+
+#[test]
+fn n013_style_gallery_preview_rejects_ambiguous_and_unsupported_definitions() {
+    use StyleGalleryPreviewError::{InvalidDefinition, UnsupportedDefinition, UnsupportedVersion};
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("gallery.json");
+    let mut store = WorkspaceStore::open(root.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+    let id = store.state().active_workspace().unwrap().get();
+    let mut parse = |value: &Value| {
+        fs::write(&source, serde_json::to_vec(value).unwrap()).unwrap();
+        store.preview_style_gallery(id, &source)
+    };
+    let profile = legacy_profile();
+    let mut input = profile.clone();
+    input["version"] = json!(2);
+    assert!(matches!(parse(&input), Err(UnsupportedVersion)));
+    let mut input = profile.clone();
+    input["gallery"][0]["package"]["styles"][0]["next"] = json!(1);
+    assert!(matches!(parse(&input), Err(InvalidDefinition)));
+    let mut input = profile.clone();
+    input["gallery"][0]["package"]["styles"][0]["para"]["tabs"] = json!({});
+    assert!(matches!(parse(&input), Err(UnsupportedDefinition)));
+    let mut input = profile;
+    input["shortcuts"].as_array_mut().unwrap().push(json!({"slot": 2, "styleName": "다른 이름"}));
+    assert!(matches!(parse(&input), Err(InvalidDefinition)));
+}

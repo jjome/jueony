@@ -1,0 +1,330 @@
+use std::{collections::HashSet, fmt, path::Path};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+
+use super::{CheckedDirectory, WorkspaceStore, WorkspaceStoreError, store::read_legacy_source};
+
+#[derive(Debug)]
+pub enum StyleGalleryPreviewError {
+    Source(WorkspaceStoreError),
+    CorruptJson,
+    UnsupportedVersion,
+    InvalidDefinition,
+    UnsupportedDefinition,
+    WorkspaceChanged,
+}
+
+impl fmt::Display for StyleGalleryPreviewError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(error) => write!(f, "{error}"),
+            Self::CorruptJson => f.write_str("Invalid style gallery JSON."),
+            Self::UnsupportedVersion => f.write_str("Expected a Jueony v1 style gallery and v1 style packages."),
+            Self::InvalidDefinition => f.write_str("Invalid or ambiguous style gallery definition."),
+            Self::UnsupportedDefinition => f.write_str("This style gallery contains shapes outside the basic preview scope."),
+            Self::WorkspaceChanged => f.write_str("The expected workspace is no longer active."),
+        }
+    }
+}
+
+impl std::error::Error for StyleGalleryPreviewError {}
+
+use StyleGalleryPreviewError::*;
+type Result<T> = std::result::Result<T, StyleGalleryPreviewError>;
+
+#[derive(Debug, Serialize)]
+pub struct StyleGalleryPreview {
+    pub workspace_id: u64,
+    pub workspace_revision: u64,
+    pub source_sha256: String,
+    pub profile_id: String,
+    pub profile_name: String,
+    pub organization: String,
+    pub entries: Vec<GalleryEntryPreview>,
+    pub declared_shortcuts: Vec<Shortcut>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GalleryEntryPreview {
+    pub id: String,
+    pub label: String,
+    pub styles: Vec<StylePreview>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StylePreview {
+    pub package_index: usize,
+    pub name: String,
+    pub english_name: String,
+    pub style_type: u8,
+    pub next_package_index: usize,
+    pub definition_sha256: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Shortcut {
+    pub slot: u8,
+    pub style_name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    format: String,
+    version: u32,
+    id: String,
+    name: String,
+    organization: String,
+    gallery: Vec<Entry>,
+    shortcuts: Vec<Shortcut>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    id: String,
+    label: String,
+    package: Package,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Package {
+    format: String,
+    version: u32,
+    styles: Vec<Style>,
+    #[serde(default, deserialize_with = "present_value")]
+    marker_styles: Option<Value>,
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(value).map(Some)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Style {
+    name: String,
+    english_name: String,
+    #[serde(rename = "type")]
+    style_type: u8,
+    next: usize,
+    #[serde(deserialize_with = "unique_shape")]
+    char: Map<String, Value>,
+    #[serde(deserialize_with = "unique_shape")]
+    para: Map<String, Value>,
+}
+
+fn unique_shape<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<Map<String, Value>, D::Error> {
+    struct ShapeVisitor;
+    impl<'de> serde::de::Visitor<'de> for ShapeVisitor {
+        type Value = Map<String, Value>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("a shape with unique keys") }
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut input: A) -> std::result::Result<Self::Value, A::Error> {
+            let mut shape = Map::new();
+            while let Some((key, value)) = input.next_entry()? {
+                if shape.insert(key, value).is_some() {
+                    return Err(serde::de::Error::custom("duplicate shape key"));
+                }
+            }
+            Ok(shape)
+        }
+    }
+    value.deserialize_map(ShapeVisitor)
+}
+
+impl WorkspaceStore {
+    pub fn preview_style_gallery_in(directory: &Path, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {
+        let _directory = CheckedDirectory::open_local_for_preview(directory)
+            .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
+        Self::open(directory).map_err(Source)?.preview_style_gallery(expected_workspace, source)
+    }
+
+    /// Reads a portable profile within an explicitly selected workspace. No
+    /// document, view preferences, or shortcut store is opened.
+    pub fn preview_style_gallery(&mut self, expected_workspace: u64, source: &Path) -> Result<StyleGalleryPreview> {
+        let _workspace_directory = CheckedDirectory::open_local_for_preview(self.directory())
+            .map_err(|_| Source(WorkspaceStoreError::InvalidDirectory))?;
+        self.refresh().map_err(Source)?;
+        let revision = self.state().revision();
+        if self.state().active_workspace().map(|id| id.get()) != Some(expected_workspace) {
+            return Err(WorkspaceChanged);
+        }
+        let parent = source.parent().ok_or(Source(WorkspaceStoreError::InvalidEntry))?;
+        let _source_directory = CheckedDirectory::open_local_for_preview(parent)
+            .map_err(|_| Source(WorkspaceStoreError::InvalidEntry))?;
+        let (_file, bytes) = read_legacy_source(source).map_err(Source)?;
+        let preview = parse(&bytes, expected_workspace, revision)?;
+        self.refresh().map_err(Source)?;
+        if self.state().revision() != revision || self.state().active_workspace().map(|id| id.get()) != Some(expected_workspace) {
+            return Err(WorkspaceChanged);
+        }
+        Ok(preview)
+    }
+}
+
+fn parse(bytes: &[u8], workspace_id: u64, workspace_revision: u64) -> Result<StyleGalleryPreview> {
+    let source = std::str::from_utf8(bytes).map_err(|_| CorruptJson)?;
+    if source.encode_utf16().count() > 2_000_000 {
+        return Err(Source(WorkspaceStoreError::TooLarge));
+    }
+    let mut profile: Profile = serde_json::from_str(source).map_err(|error| {
+        if error.is_syntax() || error.is_eof() { CorruptJson } else { InvalidDefinition }
+    })?;
+    if profile.format != "jueony-style-gallery-profile" || profile.version != 1 {
+        return Err(UnsupportedVersion);
+    }
+    if !identifier(&profile.id) || !valid_text(&profile.name, 120, false)
+        || !valid_text(&profile.organization, 120, false) || profile.gallery.len() > 32
+        || profile.shortcuts.len() > 10 || profile.gallery.is_empty() && profile.shortcuts.is_empty()
+    {
+        return Err(InvalidDefinition);
+    }
+    let mut entry_ids = HashSet::new();
+    let mut labels = HashSet::new();
+    let mut entries = Vec::new();
+    for entry in profile.gallery {
+        if !identifier(&entry.id) || !valid_text(&entry.label, 120, false)
+            || !entry_ids.insert(entry.id.clone())
+        {
+            return Err(InvalidDefinition);
+        }
+        let label = nfc(&entry.label)?;
+        if !labels.insert(label.to_lowercase()) {
+            return Err(InvalidDefinition);
+        }
+        entries.push(GalleryEntryPreview { id: entry.id, label, styles: styles(entry.package)? });
+    }
+    let mut slots = HashSet::new();
+    for shortcut in &mut profile.shortcuts {
+        if shortcut.slot > 9 || !slots.insert(shortcut.slot) || !valid_text(&shortcut.style_name, 250, false) {
+            return Err(InvalidDefinition);
+        }
+        shortcut.style_name = nfc(&shortcut.style_name)?;
+    }
+    profile.shortcuts.sort_by_key(|value| value.slot);
+    Ok(StyleGalleryPreview {
+        workspace_id, workspace_revision, source_sha256: digest(bytes), profile_id: profile.id,
+        profile_name: nfc(&profile.name)?, organization: nfc(&profile.organization)?, entries,
+        declared_shortcuts: profile.shortcuts,
+    })
+}
+
+fn styles(package: Package) -> Result<Vec<StylePreview>> {
+    if package.format != "jueony-styles" || package.version != 1 {
+        return Err(UnsupportedVersion);
+    }
+    if !(1..=64).contains(&package.styles.len()) {
+        return Err(InvalidDefinition);
+    }
+    if package.marker_styles.is_some() {
+        return Err(UnsupportedDefinition);
+    }
+    let mut local_names = HashSet::new();
+    let mut english_names = HashSet::new();
+    let mut preview = Vec::new();
+    for (index, style) in package.styles.iter().enumerate() {
+        let target = package.styles.get(style.next).ok_or(InvalidDefinition)?;
+        if style.style_type > 1 || style.style_type == 0 && target.style_type != 0
+            || !valid_text(&style.name, 250, false) || !valid_text(&style.english_name, 250, true)
+            || !local_names.insert(nfc(&style.name)?)
+            || !style.english_name.is_empty() && !english_names.insert(nfc(&style.english_name)?)
+        {
+            return Err(InvalidDefinition);
+        }
+        validate_shapes(&style.char, &style.para)?;
+        let definition = serde_json::to_vec(style).map_err(|_| InvalidDefinition)?;
+        preview.push(StylePreview {
+            package_index: index, name: style.name.clone(), english_name: style.english_name.clone(),
+            style_type: style.style_type, next_package_index: style.next, definition_sha256: digest(&definition),
+        });
+    }
+    Ok(preview)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn identifier(value: &str) -> bool {
+    let ascii_alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    value.len() <= 80 && value.as_bytes().first().copied().is_some_and(ascii_alnum)
+        && value.bytes().all(|b| ascii_alnum(b) || b"._-".contains(&b))
+}
+
+fn valid_text(value: &str, limit: usize, empty_allowed: bool) -> bool {
+    (empty_allowed || !value.trim().is_empty()) && value.encode_utf16().count() <= limit
+        && !value.bytes().any(|b| b < 32 || b == 127)
+}
+
+fn validate_shapes(char: &Map<String, Value>, para: &Map<String, Value>) -> Result<()> {
+    const COLORS: &[&str] = &["underlineColor", "strikeColor", "textColor", "shadeColor", "shadowColor"];
+    const CHAR_FLAGS: &[&str] = &["bold", "italic", "underline", "strikethrough", "subscript", "superscript", "emboss", "engrave", "kerning"];
+    const PARA_FLAGS: &[&str] = &["widowOrphan", "keepWithNext", "keepLines", "pageBreakBefore", "fontLineHeight", "singleLine", "autoSpaceKrEn", "autoSpaceKrNum"];
+    const CHAR_NUMBERS: &[(&str, i32, i32, bool)] = &[
+        ("fontSize", 100, 20000, false),
+        ("shadowType", 0, 2, true), ("outlineType", 0, 6, true), ("emphasisDot", 0, 15, true),
+        ("underlineShape", 0, 16, true), ("strikeShape", 0, 16, true),
+        ("shadowOffsetX", -128, 127, false), ("shadowOffsetY", -128, 127, false),
+    ];
+    const PARA_NUMBERS: &[(&str, i32, i32, bool)] = &[
+        ("lineSpacing", 0, 1000, false), ("marginLeft", -1000, 1000, false),
+        ("marginRight", -1000, 1000, false), ("indent", -1000, 1000, false),
+        ("spacingBefore", 0, 1000, false), ("spacingAfter", 0, 1000, false),
+        ("verticalAlign", 0, 3, true), ("englishBreakUnit", 0, 3, true), ("koreanBreakUnit", 0, 3, true),
+    ];
+    const LANGUAGE_VALUES: &[(&str, i32, i32)] = &[("ratios", 1, 255), ("relativeSizes", 1, 255),
+        ("spacings", -128, 127), ("charOffsets", -128, 127)];
+    const OPTIONAL_PARA: &[&str] = &["borderConnect", "borderIgnoreMargin"];
+    let char_known = |key: &str| matches!(key, "fontFamilies" | "underlineType")
+        || COLORS.contains(&key) || CHAR_FLAGS.contains(&key)
+        || CHAR_NUMBERS.iter().any(|item| item.0 == key) || LANGUAGE_VALUES.iter().any(|item| item.0 == key);
+    let para_known = |key: &str| matches!(key, "alignment" | "lineSpacingType")
+        || PARA_FLAGS.contains(&key) || OPTIONAL_PARA.contains(&key) || PARA_NUMBERS.iter().any(|item| item.0 == key);
+    if char.keys().any(|key| !char_known(key)) || para.keys().any(|key| !para_known(key)) {
+        return Err(UnsupportedDefinition);
+    }
+    let number = |value: &Value, min: i32, max: i32, integer: bool| value.as_f64().is_some_and(|number|
+        (f64::from(min)..=f64::from(max)).contains(&number) && (!integer || number.fract() == 0.0));
+    let numbers = |shape: &Map<String, Value>, ranges: &[(&str, i32, i32, bool)]| ranges.iter()
+        .all(|&(key, min, max, integer)| shape.get(key).is_some_and(|value| number(value, min, max, integer)));
+    let flags = |shape: &Map<String, Value>, keys: &[&str]| keys.iter().all(|key| shape.get(*key).is_some_and(Value::is_boolean));
+    let seven = |key: &str| char.get(key).and_then(Value::as_array).filter(|values| values.len() == 7);
+    if !numbers(char, CHAR_NUMBERS) || !numbers(para, PARA_NUMBERS)
+        || !flags(char, CHAR_FLAGS) || !flags(para, PARA_FLAGS)
+        || OPTIONAL_PARA.iter().any(|key| para.get(*key).is_some_and(|value| !value.is_boolean()))
+        || !COLORS.iter().all(|key| char.get(*key).and_then(Value::as_str).is_some_and(|color|
+            color.len() == 7 && color.starts_with('#') && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)))
+        || !seven("fontFamilies").is_some_and(|values| values.iter().all(|value|
+            value.as_str().is_some_and(|name| valid_text(name, 250, false))))
+        || !LANGUAGE_VALUES.iter().all(|&(key, min, max)| seven(key)
+            .is_some_and(|values| values.iter().all(|value| number(value, min, max, true))))
+        || !matches!(char.get("underlineType").and_then(Value::as_str), Some("None" | "Bottom" | "Top"))
+        || !matches!(para.get("alignment").and_then(Value::as_str), Some("justify" | "left" | "right" | "center" | "distribute" | "distribute-space"))
+        || !matches!(para.get("lineSpacingType").and_then(Value::as_str), Some("Percent" | "Fixed" | "SpaceOnly" | "Minimum"))
+    {
+        return Err(InvalidDefinition);
+    }
+    Ok(())
+}
+
+fn nfc(value: &str) -> Result<String> {
+    if value.is_empty() { return Ok(String::new()); }
+    #[link(name = "normaliz")]
+    unsafe extern "system" {
+        fn NormalizeString(form: i32, src: *const u16, src_len: i32, dst: *mut u16, dst_len: i32) -> i32;
+    }
+    const NFC: i32 = 1;
+    let source: Vec<_> = value.encode_utf16().collect();
+    let length = i32::try_from(source.len()).map_err(|_| InvalidDefinition)?;
+    // A null output asks Windows for the required capacity for this input.
+    let capacity = unsafe { NormalizeString(NFC, source.as_ptr(), length, std::ptr::null_mut(), 0) };
+    if capacity <= 0 { return Err(InvalidDefinition); }
+    let mut output = vec![0; capacity as usize];
+    let written = unsafe { NormalizeString(NFC, source.as_ptr(), length, output.as_mut_ptr(), capacity) };
+    if written <= 0 { return Err(InvalidDefinition); }
+    String::from_utf16(&output[..written as usize]).map_err(|_| InvalidDefinition)
+}

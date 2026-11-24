@@ -29,3 +29,7 @@ cargo test --locked --offline -j 2 --no-run --manifest-path apps/editor-native/C
 - G018은 두 형식에서 계산·채우기 성공/무변경, 취소, 잘못된 범위, 지원 밖 구역, Agent의 범위 밖 명령 및 외부 수정된 원본 보호를 검사했다. 거절 뒤 파일 바이트·리비전·Undo를 대조했다. G059의 실제 쪽 삭제 메뉴, 직접/상속 머리말 서식과 본문 포커스 복원 및 탭 격리도 양형식에서 통과했다.
 
 실제 키·계정·기관망·사용자 프로필 또는 파일을 사용하지 않았다. N035의 재개 검사는 저장소와 인용 세션을 다시 여는 표적이며 프로세스 종료 후 GUI 재개는 별개다.
+
+## 전체 오프라인 회귀
+
+`--release --all-targets --no-fail-fast` 결과는 58개 타깃, 통과 439건, 실패 0건, 기본 제외 29건이며 종료 코드는 0이다. 각 타깃의 최상위 결과를 집계했다. 개별 결과는 `integration-0129-cargo-all.log`와 `integration-0129-cargo-counts.log`, Win32 결과는 `integration-0129-win32-status.log`, PE 확인은 `integration-0129-pe.log`에 기록했다.

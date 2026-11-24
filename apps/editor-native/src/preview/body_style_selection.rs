@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use jueony_editor_native::{user_style_shortcuts::{AssignmentChange, ShortcutError, StyleChoice, UserStyleShortcuts}, workspaces::WorkspaceStore};
+
 use jueony_editor_native::{
     CellPathStep, CellSearchLocation, CharacterStyleSelection, DocumentError, DocumentSourceLocation,
     DocumentVersion, NestedCellAddress, TextRange,
@@ -86,7 +88,7 @@ impl Preview {
         })
     }
 
-    pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
+    fn check_body_style_target(&self) -> Result<(), DocumentError> {
         if self.block_selection_active() || self.cell_focus.is_some() || self.cell_view_active()
             || self.picture_focus.is_some() || self.rectangle_focus.is_some()
             || self.equation_focus.is_some() || self.text_box_focus.is_some()
@@ -95,6 +97,11 @@ impl Preview {
             return Err(DocumentError::Unsupported);
         }
         self.selected_bytes()?;
+        Ok(())
+    }
+
+    pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
+        self.check_body_style_target()?;
         let (_, declarations) = self.stored_body_styles()?;
         let mut matching = declarations.iter().filter(|(_, label)| label == name);
         let Some((id, _)) = matching.next() else { return Err(DocumentError::InvalidRange) };
@@ -104,6 +111,43 @@ impl Preview {
         let version = self.editor.set_paragraph_style(self.version, self.caret.paragraph, *id)?;
         if version != self.version {
             self.refresh_formatted_body(version);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn user_style_claims(&self, keys: &UserStyleShortcuts, digit: u8) -> bool {
+        keys.claims(&self.editor, self.version, digit)
+    }
+
+    pub(crate) fn user_style_configuration(
+        &self, current: Option<&UserStyleShortcuts>, store: &mut WorkspaceStore, digit: u8,
+    ) -> Result<(UserStyleShortcuts, Option<StyleChoice>, Vec<StyleChoice>, bool), ShortcutError> {
+        let (keys, old, replaces_scope) = match current {
+            Some(keys) => match keys.assignment(&self.editor, store, self.version, digit) {
+                Ok(old) => (keys.clone(), old.cloned(), false),
+                Err(ShortcutError::ScopeChanged) =>
+                    (UserStyleShortcuts::capture(&self.editor, store, self.version)?, None, true),
+                Err(error) => return Err(error),
+            },
+            None => (UserStyleShortcuts::capture(&self.editor, store, self.version)?, None, false),
+        };
+        let choices = keys.choices(&self.editor, store, self.version)?;
+        Ok((keys, old, choices, replaces_scope))
+    }
+
+    pub(crate) fn replace_user_style_shortcut(
+        &self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore, change: AssignmentChange,
+    ) -> Result<(), ShortcutError> {
+        keys.replace(&self.editor, store, self.version, change)
+    }
+
+    pub(crate) fn apply_user_style_shortcut(
+        &mut self, keys: &mut UserStyleShortcuts, store: &mut WorkspaceStore, digit: u8,
+    ) -> Result<(), ShortcutError> {
+        self.check_body_style_target().map_err(ShortcutError::Document)?;
+        let next = keys.apply(&mut self.editor, store, self.version, digit, self.caret.paragraph)?;
+        if next != self.version {
+            self.refresh_formatted_body(next);
         }
         Ok(())
     }

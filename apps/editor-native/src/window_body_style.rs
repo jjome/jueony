@@ -3,6 +3,7 @@ use std::{fs::File, io::Read, path::Path};
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use super::{HWND, POINT, WindowState};
+use jueony_editor_native::{user_style_shortcuts::{AssignmentChange, ShortcutError, UserStyleShortcuts}, workspaces::WorkspaceStore};
 
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 thread_local! {
@@ -25,12 +26,33 @@ impl super::WindowState {
         let Some(name) = default_style_shortcut(super::WM_KEYDOWN, key) else { return false };
         if flags.0 & super::PREVIOUS_KEY_STATE == 0 && unsafe { super::GetFocus() } == hwnd {
             self.run_body_format_shortcut(hwnd, |preview| {
+                let digit = (key.0 - usize::from(b'0')) as u8;
+                let mut keys = self.user_style_shortcuts.borrow_mut();
+                if let Some(keys) = keys.as_mut().filter(|keys| preview.user_style_claims(keys, digit)) {
+                    let result = self.user_style_workspace().ok_or(ShortcutError::WorkspaceUnavailable)
+                        .and_then(|mut store| preview.apply_user_style_shortcut(keys, &mut store, digit));
+                    if let Err(error) = result {
+                        preview.show_notice(user_style_error(error));
+                    }
+                    return;
+                }
                 if preview.apply_default_body_style(name).is_err() {
                     preview.show_notice("현재 본문에 지정된 기본 스타일을 적용할 수 없습니다.");
                 }
             });
         }
         true
+    }
+}
+
+const USER_STYLE_DIGIT_TITLE: &str = "사용자 스타일 번호 배정";
+
+fn user_style_error(error: ShortcutError) -> &'static str {
+    match error {
+        ShortcutError::AlreadyAssigned => "이 스타일은 이미 다른 번호에 배정되어 있습니다.",
+        ShortcutError::ScopeChanged | ShortcutError::SlotChanged | ShortcutError::WorkspaceUnavailable =>
+            "이전 번호 배정이 만료되었습니다. 문서와 업무를 확인하고 다시 배정하세요.",
+        _ => "현재 본문 또는 선택한 스타일에 번호 배정을 적용할 수 없습니다.",
     }
 }
 
@@ -45,6 +67,89 @@ fn style_menu_position() -> Result<POINT, &'static str> {
 }
 
 impl WindowState {
+    fn user_style_workspace(&self) -> Option<WorkspaceStore> {
+        let profile = self.view_profile.borrow();
+        let directory = profile.as_ref()?.with_area(super::ProfileArea::Workspaces).existing().ok()??;
+        WorkspaceStore::open(&directory).ok()
+    }
+
+    pub(super) fn configure_user_style_shortcut(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
+        let Some(mut store) = self.user_style_workspace() else {
+            return self.set_notice(hwnd, "번호를 배정할 활성 업무를 확인하세요.");
+        };
+        self.file_prompt.set(true);
+        let configured = self.choose_user_style_shortcut(hwnd, &scope, &mut store);
+        self.file_prompt.set(false);
+        match configured {
+            Ok(Some(keys)) => {
+                self.user_style_shortcuts.replace(Some(keys));
+                self.set_notice(hwnd, "현재 문서와 업무의 번호 배정을 적용했습니다.");
+            }
+            Ok(None) => {}
+            Err(message) => self.set_notice(hwnd, message),
+        }
+    }
+
+    fn choose_user_style_shortcut(
+        &self, hwnd: HWND, scope: &super::window_paragraph_tabs::FormattingTarget, store: &mut WorkspaceStore,
+    ) -> Result<Option<UserStyleShortcuts>, &'static str> {
+        use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_YESNO, MessageBoxW};
+        use windows::core::{PCWSTR, w};
+
+        let Some(digit) = crate::story_dialog::edit_single_line(
+            hwnd, USER_STYLE_DIGIT_TITLE, "현재 문서와 업무에서 사용할 번호 (0~9)", "1",
+        ).map_err(|_| "번호 입력 창을 열 수 없습니다.")? else { return Ok(None) };
+        let [digit] = digit.trim().as_bytes() else { return Err("0~9의 숫자 하나를 입력하세요.") };
+        if !digit.is_ascii_digit() {
+            return Err("0~9의 숫자 하나를 입력하세요.");
+        }
+        let digit = digit - b'0';
+        let stale = "문서 또는 활성 업무가 변경되었습니다.";
+        let (mut keys, old, choices, replaces_scope, document) = {
+            let preview = self.preview.borrow();
+            if !self.formatting_target_matches(&preview, scope) { return Err(stale) }
+            let (keys, old, choices, replaces_scope) = preview.user_style_configuration(
+                self.user_style_shortcuts.borrow().as_ref(), store, digit,
+            ).map_err(user_style_error)?;
+            let document = preview.file_path().map_or_else(
+                || "제목 없는 현재 문서".into(), |path| path.display().to_string(),
+            );
+            (keys, old, choices, replaces_scope, document)
+        };
+        let workspace = store.state().active_workspace().and_then(|id| store.state().workspace(id))
+            .ok_or(stale)?.name().to_owned();
+        const CLEAR: u16 = 256;
+        let mut rows: Vec<_> = choices.iter().map(|choice| (u16::from(choice.id), choice.name.clone())).collect();
+        rows.push((CLEAR, "배정 해제".into()));
+        let point = style_menu_position()?;
+        let Some(chosen) = crate::preview::body_font_menu::choose_declaration(
+            hwnd, point.x, point.y, &rows, old.as_ref().map(|choice| u16::from(choice.id)),
+        ).map_err(|_| "스타일 목록을 열 수 없습니다.")? else { return Ok(None) };
+        let replacement = choices.into_iter().find(|choice| u16::from(choice.id) == chosen);
+        let old_name = old.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
+        let new_name = replacement.as_ref().map_or("기본 동작", |choice| choice.name.as_str());
+        let reset = if replaces_scope { "\n이 창의 이전 세션 배정을 비웁니다." } else { "" };
+        let question = format!("업무: {workspace}\n문서: {document}\nCtrl+{digit}: {old_name} → {new_name}{reset}\n이번 세션에 적용할까요?");
+        let question: Vec<_> = question.encode_utf16().chain([0]).collect();
+        if unsafe { MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("사용자 스타일 번호 확인"), MB_YESNO | MB_DEFBUTTON2) } != IDYES {
+            return Ok(None);
+        }
+        let preview = self.preview.borrow();
+        if !self.formatting_target_matches(&preview, scope) { return Err(stale) }
+        // Refresh the original profile as part of the model update, and ensure
+        // the window did not change to a different profile during the dialog.
+        let active = self.user_style_workspace().ok_or(stale)?;
+        if active.directory() != store.directory() { return Err(stale) }
+        preview.replace_user_style_shortcut(&mut keys, store, AssignmentChange {
+            digit, expected: old.map(|choice| choice.id), replacement,
+        }).map_err(user_style_error)?;
+        Ok(Some(keys))
+    }
+
     pub(super) fn rename_body_style(&self, hwnd: HWND) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
             return;
@@ -347,6 +452,132 @@ mod tests {
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
+
+    #[test]
+    fn n013_native_user_style_digits_require_confirmation_and_preserve_scope() {
+        use crate::profile_directory::{ProfileArea, ProfileDirectory};
+        use jueony_editor_native::workspaces::{WorkspaceCommand, WorkspaceStore};
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::{SetActiveWindow, SetFocus},
+            WindowsAndMessaging::{IDNO, IDYES},
+        };
+
+        thread_local! {
+            static ANSWER: std::cell::Cell<(u8, u8, u8, bool)> = const { std::cell::Cell::new((0, 0, 0, false)) };
+        }
+        unsafe extern "system" fn reply(owner: HWND, _: u32, _: usize, _: u32) {
+            let (step, digit, rows, confirm) = ANSWER.get();
+            match step {
+                0 => {
+                    let title: Vec<_> = super::USER_STYLE_DIGIT_TITLE.encode_utf16().chain([0]).collect();
+                    let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(title.as_ptr())) }) else { return };
+                    ANSWER.set((1, digit, rows, confirm));
+                    let number = [u16::from(b'0' + digit), 0];
+                    unsafe {
+                        let _ = SetDlgItemTextW(dialog, 610, PCWSTR(number.as_ptr()));
+                        SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
+                    }
+                }
+                1 => {
+                    ANSWER.set((2, digit, rows, confirm));
+                    unsafe {
+                        for key in std::iter::repeat_n(VK_UP, usize::from(rows)).chain([VK_RETURN]) {
+                            let _ = PostMessageW(Some(owner), WM_KEYDOWN, WPARAM(key.0.into()), LPARAM(1));
+                        }
+                    }
+                }
+                2 => {
+                    let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), w!("사용자 스타일 번호 확인")) }) else { return };
+                    ANSWER.set((3, digit, rows, confirm));
+                    let button = if confirm { IDYES } else { IDNO };
+                    unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(button.0 as usize)), None); }
+                }
+                _ => {}
+            }
+        }
+
+        on_test_desktop("N013UserStyleShortcuts", |_| {
+            super::STYLE_TEST_ANCHOR.set(Some(super::POINT { x: 64, y: 64 }));
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+            let mut store = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+            store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 업무" }).unwrap();
+            let workspace = store.state().active_workspace().unwrap();
+            state.load_view_profile(profile);
+
+            let mut editor = jueony_editor_native::open();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let initial = editor.create_document().unwrap();
+            let (initial, _) = editor.create_paragraph_style(initial, 0, "N013 먼저 등록한 서식").unwrap();
+            let (initial, user) = editor.create_paragraph_style(initial, 0, "N013 기업 서식").unwrap();
+            let initial = editor.replace_text(ReplaceText {
+                version: initial, range: TextRange { paragraph, bytes: 0..0 }, replacement: "합성🙂 원문",
+            }).unwrap();
+            let default = editor.paragraph_style_declarations(initial).unwrap().into_iter()
+                .find(|(_, name)| name == "본문").unwrap().0;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let choose = |digit, rows, confirm| {
+                ANSWER.set((0, digit, rows, confirm));
+                assert_ne!(unsafe { SetTimer(Some(hwnd), 873, 100, Some(reply)) }, 0);
+                send_command(hwnd, MenuCommand::UserStyleShortcuts);
+                let _ = unsafe { KillTimer(Some(hwnd), 873) };
+                assert_eq!(ANSWER.get().0, 3);
+            };
+            let press = |digit| shortcut(state, hwnd, u16::from(b'0' + digit), true, false);
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                store.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+                let input = scratch.path().join(format!("source.{ext}"));
+                let bytes = editor.encode_document(initial, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let read = |label, expected| {
+                    let path = scratch.path().join(format!("{label}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut reader = jueony_editor_native::open();
+                    let saved = reader.open_file(path).unwrap();
+                    assert_eq!(reader.paragraph_style(saved, paragraph), Ok(expected));
+                    assert_eq!(reader.paragraph(saved, paragraph), Ok("합성🙂 원문"));
+                };
+                let before = version();
+                choose(2, 2, false);
+                assert_eq!(version(), before);
+                press(2);
+                read("default", default);
+                send_command(hwnd, MenuCommand::Undo);
+                read("default-undo", 0);
+
+                choose(2, 3, true);
+                choose(2, 2, true);
+                choose(3, 2, true);
+                assert!(state.preview.borrow().notice().unwrap().contains("이미 다른 번호"));
+                press(2);
+                read("custom", user);
+                send_command(hwnd, MenuCommand::Undo);
+                read("custom-undo", 0);
+                let undone = version();
+                press(2);
+                assert_eq!(version(), undone);
+                assert!(state.preview.borrow().notice().unwrap().contains("만료"));
+                send_command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), undone);
+
+                choose(2, 2, true);
+                store.apply(WorkspaceCommand::CreateWorkspace { name: "다른 합성 업무" }).unwrap();
+                press(2);
+                assert_eq!(version(), undone);
+                choose(2, 2, true);
+                choose(2, 1, true);
+                press(2);
+                read("cleared", default);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+            }
+        });
+    }
 
     #[test]
     fn g020_default_style_shortcut_roundtrips() {

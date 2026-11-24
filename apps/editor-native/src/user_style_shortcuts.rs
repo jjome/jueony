@@ -36,7 +36,7 @@ pub enum ShortcutError {
 
 /// An approval tied to one editor, document revision and active workspace.
 /// It can advance only through an application performed by this instance.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct UserStyleShortcuts {
     owner: Arc<()>,
     version: DocumentVersion,
@@ -85,6 +85,22 @@ impl UserStyleShortcuts {
         }
         self.slots[index] = change.replacement;
         Ok(())
+    }
+
+    pub fn claims(&self, editor: &Jueony, version: DocumentVersion, digit: u8) -> bool {
+        Arc::ptr_eq(&self.owner, &editor.identity)
+            && self.version.document == version.document
+            && self.slots.get(usize::from(digit)).is_some_and(Option::is_some)
+    }
+
+    pub fn choices(
+        &self, editor: &Jueony, store: &mut WorkspaceStore, version: DocumentVersion,
+    ) -> Result<Vec<StyleChoice>, ShortcutError> {
+        let catalog = self.checked_catalog(editor, store, version)?;
+        Ok(catalog.iter().filter_map(|(id, name)| {
+            let choice = StyleChoice { id: *id, name: name.clone() };
+            validate_style(&catalog, &choice).ok().map(|_| choice)
+        }).collect())
     }
 
     pub fn assignment(

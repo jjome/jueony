@@ -163,3 +163,65 @@ fn imposed_pdf_preserves_order_stock_and_blank_slots() {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "writes owned synthetic G127 benchmark files"]
+fn imposed_pdf_long_document_probe() {
+    use jueony_editor_native::{DocumentFormat, Paragraph, TextPosition, open};
+    use std::{env, fs, time::Instant};
+
+    let root = PathBuf::from(env::var_os("JUEONY_G127_LONG_ROOT").unwrap());
+    let count: u32 = env::var("JUEONY_G127_LONG_PAGES").unwrap().parse().unwrap();
+    assert!(matches!(count, 17 | 73));
+    let extension = env::var("JUEONY_G127_LONG_FORMAT").unwrap();
+    let format = match extension.as_str() {
+        "hwp" => DocumentFormat::Hwp, "hwpx" => DocumentFormat::Hwpx,
+        _ => panic!("unsupported synthetic fixture format"),
+    };
+    let stem = format!("{count}-pages-{extension}");
+    let original = root.join(format!("{stem}.{extension}"));
+    let source_pdf = root.join(format!("{stem}-source.pdf"));
+    let mode = env::var("JUEONY_G127_LONG_MODE").unwrap();
+    if mode == "prepare" {
+        let mut editor = open();
+        let mut v = editor.create_document().unwrap();
+        let mut at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+        for index in 1..=count {
+            let label = format!("G127 BENCH PAGE {index:03} — 한글 문서\n{}", "Synthetic print content. ".repeat(12));
+            let edit = editor.paste_body(v, at, at, &label).unwrap();
+            v = edit.version;
+            at = edit.caret;
+            if index < count {
+                let split = editor.insert_page_break(v, at).unwrap();
+                v = split.version;
+                at = split.caret;
+            }
+        }
+        let bytes = editor.encode_document(v, format).unwrap();
+        fs::write(&original, &bytes).unwrap();
+        let opened = editor.open_document(&bytes).unwrap();
+        assert_eq!(editor.page_layout(opened, 0..0).unwrap().total_pages, count);
+        let pdf = editor.pdf_bytes(opened, 0..count).unwrap();
+        fs::write(source_pdf, &pdf).unwrap();
+        println!("prepare {stem} original_bytes={} source_pdf_bytes={}", bytes.len(), pdf.len());
+        return;
+    }
+    let mode = match mode.as_str() {
+        "2" => NUpMode::Two, "4" => NUpMode::Four, _ => panic!("unsupported benchmark mode"),
+    };
+    let per_sheet = mode.pages_per_sheet();
+    let output = root.join(format!("{stem}-{per_sheet}up.pdf"));
+    let before = fs::read(&original).unwrap();
+    let source = fs::read(&source_pdf).unwrap();
+    let start = Instant::now();
+    save_copy(&source, count, mode, output.clone()).unwrap();
+    let elapsed = start.elapsed();
+    let saved = fs::read(&output).unwrap();
+    assert!(matches!(write_new_pdf(output.clone(), &saved), Err(FileError::TargetExists)));
+    assert_eq!(fs::read(&output).unwrap(), saved);
+    assert_eq!(fs::read(&original).unwrap(), before);
+    assert_eq!(fs::read(&source_pdf).unwrap(), source);
+    println!("save {stem} mode={per_sheet} sheets={} bytes={} elapsed_ms={:.3} originals_and_existing_target_unchanged=true",
+        count.div_ceil(per_sheet), saved.len(), elapsed.as_secs_f64() * 1000.0);
+}

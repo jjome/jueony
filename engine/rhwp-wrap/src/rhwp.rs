@@ -23,6 +23,7 @@ mod page_setup;
 mod section_tabs;
 mod section_merge;
 mod section_remove;
+pub(super) mod page_hide;
 pub(super) mod page_remove;
 mod paragraph_alignment;
 mod pictures;
@@ -77,6 +78,7 @@ pub(super) struct EngineDocument {
     core: DocumentCore,
     checkpoints: Vec<CheckpointEntry>,
     opened_format: Option<DocumentFormat>,
+    page_hide_identity: Arc<()>,
 }
 
 pub(super) struct EngineCheckpoint(Arc<()>);
@@ -94,7 +96,7 @@ impl EngineDocument {
                 .create_blank_document_native()
                 .map_err(|_| CreateDocumentError)?,
         };
-        Ok(Self { core, checkpoints: Vec::new(), opened_format: None })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: None })
     }
 
     pub(super) fn open(bytes: &[u8]) -> Result<Self, OpenDocumentError> {
@@ -110,7 +112,7 @@ impl EngineDocument {
         if header.distribution || header.encrypted {
             return Err(OpenDocumentError::ProtectedDocument);
         }
-        Ok(Self { core, checkpoints: Vec::new(), opened_format: Some(format) })
+        Ok(Self { core, checkpoints: Vec::new(), page_hide_identity: Arc::new(()), opened_format: Some(format) })
     }
 
     pub(super) fn paragraph_text(&self, paragraph: BodyParagraph) -> Result<&str, ReadDocumentError> {

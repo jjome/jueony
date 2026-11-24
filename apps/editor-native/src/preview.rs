@@ -1056,7 +1056,7 @@ impl Preview {
     pub(crate) fn body_note_for_edit(
         &self, kind: jueony_editor_native::note_editing::BodyNoteKind,
     ) -> Result<Option<(DocumentVersion, jueony_editor_native::note_editing::BodyNoteAddress, String)>, DocumentError> {
-        if self.cell_focus.is_some() || self.selection.anchor().is_some() {
+        if self.cell_focus.is_some() || self.cell_view_active() || self.selection.anchor().is_some() {
             return Ok(None);
         }
         self.body_note_at(self.caret, kind)?.map(|address| {
@@ -1716,6 +1716,12 @@ impl Preview {
             }));
             self.show_notice("병합 셀을 선택했습니다.");
             PointerPosition::MergedCell
+        } else if let Some(region) = self.page.as_ref()?.table_cell_at(x, y).copied() {
+            // A visible cell with unsupported text must not leave a body story under the caret.
+            let path = CellTablePath::new(region.table, &[]).ok()?;
+            let cell = CellCoordinate { row: region.row, column: region.column };
+            self.set_cell_view(path, CellViewLocation::Block { anchor: cell, focus: cell })?;
+            PointerPosition::CellView
         } else {
             let caret = self.body_hit(x, y)?;
             self.set_pointer_selection(caret, caret)?;

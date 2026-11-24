@@ -1,0 +1,20 @@
+--- a/src/document_core/commands/table_ops.rs
++++ b/src/document_core/commands/table_ops.rs
+@@ -2768,6 +2768,17 @@
+         Ok("{\"ok\":true}".to_string())
+     }
+ 
++    /// Rebuild the measurement of one explicitly resized direct table.
++    pub fn remeasure_resized_table_native(
++        &mut self, section: usize, paragraph: usize, control: usize,
++    ) -> Result<(), HwpError> {
++        self.get_table_mut(section, paragraph, control)?;
++        self.invalidate_table_geometry_measurement(section, paragraph, control);
++        self.recompose_section(section);
++        self.paginate_if_needed();
++        Ok(())
++    }
++
+     pub(crate) fn resize_table_cells_native(
+         &mut self,
+         section_idx: usize,

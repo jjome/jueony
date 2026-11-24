@@ -123,9 +123,6 @@ impl Preview {
     }
 
     fn equal_table_sizes_target(&self, by_rows: bool) -> Option<(TableCellTarget, u16, (u16, u16))> {
-        if self.preferred_format() != DocumentFormat::Hwpx {
-            return None;
-        }
         let (path, location) = self.cell_view_location()?;
         let CellViewLocation::Block { anchor, focus } = location else { return None; };
         let rows = (anchor.row.min(focus.row), anchor.row.max(focus.row));

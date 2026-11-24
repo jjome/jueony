@@ -165,7 +165,7 @@ impl RecoveryStore {
     }
 
     pub(crate) fn entries(&self) -> Result<Vec<RecoveryId>, RecoveryError> {
-        let mut ids = Vec::new();
+        let mut drafts = Vec::new();
         let entries = fs::read_dir(&self.directory).map_err(|error| file_failure(&self.directory, error))?;
         for entry in entries {
             let entry = entry.map_err(|error| file_failure(&self.directory, error))?;
@@ -174,11 +174,14 @@ impl RecoveryStore {
                 .and_then(|name| name.strip_suffix(ENTRY_SUFFIX)).and_then(RecoveryId::parse)
             else { continue };
             if entry.file_type().map_err(|error| file_failure(&entry.path(), error))?.is_file() {
-                ids.push(id);
+                // A draft ID is random, and revisions are only comparable within one document.
+                // Keep unreadable metadata entries visible after the timestamped entries.
+                let modified = entry.metadata().and_then(|metadata| metadata.modified()).ok();
+                drafts.push((std::cmp::Reverse(modified), id));
             }
         }
-        ids.sort();
-        Ok(ids)
+        drafts.sort_unstable();
+        Ok(drafts.into_iter().map(|(_, id)| id).collect())
     }
 
     /// Returns verified bytes as an unbound draft.
@@ -378,6 +381,22 @@ mod tests {
         };
         bytes.extend_from_slice(value.as_bytes());
         RecoverySnapshot { version: DocumentVersion { document: DocumentId(document), revision }, format, bytes }
+    }
+
+    #[test]
+    fn lists_newest_snapshot_before_lexically_earlier_id() {
+        let scratch = tempfile::tempdir().unwrap();
+        let store = RecoveryStore::open(scratch.path()).unwrap();
+        let old = snapshot(1, 5, DocumentFormat::Hwp, "old");
+        let mut ids = [store.create(&old).unwrap(), store.create(&old).unwrap()];
+        ids.sort();
+        let epoch = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        for (id, modified) in ids.iter().zip([epoch, epoch + Duration::from_secs(1)]) {
+            fs::OpenOptions::new().write(true).open(store.entry_path(id)).unwrap()
+                .set_modified(modified).unwrap();
+        }
+        ids.reverse();
+        assert_eq!(store.entries().unwrap(), ids);
     }
 
     #[test]

@@ -223,6 +223,89 @@ mod tests {
     }
 
     #[test]
+    fn startup_prefers_latest_valid_draft_after_a_failed_update_and_restart() {
+        use jueony_editor_native::{DraftSnapshot, FileError, Paragraph, ReplaceText, TextRange, open};
+        use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt, time::{Duration, SystemTime}};
+
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let scratch = tempfile::tempdir().unwrap();
+            let recovery = scratch.path().join("recovery");
+            fs::create_dir(&recovery).unwrap();
+            let source = scratch.path().join(format!("source.{extension}"));
+            let store = DraftRecovery::open(&recovery).unwrap();
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            editor.save_new_file(blank, source.clone()).unwrap();
+            let original = fs::read(&source).unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let mut version = blank;
+            let mut capture = |text: &str| {
+                version = editor.replace_text(ReplaceText {
+                    version, range: TextRange { paragraph, bytes: 0..0 }, replacement: text,
+                }).unwrap();
+                DraftSnapshot::capture(&editor, version, format).unwrap()
+            };
+            let old = capture("old");
+            let stale_id = store.publish(None, &old).unwrap();
+            let entries = || fs::read_dir(&recovery).unwrap().map(|entry| entry.unwrap().path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "snapshot"))
+                .collect::<Vec<_>>();
+            let stale_path = entries().pop().unwrap();
+            let latest = capture("latest ");
+            let current_id = store.publish(None, &latest).unwrap();
+            let current_path = entries().into_iter().find(|path| *path != stale_path).unwrap();
+            let epoch = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            OpenOptions::new().write(true).open(&stale_path).unwrap().set_modified(epoch).unwrap();
+            OpenOptions::new().write(true).open(&current_path).unwrap()
+                .set_modified(epoch + Duration::from_secs(10)).unwrap();
+            let committed = fs::read(&current_path).unwrap();
+            let pending = capture("pending ");
+            let unreadable_id = store.publish(None, &pending).unwrap();
+            let unreadable = entries().into_iter()
+                .find(|path| *path != stale_path && *path != current_path).unwrap();
+            let damaged = b"synthetic damaged recovery entry";
+            fs::write(&unreadable, damaged).unwrap();
+            OpenOptions::new().write(true).open(&unreadable).unwrap()
+                .set_modified(epoch + Duration::from_secs(1_000_000_000)).unwrap();
+            let source_lock = OpenOptions::new().read(true).share_mode(3).open(&source).unwrap();
+            let draft_lock = OpenOptions::new().read(true).share_mode(3).open(&current_path).unwrap();
+            assert!(matches!(editor.save_document(version), Err(FileError::PermissionDenied | FileError::WriteFailed)));
+            assert!(store.publish(Some(&current_id), &pending).is_err());
+            assert_eq!(fs::read(&source).unwrap(), original);
+            assert_eq!(fs::read(&current_path).unwrap(), committed);
+            drop(store);
+            let reopened = DraftRecovery::open(&recovery).unwrap();
+            let restore = |store: &DraftRecovery, expected| {
+                let choice = choose_draft(store, |_, index, _| {
+                    assert_eq!(index, 1);
+                    Ok(RecoveryChoice::RestoreUntitled)
+                }).unwrap();
+                assert!(choice.skipped_unreadable);
+                let mut verify = open();
+                let draft = choice.snapshot.unwrap();
+                assert_eq!(draft.format(), format);
+                let restored = draft.restore(&mut verify).unwrap();
+                assert_eq!(verify.paragraph(restored, paragraph).unwrap(), expected);
+                assert_eq!(verify.save_document(restored), Err(FileError::NoFileBinding));
+            };
+            restore(&reopened, "latest old");
+            drop(draft_lock);
+            assert!(reopened.publish(Some(&current_id), &old).is_err());
+            assert_eq!(reopened.publish(Some(&current_id), &pending).unwrap(), current_id);
+            restore(&DraftRecovery::open(&recovery).unwrap(), "pending latest old");
+            assert!(reopened.read(&stale_id).unwrap().is_some());
+            assert!(reopened.read(&unreadable_id).is_err());
+            assert_eq!(fs::read(&unreadable).unwrap(), damaged);
+            assert_eq!(fs::read(&source).unwrap(), original);
+            drop(source_lock);
+            editor.save_document(version).unwrap();
+            let mut verify = open();
+            let saved = verify.open_file(source).unwrap();
+            assert_eq!(verify.paragraph(saved, paragraph).unwrap(), "pending latest old");
+        }
+    }
+
+    #[test]
     fn startup_does_not_offer_or_discard_a_damaged_entry() {
         let scratch = tempfile::tempdir().unwrap();
         let store = DraftRecovery::open(scratch.path()).unwrap();

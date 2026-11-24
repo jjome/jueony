@@ -653,17 +653,18 @@ impl Preview {
         Ok(target)
     }
 
-    pub(crate) fn move_between_endnotes(&mut self, forward: bool) -> Result<bool, DocumentError> {
-        use jueony_editor_native::note_editing::BodyNoteKind::Endnote;
+    pub(crate) fn move_between_notes(
+        &mut self, kind: jueony_editor_native::note_editing::BodyNoteKind, forward: bool,
+    ) -> Result<bool, DocumentError> {
         if self.cell_focus.is_some() || self.selection.anchor().is_some() {
             return Err(DocumentError::InvalidRange);
         }
-        let from = self.body_note_at(self.caret, Endnote)?.ok_or(DocumentError::InvalidRange)?;
+        let from = self.body_note_at(self.caret, kind)?.ok_or(DocumentError::InvalidRange)?;
         let Some(target) = self.editor.adjacent_body_note(self.version, from, forward)? else {
             return Ok(false);
         };
         let caret = self.editor.body_note_return_position(self.version, target)?;
-        if self.body_note_at(caret, Endnote)? != Some(target) {
+        if self.body_note_at(caret, kind)? != Some(target) {
             return Err(DocumentError::Unsupported);
         }
         let page_index = self.editor.caret_rect(self.version, caret)?.page_index;

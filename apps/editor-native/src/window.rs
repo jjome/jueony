@@ -196,7 +196,7 @@ enum FileCommand {
     CompareBody,
     MacroLibrary,
     EditBodyNote(BodyNoteKind),
-    MoveEndnote { forward: bool },
+    MoveBodyNote { kind: BodyNoteKind, forward: bool },
     RenameBodyBookmark,
     DeleteBodyBookmark,
     AddBodyBookmark,
@@ -643,8 +643,10 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
-            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: false }),
-            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveEndnote { forward: true }),
+            MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
+            MenuCommand::NextEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: true }),
+            MenuCommand::PreviousFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: false }),
+            MenuCommand::NextFootnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Footnote, forward: true }),
             MenuCommand::RenameBodyBookmark => self.run_file_command(hwnd, FileCommand::RenameBodyBookmark),
             MenuCommand::DeleteBodyBookmark => self.run_file_command(hwnd, FileCommand::DeleteBodyBookmark),
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
@@ -1885,7 +1887,7 @@ impl WindowState {
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
-            FileCommand::MoveEndnote { forward } => self.move_endnote(hwnd, forward),
+            FileCommand::MoveBodyNote { kind, forward } => self.move_body_note(hwnd, kind, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
             FileCommand::DeleteBodyBookmark => self.delete_body_bookmark(hwnd),
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
@@ -2160,8 +2162,9 @@ impl WindowState {
         }
     }
 
-    fn move_endnote(&self, hwnd: HWND, forward: bool) {
-        let result = self.preview.borrow_mut().move_between_endnotes(forward);
+    fn move_body_note(&self, hwnd: HWND, kind: BodyNoteKind, forward: bool) {
+        let name = match kind { BodyNoteKind::Footnote => "각주", BodyNoteKind::Endnote => "미주" };
+        let result = self.preview.borrow_mut().move_between_notes(kind, forward);
         match result {
             Ok(true) => {
                 let _ = unsafe { SetFocus(Some(hwnd)) };
@@ -2171,8 +2174,11 @@ impl WindowState {
                 self.sync_active_tsf(&mut self.preview.borrow_mut());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => self.set_notice(hwnd, if forward { "마지막 미주입니다." } else { "첫 미주입니다." }),
-            Err(_) => self.set_notice(hwnd, "본문 미주 표시 위치에 캐럿을 놓고 이동하세요."),
+            Ok(false) => {
+                let boundary = if forward { "마지막" } else { "첫" };
+                self.set_notice(hwnd, format!("{boundary} {name}입니다."));
+            }
+            Err(_) => self.set_notice(hwnd, format!("본문 {name} 표시 위치에 캐럿을 놓고 이동하세요.")),
         }
     }
 

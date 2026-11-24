@@ -45,7 +45,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644) {
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1257,6 +1257,117 @@ fn native_paragraph_style_macro_menu_reviews_and_replays() {
             assert_eq!(version(), undone);
             assert_eq!(std::fs::read(source).unwrap(), source_bytes);
             assert_eq!(std::fs::read(recording).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_heading_repeat_macro_menu_preserves_table_and_history() {
+    use jueony_editor_native::{TablePagination, TablePageBreak, TextPosition, macro_replay::DocumentMacro};
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+
+    on_test_desktop("HeadingRepeatMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profile = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        unsafe { let _ = ShowWindow(window.hwnd, SW_SHOWNOACTIVATE); }
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
+        let select = |column| super::window_tabs_test::click_table_cell(&window, 0, column, false);
+        let version = || window.state.preview.borrow().page_with_version().unwrap().0;
+        let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+        let run = |command, approval: Option<bool>| {
+            MASTER_REVIEW.set(None);
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if let Some(approve) = approval {
+                steps.push_back(("제목 행 반복 기록 확인", if approve { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            let review = MASTER_REVIEW.take();
+            if approval.is_some() {
+                let (before, after) = review.unwrap();
+                assert!(before.contains(" · 셀 1행 1열") && before.contains("제목 행 1개 · 반복 꺼짐"));
+                assert!(after.contains("제목 행 1개 · 반복 켜짐"));
+            } else {
+                assert!(review.is_none());
+            }
+        };
+        let before = TablePagination { page_break: TablePageBreak::Row, header_rows: 1, repeat_header: false };
+        let after = TablePagination { repeat_header: true, ..before };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(workspace, "제목 행", "old", "new").unwrap();
+            let mut legacy = DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "legacy", &legacy).unwrap();
+            let records = directory.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let previous = std::fs::read(&records).unwrap();
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let inserted = editor.insert_table(blank, TextPosition { paragraph, byte: 0 }, 3, 2).unwrap();
+            let table = editor.tables(inserted, paragraph).unwrap()[0];
+            let seeded = editor.set_table_pagination(inserted, table, before).unwrap();
+            let source = scratch.path().join(format!("source.{ext}"));
+            editor.save_new_file(seeded, source.clone()).unwrap();
+            let original = std::fs::read(&source).unwrap();
+            let changed = editor.set_table_pagination(seeded, table, TablePagination { header_rows: 2, ..before }).unwrap();
+            let wrong = scratch.path().join(format!("changed.{ext}"));
+            editor.save_new_file(changed, wrong.clone()).unwrap();
+
+            open(&source);
+            select(0);
+            let initial = version();
+            run(645, Some(false));
+            assert_eq!(version(), initial);
+            let blocker = OpenOptions::new().read(true).share_mode(1).open(&records).unwrap();
+            run(645, Some(true));
+            assert_eq!(version(), initial);
+            assert_eq!(std::fs::read(&records).unwrap(), previous);
+            assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 제목 행 반복 변경을 취소했습니다."));
+            drop(blocker);
+            run(645, Some(true));
+            assert_eq!(version().revision, initial.revision + 1);
+            let saved = std::fs::read(&records).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap()["schema"], 12);
+            undo();
+            let undone = version();
+            undo();
+            assert_eq!(version(), undone);
+
+            open(&wrong);
+            select(0);
+            let stale = version();
+            run(646, None);
+            assert_eq!(version(), stale);
+            open(&source);
+            select(1);
+            let wrong_cell = version();
+            run(646, None);
+            assert_eq!(version(), wrong_cell);
+            select(0);
+            run(646, Some(false));
+            assert_eq!(version(), wrong_cell);
+            run(646, Some(true));
+            assert_eq!(version().revision, wrong_cell.revision + 1);
+            let output = scratch.path().join(format!("result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            assert_eq!(editor.table_pagination(reopened, table), Ok(after));
+            assert!(editor.encode_document(reopened, format).is_ok());
+            undo();
+            let restored = version();
+            undo();
+            assert_eq!(version(), restored);
+            assert_eq!(std::fs::read(source).unwrap(), original);
+            assert_eq!(std::fs::read(records).unwrap(), saved);
         }
     });
 }

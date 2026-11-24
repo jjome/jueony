@@ -3321,6 +3321,52 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some(if record { "PNG 크기를 바꾸고 업무에 기록했습니다." } else { "PNG 크기 기록을 실행했습니다." }))
                 }
+                MacroLibraryAction::RecordHeadingRepeat(index) | MacroLibraryAction::RunHeadingRepeat(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordHeadingRepeat(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let (version, cell) = self.preview.borrow().current_table_row_break_macro()
+                        .map_err(|_| "편집할 표의 셀 첫 문단에 커서를 두세요.")?;
+                    if !record && saved.is_none() {
+                        return Ok(Some("이 정의에 저장된 제목 행 반복 기록이 없습니다."));
+                    }
+                    let tab = self.active_document_tab();
+                    let format = self.preview.borrow().preferred_format();
+                    let proposal = self.preview.borrow().preview_heading_repeat_macro(version, cell, saved.as_ref())
+                        .map_err(|_| "기록과 일치하는 셀과 변경 전 제목 행 설정을 확인하세요.")?;
+                    let [before, after] = proposal.review();
+                    let describe = |settings: jueony_editor_native::TablePagination| format!(
+                        "구역 {} · 문단 {} · 표 {} · 셀 {}행 {}열
+행 단위 쪽 나눔 · 제목 행 {}개 · 반복 {}",
+                        cell.table.anchor.section + 1, cell.table.anchor.index + 1, cell.table.control + 1,
+                        u32::from(cell.row) + 1, u32::from(cell.column) + 1, settings.header_rows,
+                        if settings.repeat_header { "켜짐" } else { "꺼짐" },
+                    );
+                    if !crate::model_dialog::confirm_heading_repeat_macro(hwnd, &describe(before), &describe(after))? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                    {
+                        return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording(workspace, definition.name(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_heading_repeat_macro(version, cell, proposal.approve(), publish)
+                        .map_err(|_| "선택한 셀이 변경됐거나 제목 행 반복을 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 제목 행 반복 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "제목 행 반복을 켜고 업무에 기록했습니다." } else { "제목 행 반복 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordTableRowBreak(index) | MacroLibraryAction::RunTableRowBreak(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

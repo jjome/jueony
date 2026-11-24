@@ -18,6 +18,7 @@ use super::{
 const FIXTURE_PREFIX: &str = "jueony-large-document-performance-";
 const FIXTURE_DIRECTORY: &str = "JUEONY_LARGE_WINDOW_PERF_FIXTURE";
 const FIXTURE_FORMAT: &str = "JUEONY_LARGE_WINDOW_PERF_FORMAT";
+const SCOPED_REGRESSION: &str = "JUEONY_LARGE_WINDOW_PERF_SCOPED_REGRESSION";
 const FIXTURE_MARKER: &[u8] = b"Jueony synthetic Korean A4 large benchmark";
 const CHILD_CASE: &str = "window::window_performance_test::large_document::native_large_document_trial_process";
 const TITLE: &str = "Windows 대형 문서 반응 측정 첫 쪽";
@@ -33,7 +34,9 @@ const SETTLE: Duration = Duration::from_millis(1500);
 fn native_large_document_baseline() {
     let scratch = tempfile::Builder::new().prefix(FIXTURE_PREFIX).tempdir().unwrap();
     fs::write(scratch.path().join("fixture-marker.txt"), FIXTURE_MARKER).unwrap();
-    let pages = create_large_fixtures(scratch.path());
+    let regression = env::var_os(SCOPED_REGRESSION).is_some();
+    let pages = create_large_fixtures(scratch.path(), regression);
+    if regression { assert_eq!(pages, 73); }
     println!(
         "large_fixture=A4_Korean pages={pages} optimized={} arch={} logical_cpus={} cpu_identifier={:?}",
         !cfg!(debug_assertions), env::consts::ARCH,
@@ -41,6 +44,10 @@ fn native_large_document_baseline() {
         env::var_os("PROCESSOR_IDENTIFIER").unwrap_or_default(),
     );
     let exe = env::current_exe().unwrap();
+    if regression {
+        println!("run_id={} executable_sha256={:x} file_cache=parent_generated_and_reopened",
+            scratch.path().file_name().unwrap().to_string_lossy(), Sha256::digest(fs::read(&exe).unwrap()));
+    }
     for label in ["hwp", "hwpx"] {
         let path = scratch.path().join(format!("합성 대형 문서.{label}"));
         let before = fs::read(&path).unwrap();
@@ -66,7 +73,7 @@ fn native_large_document_baseline() {
     }
 }
 
-fn create_large_fixtures(directory: &Path) -> u32 {
+fn create_large_fixtures(directory: &Path, varied: bool) -> u32 {
     let mut editor = open();
     let mut version = editor.create_document().unwrap();
     let first = Paragraph { section: 0, index: 0 };
@@ -77,14 +84,16 @@ fn create_large_fixtures(directory: &Path) -> u32 {
     let repeated_text = TEXT.repeat(42);
     for index in 1..=140 {
         let appended = editor.split_paragraph(version, end).unwrap();
-        let text = format!("{index:04} {repeated_text}");
+        let text = if varied { format!("{index:04} {}", varied_text(index)) } else { format!("{index:04} {repeated_text}") };
         version = editor.replace_text(ReplaceText {
             version: appended.version,
             range: TextRange { paragraph: appended.caret.paragraph, bytes: 0..0 },
             replacement: &text,
         }).unwrap();
         end = TextPosition { paragraph: appended.caret.paragraph, byte: text.len() };
-        if index % 4 == 0 && editor.page_layout(version, 0..0).unwrap().total_pages >= TARGET_PAGES {
+        if (varied || index % 4 == 0)
+            && editor.page_layout(version, 0..0).unwrap().total_pages >= if varied { 73 } else { TARGET_PAGES }
+        {
             break;
         }
     }
@@ -107,6 +116,16 @@ fn create_large_fixtures(directory: &Path) -> u32 {
         editor.close_document(reopened).unwrap();
     }
     pages
+}
+
+// Preserve the low-repeat input used in the scoped current-page comparisons.
+fn varied_text(index: usize) -> String {
+    let mut state = index as u32 + 0x939a4;
+    (0..42 * TEXT.chars().count()).map(|offset| {
+        if offset % 7 == 6 { return ' '; }
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        char::from_u32(0xac00 + (state >> 12) % 11172).unwrap()
+    }).collect()
 }
 
 #[test]
@@ -134,6 +153,10 @@ fn native_large_document_trial_process() {
     report("search_tail_to_frame", trials.iter().map(|trial| trial.rear));
     report("rear_wheel_to_frame", trials.iter().map(|trial| trial.rear_scroll));
     report("rear_edit_to_frame", trials.iter().map(|trial| trial.rear_edit));
+    if env::var_os(SCOPED_REGRESSION).is_some() {
+        report("first_f3_to_frame", trials.iter().filter_map(|trial| trial.first_f3));
+        report("rear_f3_to_frame", trials.iter().filter_map(|trial| trial.rear_f3));
+    }
     report("window_destroy", trials.iter().map(|trial| trial.destroy));
 }
 
@@ -142,9 +165,11 @@ struct LargeTrial {
     first: Duration,
     first_scroll: Duration,
     first_edit: Duration,
+    first_f3: Option<Duration>,
     rear: Duration,
     rear_scroll: Duration,
     rear_edit: Duration,
+    rear_f3: Option<Duration>,
     destroy: Duration,
 }
 
@@ -182,8 +207,9 @@ fn run_window_trial(path: &Path, measure_memory: bool) -> LargeTrial {
     if measure_memory {
         sample_idle(&window, "first_page_loaded");
     }
+    let regression = env::var_os(SCOPED_REGRESSION).is_some();
     let first_scroll = scroll_visible_page(&window);
-    let first_edit = type_and_check(&window, 0);
+    let first_edit = type_and_check(&window, 0, regression && measure_memory);
 
     let started = Instant::now();
     let bounds = window.state.preview.borrow_mut().find_body(TAIL, FindDirection::Forward).unwrap();
@@ -195,18 +221,106 @@ fn run_window_trial(path: &Path, measure_memory: bool) -> LargeTrial {
     assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, TAIL);
     let rear_scroll = scroll_visible_page(&window);
     window.state.preview.borrow_mut().move_horizontal(Direction::Right, false);
-    let rear_edit = type_and_check(&window, rear_index);
+    let rear_edit = type_and_check(&window, rear_index, regression && measure_memory);
     if measure_memory {
         println!("validated_first_page=1 validated_rear_page={} total_pages={total_pages}", rear_index + 1);
         sample_idle(&window, "rear_page_after_two_edits");
     }
+    let rear_f3 = regression.then(|| select_and_check(&window, rear_index, "후반쪽조판측정기준검", measure_memory));
+    let first_f3 = regression.then(|| {
+        let bounds = window.state.preview.borrow_mut().find_body(TITLE, FindDirection::Forward).unwrap();
+        window.state.reveal_search_match(window.hwnd, 0, bounds);
+        window.state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+        repaint(&window, "return to first page for F3");
+        select_and_check(&window, 0, "쪽", measure_memory)
+    });
     let hwnd = window.hwnd;
     assert!(unsafe { IsWindow(Some(hwnd)) }.as_bool());
     let started = Instant::now();
     drop(window);
     let destroy = started.elapsed();
     assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
-    LargeTrial { blank, first, first_scroll, first_edit, rear, rear_scroll, rear_edit, destroy }
+    LargeTrial { blank, first, first_scroll, first_edit, first_f3, rear, rear_scroll, rear_edit, rear_f3, destroy }
+}
+
+fn select_and_check(window: &Window, page: u32, expected_word: &str, record: bool) -> Duration {
+    use windows::Win32::UI::{
+        Input::KeyboardAndMouse::{GetFocus, SetActiveWindow, SetFocus, VK_ESCAPE, VK_F3},
+        WindowsAndMessaging::WM_KEYDOWN,
+    };
+    unsafe {
+        let _ = SetActiveWindow(window.hwnd);
+        let _ = SetFocus(Some(window.hwnd));
+        assert_eq!(GetFocus(), window.hwnd);
+    }
+    // The preceding search and edit leave the caret at the end of the marker.
+    // Place it inside the last word so the first F3 selects a nonempty range.
+    window.state.preview.borrow_mut().move_horizontal(Direction::Left, false);
+    repaint(window, "position caret inside the F3 word");
+    let (text, version) = {
+        let preview = window.state.preview.borrow();
+        let current = preview.text_snapshot().unwrap();
+        (current.text.to_owned(), current.version)
+    };
+    let started = Instant::now();
+    unsafe { SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_F3.0.into())), Some(LPARAM(1))) };
+    repaint(window, "F3 block selection");
+    let elapsed = started.elapsed();
+    {
+        let preview = window.state.preview.borrow();
+        let current = preview.text_snapshot().unwrap();
+        let anchor = current.anchor.unwrap();
+        assert_eq!(preview.page().unwrap().index, page);
+        assert_eq!((current.version, current.text), (version, text.as_str()));
+        assert_eq!(text.get(anchor..current.caret), Some(expected_word));
+        let caret = preview.active_caret_at(current.caret).unwrap();
+        let other = preview.active_caret_at(anchor).unwrap();
+        assert_eq!((caret.page_index, other.page_index), (page, page));
+        assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
+        if record {
+            println!("selection_proof page={page} anchor={anchor} caret={} xyh={},{},{}", current.caret, caret.x, caret.y, caret.height);
+        }
+    }
+    let selected = record.then(|| sample_selection_frame(window, page, "selected"));
+    unsafe { SendMessageW(window.hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0.into())), Some(LPARAM(1))) };
+    repaint(window, "cancel F3 block selection");
+    {
+        let preview = window.state.preview.borrow();
+        let current = preview.text_snapshot().unwrap();
+        assert_eq!((current.version, current.text, current.anchor), (version, text.as_str(), None));
+    }
+    if let Some(selected) = selected {
+        assert_ne!(sample_selection_frame(window, page, "cleared"), selected);
+    }
+    elapsed
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn sample_selection_frame(window: &Window, page: u32, stage: &str) -> String {
+    let frame = surface(window);
+    let points = (4..frame.height as i32).step_by(4)
+        .flat_map(|y| (4..frame.width as i32).step_by(4).map(move |x| (x, y))).collect();
+    window.state.renderer.borrow_mut().sample_window_pixels(points);
+    repaint(window, stage);
+    let renderer = window.state.renderer.borrow();
+    let pixels = renderer.sampled_window_pixels();
+    assert!(!pixels.is_empty());
+    assert!(pixels.iter().any(|pixel| pixel & 0xffffff == 0xffffff));
+    // GetPixel returns COLORREF, with the red byte first.
+    let highlight = pixels.iter().filter(|&&pixel| pixel & 0xffffff == 0xf8dec9).count();
+    assert_eq!(highlight > 0, stage == "selected", "F3 highlight, page {page}");
+    let mut hash = Sha256::new();
+    for pixel in pixels {
+        hash.update((pixel & 0xffffff).to_le_bytes());
+    }
+    let digest = format!("{:x}", hash.finalize());
+    println!("selection_pixels page={page} stage={stage} samples={} highlight={highlight} sha256={digest}", pixels.len());
+    digest
+}
+
+#[cfg(not(feature = "native-isolated-desktop-tests"))]
+fn sample_selection_frame(_: &Window, _: u32, _: &str) -> String {
+    panic!("Scoped regression requires native-isolated-desktop-tests for HWND pixel readback");
 }
 
 fn scroll_visible_page(window: &Window) -> Duration {
@@ -222,25 +336,51 @@ fn scroll_visible_page(window: &Window) -> Duration {
     elapsed
 }
 
-fn type_and_check(window: &Window, expected_page: u32) -> Duration {
+fn type_and_check(window: &Window, expected_page: u32, check_history: bool) -> Duration {
     const INPUT: char = '검';
-    let expected = {
+    let (expected, original) = {
         let preview = window.state.preview.borrow();
         let snapshot = preview.text_snapshot().unwrap();
         assert!(snapshot.anchor.is_none());
         let mut expected = snapshot.text.to_owned();
         expected.insert(snapshot.caret, INPUT);
-        expected
+        (expected, check_history.then(|| (snapshot.text.to_owned(), snapshot.caret)))
     };
     let started = Instant::now();
     unsafe { SendMessageW(window.hwnd, WM_CHAR, Some(WPARAM(INPUT as usize)), Some(LPARAM(1))) };
     repaint(window, "large document committed Hangul");
     let elapsed = started.elapsed();
-    let preview = window.state.preview.borrow();
-    assert_eq!(preview.text_snapshot().unwrap().text, expected);
-    assert_eq!(preview.page().unwrap().index, expected_page);
-    assert!(preview.has_unsaved_changes());
+    {
+        let preview = window.state.preview.borrow();
+        assert_eq!(preview.text_snapshot().unwrap().text, expected);
+        assert_eq!(preview.page().unwrap().index, expected_page);
+        assert!(preview.has_unsaved_changes());
+    }
+    if let Some((original, original_caret)) = original {
+        let committed_caret = original_caret + INPUT.len_utf8();
+        let history_caret = original.floor_char_boundary(committed_caret.min(original.len()));
+        report_edit_caret(window, expected_page, "edit", committed_caret);
+        for (command, stage, text) in [
+            (MenuCommand::Undo, "undo", original.as_str()),
+            (MenuCommand::Redo, "redo", expected.as_str()),
+        ] {
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(command as usize)), None) };
+            repaint(window, stage);
+            assert_eq!(window.state.preview.borrow().text_snapshot().unwrap().text, text);
+            report_edit_caret(window, expected_page, stage, history_caret);
+        }
+    }
     elapsed
+}
+
+fn report_edit_caret(window: &Window, page: u32, stage: &str, expected_byte: usize) {
+    let preview = window.state.preview.borrow();
+    let snapshot = preview.text_snapshot().unwrap();
+    assert_eq!(snapshot.caret, expected_byte, "{stage} caret");
+    let caret = preview.active_caret_at(snapshot.caret).unwrap();
+    assert_eq!((preview.page().unwrap().index, caret.page_index, snapshot.anchor), (page, page, None));
+    assert!(caret.x.is_finite() && caret.y.is_finite() && caret.height > 0.0);
+    println!("ui_caret page={page} stage={stage} byte={} xyh={},{},{}", snapshot.caret, caret.x, caret.y, caret.height);
 }
 
 fn sample_idle(window: &Window, stage: &str) {

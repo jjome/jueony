@@ -259,6 +259,28 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
                 let _ = SetFocus(Some(hwnd));
             }
             let key = properties_key(hwnd, 1);
+            let zoomed = state.view.get();
+            let mut reduced = zoomed;
+            reduced.change_zoom(-2.0, width, height, state.preview.borrow().sheet());
+            for view in [reduced, zoomed] {
+                state.view.set(view);
+                let bounds = rectangle.bounds;
+                let y = bounds.y + bounds.height / 2.0;
+                let points = [bounds.x - 7.0, bounds.x - 1.0, bounds.x + 8.0]
+                    .map(|x| point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0);
+                state.renderer.borrow_mut().sample_window_pixels(points.iter().map(|point| {
+                    (i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))
+                }).collect());
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.renderer.borrow().sampled_window_pixels(), [0xffffff, 255, 14688288]);
+                for (point, expected) in points.into_iter().zip([false, true, true]) {
+                    click(hwnd, point);
+                    assert_eq!(state.preview.borrow().selected_rectangle().map(|(shape, _)| shape),
+                        expected.then_some(rectangle));
+                    assert_eq!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)), expected);
+                }
+                click(hwnd, points[0]);
+            }
             assert!(!state.route_object_properties_key(hwnd, &key));
             let point = point_for_bounds(&window, rectangle.bounds).0;
             click(hwnd, point);
@@ -326,6 +348,89 @@ fn native_basic_rectangle_paints_owner_bounds_in_both_formats() {
             command(hwnd, MenuCommand::Undo);
             assert_eq!(body().3, "");
             println!("{format:?}: rectangle pixels, click/owner, read-only P, cancel/focus, tab/page guards, Undo and reopen passed");
+            drop(window);
+            clear_quit();
+        }
+    });
+}
+
+#[test]
+fn native_overlapped_rectangle_yields_to_existing_objects() {
+    on_caption_desktop("native_overlapped_rectangle_yields_to_existing_objects", || {
+        use jueony_editor_native::PageRect;
+        let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+        let fixtures = [
+            (true, include_bytes!("../tests/fixtures/basic-rectangle-overlap.hwpx").as_slice()),
+            (false, include_bytes!("../tests/fixtures/basic-rectangle-disjoint.hwpx").as_slice()),
+        ];
+        for (format, ext, overlapping, fixture) in formats.into_iter().flat_map(|(format, ext)| {
+            fixtures.map(|(overlapping, fixture)| (format, ext, overlapping, fixture))
+        }) {
+            let mut editor = jueony_editor_native::open();
+            let seed = editor.open_document(fixture).unwrap();
+            let source = editor.encode_document(seed, format).unwrap();
+            let document = rhwp_wrap::open_document(&source).unwrap();
+            let owners = document.body_objects(rhwp_wrap::BodyParagraph { section: 0, paragraph: 0 }).unwrap();
+            let rectangle = owners.iter().find(|item| item.kind == rhwp_wrap::BodyObjectKind::Shape).unwrap();
+            assert_eq!(rectangle.width.0, if overlapping { 10350 } else { 7200 });
+            assert_eq!(rectangle.height.0, 3600);
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let path = scratch.path().join(format!("overlap.{ext}"));
+            std::fs::write(&path, &source).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetActiveWindow(hwnd);
+                let _ = SetFocus(Some(hwnd));
+            }
+            let (version, picture, textbox, equation) = {
+                let preview = state.preview.borrow();
+                let (version, page) = preview.page_with_version().unwrap();
+                assert_eq!(page.basic_rectangle.is_none(), overlapping);
+                let [picture] = page.pictures.as_slice() else { panic!("one visible PNG") };
+                let [textbox] = page.text_boxes.as_slice() else { panic!("one visible text box") };
+                let [equation] = page.equations.as_slice() else { panic!("one visible equation") };
+                (version, picture.clone(), *textbox, equation.clone())
+            };
+            let click_object = |bounds| {
+                let (point, x, y) = point_for_bounds(&window, bounds);
+                if overlapping {
+                    assert!((118.0..256.0).contains(&x) && (139.0..187.0).contains(&y), "{format:?}: {bounds:?}");
+                }
+                click(hwnd, point);
+                assert!(state.preview.borrow().selected_rectangle().is_none());
+                assert!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)));
+            };
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let original_view = state.view.get();
+            let mut zoomed = original_view;
+            zoomed.change_zoom(1.0, width, height, state.preview.borrow().sheet());
+            for view in [original_view, zoomed] {
+                state.view.set(view);
+                click_object(picture.bounds);
+                assert_eq!(state.preview.borrow().picture_selection_bounds(), Some(picture.bounds));
+                click_object(textbox.bounds);
+                assert_eq!(state.preview.borrow().selected_text_box_for_edit().unwrap().original, "상자");
+                click_object(equation.bounds);
+                assert_eq!(state.preview.borrow().selected_equation(), Some(&equation));
+                let (x, y) = if overlapping { (196.0, 173.0) } else { (198.0, 266.0) };
+                let point = point_for_bounds(&window, PageRect { x, y, width: 0.0, height: 0.0 }).0;
+                state.renderer.borrow_mut().sample_window_pixels(vec![(i32::from(point.0 as u16), i32::from((point.0 >> 16) as u16))]);
+                window.draw_initial_frame().unwrap();
+                assert_eq!(state.renderer.borrow().sampled_window_pixels(), [if overlapping { 0xffffff } else { 14688288 }]);
+                click(hwnd, point);
+                assert_eq!(state.preview.borrow().selected_rectangle().map(|(shape, _)| shape.owner.control),
+                    (!overlapping).then_some(rectangle.address.control));
+                assert_eq!(state.route_object_properties_key(hwnd, &properties_key(hwnd, 1 | PREVIOUS_KEY_STATE)), !overlapping);
+            }
+            command(hwnd, MenuCommand::Undo);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(path).unwrap(), source);
+            println!("{format:?}: mixed-page PNG, text box and equation; rectangle overlap={overlapping} in both views");
             drop(window);
             clear_quit();
         }

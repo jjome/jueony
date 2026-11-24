@@ -48,6 +48,7 @@ impl WindowState {
         let Some(target) = target else {
             return self.set_notice(hwnd, "결과를 입력할 단순 표 셀을 선택하세요.");
         };
+        let initial_formula = self.preview.borrow().adjacent_stored_sum(target);
         let approval = dialog::approve_calculation(hwnd, &|formula, format| {
             self.preview.try_borrow().map_err(|_| "현재 표를 읽을 수 없습니다.")?
                 .preview_calculation(target, formula, format).map_err(|error| match error {
@@ -57,7 +58,7 @@ impl WindowState {
             })
         }, Some(&|formula, format, calculated| {
             self.preview.try_borrow().ok()?.sum_preview_matches_stored(target, formula, format, calculated)
-        }));
+        }), initial_formula.as_deref());
         let approval = match approval {
             Ok(Some(approval)) => approval,
             Ok(None) => return,
@@ -309,7 +310,7 @@ mod tests {
             assert_ne!(unsafe { SetTimer(Some(owner), 221, 25, Some(drive)) }, 0);
             let approval = dialog::approve_calculation(owner, &|formula, format| {
                 preview.borrow().preview_calculation(target, formula, format).map_err(|_| "계산할 수 없습니다.")
-            }, None).unwrap();
+            }, None, None).unwrap();
             let _ = unsafe { KillTimer(Some(owner), 221) };
             if !DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)) {
                 unsafe { DestroyWindow(owner) }.unwrap();
@@ -395,6 +396,11 @@ mod tests {
                         version, range: jueony_editor_native::CellTextRange { paragraph, bytes: 0..0 }, replacement,
                     }).unwrap().version;
                 }
+                let stored = CellParagraph { table, row: 0, column: 1, paragraph: 0 };
+                version = fixture.fill_table_formulas(version, jueony_editor_native::TableFormulaFill {
+                    first: stored, through: (0, 1), template: "=SUM(A1:A2)",
+                    precision: TablePrecision::Integer, group_thousands: false,
+                }).unwrap();
                 fixture.save_new_file(version, path.clone()).unwrap();
                 let bytes = std::fs::read(&path).unwrap();
                 state.open_document_path(owner, path.clone());
@@ -477,7 +483,11 @@ mod tests {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
         if matches!(mode, Some(Mode::CalculationUnchanged)) {
-            let observed = set(w!("=SUM(A1:A1)")) && {
+            let mut initial = [0_u16; 64];
+            let field = unsafe { GetDlgItem(Some(dialog), dialog::FORMULA.into()) }.unwrap();
+            let length = unsafe { GetWindowTextW(field, &mut initial) } as usize;
+            let observed = String::from_utf16_lossy(&initial[..length]) == "=SUM(A1:A2)"
+                && set(w!("=SUM(A1:A1)")) && {
                 press(dialog::PREVIEW.into());
                 label().is_some_and(|text| text == "결과  1.00 · 기존 값과 다름")
             } && set(w!("=SUM(A1:A2)")) && {

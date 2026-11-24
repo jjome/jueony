@@ -38,21 +38,23 @@ struct DialogState<'a> {
     evaluate: &'a dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     format_options: bool,
     compare: Option<&'a dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
+    initial_formula: Option<&'a str>,
     preview: RefCell<Option<CalculationApproval>>,
 }
 
 pub(super) fn approve_calculation(
     owner: HWND, evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
+    initial_formula: Option<&str>,
 ) -> Result<Option<CalculationApproval>> {
-    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate, compare)
+    approve_formula(owner, "표 계산", "수식 입력   예: =SUM(A1:A3)", "결과", true, evaluate, compare, initial_formula)
 }
 
 pub(super) fn approve_formula_fill(
     owner: HWND, evaluate: &dyn Fn(&str) -> std::result::Result<String, &'static str>,
 ) -> Result<Option<CalculationApproval>> {
     approve_formula(owner, "수식 채우기", "첫 셀의 수식 입력   예: =A1+$A$1", "적용할 수식", false,
-        &|formula, _| evaluate(formula), None)
+        &|formula, _| evaluate(formula), None, None)
 }
 
 fn approve_formula(
@@ -60,6 +62,7 @@ fn approve_formula(
     format_options: bool,
     evaluate: &dyn Fn(&str, CalculationFormat) -> std::result::Result<String, &'static str>,
     compare: Option<&dyn Fn(&str, CalculationFormat, &str) -> Option<bool>>,
+    initial_formula: Option<&str>,
 ) -> Result<Option<CalculationApproval>> {
     windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     let mut process = 0;
@@ -67,7 +70,7 @@ fn approve_formula(
     if thread == 0 || thread != unsafe { GetCurrentThreadId() } || process != std::process::id() {
         return Err(Error::from_hresult(HRESULT::from_win32(1400)));
     }
-    let state = DialogState { result_label, evaluate, format_options, compare, preview: RefCell::new(None) };
+    let state = DialogState { result_label, evaluate, format_options, compare, initial_formula, preview: RefCell::new(None) };
     let template = native_template(title, label, format_options);
     let instance = unsafe { GetModuleHandleW(None)? };
     let answer = unsafe {
@@ -84,6 +87,11 @@ fn approve_formula(
 unsafe extern "system" fn dialog_proc(window: HWND, message: u32, word: WPARAM, data: LPARAM) -> isize {
     if message == WM_INITDIALOG {
         unsafe { SetWindowLongPtrW(window, STATE, data.0) };
+        let state = unsafe { &*(data.0 as *const DialogState<'_>) };
+        if let Some(formula) = state.initial_formula.filter(|formula| formula.len() <= MAX_UNITS) {
+            let wide: Vec<u16> = formula.encode_utf16().chain([0]).collect();
+            let _ = unsafe { SetDlgItemTextW(window, FORMULA.into(), PCWSTR(wide.as_ptr())) };
+        }
         if let Ok(field) = unsafe { GetDlgItem(Some(window), FORMULA.into()) } {
             unsafe { SendMessageW(field, EM_SETLIMITTEXT, Some(WPARAM(MAX_UNITS)), None) };
         }

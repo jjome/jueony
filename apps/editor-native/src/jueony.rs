@@ -1125,6 +1125,18 @@ impl Jueony {
         (row.expression == formula && row.calculated == calculated).then(|| row.stored == calculated)
     }
 
+    /// Load a supported stored SUM expression from the cell immediately to the left.
+    #[doc(hidden)]
+    pub fn adjacent_stored_sum(&self, version: DocumentVersion, target: CellParagraph) -> Option<String> {
+        let source = CellParagraph { column: target.column.checked_sub(1)?, ..target };
+        let expression = self.host.stored_table_formula(version, source)?;
+        let rows = self.compare_table_formula_plan(version, crate::model::TableFormulaFill {
+            first: target, through: (target.row, target.column), template: expression,
+            precision: crate::model::TablePrecision::TwoDecimals, group_thousands: false,
+        }).ok()?;
+        (rows.first()?.expression == expression).then(|| expression.to_owned())
+    }
+
     /// Read the destination dates for the specified selection and interval.
     pub fn preview_table_dates(
         &self, version: DocumentVersion, seed: CellParagraph, through: (u16, u16), step: crate::model::TableDateStep,

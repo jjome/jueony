@@ -450,6 +450,76 @@ mod tests {
             assert!(state.preview.borrow().picture_selection_bounds().is_some());
             dispatch(hwnd, MenuCommand::CaptureInlinePng);
             assert!(state.inline_png.get().is_none());
+
+            let target_path = scratch.path().join(format!("cross-tab-target.{suffix}"));
+            let target_bytes = fixture.encode(wire).unwrap();
+            std::fs::write(&target_path, &target_bytes).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(png_path.clone())));
+            state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
+            let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+            state.preview.borrow_mut().begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+            dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+            assert!(state.png_body_page.get().is_some());
+            assert!(state.create_document_tab(hwnd, Some(target_path.clone())));
+            let before = place_caret(state, "뒤쪽");
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            let command = MenuCommand::AppendPngBodyPage;
+            let target_tab = state.active_document_tab().unwrap();
+            let scope = state.png_tab_scope.borrow()[&target_tab];
+            state.png_tab_scope.borrow_mut().get_mut(&target_tab).unwrap().workspace =
+                Some(serde_json::from_str("12345").unwrap());
+            dispatch(hwnd, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            state.png_tab_scope.borrow_mut().insert(target_tab, scope);
+            answer_for(hwnd, Reply::Cancel, command);
+            assert!(state.preview.borrow().is_current_version(before));
+            answer_for(hwnd, Reply::EditTarget, command);
+            assert_eq!(state.preview.borrow().page_count().unwrap(), 3);
+            assert_eq!(state.preview.borrow().body_insertion().unwrap().0.revision, before.revision + 1);
+            dispatch(hwnd, MenuCommand::Undo);
+            place_caret(state, "뒤쪽");
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            answer_for(hwnd, Reply::Approve, command);
+            assert_eq!(state.preview.borrow().page_count().unwrap(), 4);
+            let output = scratch.path().join(format!("cross-tab-output.{suffix}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = rhwp_wrap::open_document(&std::fs::read(output).unwrap()).unwrap();
+            let paragraph = BodyParagraph { section: 0, paragraph: 3 };
+            let appended = reopened.pictures_in_paragraph(paragraph).unwrap()[0];
+            assert_eq!(reopened.paragraph_text(paragraph).unwrap(), "복사본문");
+            assert_eq!(reopened.body_png_picture(appended).unwrap().png, png_bytes);
+            dispatch(hwnd, MenuCommand::Undo);
+            let restored = {
+                let preview = state.preview.borrow();
+                preview.recovery_snapshot(preview.body_insertion().unwrap().0).unwrap().restore(&mut editor).unwrap()
+            };
+            let original_target = editor.open_document(&target_bytes).unwrap();
+            assert_eq!(editor.encode_document(restored, format).unwrap(), editor.encode_document(original_target, format).unwrap());
+            assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+            let other_wire = if suffix == "hwp" { rhwp_wrap::DocumentFormat::Hwpx } else { rhwp_wrap::DocumentFormat::Hwp };
+            let other_ext = if suffix == "hwp" { "hwpx" } else { "hwp" };
+            let wrong = scratch.path().join(format!("cross-tab-wrong-{suffix}.{other_ext}"));
+            std::fs::write(&wrong, fixture.encode(other_wire).unwrap()).unwrap();
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.preview.borrow().page().unwrap().index, 1);
+            let bounds = state.preview.borrow().page().unwrap().pictures[0].bounds;
+            state.preview.borrow_mut().begin_text_drag(bounds.x + 1.0, bounds.y + 1.0);
+            dispatch(hwnd, MenuCommand::CapturePngBodyPage);
+            assert!(state.png_body_page.get().is_some());
+            assert!(state.create_document_tab(hwnd, Some(wrong)));
+            let version = place_caret(state, "뒤쪽");
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+            dispatch(hwnd, command);
+            assert!(state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(&png_path).unwrap(), baseline);
+            state.close_active_tab(hwnd);
+            state.preview.borrow_mut().open_file(target_path.clone()).unwrap();
+            state.close_active_tab(hwnd);
+            state.close_active_tab(hwnd);
+            assert_eq!(state.active_document_tab(), source_tab);
         }
     }
 

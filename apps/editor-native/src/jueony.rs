@@ -115,6 +115,7 @@ impl PngBodyPageAppendPreview {
 #[derive(Debug)]
 pub struct PngBodyPageTransferPreview {
     identity: Arc<()>,
+    source_identity: Arc<()>,
     source: DocumentVersion,
     page: u32,
     owner: BodyObjectAddress,
@@ -771,7 +772,17 @@ impl Jueony {
         destination: DocumentVersion, at: TextPosition,
     ) -> Result<PngBodyPageTransferPreview, DocumentError> {
         if source.document == destination.document { return Err(DocumentError::InvalidRange); }
-        let evidence = self.host.export_png_page_transfer(source, page, owner)?;
+        self.preview_png_body_page_transfer_from(self, source, page, owner, destination, at)
+    }
+
+    pub fn preview_png_body_page_transfer_from(
+        &self, origin: &Jueony, source: DocumentVersion, page: u32, owner: BodyObjectAddress,
+        destination: DocumentVersion, at: TextPosition,
+    ) -> Result<PngBodyPageTransferPreview, DocumentError> {
+        if Arc::ptr_eq(&origin.identity, &self.identity) && source.document == destination.document {
+            return Err(DocumentError::InvalidRange);
+        }
+        let evidence = origin.host.export_png_page_transfer(source, page, owner)?;
         let count = self.page_layout(destination, 0..1)?.total_pages as usize;
         if at.paragraph.section != 0 || at.paragraph.index.checked_add(1) != Some(count)
             || self.paragraph(destination, at.paragraph)?.len() != at.byte
@@ -780,13 +791,27 @@ impl Jueony {
         }
         self.host.check_png_page_transfer_target(destination, &evidence, at)?;
         Ok(PngBodyPageTransferPreview {
-            identity: self.host_identity(), source, page, owner, destination, at, evidence,
+            identity: self.host_identity(), source_identity: origin.host_identity(), source, page, owner, destination, at, evidence,
         })
     }
 
     pub fn append_png_body_page_transfer(&mut self, approval: PngBodyPageTransferPreview) -> Result<EditReceipt, DocumentError> {
         if !Arc::ptr_eq(&approval.identity, &self.identity) { return Err(DocumentError::StaleVersion); }
+        if !Arc::ptr_eq(&approval.source_identity, &self.identity) { return Err(DocumentError::StaleVersion); }
         let current = self.host.export_png_page_transfer(approval.source, approval.page, approval.owner)?;
+        if current != approval.evidence { return Err(DocumentError::StaleVersion); }
+        self.host.append_png_page_transfer(approval.destination, &approval.evidence, approval.at)
+    }
+
+    pub fn append_png_body_page_transfer_from(
+        &mut self, origin: &Jueony, approval: PngBodyPageTransferPreview,
+    ) -> Result<EditReceipt, DocumentError> {
+        if !Arc::ptr_eq(&approval.identity, &self.identity)
+            || !Arc::ptr_eq(&approval.source_identity, &origin.identity)
+        {
+            return Err(DocumentError::StaleVersion);
+        }
+        let current = origin.host.export_png_page_transfer(approval.source, approval.page, approval.owner)?;
         if current != approval.evidence { return Err(DocumentError::StaleVersion); }
         self.host.append_png_page_transfer(approval.destination, &approval.evidence, approval.at)
     }

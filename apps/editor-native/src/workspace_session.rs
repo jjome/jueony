@@ -43,6 +43,10 @@ impl WorkspaceSession {
         })
     }
 
+    pub(crate) fn active_workspace_id(&self) -> Option<jueony_editor_native::workspaces::WorkspaceId> {
+        self.store.state().active_workspace()
+    }
+
     pub(crate) fn active_chat(&self) -> Option<(&Workspace, ThreadId)> {
         let state = self.store.state();
         let workspace = state.workspace(state.active_workspace()?)?;

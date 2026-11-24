@@ -6,6 +6,7 @@ pub mod bookmark_editing;
 mod contracts;
 pub mod document_compare;
 pub mod document_context;
+pub mod document_read_loop;
 #[path = "domain/services/editing.rs"]
 mod editing;
 mod factory;

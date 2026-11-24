@@ -21,3 +21,11 @@
 | 사용자가 본 범위에만 적용한다 | 문서·버전·범위와 편집 가능한 영역인지 판정한다. 오래된 대상이면 종료한다. | `src/domain/services/editing.rs` 모델 호출 |
 | 변경을 한 번 완료한다 | 엔진 계약으로 범위를 교체한다. 범위·엔진 오류를 요청 오류로 변환한다. Jueony의 이력과 선택을 같은 명령 결과에 반영할 준비를 마친 뒤 변경을 공개한다. | `src/domain/services/editing.rs` 엔진 호출과 반영 |
 | 실행 취소와 표시가 같은 결과를 따른다 | 변경 버전과 실행 취소를 한 번 기록한다. 영향 범위로 조판을 요청한다. 전 버전의 화면 결과는 버전으로 걸러낸다. | `src/domain/services/editing.rs` 반환과 변경 알림 |
+
+## 자기 계약과 사용 계약 · 표 변경과 PNG 쪽 승인
+
+[균등 행·열](../../../src/domain/services/editing.rs#L1204)은 대상 리비전을 확인하고 변경이 필요한 경우에만 `record_change`를 사용한다. [A048/A049](../../../src/domain/services/editing.rs#L1061)는 대상 리비전을 확인하고, 호환 분할·결합 성공을 각각 하나의 편집 이력으로 기록한다. 분할은 뒤 표의 앱 주소를 반환한다. [HWP 치수 검증](../../../../../docs/evidence/native-rust/nr-15-g042-prepared-engine-40319052.md) · [분할 Win32](../../../../../docs/evidence/native-rust/nr-12-a048-win32-menu.md) · [결합 Win32](../../../../../docs/evidence/native-rust/nr-12-a049-win32-menu.md)
+
+## 로컬 IPR · G063 승인과 Undo
+
+[Jueony의 미리 보기와 적용](../../../src/jueony.rs#L725)이 인스턴스·리비전, 원본 쪽과 PNG 소유자 및 마지막 문단 끝 위치를 캡처한다. 다른 인스턴스 또는 오래된 문서는 적용 전에 거절한다. [특화 서비스](../../../src/domain/services/editing.rs#L2347)는 래퍼가 성공한 경우에만 버전과 캐럿을 반환하고 Undo 한 건을 기록한다. [양형식 저장·재열기와 실패 검증](../../../../../docs/evidence/native-rust/nr-13-g063-png-body-page-append.md)

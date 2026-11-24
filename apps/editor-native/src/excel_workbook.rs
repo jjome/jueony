@@ -34,6 +34,58 @@ struct Budget {
     text: usize,
 }
 
+struct DateStyles {
+    date_1904: bool,
+    simple_dates: Vec<bool>,
+}
+
+impl DateStyles {
+    fn format(&self, cell: Node<'_, '_>, serial: &str) -> Option<String> {
+        let style = cell.attribute("s").unwrap_or("0").parse::<usize>().ok()?;
+        if !self.simple_dates.get(style).copied().unwrap_or(false) {
+            return None;
+        }
+        serial_date(serial, self.date_1904)
+    }
+}
+
+fn serial_date(serial: &str, date_1904: bool) -> Option<String> {
+    let serial = serial.parse::<u32>().ok()?;
+    let (epoch, offset) = match (date_1904, serial) {
+        (true, day) => (1904, day),
+        // Excel's 1900 epoch includes a fictitious leap day. Keep that value raw.
+        (false, 0 | 60) => return None,
+        (false, day) => (1900, day - 1 - u32::from(day > 60)),
+    };
+    let day = days_before_year(epoch).checked_add(offset)?;
+    if day >= days_before_year(10_000) {
+        return None;
+    }
+    let (mut year, mut end) = (epoch, 10_000);
+    while year + 1 < end {
+        let middle = (year + end) / 2;
+        if days_before_year(middle) <= day {
+            year = middle;
+        } else {
+            end = middle;
+        }
+    }
+    let leap = days_before_year(year + 1) - days_before_year(year) == 366;
+    let mut within_year = day - days_before_year(year);
+    for (index, length) in [31, 28 + u32::from(leap), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31].into_iter().enumerate() {
+        if within_year < length {
+            return Some(format!("{year:04}-{:02}-{:02}", index + 1, within_year + 1));
+        }
+        within_year -= length;
+    }
+    None
+}
+
+fn days_before_year(year: u32) -> u32 {
+    let prior = year - 1;
+    365 * prior + prior / 4 - prior / 100 + prior / 400
+}
+
 pub(super) fn extract(bytes: &[u8]) -> ExcelResult<BTreeMap<String, Sheet>> {
     let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| InvalidExcelDocument)?;
     let mut budget = Budget { xml: MAX_XML_BYTES, cells: MAX_CELLS, text: MAX_TEXT_BYTES };
@@ -83,6 +135,9 @@ pub(super) fn extract(bytes: &[u8]) -> ExcelResult<BTreeMap<String, Sheet>> {
         None => Vec::new(),
     };
 
+    let epoch = child(root, ns, "workbookPr").and_then(|properties| properties.attribute("date1904"));
+    let dates = date_styles(&mut zip, &relationships, ns, epoch, &mut budget.xml)?;
+
     let mut output = BTreeMap::new();
     let mut targets = BTreeSet::new();
     let mut names = BTreeSet::new();
@@ -103,7 +158,7 @@ pub(super) fn extract(bytes: &[u8]) -> ExcelResult<BTreeMap<String, Sheet>> {
         }
         let xml = read_part(&mut zip, &target, &mut budget.xml)?;
         let document = parse(&xml)?;
-        output.insert(name.to_owned(), extract_sheet(&document, ns, &shared, &mut budget)?);
+        output.insert(name.to_owned(), extract_sheet(&document, ns, &shared, dates.as_ref(), &mut budget)?);
     }
     if output.is_empty() {
         return Err(InvalidExcelDocument);
@@ -166,7 +221,44 @@ fn internal_part(relation: &Relationship<'_>) -> ExcelResult<String> {
     Ok(if absolute { target.to_owned() } else { format!("xl/{target}") })
 }
 
-fn extract_sheet(document: &Document<'_>, ns: &str, shared: &[String], budget: &mut Budget) -> ExcelResult<Sheet> {
+fn date_styles(
+    zip: &mut ZipArchive<Cursor<&[u8]>>, relationships: &BTreeMap<&str, Relationship<'_>>,
+    ns: &str, epoch: Option<&str>, remaining: &mut usize,
+) -> ExcelResult<Option<DateStyles>> {
+    let date_1904 = match epoch {
+        None | Some("0" | "false") => false,
+        Some("1" | "true") => true,
+        Some(_) => return Ok(None),
+    };
+    let mut styles = relationships.values().filter(|rel| relation_is(rel.kind, "styles"));
+    let Some(style) = styles.next() else { return Ok(None) };
+    if styles.next().is_some() {
+        return Err(InvalidExcelDocument);
+    }
+    let xml = read_part(zip, &internal_part(style)?, remaining)?;
+    let document = parse(&xml)?;
+    let root = document.root_element();
+    if !root.has_tag_name((ns, "styleSheet")) {
+        return Err(InvalidExcelDocument);
+    }
+    let custom_date = root.children().filter(|node| node.has_tag_name((ns, "numFmts")))
+        .flat_map(|formats| formats.children())
+        .any(|format| format.has_tag_name((ns, "numFmt")) && format.attribute("numFmtId") == Some("14"));
+    let mut formats = root.children().filter(|node| node.has_tag_name((ns, "cellXfs")));
+    let Some(formats_table) = formats.next() else { return Ok(None) };
+    if custom_date || formats.next().is_some() {
+        return Ok(None);
+    }
+    let simple_dates = formats_table.children().filter(|style| style.has_tag_name((ns, "xf")))
+        .map(|style| style.attribute("numFmtId") == Some("14")
+            && matches!(style.attribute("applyNumberFormat"), None | Some("1" | "true")))
+        .collect();
+    Ok(Some(DateStyles { date_1904, simple_dates }))
+}
+
+fn extract_sheet(
+    document: &Document<'_>, ns: &str, shared: &[String], dates: Option<&DateStyles>, budget: &mut Budget,
+) -> ExcelResult<Sheet> {
     let root = document.root_element();
     let data = child(root, ns, "sheetData").filter(|_| root.has_tag_name((ns, "worksheet")))
         .ok_or(InvalidExcelDocument)?;
@@ -181,7 +273,7 @@ fn extract_sheet(document: &Document<'_>, ns: &str, shared: &[String], budget: &
             if row.attribute("r").is_some_and(|row| row != row_number) || !addresses.insert(address) {
                 return Err(InvalidExcelDocument);
             }
-            if let Some(value) = cell_value(cell, ns, shared)? {
+            if let Some(value) = cell_value(cell, ns, shared, dates)? {
                 budget.text = budget.text.checked_sub(value.len()).ok_or(InvalidExcelDocument)?;
                 if !value.is_empty() {
                     values.insert(address.to_owned(), value);
@@ -192,7 +284,9 @@ fn extract_sheet(document: &Document<'_>, ns: &str, shared: &[String], budget: &
     Ok(values)
 }
 
-fn cell_value(cell: Node<'_, '_>, ns: &str, shared: &[String]) -> ExcelResult<Option<String>> {
+fn cell_value(
+    cell: Node<'_, '_>, ns: &str, shared: &[String], dates: Option<&DateStyles>,
+) -> ExcelResult<Option<String>> {
     if child(cell, ns, "f").is_some() {
         return Ok(None);
     }
@@ -207,7 +301,8 @@ fn cell_value(cell: Node<'_, '_>, ns: &str, shared: &[String]) -> ExcelResult<Op
         },
         "str" | "d" => Ok(value),
         "b" if value.as_deref().is_none_or(|value| matches!(value, "0" | "1")) => Ok(value),
-        "n" if value.as_deref().is_none_or(|value| value.parse::<f64>().is_ok_and(f64::is_finite)) => Ok(value),
+        "n" if value.as_deref().is_none_or(|value| value.parse::<f64>().is_ok_and(f64::is_finite)) =>
+            Ok(value.map(|raw| dates.and_then(|styles| styles.format(cell, &raw)).unwrap_or(raw))),
         "e" => Ok(None),
         _ => Err(InvalidExcelDocument),
     }

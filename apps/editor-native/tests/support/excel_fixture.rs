@@ -64,3 +64,39 @@ fn package(target: &str, second_name: &str, amount: &str, text: &str, rows: &str
     }
     zip.finish().unwrap().into_inner()
 }
+
+pub fn date_style_fixture(epoch: &str) -> Vec<u8> {
+    let root = format!(r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="r" Type="{REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#);
+    let book = format!(r#"<workbook xmlns="{NS}" xmlns:r="{REL}"><workbookPr date1904="{epoch}"/><sheets><sheet name="일정" sheetId="1" r:id="r1"/></sheets></workbook>"#);
+    let links = format!(r#"<Relationships xmlns="{PACKAGE_REL}">
+        <Relationship Id="r1" Type="{REL}/worksheet" Target="worksheets/sheet.xml"/>
+        <Relationship Id="r2" Type="{REL}/styles" Target="styles.xml"/>
+    </Relationships>"#);
+    let styles = format!(r#"<styleSheet xmlns="{NS}">
+        <numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy년 m월 d일"/></numFmts>
+        <cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/>
+            <xf numFmtId="164"/><xf numFmtId="14" applyNumberFormat="0"/></cellXfs>
+    </styleSheet>"#);
+    let sheet = format!(r#"<worksheet xmlns="{NS}"><sheetData><row r="12">
+        <c r="A12" s="1"><v>61</v></c><c r="B12"><v>61</v></c><c r="C12" s="2"><v>61</v></c>
+        <c r="D12" s="3"><v>61</v></c><c r="E12" s="1"><v>60</v></c>
+        <c r="F12" s="1"><v>0</v></c><c r="G12" s="1"><v>61.5</v></c>
+        <c r="H12" s="1"><v>59</v></c>
+    </row></sheetData></worksheet>"#);
+    let types = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+        <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+        <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+        <Override PartName="/xl/worksheets/sheet.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+        <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+    </Types>"#;
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (part, contents) in [
+        ("[Content_Types].xml", types), ("_rels/.rels", &root),
+        ("xl/workbook.xml", &book), ("xl/_rels/workbook.xml.rels", &links),
+        ("xl/styles.xml", &styles), ("xl/worksheets/sheet.xml", &sheet),
+    ] {
+        zip.start_file(part, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(contents.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}

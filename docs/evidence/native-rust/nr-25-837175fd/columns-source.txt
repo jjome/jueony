@@ -1,0 +1,5 @@
+
+running 1 test
+test window::window_section_columns_test::hidden_win32_equal_columns_menu_round_trips_both_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 177 filtered out; finished in 1.66s

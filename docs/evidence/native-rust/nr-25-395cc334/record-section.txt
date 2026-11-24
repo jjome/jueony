@@ -1,0 +1,3 @@
+PASS installed two columns and one-column reset saved.
+PASS installed cell macro opened its input dialog and was canceled.
+Dialog did not close after button 1.

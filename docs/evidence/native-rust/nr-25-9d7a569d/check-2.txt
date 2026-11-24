@@ -1,0 +1,5 @@
+hwpx form variable dialog opened.
+hwpx form approval dialog opened.
+hwpx form Shell save dialog opened.
+hwpx form original hash preserved.
+Dialog did not close after button 1.

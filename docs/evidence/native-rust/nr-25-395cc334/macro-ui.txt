@@ -1,0 +1,4 @@
+PASS installed two columns and one-column reset saved.
+PASS installed cell macro opened its input dialog and was canceled.
+PASS installed section macro opened page setup and was canceled.
+PASS originals, cancellation fixtures, and installed package hashes preserved.

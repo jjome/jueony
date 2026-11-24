@@ -1,0 +1,2 @@
+Style menu ID 1515 enabled=True; Editor=0x22C067A Active=0x22C067A Focus=0x22C067A Capture=0x0
+Style dialog did not open after the selection attempt. Editor drag captures=0; Editor=0x22C067A Active=0x22C067A Focus=0x22C067A Capture=0x0

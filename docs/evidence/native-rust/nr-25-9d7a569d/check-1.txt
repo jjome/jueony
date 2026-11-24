@@ -1,0 +1,5 @@
+hwp form variable dialog opened.
+hwp form approval dialog opened.
+hwp form Shell save dialog opened.
+hwp form original hash preserved.
+Dialog did not close after button 1.

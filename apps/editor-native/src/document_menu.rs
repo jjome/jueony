@@ -168,6 +168,7 @@ pub(crate) enum MenuCommand {
     EqualTableColumns = 1596,
     EqualTableRows = 1597,
     ModelBookmark = 1599,
+    ModelBookmarkRename = 1610,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     CaptureBodyFormat = 1741,
@@ -354,6 +355,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
         (MenuCommand::ModelBookmark, w!("OpenAI 점 책갈피 제안…")),
+        (MenuCommand::ModelBookmarkRename, w!("OpenAI 점 책갈피 이름 변경 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
@@ -540,6 +542,7 @@ mod tests {
             (1596, MenuCommand::EqualTableColumns),
             (1597, MenuCommand::EqualTableRows),
             (1599, MenuCommand::ModelBookmark),
+            (1610, MenuCommand::ModelBookmarkRename),
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1574, MenuCommand::SectionMasterPosition),

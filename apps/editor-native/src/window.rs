@@ -285,6 +285,7 @@ enum ModelCommand {
     Rewrite,
     WithReference,
     Bookmark,
+    BookmarkRename,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -819,6 +820,7 @@ impl WindowState {
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
             MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
+            MenuCommand::ModelBookmarkRename => self.run_model_command(hwnd, ModelCommand::BookmarkRename, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -875,7 +877,7 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
-            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark => None,
+            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark | ModelCommand::BookmarkRename => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -902,11 +904,19 @@ impl WindowState {
             || (provider.unwrap_or(fallback), None),
             |chat| chat.preferred_model(provider, fallback),
         );
-        let bookmark = if command == ModelCommand::Bookmark {
+        use crate::model_job::BookmarkRequest;
+        let bookmark = if matches!(command, ModelCommand::Bookmark | ModelCommand::BookmarkRename) {
             if provider != ProviderId::OpenAiResponses {
                 return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI 모델을 선택하세요.");
             }
-            let captured = self.preview.borrow().capture_supported_agent_bookmark();
+            let captured = {
+                let preview = self.preview.borrow();
+                if command == ModelCommand::BookmarkRename {
+                    preview.capture_supported_agent_bookmark_rename().map(BookmarkRequest::Rename)
+                } else {
+                    preview.capture_supported_agent_bookmark().map(BookmarkRequest::Add)
+                }
+            };
             match captured {
                 Ok(target) => Some(target),
                 Err(error) => return self.set_notice(hwnd, error.to_string()),
@@ -949,7 +959,7 @@ impl WindowState {
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
             None => {
-                let prompt = bookmark.as_ref().map(|_| "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.");
+                let prompt = bookmark.as_ref().map(BookmarkRequest::prompt);
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), prompt)
             }
         };
@@ -1056,8 +1066,11 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
-            Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
+            Ok(Ok(ModelOutput::OpenAiBookmark(crate::model_job::BookmarkRequest::Add(target), name))) => {
                 self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
+            }
+            Ok(Ok(ModelOutput::OpenAiBookmark(crate::model_job::BookmarkRequest::Rename(target), name))) => {
+                self.review_agent_bookmark_rename(hwnd, target, vec![crate::agent_review::RenameBookmarkCall { slot: 0, name }]);
             }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),

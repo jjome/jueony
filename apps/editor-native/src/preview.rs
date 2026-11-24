@@ -2892,6 +2892,12 @@ impl Preview {
         crate::agent_review::RenameBookmarkTarget::capture(&self.editor, version, bookmark)
     }
 
+    pub(crate) fn capture_supported_agent_bookmark_rename(&self) -> Result<crate::agent_review::RenameBookmarkTarget, AgentEditError> {
+        let target = self.capture_agent_bookmark_rename()?;
+        target.check_supported(&self.editor, self.preferred_format())?;
+        Ok(target)
+    }
+
     pub(crate) fn propose_agent_bookmark_rename(
         &self, target: crate::agent_review::RenameBookmarkTarget, calls: Vec<crate::agent_review::RenameBookmarkCall>,
     ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {

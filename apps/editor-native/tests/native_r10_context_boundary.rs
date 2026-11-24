@@ -1,0 +1,245 @@
+#![cfg(all(windows, not(feature = "native-isolated-desktop-tests")))]
+#![allow(dead_code, unused_imports)]
+
+#[path = "../src/agent_review.rs"]
+mod agent_review;
+#[path = "../src/chat_record.rs"]
+mod chat_record;
+#[path = "../src/model_job.rs"]
+mod model_job;
+#[path = "../src/model_session.rs"]
+mod model_session;
+#[path = "../src/profile_directory.rs"]
+mod profile_directory;
+#[path = "../src/reference_approval.rs"]
+mod reference_approval;
+
+// Unrelated imported app modules refer to the UI page validator. The tested
+// WindowAgentReview::apply receives an explicit failure injector instead.
+mod preview {
+    use jueony_editor_native::{DocumentError, DocumentPage, PageLayout};
+
+    pub(crate) fn validate_page(layout: PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
+        layout.pages.into_iter().find(|page| page.index == index).ok_or(DocumentError::InvalidPageRange)
+    }
+}
+
+use agent_review::WindowAgentReview;
+use jueony_editor_native::{
+    DocumentError, DocumentFormat, DocumentVersion, Jueony, Paragraph, TextRange, open,
+    model_runtime::{
+        ApiKey, Cancellation, GenerationOutcome, GenerationRequest, ModelFailure, ModelReferenceData,
+        ModelSelection, NetworkConsent, OpenAiResponses, ProviderPort,
+    },
+    reference_index::ReferenceIndex,
+    workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand, WorkspaceStore},
+};
+use model_job::{ModelJob, ModelOutput};
+use model_session::{ModelSession, PendingDocumentEdit};
+use reference_approval::{SelectedWorkspaceCitation, review_native};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{cell::Cell, fs, path::Path, sync::{Arc, mpsc}, thread, time::{Duration, Instant}};
+
+const PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
+const DOCUMENT: &str = "PRIVATE_NEIGHBOR APPROVED_SELECTION PRIVATE_TAIL";
+const EXCERPT: &str = "APPROVED_REFERENCE";
+const REFERENCE: &str = "PRIVATE_REFERENCE_NEIGHBOR\nAPPROVED_REFERENCE\nPRIVATE_REFERENCE_TAIL";
+const WORKSPACE: &str = "PRIVATE_WORKSPACE_NAME";
+const FILE: &str = "PRIVATE_FILE_NAME.hwpx";
+
+#[test]
+fn r10_context_permission_and_review_lifetime() {
+    let scratch = tempfile::tempdir().unwrap();
+    let profile = scratch.path().join("profile");
+    let linked = scratch.path().join("linked");
+    fs::create_dir(&profile).unwrap();
+    fs::create_dir(&linked).unwrap();
+    let mut store = WorkspaceStore::open(&profile).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace {
+        name: WORKSPACE.into(),
+    }).unwrap() else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+
+    let mut editor = open();
+    let reference = fixture(&mut editor, REFERENCE);
+    let reference_file = linked.join(FILE);
+    let reference_bytes = editor.encode_document(reference, DocumentFormat::Hwpx).unwrap();
+    fs::write(&reference_file, &reference_bytes).unwrap();
+    let mut index = ReferenceIndex::new(workspace).unwrap();
+    let id = index.attach(workspace, FILE.into(), &editor, reference).unwrap();
+    let citation = index.find(workspace, &[id], EXCERPT).unwrap().citations.remove(0);
+    let selected = SelectedWorkspaceCitation {
+        profile: store.directory().to_owned(), workspace, workspace_revision: store.state().revision(), folder,
+        relative_path: FolderRelativePath::parse(Path::new(FILE)).unwrap(),
+        source_sha256: Sha256::digest(&reference_bytes).into(), index, citation,
+    };
+    let model = ModelSelection::openai("r10-synthetic".into()).unwrap();
+    let wrong_model = ModelSelection::openai("r10-incorrect".into()).unwrap();
+    let session = ModelSession::default();
+    let transport_calls = Cell::new(0);
+
+    // Run the real app reference approval adapter without launching a worker.
+    let cancelled = review_native::<std::io::Error>(&mut store, &selected, &model, |_| Ok(None)).unwrap();
+    assert!(cancelled.is_none());
+    let stale = review_native(&mut store, &selected, &model, |review| {
+        fs::write(&reference_file, b"synthetic changed bytes")?;
+        Ok::<_, std::io::Error>(Some(review.approve()))
+    });
+    assert!(stale.is_err());
+    fs::write(&reference_file, &reference_bytes).unwrap();
+    let approved_reference = review_native::<std::io::Error>(&mut store, &selected, &model, |review| {
+        let entries: Vec<_> = review.entries().collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].excerpt, EXCERPT);
+        Ok(Some(review.approve()))
+    }).unwrap().unwrap();
+    assert!(!session.has_request() && !session.has_review());
+    println!("reference adapter: decline and stale capture returned no transferable data; approved excerpt only");
+
+    let original_path = scratch.path().join("active-private.hwpx");
+    let original = fixture(&mut editor, DOCUMENT);
+    let original = editor.encode_document(original, DocumentFormat::Hwpx).unwrap();
+    fs::write(&original_path, &original).unwrap();
+    let version = editor.open_file(original_path.clone()).unwrap();
+    let byte = DOCUMENT.find("APPROVED_SELECTION").unwrap();
+    let range = TextRange { paragraph: PARAGRAPH, bytes: byte..byte + "APPROVED_SELECTION".len() };
+    let capture = |editor: &Jueony| WindowAgentReview::capture(editor, version, range.clone(), None).unwrap();
+    let prompt = format!("Rewrite only this selected span:\n{}", capture(&editor).selected_text());
+
+    // Exact provider payload assembly with a closure that cannot reach the network.
+    let foreign_consent = NetworkConsent::from_user_approval(&wrong_model);
+    for consent in [None, Some(&foreign_consent)] {
+        let request = GenerationRequest { selection: &model, prompt: &prompt, consent };
+        let reply = OpenAiResponses::new().generate_body_tools_with(request, &Cancellation::default(), |_| {
+            transport_calls.set(transport_calls.get() + 1);
+            unreachable!("an unapproved request reached transport")
+        });
+        assert_eq!(reply, Err(ModelFailure::ConsentRequired));
+    }
+    assert_eq!(transport_calls.get(), 0);
+    println!("provider assembly: absent and foreign consent never called the transport");
+
+    let (observed, observations) = mpsc::channel();
+    let approved_worker = ModelJob::spawn_with(
+        LocalReferencePort(observed), model.clone(), "Synthetic question".into(),
+        NetworkConsent::from_user_approval(&model),
+        Arc::new(ApiKey::new("synthetic-placeholder".into()).unwrap()),
+        Some(approved_reference),
+    ).unwrap();
+    assert_eq!(observations.recv_timeout(Duration::from_secs(3)).unwrap(), "Synthetic question");
+    assert!(matches!(approved_worker.finish().unwrap(), Err(ModelFailure::InvalidResponse)));
+    println!("reference worker: approved reference reached only the injected reference port");
+
+    let launch = session.start(Some(capture(&editor)), None, |_| Err("synthetic launch failure"));
+    assert!(launch.is_err());
+    assert!(!session.has_request() && !session.has_review());
+    println!("launch failure: no pending request or review");
+
+    for (case, response) in [
+        ("transport failure", Err(ModelFailure::InvalidResponse)),
+        ("decode failure", Ok(b"invalid response".to_vec())),
+        ("review declined", Ok(response())),
+        ("confirmed application failure", Ok(response())),
+    ] {
+        let (sent, received) = mpsc::channel();
+        let mut id = 0;
+        session.start(Some(capture(&editor)), None, |request_id| {
+            id = request_id;
+            ModelJob::spawn_tool_rewrite_with(model.clone(), prompt.clone(), NetworkConsent::from_user_approval(&model),
+                move |request, cancel| OpenAiResponses::new().generate_body_tools_with(request, cancel, |bytes| {
+                    sent.send(bytes).unwrap();
+                    response
+                })).map_err(|_| "worker launch failed")
+        }).unwrap();
+        let bytes = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        let payload: Value = serde_json::from_slice(&bytes).unwrap();
+        let wire = String::from_utf8(bytes).unwrap();
+        assert!(wire.contains("APPROVED_SELECTION"));
+        for private in ["PRIVATE_", "active-private", EXCERPT] {
+            assert!(!wire.contains(private), "{case}: unexpected value {private}");
+        }
+        assert!(payload.get("tools").is_some());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let done = loop {
+            if let Some(done) = session.finish_current(id) { break done; }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert!(!session.has_request() && !session.has_review());
+        let mut review = done.edit.unwrap();
+        match done.result.unwrap() {
+            Err(error) => {
+                assert_eq!(case, "transport failure");
+                assert_eq!(error, ModelFailure::InvalidResponse);
+            }
+            Ok(ModelOutput::OpenAiRewrite(bytes)) => {
+                let received = review.receive_openai_response(&bytes, &done.cancellation);
+                if case == "decode failure" {
+                    assert!(received.is_err());
+                } else {
+                    assert_eq!(received.unwrap().changed, 1);
+                    let id = session.stage_review(PendingDocumentEdit::ReplaceBody(review)).unwrap();
+                    assert!(session.take_review(id).is_none());
+                    if case == "review declined" {
+                        session.cancel_review();
+                        assert!(session.take_review(id).is_none());
+                    } else {
+                        session.confirm_review(id).unwrap().unwrap();
+                        let PendingDocumentEdit::ReplaceBody(approved) = session.take_review(id).unwrap()
+                        else { panic!("body review") };
+                        assert!(approved.apply(&mut editor, version, Some(range.clone()), DocumentFormat::Hwpx, 0,
+                            |_, _| Err(DocumentError::InvalidPageRange)).is_err());
+                        assert!(session.take_review(id).is_none());
+                    }
+                }
+            }
+            Ok(_) => panic!("unexpected provider output"),
+        }
+        assert!(!session.has_request() && !session.has_review(), "{case}");
+        assert_eq!(editor.paragraph(version, PARAGRAPH), Ok(DOCUMENT), "{case}");
+        assert_eq!(fs::read(&original_path).unwrap(), original, "{case}");
+        assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable), "{case}");
+        println!("{case}: pending state cleared; source bytes, body and Undo preserved");
+    }
+    let mut changed_store = WorkspaceStore::open(&profile).unwrap();
+    changed_store.apply(WorkspaceCommand::CreateWorkspace { name: "Synthetic other workspace".into() }).unwrap();
+    let wrong_workspace = review_native::<std::io::Error>(&mut store, &selected, &model, |_| {
+        unreachable!("the stale workspace reached reference approval")
+    });
+    assert!(wrong_workspace.is_err());
+    assert_eq!(fs::read(reference_file).unwrap(), reference_bytes);
+    println!("changed workspace: rejected before reference approval");
+}
+
+struct LocalReferencePort(mpsc::Sender<String>);
+
+impl ProviderPort for LocalReferencePort {
+    fn generate(
+        &self, _: GenerationRequest<'_>, _: &ApiKey, _: &Cancellation, _: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        panic!("expected the reference-specific provider entry point");
+    }
+
+    fn generate_with_references(
+        &self, request: GenerationRequest<'_>, _: ModelReferenceData, _: &ApiKey,
+        _: &Cancellation, _: Duration,
+    ) -> Result<GenerationOutcome, ModelFailure> {
+        assert!(request.consent.is_some());
+        self.0.send(request.prompt.to_owned()).unwrap();
+        Err(ModelFailure::InvalidResponse)
+    }
+}
+
+fn fixture(editor: &mut Jueony, text: &str) -> DocumentVersion {
+    let blank = editor.create_document().unwrap();
+    let at = jueony_editor_native::TextPosition { paragraph: PARAGRAPH, byte: 0 };
+    editor.paste_body(blank, at, at, text).unwrap().version
+}
+
+fn response() -> Vec<u8> {
+    serde_json::to_vec(&json!({"status":"completed","output":[{
+        "type":"function_call","status":"completed","name":"replace_body_text","call_id":"synthetic",
+        "arguments":json!({"slot":0,"replacement":"SYNTHETIC_CHANGE"}).to_string()
+    }]})).unwrap()
+}

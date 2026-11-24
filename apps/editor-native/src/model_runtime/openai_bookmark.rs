@@ -40,7 +40,7 @@ struct BookmarkArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DeleteBookmarkArguments {
+struct SingleSlotArguments {
     slot: usize,
 }
 
@@ -70,7 +70,7 @@ impl OpenAiResponses {
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str,
     ) -> Result<String, ModelFailure> {
-        let arguments = self.send_bookmark_tool(request, key, cancellation, timeout, tool, description, json!({
+        let arguments = self.send_strict_tool(request, key, cancellation, timeout, tool, description, json!({
             "type": "object",
             "properties": {"slot":{"type":"integer","enum":[0]}, "name":{"type":"string"}},
             "required": ["slot", "name"],
@@ -85,21 +85,40 @@ impl OpenAiResponses {
     pub fn generate_bookmark_delete(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<(), ModelFailure> {
-        let arguments = self.send_bookmark_tool(
+        self.send_single_slot_tool(
             request, key, cancellation, timeout, "delete_body_bookmark",
             "Propose removing the one point bookmark selected locally.",
+        )
+    }
+
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub fn generate_split_primary_loopback(
+        port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<(), ModelFailure> {
+        Self::loopback(port).send_single_slot_tool(
+            request, key, cancellation, timeout, "split_primary_merged_cell",
+            "Propose splitting the one horizontal merged primary cell selected locally.",
+        )
+    }
+
+    fn send_single_slot_tool(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+        tool: &str, description: &str,
+    ) -> Result<(), ModelFailure> {
+        let arguments = self.send_strict_tool(
+            request, key, cancellation, timeout, tool, description,
             json!({
                 "type": "object", "properties": {"slot":{"type":"integer","enum":[0]}},
                 "required": ["slot"], "additionalProperties": false
             }),
         )?;
         match serde_json::from_str(&arguments) {
-            Ok(DeleteBookmarkArguments { slot: 0 }) => Ok(()),
+            Ok(SingleSlotArguments { slot: 0 }) => Ok(()),
             _ => Err(ModelFailure::InvalidResponse),
         }
     }
 
-    fn send_bookmark_tool(
+    fn send_strict_tool(
         &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
         tool: &str, description: &str, parameters: Value,
     ) -> Result<String, ModelFailure> {

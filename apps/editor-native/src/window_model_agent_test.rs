@@ -135,6 +135,12 @@ pub(super) fn take_openai_loopback_port() -> Option<u16> {
 }
 
 fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
+    openai_server_with_response_gate(response, stalled, None)
+}
+
+fn openai_server_with_response_gate(
+    response: Vec<u8>, stalled: bool, gate: Option<Receiver<()>>,
+) -> (u16, Receiver<Vec<u8>>, JoinHandle<()>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -181,10 +187,17 @@ fn openai_server(response: Vec<u8>, stalled: bool) -> (u16, Receiver<Vec<u8>>, J
         assert!(length <= 16 * 1024);
         let mut bytes = vec![0; length];
         reader.read_exact(&mut bytes).unwrap();
+        let pending_request = if let Some(gate) = gate {
+            sent.send(bytes).unwrap();
+            gate.recv_timeout(timeout).unwrap();
+            None
+        } else {
+            Some(bytes)
+        };
         let declared = if stalled { response.len() + 1 } else { response.len() };
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {declared}\r\nConnection: close\r\n\r\n").unwrap();
         stream.write_all(&response).unwrap();
-        sent.send(bytes).unwrap();
+        if let Some(bytes) = pending_request { sent.send(bytes).unwrap(); }
         if stalled {
             match stream.read(&mut [0]) {
                 Ok(0) => {}

@@ -252,6 +252,14 @@ pub(crate) trait DocumentEngine {
 
     fn paragraph_numbering_definition_count(&self, _: &Self::Document) -> u16 { 0 }
 
+    fn new_basic_bullet_characters(&self, _: &Self::Document, _: Paragraph) -> Result<Vec<char>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn create_basic_bullet(&self, _: &mut Self::Document, _: Paragraph, _: char) -> Result<u16, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paragraph_bullet_declarations(&self, _: &Self::Document) -> Vec<(u16, char)> { Vec::new() }
 
     fn paragraph_bullet(&self, _: &Self::Document, _: Paragraph) -> Result<Option<u16>, DocumentError> {

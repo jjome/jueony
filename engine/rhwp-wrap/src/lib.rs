@@ -1378,6 +1378,14 @@ impl Document {
         self.inner.body_paragraph_bullet(paragraph)
     }
 
+    pub fn new_basic_bullet_characters(&self, paragraph: BodyParagraph) -> Result<Vec<char>, EditDocumentError> {
+        self.inner.new_basic_bullet_characters(paragraph)
+    }
+
+    pub fn create_basic_bullet(&mut self, paragraph: BodyParagraph, character: char) -> Result<u16, EditDocumentError> {
+        self.inner.create_basic_bullet(paragraph, character)
+    }
+
     pub fn paragraph_bullet_declarations(&self) -> Vec<(u16, char)> {
         self.inner.paragraph_bullet_declarations()
     }

@@ -264,6 +264,23 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn new_basic_bullet_characters(
+        &self, document: &EngineDocument<E>, paragraph: Paragraph,
+    ) -> Result<Vec<char>, DocumentError> {
+        self.engine.new_basic_bullet_characters(&document.document, paragraph)
+    }
+
+    pub(crate) fn create_basic_bullet(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, paragraph: Paragraph, character: char,
+    ) -> Result<(DocumentVersion, u16), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, doc| {
+            engine.create_basic_bullet(doc, paragraph, character).map(|id| (id, true))
+        })
+    }
+
     pub(crate) fn paragraph_bullet_declarations(&self, document: &EngineDocument<E>) -> Vec<(u16, char)> {
         self.engine.paragraph_bullet_declarations(&document.document)
     }

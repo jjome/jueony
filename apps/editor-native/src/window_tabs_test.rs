@@ -257,6 +257,100 @@ fn native_macro_v1_preview_cancel_approve_and_reopen_both_formats() {
 }
 
 #[test]
+fn native_new_basic_bullet_round_trips_mapping_with_one_undo() {
+    use super::window_body_font::tests::{operate_popup, operate_popup_with};
+    use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphNumbering, TextPosition};
+    use std::io::Read;
+
+    fn move_selection(hwnd: HWND) {
+        let state = unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowState).as_ref() }.unwrap();
+        state.preview.borrow_mut().move_horizontal(Direction::Right, false);
+    }
+
+    on_test_desktop("NewBasicBullet", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let paragraph = Paragraph { section: 0, index: 0 };
+        let neighbor = Paragraph { index: 1, ..paragraph };
+        let blank = editor.create_document().unwrap();
+        let at = TextPosition { paragraph, byte: 0 };
+        let style = editor.paragraph_style_declarations(blank).unwrap().into_iter().find(|(_, name)| name == "본문").unwrap().0;
+        let body = editor.paste_body(blank, at, at, "한🙂글\n기존 번호").unwrap().version;
+        let body = editor.set_paragraph_style(body, neighbor, style).unwrap();
+        let numbering = Some(ParagraphNumbering { definition_id: 1, level: 0 });
+        let body = editor.set_paragraph_numbering(body, neighbor, numbering).unwrap();
+        let fixture = bullet_fixture(&mut editor, body);
+        for (format, extension) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let input = scratch.path().join(format!("bullet-source.{extension}"));
+            let original = editor.encode_document(fixture, format).unwrap();
+            std::fs::write(&input, &original).unwrap();
+            let source = editor.open_file(input.clone()).unwrap();
+            let old = editor.paragraph_bullet_declarations(source).unwrap();
+            let available = editor.new_basic_bullet_characters(source, paragraph).unwrap();
+            let character = available[0];
+            assert!(!available.contains(&old[0].1));
+            assert_eq!(editor.create_basic_bullet(source, paragraph, old[0].1), Err(DocumentError::InvalidRange));
+            assert_eq!(editor.create_basic_bullet(source, neighbor, character), Err(DocumentError::Unsupported));
+            let old_count = editor.paragraph_numbering_definition_count(source).unwrap();
+            let id = old.last().unwrap().0 + 1;
+            let mut new = old.clone();
+            new.push((id, character));
+            state.open_document_path(hwnd, input.clone());
+            for _ in 0..2 { shortcut(state, hwnd, VK_RIGHT.0, false, false); }
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            let selection = || state.tsf.borrow().as_ref().unwrap().staging_view().1;
+            let selected = selection();
+            assert_eq!((selected.start, selected.end), (1, 3));
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let before = version();
+            operate_popup(hwnd, MenuCommand::CreateBasicBullet, None);
+            assert_eq!(version(), before);
+            operate_popup_with(hwnd, MenuCommand::CreateBasicBullet, Some(b'1'), Some(move_selection));
+            assert_eq!(version(), before);
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
+            shortcut(state, hwnd, VK_LEFT.0, false, true);
+            operate_popup(hwnd, MenuCommand::CreateBasicBullet, Some(b'1'));
+            assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+            assert_eq!(selection(), selected);
+            let verify = |editor: &mut jueony_editor_native::Jueony, label, expected, definitions: &Vec<(u16, char)>| {
+                let output = scratch.path().join(format!("bullet-{label}.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                let reopened = editor.open_file(output.clone()).unwrap();
+                assert_eq!(editor.paragraph_bullet(reopened, paragraph), Ok(expected));
+                assert_eq!(editor.paragraph_bullet_declarations(reopened).unwrap(), *definitions);
+                assert_eq!(editor.paragraph_numbering_definition_count(reopened), Ok(old_count));
+                assert_eq!(editor.paragraph_numbering(reopened, neighbor), Ok(numbering));
+                assert_eq!(editor.paragraph_style(reopened, neighbor), Ok(style));
+                if format == DocumentFormat::Hwpx {
+                    let mut archive = zip::ZipArchive::new(std::fs::File::open(output).unwrap()).unwrap();
+                    let mut xml = String::new();
+                    archive.by_name("Contents/header.xml").unwrap().read_to_string(&mut xml).unwrap();
+                    let tree = roxmltree::Document::parse(&xml).unwrap();
+                    let bullets = tree.descendants().find(|node| node.tag_name().name() == "bullets").unwrap();
+                    assert_eq!(bullets.attribute("itemCnt").unwrap().parse::<usize>().unwrap(), definitions.len());
+                    for (id, character) in definitions {
+                        let id = id.to_string();
+                        let entry = bullets.children().find(|node| node.attribute("id") == Some(id.as_str())).unwrap();
+                        assert_eq!(entry.attribute("char"), Some(character.to_string().as_str()));
+                    }
+                }
+            };
+            verify(&mut editor, "created", Some(id), &new);
+            command(hwnd, MenuCommand::Undo);
+            verify(&mut editor, "undo", None, &old);
+            command(hwnd, MenuCommand::Redo);
+            verify(&mut editor, "redo", Some(id), &new);
+            assert!(std::fs::read(input).unwrap() == original);
+        }
+    });
+}
+
+#[test]
 fn native_character_bullet_popup_preserves_numbering_styles_and_history() {
     use crate::window::window_body_font::tests::{operate_popup, operate_popup_with};
     use jueony_editor_native::{DocumentError, DocumentFormat, Paragraph, ParagraphAlignment,

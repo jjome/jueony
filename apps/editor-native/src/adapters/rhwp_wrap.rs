@@ -551,6 +551,14 @@ impl DocumentEngine for RhwpWrap {
         document.paragraph_numbering_definition_count()
     }
 
+    fn new_basic_bullet_characters(&self, document: &Document, paragraph: Paragraph) -> Result<Vec<char>, DocumentError> {
+        document.new_basic_bullet_characters(body_paragraph(paragraph)).map_err(edit_error)
+    }
+
+    fn create_basic_bullet(&self, document: &mut Document, paragraph: Paragraph, character: char) -> Result<u16, DocumentError> {
+        document.create_basic_bullet(body_paragraph(paragraph), character).map_err(edit_error)
+    }
+
     fn paragraph_bullet_declarations(&self, document: &Document) -> Vec<(u16, char)> {
         document.paragraph_bullet_declarations()
     }

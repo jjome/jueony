@@ -594,6 +594,17 @@ impl Host {
         self.editing.edit_table_values(doc, version, edit)
     }
 
+    pub(crate) fn table_default_padding(&self, version: DocumentVersion, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        self.editing.table_default_padding(self.current_document(version)?, table)
+    }
+
+    pub(crate) fn set_table_default_padding(
+        &mut self, version: DocumentVersion, table: TableAddress, padding: [i16; 4],
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.set_table_default_padding(doc, version, table, padding)
+    }
+
     pub(crate) fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.editing.table_cell_padding(self.current_document(version)?, cell)
     }

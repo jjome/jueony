@@ -720,6 +720,14 @@ impl DocumentEngine for RhwpWrap {
         }
     }
 
+    fn table_default_padding(&self, document: &Document, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        document.table_default_padding(engine_table(table)).map_err(edit_error)
+    }
+
+    fn set_table_default_padding(&self, document: &mut Document, table: TableAddress, padding: [i16; 4]) -> Result<(), DocumentError> {
+        document.set_table_default_padding(engine_table(table), padding).map_err(edit_error)
+    }
+
     fn table_cell_padding(&self, document: &Document, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         document.table_cell_padding(engine_table(cell.table), (cell.row, cell.column)).map_err(edit_error)
     }

@@ -870,6 +870,23 @@ impl<E: DocumentEngine> Editing<E> {
         Ok(crate::model::TableValueReceipt { version, outcome })
     }
 
+    pub(crate) fn table_default_padding(&self, document: &EngineDocument<E>, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        self.engine.table_default_padding(&document.document, table)
+    }
+
+    pub(crate) fn set_table_default_padding(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, table: TableAddress, padding: [i16; 4],
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != document.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        if self.table_default_padding(document, table)? == padding {
+            return Ok(version);
+        }
+        let (version, ()) = self.record_change(document, |engine, document| engine.set_table_default_padding(document, table, padding))?;
+        Ok(version)
+    }
+
     pub(crate) fn table_cell_padding(&self, document: &EngineDocument<E>, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         self.engine.table_cell_padding(&document.document, cell)
     }

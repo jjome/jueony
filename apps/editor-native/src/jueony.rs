@@ -312,6 +312,13 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    /// Return selection-relative UTF-8 ranges that can be represented as bold in clipboard HTML.
+    pub fn text_cut_bold_runs(
+        &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.host.text_cut_bold_runs(version, location, bytes)
+    }
+
     /// Replace one body range with inline text and explicit weight in one history step.
     pub fn paste_inline_body(
         &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],

@@ -394,6 +394,11 @@ pub struct CellTextRange {
     pub bytes: Range<usize>,
 }
 
+pub enum ClipboardTextRange {
+    Body(TextRange),
+    Cell(CellTextRange),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppliedCellEdit {
     pub changed: bool,
@@ -1878,6 +1883,13 @@ impl Document {
         &mut self, start: TextPosition, end: TextPosition, paragraphs: &[&str],
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.paste_body(start, end, paragraphs)
+    }
+
+    /// Get selection-relative UTF-8 ranges whose weight is representable in clipboard HTML.
+    pub fn text_cut_bold_runs(
+        &self, range: ClipboardTextRange,
+    ) -> Result<Vec<std::ops::Range<usize>>, EditDocumentError> {
+        self.inner.text_cut_bold_runs(range)
     }
 
     /// Replace one plain body range with text and explicit weight as a single edit.

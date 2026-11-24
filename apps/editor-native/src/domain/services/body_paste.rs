@@ -1,6 +1,12 @@
 use super::*;
 
 impl<E: DocumentEngine> Editing<E> {
+    pub(crate) fn text_cut_bold_runs(
+        &self, document: &EngineDocument<E>, location: crate::DocumentSourceLocation, bytes: Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        self.engine.text_cut_bold_runs(&document.document, location, bytes)
+    }
+
     pub(crate) fn paste_inline_body(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, range: TextRange,
         runs: &[(&str, bool)],

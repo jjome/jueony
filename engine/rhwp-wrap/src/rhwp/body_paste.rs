@@ -1,6 +1,72 @@
 use super::*;
 
 impl EngineDocument {
+    pub(crate) fn text_cut_bold_runs(
+        &self, range: crate::ClipboardTextRange,
+    ) -> Result<Vec<Range<usize>>, EditDocumentError> {
+        use ::rhwp::serializer::doc_info::serialize_char_shape;
+        use crate::ClipboardTextRange;
+
+        let unsupported = EditDocumentError::UnsupportedContent;
+        let (paragraph, bytes) = match range {
+            ClipboardTextRange::Body(range) => (
+                structurally_editable_paragraph(&self.core, range.paragraph)?, range.bytes,
+            ),
+            ClipboardTextRange::Cell(range) => {
+                let target = resolve_cell_paragraph(&self.core, range.paragraph)?;
+                if target.cell.cell_protect() || target.cell.field_name.is_some()
+                    || target.cell.text_direction != 0 || has_unmapped_annotations(target.paragraph)
+                {
+                    return Err(unsupported);
+                }
+                (target.paragraph, range.bytes)
+            }
+        };
+        let (before, selected) = replacement_source(&paragraph.text, &bytes, "")?;
+        if selected.is_empty() || selected.len() > 256 * 1024 {
+            return Err(unsupported);
+        }
+        let signature = |shape: &CharShape| {
+            let mut plain = shape.clone();
+            plain.raw_data = None;
+            plain.bold = false;
+            plain.attr &= !2;
+            serialize_char_shape(&plain)
+        };
+        let regular = character_shape(&self.core, 0).ok_or(unsupported)?;
+        if regular.italic || shape_underline(regular) != BodyUnderline::Off {
+            return Err(unsupported);
+        }
+        let regular = signature(regular);
+        let shapes = super::preservation::character_shapes(paragraph).ok_or(unsupported)?;
+        let mut checked = std::collections::HashMap::new();
+        let mut bold_runs: Vec<Range<usize>> = Vec::new();
+        for ((byte, character), id) in selected.char_indices().zip(shapes.into_iter().skip(before.chars().count())) {
+            let bold = match checked.get(&id) {
+                Some(&bold) => bold,
+                None => {
+                    let shape = character_shape(&self.core, id).ok_or(unsupported)?;
+                    if shape.raw_data.as_deref().is_some_and(|raw| raw != serialize_char_shape(shape))
+                        || signature(shape) != regular
+                    {
+                        return Err(unsupported);
+                    }
+                    checked.insert(id, shape.bold);
+                    shape.bold
+                }
+            };
+            if bold {
+                let end = byte + character.len_utf8();
+                if let Some(previous) = bold_runs.last_mut().filter(|previous| previous.end == byte) {
+                    previous.end = end;
+                } else {
+                    bold_runs.push(byte..end);
+                }
+            }
+        }
+        Ok(bold_runs)
+    }
+
     pub(crate) fn paste_inline_body(
         &mut self, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<AppliedEdit, EditDocumentError> {

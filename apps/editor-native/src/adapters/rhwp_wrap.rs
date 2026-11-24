@@ -1161,6 +1161,19 @@ impl DocumentEngine for RhwpWrap {
         Ok((returned_caret(edit)?, changed))
     }
 
+    fn text_cut_bold_runs(
+        &self, document: &Document, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        use rhwp_wrap::ClipboardTextRange;
+        let range = match location {
+            crate::DocumentSourceLocation::Body(paragraph) =>
+                ClipboardTextRange::Body(rhwp_wrap::TextRange { paragraph: body_paragraph(paragraph), bytes }),
+            crate::DocumentSourceLocation::Cell(paragraph) =>
+                ClipboardTextRange::Cell(rhwp_wrap::CellTextRange { paragraph: engine_cell(paragraph), bytes }),
+        };
+        document.text_cut_bold_runs(range).map_err(edit_error)
+    }
+
     fn paste_inline_body(
         &self, document: &mut Document, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<(TextPosition, bool), DocumentError> {

@@ -345,6 +345,12 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn text_cut_bold_runs(
+        &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.editing.text_cut_bold_runs(self.current_document(version)?, location, bytes)
+    }
+
     pub(crate) fn paste_inline_body(
         &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
     ) -> Result<EditReceipt, DocumentError> {

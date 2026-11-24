@@ -70,6 +70,7 @@ fn exercise_note_navigation(kind: BodyNoteKind) {
     let window = Window::create().unwrap();
     let hwnd = window.hwnd;
     let state = &window.state;
+    state.enable_document_tabs(hwnd).unwrap();
     unsafe { let _ = ShowWindow(hwnd, SW_SHOW); }
     let scratch = tempfile::tempdir().unwrap();
     let hwp = include_bytes!("../tests/fixtures/win32-endnote-navigation.hwp");
@@ -124,6 +125,30 @@ fn exercise_note_navigation(kind: BodyNoteKind) {
             assert!(!preview.has_unsaved_changes());
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
+        command(next);
+        let note_tab = state.active_document_tab().unwrap();
+        command(MenuCommand::NewTab);
+        let blank_tab = state.active_document_tab().unwrap();
+        assert_ne!(blank_tab, note_tab);
+        command(next);
+        assert!(state.preview.borrow().file_path().is_none());
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().caret, 0);
+        window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, true);
+        assert_eq!(state.active_document_tab(), Some(note_tab));
+        assert_eq!(unsafe { GetFocus() }, hwnd);
+        {
+            let preview = state.preview.borrow();
+            let snapshot = preview.text_snapshot().unwrap();
+            assert_eq!(preview.file_path(), Some(path.as_path()));
+            assert_eq!(snapshot.paragraph, DocumentSourceLocation::Body(second.1.paragraph));
+            assert_eq!((snapshot.caret, snapshot.version), (second.1.byte, version));
+            assert_eq!(preview.page().unwrap().index, second.2);
+            assert_eq!(preview.body_note_for_edit(kind).unwrap().unwrap().1, second.0);
+        }
+        window_tabs_test::shortcut(state, hwnd, VK_TAB.0, true, false);
+        assert_eq!(state.active_document_tab(), Some(blank_tab));
+        command(MenuCommand::CloseTab);
+        assert_eq!(state.active_document_tab(), Some(note_tab));
     }
 }
 

@@ -2730,6 +2730,20 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn capture_agent_bookmark_rename(&self) -> Result<crate::agent_review::RenameBookmarkTarget, AgentEditError> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange)?;
+        let (_, bookmark) = self.body_bookmark_at_caret().map_err(AgentEditError::Engine)?
+            .filter(|(_, bookmark)| bookmark.position == at).ok_or(AgentEditError::InvalidRange)?;
+        crate::agent_review::RenameBookmarkTarget::capture(&self.editor, version, bookmark)
+    }
+
+    pub(crate) fn propose_agent_bookmark_rename(
+        &self, target: crate::agent_review::RenameBookmarkTarget, calls: Vec<crate::agent_review::RenameBookmarkCall>,
+    ) -> Result<(crate::agent_review::BookmarkReview, crate::agent_review::AgentReviewText), String> {
+        let (version, at) = self.body_insertion().map_err(|_| AgentEditError::InvalidRange.to_string())?;
+        target.propose(&self.editor, version, at, calls)
+    }
+
     pub(crate) fn apply_agent_tool_review(&mut self, review: WindowAgentReview) -> Result<bool, AgentToolPortError> {
         self.apply_agent_tool_review_with(review, validate_page)
     }

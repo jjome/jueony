@@ -3721,13 +3721,21 @@ fn check_captioned_overlap_shell_save(matrix: bool) {
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         let cases = if matrix {
             let corpus = PathBuf::from(std::env::var_os("N001_MATRIX_DIR").unwrap());
-            [
+            vec![
                 ("below", "hwp", fs::read(corpus.join("below.hwp")).unwrap(), 247.33,
                     "4cbbf05b59f363fdd39671c1bdbc6ffb3dd78bd435abebdc32406c5f52e5109e"),
                 ("below", "hwpx", fs::read(corpus.join("below.hwpx")).unwrap(), 255.33,
                     "d5ddd59242e2e8e507dafe374449281fbb80d04ea601f06235f31a4f02f42357"),
+                ("above", "hwp", fs::read(corpus.join("above.hwp")).unwrap(), 272.00,
+                    "9e39c43c37f30a39d99403910b650ff9b1822e97b5cb5abc55476ff63589397e"),
+                ("above", "hwpx", fs::read(corpus.join("above.hwpx")).unwrap(), 280.00,
+                    "d297a95e68a0ecd538fefce518b611c9a0c14de0689149081620677f33b9af9f"),
+                ("right", "hwp", fs::read(corpus.join("right.hwp")).unwrap(), 247.33,
+                    "38f23c040f29328fffbed3120c05d0b66144e5f03d4d5ff492dc7da5a19a1032"),
+                ("right", "hwpx", fs::read(corpus.join("right.hwpx")).unwrap(), 255.33,
+                    "e771686c29c1d00c7fed7869fbda3a85045a9d9c15e8a2e26b2454419d29ddec"),
             ]
-        } else { [
+        } else { vec![
             ("plus", "hwp", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-positive.hwp").to_vec(),
                 247.33, "4cbbf05b59f363fdd39671c1bdbc6ffb3dd78bd435abebdc32406c5f52e5109e"),
             ("minus", "hwp", include_bytes!("../../../engine/rhwp-wrap/tests/fixtures/g105-g106-caption-negative.hwp").to_vec(),

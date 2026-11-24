@@ -451,6 +451,18 @@ impl Host {
         self.editing.set_page_hide_flags(doc, page, target, flags)
     }
 
+    pub(crate) fn require_matching_body_weight_copy_format(
+        &self, version: DocumentVersion, source: Paragraph, target: Paragraph,
+    ) -> Result<(), DocumentError> {
+        let document = self.current_document(version)?.engine_document();
+        let body = |at: Paragraph| rhwp_wrap::BodyParagraph { section: at.section, paragraph: at.index };
+        if document.matching_body_weight_copy_format(body(source), body(target)) == Ok(true) {
+            Ok(())
+        } else {
+            Err(DocumentError::Unsupported)
+        }
+    }
+
     pub(crate) fn preview_body_page_removal(&self, version: DocumentVersion, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
         self.editing.preview_body_page_removal(self.current_document(version)?, page)
     }

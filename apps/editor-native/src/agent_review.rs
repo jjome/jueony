@@ -21,6 +21,8 @@ pub(crate) use agent_split_primary::{ApprovedReplacePrimaryReview, ReplacePrimar
 #[path = "agent_cell_subdivision.rs"]
 mod agent_cell_subdivision;
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
+#[path = "agent_cell_width.rs"]
+mod agent_cell_width;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use agent_split_primary::split_primary_fixture;
 

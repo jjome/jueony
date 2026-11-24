@@ -211,7 +211,6 @@ enum FileCommand {
     SectionLineNumbers,
     SectionPageBorderPolicy,
 
-    SectionDefaultTabs,
     SectionColumnsDialog,
     SectionMasterLine,
     SectionMasterPosition,
@@ -686,7 +685,7 @@ impl WindowState {
             MenuCommand::SectionPageBorderPolicy => self.run_file_command(hwnd, FileCommand::SectionPageBorderPolicy),
             MenuCommand::SectionLineNumbers => self.run_file_command(hwnd, FileCommand::SectionLineNumbers),
 
-            MenuCommand::SectionDefaultTabs => self.run_file_command(hwnd, FileCommand::SectionDefaultTabs),
+            MenuCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             MenuCommand::SectionMasterPosition => self.run_file_command(hwnd, FileCommand::SectionMasterPosition),
             MenuCommand::SectionMasterLine => self.run_file_command(hwnd, FileCommand::SectionMasterLine),
             MenuCommand::SectionOddBackground => self.run_file_command(hwnd, FileCommand::SectionSolidBackground(Some(jueony_editor_native::BackgroundParity::Odd))),
@@ -2188,7 +2187,6 @@ impl WindowState {
             FileCommand::SectionPageBorderPolicy => self.change_section_page_border_policy(hwnd),
             FileCommand::SectionLineNumbers => self.change_section_line_numbers(hwnd),
 
-            FileCommand::SectionDefaultTabs => self.change_section_tabs(hwnd),
             FileCommand::SectionColumnsDialog => self.change_section_columns(hwnd),
             FileCommand::SectionMasterPosition => self.change_section_master_position(hwnd),
             FileCommand::SectionMasterLine => self.change_section_master_line(hwnd),
@@ -3665,12 +3663,25 @@ impl WindowState {
     }
 
     fn change_section_tabs(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, false) {
+            return;
+        }
+        self.file_prompt.set(true);
+        self.cancel_text_drag(hwnd);
+        let find_closed = self.close_find_dialog();
+        self.file_prompt.set(false);
+        if !find_closed {
+            return self.set_notice(hwnd, "찾기 대화상자를 닫지 못했습니다.");
+        }
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let Ok(captured) = self.preview.borrow().current_section_tabs() else {
             return self.set_notice(hwnd, "구역 기본 탭 간격을 읽을 수 없습니다.");
         };
+        self.file_prompt.set(true);
         let value = crate::story_dialog::edit_single_line(
             hwnd, "구역 기본 탭 간격", "반복 간격 (HWPUNIT, 10–999900)", &captured.2.0.to_string(),
         );
+        self.file_prompt.set(false);
         let value = match value {
             Ok(Some(value)) => value,
             Ok(None) => return,
@@ -3679,11 +3690,14 @@ impl WindowState {
         let Ok(value) = value.trim().parse::<u32>() else {
             return self.set_notice(hwnd, "탭 간격을 HWPUNIT 정수로 입력하세요.");
         };
-        let result = self.preview.borrow_mut().apply_section_tabs(captured, jueony_editor_native::PageLength(value));
-        if result.is_err() {
-            self.set_notice(hwnd, "현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
-        } else {
-            self.sync_active_tsf(&mut self.preview.borrow_mut());
+        let mut applied = false;
+        self.run_formatting_edit(hwnd, scope, |preview| {
+            applied = preview.apply_section_tabs(captured, jueony_editor_native::PageLength(value)).is_ok();
+            if !applied {
+                preview.show_notice("현재 구역에 기본 탭 간격을 적용할 수 없습니다.");
+            }
+        });
+        if applied {
             self.refresh_file_view(hwnd);
         }
     }

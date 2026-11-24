@@ -11,6 +11,7 @@ param(
     [switch]$FourProviders,
     [switch]$KeyboardEvidence,
     [switch]$NotesEquations,
+    [switch]$StyleBackgroundStory,
     [switch]$MacroStyle
 )
 
@@ -43,8 +44,28 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($StyleBackgroundStory) {
+    Update-Source 'window_body_style.rs' {
+        param($text)
+        $text.Replace('    unsafe { GetCursorPos(&mut point) }.map_err(|_| "스타일 메뉴 위치를 확인할 수 없습니다.")?;', @'
+    if unsafe { GetCursorPos(&mut point) }.is_err() {
+        point = POINT { x: 32, y: 32 }; // Synthetic point on the inactive desktop.
+    }
+'@).Replace('                std::fs::write(&target_path, editor.encode_document(target, format).unwrap()).unwrap();', @'
+                let target_bytes = editor.encode_document(target, format).unwrap();
+                std::fs::write(&target_path, &target_bytes).unwrap();
+'@).Replace('                state.open_document_path(hwnd, target_path);', '                state.open_document_path(hwnd, target_path.clone());').
+            Replace('                assert!(std::fs::read(&absent).unwrap() == absent_bytes);', @'
+                assert!(std::fs::read(&absent).unwrap() == absent_bytes);
+                assert_eq!(std::fs::read(&target_path).unwrap(), target_bytes);
+                println!("{source_ext} to {extension}: imported={matching_format}; source and target originals unchanged");
+'@)
+    }
+    return
 }
 
 if ($NotesEquations) {

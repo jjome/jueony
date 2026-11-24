@@ -11,6 +11,7 @@ param(
     [switch]$KeyboardEvidence,
     [switch]$CalculationLayout,
     [switch]$NotesEquations,
+    [switch]$StyleBackgroundStory,
     [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
@@ -18,7 +19,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout, $NotesEquations, $StyleBackgroundStory) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -51,7 +52,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
@@ -72,7 +73,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations) { 75000 } else { 30000 }
+        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout -or $NotesEquations -or $StyleBackgroundStory) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -96,10 +97,14 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout -and !$NotesEquations -and !$StyleBackgroundStory) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($NotesEquations) {
+if ($StyleBackgroundStory) {
+    $results += Invoke-Scenario 'style-import' 'window::window_body_style::tests::import_body_style_menu_preserves_source_and_target_history' -Unignored -Marker 'hwpx to hwp: imported=false; source and target originals unchanged'
+    $results += Invoke-Scenario 'solid-background' 'window::window_solid_background_test::solid_background_menu_preserves_master_and_neighbor_in_both_formats' -Unignored
+    $results += Invoke-Scenario 'story-selection' 'window::window_tabs_test::native_story_range_and_body_return_restore_in_both_formats' -Unignored
+} elseif ($NotesEquations) {
     $notes = 'window::window_footnote_test'
     $equations = 'window::window_tabs_test::window_table_caption_test'
     $results += Invoke-Scenario 'footnote' "${notes}::native_body_footnote_modal_restores_owner_and_caret_in_both_formats" -Unignored -Marker 'hwpx: note cancel, apply, reopen, Undo and original preserved'

@@ -67,7 +67,7 @@ pub(crate) struct BodyFormattingTarget {
     file: Option<PathBuf>,
     caret: TextPosition,
     anchor: Option<TextPosition>,
-    cell_view_active: bool,
+    cell_view: Option<(CellTablePath, CellViewLocation, Option<u32>)>,
     picture: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     equation: Option<(DocumentVersion, u32, BodyObjectAddress)>,
     text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
@@ -146,6 +146,7 @@ struct CellViewFocus {
     version: DocumentVersion,
     path: CellTablePath,
     location: CellViewLocation,
+    text_anchor: Option<u32>,
     page: u32,
     caret: Option<BodyCaretRect>,
     block: Vec<jueony_editor_native::PageRect>,
@@ -1235,7 +1236,7 @@ impl Preview {
                 self.set_cell_view(path, location)?;
             } else {
                 self.publish_cell_view(CellViewFocus {
-                    version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+                    version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
                 })?;
             }
             PointerPosition::CellView
@@ -1417,7 +1418,7 @@ impl Preview {
             jueony_editor_native::layout_audit::projected_cells::caret_target(&self.editor, checked, issue)
         else { return false };
         self.publish_cell_view(CellViewFocus {
-            version: self.version, path, location, page: caret.page_index, caret: Some(caret), block: Vec::new(),
+            version: self.version, path, location, text_anchor: None, page: caret.page_index, caret: Some(caret), block: Vec::new(),
         }).is_some()
     }
 
@@ -1448,7 +1449,7 @@ impl Preview {
                 (page, None, bounds)
             }
         };
-        self.publish_cell_view(CellViewFocus { version, path, location, page, caret, block })
+        self.publish_cell_view(CellViewFocus { version, path, location, text_anchor: None, page, caret, block })
     }
 
     pub(crate) fn toggle_cell_block(&mut self) -> bool {
@@ -1462,8 +1463,13 @@ impl Preview {
     }
 
     pub(crate) fn move_cell_view(&mut self, dx: i32, dy: i32) {
+        self.move_cell_view_with_selection(dx, dy, false);
+    }
+
+    fn move_cell_view_with_selection(&mut self, dx: i32, dy: i32, extend: bool) {
         let Some(focus) = self.active_cell_view() else { return };
         let path = focus.path.clone();
+        let mut text_anchor = None;
         let next = match focus.location {
             CellViewLocation::Block { anchor, focus } => {
                 let Ok(row) = (i32::from(focus.row) + dy).try_into() else { return };
@@ -1472,6 +1478,9 @@ impl Preview {
             }
             CellViewLocation::Caret { cell, paragraph, byte } => {
                 if dx == 0 { return; }
+                if extend {
+                    text_anchor = Some(focus.text_anchor.unwrap_or(byte));
+                }
                 let Some(resolver) = self.editor.cell_view_resolver(self.version).ok() else { return };
                 let Some(text) = resolver.cell_paragraph(&path, cell, paragraph) else { return };
                 let byte = byte as usize;
@@ -1484,7 +1493,15 @@ impl Preview {
                 CellViewLocation::Caret { cell, paragraph, byte }
             }
         };
-        self.set_cell_view(path, next);
+        if let Some(anchor) = text_anchor {
+            self.set_nested_text_selection(path, next, anchor);
+        } else {
+            self.set_cell_view(path, next);
+        }
+    }
+
+    pub(crate) fn extend_cell_view(&mut self, dx: i32, dy: i32) {
+        self.move_cell_view_with_selection(dx, dy, true);
     }
 
     fn cell_view_location(&self) -> Option<(CellTablePath, CellViewLocation)> {
@@ -2318,7 +2335,7 @@ impl Preview {
             file: self.file.clone(),
             caret: self.caret,
             anchor: self.selection.anchor(),
-            cell_view_active: self.cell_view_active(),
+            cell_view: self.formatting_cell_view(),
             picture: self.picture_focus,
             equation: self.equation_focus,
             text_box: self.text_box_focus,
@@ -2332,10 +2349,14 @@ impl Preview {
             && self.caret == target.caret
             && self.selection.anchor() == target.anchor
             && self.cell_focus.is_none()
-            && self.cell_view_active() == target.cell_view_active
+            && self.formatting_cell_view() == target.cell_view
             && self.picture_focus == target.picture
             && self.equation_focus == target.equation
             && self.text_box_focus == target.text_box
+    }
+
+    fn formatting_cell_view(&self) -> Option<(CellTablePath, CellViewLocation, Option<u32>)> {
+        self.active_cell_view().map(|focus| (focus.path.clone(), focus.location, focus.text_anchor))
     }
 
     pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {

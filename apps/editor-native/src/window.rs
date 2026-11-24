@@ -705,6 +705,7 @@ impl WindowState {
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
@@ -1574,7 +1575,9 @@ impl WindowState {
         }
         if !control && self.cell_view_active() {
             if let Some((dx, dy)) = cell_view_arrow(key) {
-                self.run_edit_key(hwnd, |preview| preview.move_cell_view(dx, dy));
+                self.run_edit_key(hwnd, |preview| {
+                    if shift { preview.extend_cell_view(dx, dy); } else { preview.move_cell_view(dx, dy); }
+                });
                 return true;
             }
         }
@@ -1767,6 +1770,9 @@ impl WindowState {
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         let preview = preview.as_deref();
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+        MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
+            preview.capture_character_style_selection().is_ok()
+        }));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
         MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));

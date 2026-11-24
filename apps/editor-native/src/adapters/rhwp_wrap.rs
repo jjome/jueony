@@ -1558,6 +1558,10 @@ impl DocumentEngine for RhwpWrap {
         document.delete_header_footer(engine_footer(address)).map_err(footer_error)
     }
 
+    fn header_footer_alignment(&self, document: &Document, address: HeaderFooterAddress) -> Result<ParagraphAlignment, DocumentError> {
+        document.header_footer_alignment(engine_footer(address)).map(app_paragraph_alignment).map_err(footer_error)
+    }
+
     fn center_header_footer(&self, document: &mut Document, address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         document.center_header_footer(engine_footer(address)).map_err(footer_error)
     }

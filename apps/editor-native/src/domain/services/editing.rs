@@ -982,6 +982,12 @@ impl<E: DocumentEngine> Editing<E> {
             .map(|(version, ())| version)
     }
 
+    pub(crate) fn header_footer_alignment(
+        &self, document: &EngineDocument<E>, address: HeaderFooterAddress,
+    ) -> Result<crate::ParagraphAlignment, DocumentError> {
+        self.engine.header_footer_alignment(&document.document, address)
+    }
+
     pub(crate) fn center_header_footer(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: HeaderFooterAddress,
     ) -> Result<DocumentVersion, DocumentError> {

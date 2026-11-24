@@ -527,6 +527,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn header_footer_alignment(&self, _document: &Self::Document, _address: HeaderFooterAddress) -> Result<ParagraphAlignment, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn center_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
         Err(DocumentError::Unsupported)
     }

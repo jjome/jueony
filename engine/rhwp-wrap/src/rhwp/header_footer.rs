@@ -18,7 +18,7 @@ use super::preservation::{
 };
 use super::{has_unmapped_annotations, replacement_source, EngineDocument};
 use super::paragraph_alignment::{raw_shape_can_rebuild, same_target_shape};
-use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages};
+use crate::{AppliedHeaderFooterEdit, BodyParagraph, EditDocumentError, HeaderFooterAddress, HeaderFooterError, HeaderFooterKind, HeaderFooterPages, ParagraphAlignment};
 
 impl EngineDocument {
     pub(crate) fn page_header_footer(
@@ -188,24 +188,26 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn header_footer_alignment(&self, address: HeaderFooterAddress) -> Result<ParagraphAlignment, HeaderFooterError> {
+        let shape = supported_story_shape(&self.core, address)?;
+        Ok(match shape.alignment {
+            Alignment::Justify => ParagraphAlignment::Justify,
+            Alignment::Left => ParagraphAlignment::Left,
+            Alignment::Right => ParagraphAlignment::Right,
+            Alignment::Center => ParagraphAlignment::Center,
+            Alignment::Distribute => ParagraphAlignment::Distribute,
+            Alignment::Split => ParagraphAlignment::Split,
+        })
+    }
+
     pub(crate) fn center_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
-        let paragraph = plain_paragraph(&self.core, address)?;
+        let current = supported_story_shape(&self.core, address)?;
         let index = address.anchor.section;
         let header = address.kind == HeaderFooterKind::Header;
         let marker = page_marker(address.pages);
-        self.core.stored_style_hf_state(index, header, marker)
-            .map_err(|_| HeaderFooterError::UnsupportedContent)?;
         let document = self.core.document();
         let section = &document.sections[index];
         let info = &document.doc_info;
-        let current = info.para_shapes.get(usize::from(paragraph.para_shape_id))
-            .ok_or(HeaderFooterError::UnsupportedContent)?;
-        if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
-            || matches!(current.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
-            || !raw_shape_can_rebuild(current)
-        {
-            return Err(HeaderFooterError::UnsupportedContent);
-        }
         if current.alignment == Alignment::Center {
             return Ok(false);
         }
@@ -524,6 +526,26 @@ fn direct_stories(section: &Section, index: usize) -> impl Iterator<Item = (Head
             Some((address, story))
         })
     })
+}
+
+fn supported_story_shape(
+    core: &DocumentCore, address: HeaderFooterAddress,
+) -> Result<&::rhwp::model::style::ParaShape, HeaderFooterError> {
+    let paragraph = plain_paragraph(core, address)?;
+    let index = address.anchor.section;
+    core.stored_style_hf_state(index, address.kind == HeaderFooterKind::Header, page_marker(address.pages))
+        .map_err(|_| HeaderFooterError::UnsupportedContent)?;
+    let document = core.document();
+    let section = &document.sections[index];
+    let shape = document.doc_info.para_shapes.get(usize::from(paragraph.para_shape_id))
+        .ok_or(HeaderFooterError::UnsupportedContent)?;
+    if document.header.distribution || document.header.encrypted || section.section_def.text_direction != 0
+        || matches!(shape.hwpx_text_direction, Some(ParagraphTextDirection::Rtl | ParagraphTextDirection::Unknown(_)))
+        || !raw_shape_can_rebuild(shape)
+    {
+        return Err(HeaderFooterError::UnsupportedContent);
+    }
+    Ok(shape)
 }
 
 fn plain_paragraph(core: &DocumentCore, target: HeaderFooterAddress) -> Result<&Paragraph, HeaderFooterError> {
@@ -875,6 +897,7 @@ mod tests {
             let before = document.encode(format).unwrap();
             let complex = document.section_header_footers(0).unwrap()[0];
             assert_eq!(document.delete_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
+            assert_eq!(document.header_footer_alignment(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.center_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.bold_header_footer(complex), Err(HeaderFooterError::UnsupportedContent));
             assert_eq!(document.create_header_footer(0, HeaderFooterKind::Header, HeaderFooterPages::All), Err(HeaderFooterError::AlreadyDeclared));

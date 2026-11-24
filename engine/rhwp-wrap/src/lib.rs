@@ -1328,6 +1328,11 @@ impl Document {
         self.inner.delete_header_footer(address)
     }
 
+    /// Reads the stored alignment of a supported single-paragraph header or footer.
+    pub fn header_footer_alignment(&self, address: HeaderFooterAddress) -> Result<ParagraphAlignment, HeaderFooterError> {
+        self.inner.header_footer_alignment(address)
+    }
+
     /// Center one supported plain header or footer paragraph at its stored definition.
     pub fn center_header_footer(&mut self, address: HeaderFooterAddress) -> Result<bool, HeaderFooterError> {
         self.inner.center_header_footer(address)

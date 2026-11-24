@@ -102,6 +102,11 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
             CharacterFormat { weight: Some(FontWeight::Bold), slant: Some(FontSlant::Italic) },
         ).unwrap();
 
+        fixture.set_body_character_format(
+            TextRange { paragraph: target, bytes: BODY.len() - 1..BODY.len() },
+            CharacterFormat { weight: None, slant: Some(FontSlant::Italic) },
+        ).unwrap();
+
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             let source = fixture.encode(format).unwrap();
             let mut document = EngineDocument::open(&source).unwrap();
@@ -109,6 +114,9 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
             let source_shape = source_paragraph.para_shape_id;
             let source_runs = super::preservation::character_shapes(source_paragraph).unwrap();
             assert_ne!(source_runs[0], source_runs[5]);
+            let insertion_shape = *source_runs.last().unwrap();
+            assert_ne!(insertion_shape, source_runs[0]);
+            assert_ne!(insertion_shape, source_runs[5]);
             let caret = TextPosition { paragraph: target, byte: BODY.len() };
             document.paste_body(caret, caret, &["첫🚀", "둘째"]).unwrap();
 
@@ -129,6 +137,9 @@ fn final_two_line_paste_preserves_direction_style_and_existing_characters() {
                 }
                 let runs = super::preservation::character_shapes(&paragraphs[0]).unwrap();
                 assert_eq!(&runs[..source_runs.len()], source_runs.as_slice());
+                let second_runs = super::preservation::character_shapes(&paragraphs[1]).unwrap();
+                assert_eq!(&runs[source_runs.len()..], &[insertion_shape; 2], "{format:?} {direction:?}");
+                assert_eq!(second_runs, [insertion_shape; 2], "{format:?} {direction:?}");
                 let formatted = &model.doc_info.char_shapes[source_runs[0] as usize];
                 assert!(formatted.bold && formatted.italic);
             }

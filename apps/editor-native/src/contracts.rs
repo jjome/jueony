@@ -363,6 +363,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn text_cut_bold_runs(
+        &self, _document: &Self::Document, _location: DocumentSourceLocation, _bytes: Range<usize>,
+    ) -> Result<Vec<Range<usize>>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn paste_inline_body(
         &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
     ) -> Result<(TextPosition, bool), DocumentError> {
@@ -396,6 +402,10 @@ pub(crate) trait DocumentEngine {
     fn insert_section_break(
         &self, document: &mut Self::Document, at: TextPosition,
     ) -> Result<TextPosition, DocumentError>;
+
+    fn can_remove_empty_section(&self, document: &Self::Document, at: TextPosition) -> bool;
+
+    fn remove_empty_section(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;
 
     fn merge_section_boundary(
         &self, document: &mut Self::Document, right_section: usize,

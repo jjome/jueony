@@ -77,6 +77,15 @@ pub(crate) struct BodyFormattingTarget {
     text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
 }
 
+struct TextCut {
+    version: DocumentVersion,
+    paragraph: DocumentSourceLocation,
+    caret: usize,
+    anchor: Option<usize>,
+    range: Range<usize>,
+    text: String,
+}
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     format_copy_source: Option<(DocumentVersion, TextPosition)>,
@@ -1237,6 +1246,25 @@ impl Preview {
                 false
             }
         }
+    }
+
+    pub(crate) fn empty_section_at_caret(&self) -> Result<(DocumentVersion, TextPosition), DocumentError> {
+        let (version, caret) = self.body_insertion()?;
+        if !self.editor.can_remove_empty_section(version, caret) {
+            return Err(DocumentError::Unsupported);
+        }
+        Ok((version, caret))
+    }
+
+    pub(crate) fn remove_captured_empty_section(
+        &mut self, target: (DocumentVersion, TextPosition),
+    ) -> Result<(), DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let receipt = self.editor.remove_empty_section(target.0, target.1)?;
+        self.apply_edit(Ok(receipt));
+        Ok(())
     }
 
     pub(crate) fn merge_current_body_section(&mut self) -> bool {
@@ -2611,10 +2639,30 @@ impl Preview {
         let Some(range) = text_span(snapshot.caret, snapshot.anchor, snapshot.text)
             .map_err(|_| ClipboardError::InvalidText)? else { return Ok(()) };
         let selected = snapshot.text.get(range.clone()).ok_or(ClipboardError::InvalidText)?;
-        if copy_selection(clipboard, selected)? && cut {
-            self.cancel_pending_input();
-            self.replace(range, "");
+        if !cut {
+            copy_selection(clipboard, selected)?;
+            return Ok(());
         }
+        let target = TextCut {
+            version: snapshot.version, paragraph: snapshot.paragraph, caret: snapshot.caret,
+            anchor: snapshot.anchor, range, text: selected.to_owned(),
+        };
+        let bold = self.editor.text_cut_bold_runs(target.version, target.paragraph, target.range.clone())
+            .map_err(|_| ClipboardError::UnsupportedTarget)?;
+        clipboard.write_confirmed_text_cut(&target.text, &bold)?;
+        self.finish_text_cut(target)
+    }
+
+    fn finish_text_cut(&mut self, target: TextCut) -> Result<(), ClipboardError> {
+        let current = self.text_snapshot().map_err(|_| ClipboardError::InvalidText)?;
+        if self.has_body_span() || current.version != target.version || current.paragraph != target.paragraph
+            || current.caret != target.caret || current.anchor != target.anchor
+            || current.text.get(target.range.clone()) != Some(target.text.as_str())
+        {
+            return Err(ClipboardError::InvalidText);
+        }
+        self.cancel_pending_input();
+        self.replace(target.range, "");
         Ok(())
     }
 
@@ -3375,6 +3423,40 @@ mod tests {
             self.text = Some(text.to_owned());
             Ok(())
         }
+
+        fn write_confirmed_text_cut(&mut self, text: &str, _: &[Range<usize>]) -> Result<(), ClipboardError> {
+            self.write(text)
+        }
+    }
+
+    #[test]
+    fn confirmed_cut_rejects_a_moved_selection_and_old_revision() {
+        let mut preview = Preview::new().unwrap();
+        for unit in "한🙂글".encode_utf16() {
+            preview.committed_unit(unit);
+        }
+        preview.move_horizontal(Direction::Left, false);
+        preview.move_horizontal(Direction::Left, true);
+        let original = preview.version;
+        let make_target = |preview: &Preview| {
+            let snap = preview.text_snapshot().unwrap();
+            TextCut {
+                version: snap.version, paragraph: snap.paragraph, caret: snap.caret, anchor: snap.anchor,
+                range: 3..7, text: "🙂".to_owned(),
+            }
+        };
+        let stale_selection = make_target(&preview);
+        preview.move_horizontal(Direction::Right, false);
+        assert_eq!(preview.finish_text_cut(stale_selection), Err(ClipboardError::InvalidText));
+        assert_eq!(preview.version, original);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한🙂글");
+        preview.move_horizontal(Direction::Left, true);
+        let stale_version = make_target(&preview);
+        preview.insert_character('가');
+        let current = preview.version;
+        assert_eq!(preview.finish_text_cut(stale_version), Err(ClipboardError::InvalidText));
+        assert_eq!(preview.version, current);
+        assert_eq!(preview.paragraph_snapshot().unwrap().text, "한가글");
     }
 
     #[test]

@@ -312,6 +312,13 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    /// Return selection-relative UTF-8 ranges that can be represented as bold in clipboard HTML.
+    pub fn text_cut_bold_runs(
+        &self, version: DocumentVersion, location: crate::DocumentSourceLocation, bytes: std::ops::Range<usize>,
+    ) -> Result<Vec<std::ops::Range<usize>>, DocumentError> {
+        self.host.text_cut_bold_runs(version, location, bytes)
+    }
+
     /// Replace one body range with inline text and explicit weight in one history step.
     pub fn paste_inline_body(
         &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
@@ -353,6 +360,15 @@ impl Jueony {
 
     /// Merges the current body section into its preceding section.
     /// The receipt points to the join in the preceding section.
+    pub fn can_remove_empty_section(&self, version: DocumentVersion, at: TextPosition) -> bool {
+        self.host.can_remove_empty_section(version, at)
+    }
+
+    /// Removes the proven empty section at the exact body insertion point.
+    pub fn remove_empty_section(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
+        self.host.remove_empty_section(version, at)
+    }
+
     pub fn merge_section_boundary(&mut self, version: DocumentVersion, right_section: usize) -> Result<EditReceipt, DocumentError> {
         self.host.merge_section_boundary(version, right_section)
     }

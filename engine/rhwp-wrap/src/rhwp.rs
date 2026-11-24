@@ -22,6 +22,7 @@ pub(super) mod line_numbers;
 mod page_setup;
 mod section_tabs;
 mod section_merge;
+mod section_remove;
 mod paragraph_alignment;
 mod pictures;
 mod section_break;

@@ -31,6 +31,126 @@ impl TextClipboard for RejectedClipboard {
 }
 
 #[test]
+fn native_cut_requires_both_formats_in_body_and_same_cell() {
+    use crate::clipboard::SYNTHETIC_TEXT_CUT;
+    use jueony_editor_native::{
+        CellTextRange, CharacterFormat, DocumentSourceLocation, FontSlant, FontWeight, FormatBodyText,
+        ReplaceCellText, TextRange,
+    };
+
+    on_test_desktop("ConfirmedTextCut", |_| {
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        let scratch = tempfile::tempdir().unwrap();
+        let mut editor = open();
+        let blank = editor.create_document().unwrap();
+        let body = at(0, 0).paragraph;
+        let plain = editor.paste_body(blank, at(0, 0), at(0, 0), "한🙂글").unwrap().version;
+        let range = || TextRange { paragraph: body, bytes: 3..7 };
+        let bold = editor.set_body_character_format(FormatBodyText {
+            version: plain, range: range(), format: CharacterFormat { weight: Some(FontWeight::Bold), slant: None },
+        }).unwrap();
+        let mut table_editor = open();
+        let table = table_editor.open_document(include_bytes!("../tests/fixtures/nested-cell-search.hwpx")).unwrap();
+        let cell = table_editor.source_locations(table).unwrap().find_map(|source| match source {
+            DocumentSourceLocation::Cell(cell) if cell.column == 2 => Some(cell),
+            _ => None,
+        }).unwrap();
+        let table = table_editor.replace_cell_text(ReplaceCellText {
+            version: table, range: CellTextRange { paragraph: cell, bytes: 0..0 }, replacement: "한🙂글",
+        }).unwrap().version;
+        let key = |key, control, shift| window_tabs_test::shortcut(state, hwnd, key, control, shift);
+
+        let formats = [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")];
+        let original_body = formats.map(|(format, _)| editor.encode_document(bold, format).unwrap());
+        let italic = editor.set_body_character_format(FormatBodyText {
+            version: bold, range: range(), format: CharacterFormat { weight: None, slant: Some(FontSlant::Italic) },
+        }).unwrap();
+        for ((format, ext), body_bytes) in formats.into_iter().zip(original_body) {
+            let sources = [
+                (DocumentSourceLocation::Body(body), body_bytes),
+                (DocumentSourceLocation::Cell(cell), table_editor.encode_document(table, format).unwrap()),
+            ];
+            for (location, source) in sources {
+                let in_cell = matches!(location, DocumentSourceLocation::Cell(_));
+                let path = scratch.path().join(format!("cut-{in_cell}.{ext}"));
+                std::fs::write(&path, &source).unwrap();
+                state.open_document_path(hwnd, path.clone());
+                focus(hwnd);
+                window.draw_initial_frame().unwrap();
+                if in_cell {
+                    window_tabs_test::click_table_cell(&window, cell.row, cell.column, false);
+                    for _ in 0..4 { key(VK_LEFT.0, false, false); }
+                }
+                for _ in 0..2 { key(VK_RIGHT.0, false, false); }
+                key(VK_LEFT.0, false, true);
+                let snapshot = || {
+                    let preview = state.preview.borrow();
+                    let snap = preview.text_snapshot().unwrap();
+                    (snap.paragraph, snap.text.to_owned(), snap.caret, snap.anchor, snap.version)
+                };
+                let before = snapshot();
+                assert_eq!((before.0, before.1.as_str(), before.2, before.3), (location, "한🙂글", 3, Some(7)));
+                let mut reopened = open();
+                let baseline = reopened.open_document(&source).unwrap();
+                let canonical = reopened.encode_document(baseline, format).unwrap();
+                assert_eq!(reopened.text_cut_bold_runs(baseline, location, 3..7).unwrap(),
+                    if in_cell { vec![] } else { vec![0..4] });
+                for failure in [ClipboardError::Busy, ClipboardError::TransferFailed] {
+                    SYNTHETIC_TEXT_CUT.set(Some(Err(failure)));
+                    key(VK_X.0, true, false);
+                    assert!(SYNTHETIC_TEXT_CUT.take().is_none(), "{ext} {location:?} clipboard was not called");
+                    assert_eq!(snapshot(), before);
+                    assert_eq!(std::fs::read(&path).unwrap(), source);
+                }
+                key(VK_Z.0, true, false);
+                assert_eq!(snapshot(), before);
+                SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+                key(VK_X.0, true, false);
+                assert!(SYNTHETIC_TEXT_CUT.take().is_none());
+                let after = snapshot();
+                assert_eq!((after.1.as_str(), after.2, after.3), ("한글", 3, None));
+                assert_eq!(after.4.revision, before.4.revision + 1);
+                let copy = scratch.path().join(format!("cut-{in_cell}-copy.{ext}"));
+                state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
+                let cut_version = reopened.open_document(&std::fs::read(&copy).unwrap()).unwrap();
+                let text = match location {
+                    DocumentSourceLocation::Body(body) => reopened.paragraph(cut_version, body),
+                    DocumentSourceLocation::Cell(cell) => reopened.cell_paragraph(cut_version, cell),
+                };
+                assert_eq!(text, Ok("한글"));
+                key(VK_Z.0, true, false);
+                let undone = scratch.path().join(format!("cut-{in_cell}-undo.{ext}"));
+                state.preview.borrow_mut().save_new_file(undone.clone()).unwrap();
+                assert_eq!(std::fs::read(undone).unwrap(), canonical);
+                key(VK_Y.0, true, false);
+                assert_eq!(snapshot().1, "한글");
+                assert_eq!(std::fs::read(path).unwrap(), source);
+            }
+            let path = scratch.path().join(format!("unsupported.{ext}"));
+            let source = editor.encode_document(italic, format).unwrap();
+            std::fs::write(&path, &source).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            focus(hwnd);
+            key(VK_RIGHT.0, false, false);
+            key(VK_RIGHT.0, false, false);
+            key(VK_LEFT.0, false, true);
+            let before = state.preview.borrow().paragraph_snapshot().unwrap().version;
+            SYNTHETIC_TEXT_CUT.set(Some(Ok(())));
+            key(VK_X.0, true, false);
+            assert_eq!(SYNTHETIC_TEXT_CUT.take(), Some(Ok(())));
+            let preview = state.preview.borrow();
+            let selected = preview.text_snapshot().unwrap();
+            assert_eq!((selected.version, selected.text, selected.caret, selected.anchor), (before, "한🙂글", 3, Some(7)));
+            assert_eq!(std::fs::read(path).unwrap(), source);
+            println!("{ext}: confirmed body/cell cut, intact original after failure, unsupported style rejected before publication");
+        }
+    });
+}
+
+#[test]
 fn native_paste_rejection_preserves_reverse_selection_in_body_and_cell() {
     use jueony_editor_native::{CellTextRange, DocumentSourceLocation, ReplaceCellText};
 

@@ -256,7 +256,7 @@ fn approved_citation_stays_in_a_separate_user_data_block_at_all_four_providers()
             }).to_string(),
         };
         let (port, server) = mock(move |observed, mut stream| {
-            for field in ["instructions", "system", "systemInstruction", "developer", "tools"] {
+            for field in ["instructions", "system", "systemInstruction", "developer", "tools", "tool_choice", "priority"] {
                 assert!(observed.body.get(field).is_none(), "unexpected request field {field}");
             }
             let (messages, block_field, block_type, expected_path) = match provider {
@@ -280,7 +280,7 @@ fn approved_citation_stays_in_a_separate_user_data_block_at_all_four_providers()
                 "type":"jueony_reference_data",
                 "citations":[{
                     "label": LABEL,
-                    "location":{"kind":"body","section":0,"paragraph":0},
+                    "location":{"kind":"body","section":0,"paragraph":1},
                     "bytes":{"start":PREFIX.len(),"end":PREFIX.len()+EXCERPT.len()},
                     "excerpt": EXCERPT,
                 }],

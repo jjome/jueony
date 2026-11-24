@@ -4,22 +4,22 @@ use jueony_editor_native::{CellParagraph, DocumentFormat, DocumentVersion, Jueon
 use super::{AgentEditError, AgentReviewText, SplitPrimaryTarget, document_error, preflight_document, verify_copy};
 
 #[derive(Clone, Copy)]
-struct Selection {
-    version: DocumentVersion,
-    page: u32,
-    cell: CellParagraph,
-    format: DocumentFormat,
+pub(crate) struct Selection {
+    pub(crate) version: DocumentVersion,
+    pub(crate) page: u32,
+    pub(crate) cell: CellParagraph,
+    pub(crate) format: DocumentFormat,
 }
 
 type Grid = [(PageLength, PageLength); 4];
 
-struct CellWidthReview {
+pub(crate) struct CellWidthReview {
     owner: SplitPrimaryTarget,
     height: PageLength,
     width: PageLength,
 }
 
-struct ApprovedCellWidth(CellWidthReview);
+pub(crate) struct ApprovedCellWidth(CellWidthReview);
 
 fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, AgentEditError> {
     let Selection { version, page, cell, .. } = selection;
@@ -42,7 +42,7 @@ fn sizes(editor: &Jueony, selection: Selection) -> Result<Grid, AgentEditError> 
 }
 
 impl CellWidthReview {
-    fn prepare(editor: &Jueony, selection: Selection, width: PageLength) -> Result<(Self, AgentReviewText), AgentEditError> {
+    pub(crate) fn prepare(editor: &Jueony, selection: Selection, width: PageLength) -> Result<(Self, AgentReviewText), AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let old = sizes(editor, selection)?;
         let (original, height) = old[usize::from(cell.row * 2 + cell.column)];
@@ -78,11 +78,11 @@ impl CellWidthReview {
         Ok((Self { owner, height, width }, review))
     }
 
-    fn approve(self) -> ApprovedCellWidth { ApprovedCellWidth(self) }
+    pub(crate) fn approve(self) -> ApprovedCellWidth { ApprovedCellWidth(self) }
 }
 
 impl ApprovedCellWidth {
-    fn apply(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
+    pub(crate) fn apply(self, editor: &mut Jueony, selection: Selection) -> Result<DocumentVersion, AgentEditError> {
         let Selection { version, page, cell, format } = selection;
         let review = self.0;
         review.owner.verify(editor, version, page, Some(cell), format)?;

@@ -128,6 +128,10 @@ pub(crate) fn confirm_agent_edit(
     confirm_text_change(owner, "AI 본문 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
 }
 
+pub(crate) fn confirm_agent_cell_width(owner: HWND, before: &str, after: &str) -> Result<bool, ModelDialogError> {
+    confirm_text_change(owner, "AI 열 너비 변경 확인", before, after, &AGENT_EDIT_CONTROLS)
+}
+
 pub(crate) fn inspect_agent_candidate(
     owner: HWND, index: usize, total: usize, before: &str, after: &str,
 ) -> Result<bool, ModelDialogError> {

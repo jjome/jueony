@@ -16,6 +16,121 @@ thread_local! {
 }
 
 #[test]
+#[ignore = "requires an inactive Win32 desktop"]
+fn a033_win32_cell_width_approval() {
+    use jueony_editor_native::{CellParagraph, CellTextRange, PageLength, ReplaceCellText};
+    thread_local! {
+        static DISPLAY: Cell<bool> = const { Cell::new(false) };
+        static NAME: Cell<&'static str> = const { Cell::new("") };
+    }
+    unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog == owner { return; }
+        let field = |id| unsafe {
+            let child = GetDlgItem(Some(dialog), id).unwrap();
+            let mut value = [0u16; 256];
+            let size = GetWindowTextW(child, &mut value);
+            String::from_utf16_lossy(&value[..size as usize])
+        };
+        let (before, after) = (field(108), field(109));
+        let name = NAME.get();
+        DISPLAY.set(before.lines().next() == Some(name) && before.contains("1행 1열") && before.contains("42.333 mm")
+            && after.lines().next() == Some(name) && after.contains("1행 1열") && after.contains("44.097 mm"));
+        unsafe {
+            let _ = KillTimer(Some(owner), timer);
+            let state = &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState);
+            if timer == 802 {
+                let mut preview = state.preview.borrow_mut();
+                let bounds = preview.page().unwrap().text.iter().find(|run| run.text == "이웃").unwrap().bounds;
+                let _ = preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            } else if timer == 803 {
+                let (target, (_, height)) = state.preview.borrow().table_cell_size_target().unwrap();
+                state.preview.borrow_mut().apply_table_cell_size(target, (PageLength(12100), height)).unwrap();
+            }
+            let id = if timer == 801 { 2 } else { 1 };
+            SendMessageW(dialog, WM_COMMAND, Some(WPARAM(id)), None);
+        }
+    }
+    on_test_desktop("A033CellWidth", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let window = Window::create().unwrap();
+        let owner = window.hwnd;
+        let state = &window.state;
+        unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+        window.draw_initial_frame().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let anchor = Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let mut seed = editor.insert_table_with_width(blank, TextPosition { paragraph: anchor, byte: 0 },
+            2, 2, PageLength(24000)).unwrap().version;
+        let table = editor.tables(seed, anchor).unwrap()[0];
+        let cell = CellParagraph { table, row: 0, column: 0, paragraph: 0 };
+        let neighbor = CellParagraph { column: 1, ..cell };
+        for (paragraph, replacement) in [(cell, "한😀"), (neighbor, "이웃")] {
+            seed = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
+            }).unwrap().version;
+        }
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            NAME.set(if ext == "hwp" { "input.hwp" } else { "input.hwpx" });
+            let input = dir.path().join(format!("input.{ext}"));
+            let bytes = editor.encode_document(seed, format).unwrap();
+            std::fs::write(&input, &bytes).unwrap();
+            state.open_document_path(owner, input.clone());
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let start = stamp();
+            super::click_table_cell(&window, 0, 0, false);
+            for invalid in ["1,5", "0.001", "10000"] {
+                state.review_local_cell_width(owner, invalid);
+                assert_eq!(stamp(), start);
+            }
+            for timer in [801, 802, 803, 804] {
+                super::click_table_cell(&window, 0, 0, false);
+                DISPLAY.set(false);
+                let prior = stamp();
+                assert_ne!(unsafe { SetTimer(Some(owner), timer, 25, Some(respond)) }, 0);
+                state.review_local_cell_width(owner, "44.097");
+                assert!(DISPLAY.get());
+                if timer == 803 {
+                    assert_eq!(stamp().revision, prior.revision + 1);
+                    assert_eq!(state.preview.borrow().table_cell_size_target().unwrap().1.0, PageLength(12100));
+                    assert_eq!(state.preview.borrow().notice(), Some("검토하던 셀 또는 문서가 바뀌었습니다."));
+                    command(owner, MenuCommand::Undo);
+                } else if timer != 804 {
+                    assert_eq!(stamp(), prior);
+                    let expected = if timer == 801 { "열 너비 변경을 취소했습니다." } else { "검토하던 셀 또는 문서가 바뀌었습니다." };
+                    assert_eq!(state.preview.borrow().notice(), Some(expected));
+                } else {
+                    assert_eq!(stamp().revision, prior.revision + 1);
+                }
+            }
+            let output = dir.path().join(format!("copy.{ext}"));
+            state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let before = editor.open_document(&bytes).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            for row in 0..2 {
+                for column in 0..2 {
+                    let cell = CellParagraph { row, column, ..cell };
+                    let old = editor.table_cell_size(before, cell).unwrap();
+                    let new = editor.table_cell_size(saved, cell).unwrap();
+                    assert_eq!(new.1, old.1);
+                    assert_eq!(new.0, if column == 0 { PageLength(12500) } else { old.0 });
+                    assert_eq!(editor.cell_paragraph(before, cell), editor.cell_paragraph(saved, cell));
+                }
+            }
+            command(owner, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page().unwrap(), &editor.page_layout(before, 0..1).unwrap().pages[0]);
+            let undone = stamp();
+            command(owner, MenuCommand::Undo);
+            assert_eq!(stamp(), undone);
+            assert_eq!(std::fs::read(input).unwrap(), bytes);
+        }
+    });
+}
+
+#[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_agent_review_queue_integration() {
     const CASE: &str = "JUEONY_TEST_AGENT_REVIEW_QUEUE_CASE";

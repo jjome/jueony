@@ -25,7 +25,7 @@ pub(crate) use agent_table_join::{ApprovedJoinTables, JoinTablesContext, JoinTab
 mod agent_cell_subdivision;
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_cell_width.rs"]
-mod agent_cell_width;
+pub(crate) mod agent_cell_width;
 #[path = "agent_repeated_header_row.rs"]
 pub(crate) mod agent_repeated_header_row;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

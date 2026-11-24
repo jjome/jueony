@@ -3514,7 +3514,7 @@ impl WindowState {
     }
 
     fn transfer_startup_view(&self, hwnd: HWND, export: bool) {
-        use std::io::{Read, Write};
+        use std::io::Write;
 
         let run = || -> std::result::Result<Option<&'static str>, Box<dyn std::error::Error>> {
             let profile = self.view_profile.borrow().clone().ok_or(ProfileError::InvalidDirectory)?;
@@ -3527,12 +3527,12 @@ impl WindowState {
                     Ok((Vec::new(), Some((store, expected))))
                 }
             }).transpose()?;
-            let Some(path) = file_dialog::startup_view_backup_path(hwnd, export)
-                .map_err(|error| error.to_string())? else { return Ok(None) };
-            if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
-                return Err("확장자가 .json인 파일을 선택하세요.".into());
-            }
             if export {
+                let Some(path) = file_dialog::startup_view_backup_destination(hwnd)
+                    .map_err(|error| error.to_string())? else { return Ok(None) };
+                if !path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("json")) {
+                    return Err("확장자가 .json인 파일을 선택하세요.".into());
+                }
                 let bytes = observed.map(|(bytes, _)| bytes).unwrap_or_else(||
                     br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"}}"#.to_vec());
                 let mut staged = tempfile::NamedTempFile::new_in(path.parent().ok_or(ProfileError::InvalidDirectory)?)?;
@@ -3541,8 +3541,7 @@ impl WindowState {
                 staged.persist_noclobber(path).map_err(|error| error.error)?;
                 Ok(Some("시작 보기를 백업했습니다."))
             } else {
-                let mut bytes = Vec::new();
-                std::fs::File::open(path)?.take(513).read_to_end(&mut bytes)?;
+                let Some(input) = file_dialog::startup_view_backup_input(hwnd)? else { return Ok(None) };
                 let (store, expected) = match observed.and_then(|(_, revision)| revision) {
                     Some(observed) => observed,
                     None => {
@@ -3554,7 +3553,7 @@ impl WindowState {
                         (store, expected)
                     }
                 };
-                let saved = store.import_startup_view(&expected, &bytes)?;
+                let saved = store.import_startup_view(&expected, input.bytes())?;
                 self.startup_view.set(View::from_preference(saved.value().unwrap_or(ViewPreferences::FitPage)));
                 Ok(Some("시작 보기를 가져왔습니다."))
             }

@@ -103,14 +103,17 @@ pub(crate) fn open_macro_export(owner: HWND) -> Result<Option<PathBuf>, FileDial
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use modal_test::VIEW_BACKUP_REQUEST;
 
-pub(crate) fn startup_view_backup_path(owner: HWND, export: bool) -> Result<Option<PathBuf>, FileDialogError> {
+#[cfg(all(test, feature = "native-isolated-desktop-tests"))]
+pub(crate) use startup_view_input::AFTER_VIEW_BACKUP_APPROVAL;
+
+#[path = "file_dialog/startup_view_input.rs"]
+mod startup_view_input;
+pub(crate) use startup_view_input::startup_view_backup_input;
+
+pub(crate) fn startup_view_backup_destination(owner: HWND) -> Result<Option<PathBuf>, FileDialogError> {
     let _apartment = DialogApartment::enter()?;
     let filters = [COMDLG_FILTERSPEC { pszName: w!("시작 보기 백업 (*.json)"), pszSpec: w!("*.json") }];
-    let dialog: IFileDialog = if export {
-        configured_output_dialog(&filters, 1, w!("json"), w!("시작 보기 백업"))?.into()
-    } else {
-        configured_input_dialog("시작 보기 가져오기", &filters)?.into()
-    };
+    let dialog: IFileDialog = configured_output_dialog(&filters, 1, w!("json"), w!("시작 보기 백업"))?.into();
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some((path, cancel)) = VIEW_BACKUP_REQUEST.take() {
         return Ok(modal_test::drive_view_backup(&dialog, owner, &path, cancel));
@@ -223,6 +226,10 @@ pub(crate) fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Res
 
     // Successfully shown dialogs return an item and a task-allocated UTF-16 path.
     let item = unsafe { dialog.GetResult()? };
+    Ok(Some(filesystem_item_path(&item)?))
+}
+
+fn filesystem_item_path(item: &windows::Win32::UI::Shell::IShellItem) -> Result<PathBuf, FileDialogError> {
     let wide = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH)? };
     if wide.is_null() {
         return Err(FileDialogError::InvalidPath);
@@ -232,7 +239,7 @@ pub(crate) fn selected_filesystem_path(dialog: &IFileDialog, owner: HWND) -> Res
     if !path.is_absolute() {
         return Err(FileDialogError::InvalidPath);
     }
-    Ok(Some(path))
+    Ok(path)
 }
 
 fn validate_document_path(path: &Path) -> Result<(), FileDialogError> {

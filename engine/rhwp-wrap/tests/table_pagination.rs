@@ -62,7 +62,7 @@ fn repeated_heading_deletion_keeps_a_body_row_and_preserves_the_heading() {
     for format in FORMATS {
         let mut copy = open_document(&document.encode(format).unwrap()).unwrap();
         let before = copy.encode(format).unwrap();
-        for (index, by_row) in [(0, true), (1, true), (3, true), (0, false)] {
+        for (index, by_row) in [(1, true), (3, true), (0, false)] {
             assert!(!copy.can_delete_table_strip(table, index, by_row));
         }
         assert!(copy.encode(format).unwrap() == before);

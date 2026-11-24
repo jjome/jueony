@@ -41,6 +41,10 @@ pub struct PageHidePreview {
 impl PageHidePreview {
     pub fn page(&self) -> u32 { self.page }
     pub fn flags(&self) -> crate::PageHideFlags { self.target.flags() }
+    pub fn paragraph(&self) -> Paragraph {
+        let paragraph = self.target.paragraph();
+        Paragraph { section: paragraph.section, index: paragraph.paragraph }
+    }
 }
 
 #[derive(Debug)]

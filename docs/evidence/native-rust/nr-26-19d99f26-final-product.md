@@ -23,6 +23,12 @@ $common = '--release','--locked','--offline','--target','x86_64-pc-windows-gnu',
 & $fixedCargo test @common --all-targets --no-fail-fast -- --test-threads=1
 ```
 
+## 독립 기본 제품 회귀
+
+Cargo의 직접 종료 코드는 0이었다. 47개 타깃에서 타깃별 마지막 요약을 집계해 367건 통과, 0건 실패, 26건 기본 제외를 확인했다. 하위 프로세스 요약 두 줄은 집계에서 제외했다. 기본 제외의 구성은 라이브러리 5건, CLI 1건, 편집기 18건, PDF 통합 2건이다. 기존의 데스크톱·Poppler·정션/링크 권한·전용 자식 진입 조건을 유지했다. 기능 플래그가 필요한 테스트는 별도 범위다.
+
+이번 독립 실행에서 실제 WinRT PDF 래스터 단언과 편집기 프로세스 종료가 통과했다. 제품 바이너리 3개의 해시는 테스트 후에도 릴리스 직후와 같았다. `build/task17/release-19d99f26/final-results.json`의 SHA-256은 `20efed2305e6a57d61730b437165161a3a6b77bece28a3799a74e482aa2bf548`, `default-cargo-tests.log`의 SHA-256은 `9edd2c06443127f12cac1c87b565b3dff002ebc982f063300986cc3876dd9545`다.
+
 ## WinRT 첫 실행과 제품 비교
 
 감독 기록의 첫 통합 실행은 WinRT PDF 래스터에서 `0xc0000005`를 보고했다. 같은 기준의 해당 검사 단독, 편집기 타깃, 전체 Cargo 재실행에서 재현되지 않았고 원인은 미확정이다. 이는 앞선 `ffd607f4`에서 자식 분리로 해결한 테스트 종료 오류와 별도 기록이다. [통합 성능·WinRT 보고서](../../native-rust-progress.md#nr-09)

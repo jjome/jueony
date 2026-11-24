@@ -144,6 +144,20 @@ impl DraftRecovery {
         let Ok(version) = snapshot.restore(&mut editor) else { return false };
         let Ok(layout) = editor.page_layout(version, page..page + 1) else { return false };
         let owner = selection.owner();
+        let [rendered] = layout.pages.as_slice() else { return false };
+        if rendered.index != page || !matches!(rendered.text_boxes.as_slice(), [item]
+            if item.owner == owner && item.restorable_selection)
+        {
+            return false;
+        }
+        let Some(index) = owner.anchor.index.checked_add(1) else { return false };
+        let following = Paragraph { index, ..owner.anchor };
+        if ![owner.anchor, following].into_iter().any(|paragraph| {
+            editor.caret_rect(version, crate::TextPosition { paragraph, byte: 0 })
+                .is_ok_and(|rect| rect.page_index == page)
+        }) {
+            return false;
+        }
         let Ok(value) = editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0) else { return false };
         let mut candidate = snapshot.0.clone();
         candidate.text_box = Some(selection);
@@ -180,30 +194,10 @@ impl DraftSnapshot {
         self.1.captured_text_box
     }
 
-    /// Validates the later-page evidence against the serialized draft before staging it.
+    /// Records the live selection claim. The publisher validates it against the serialized draft.
     pub fn prepare_later_text_box_selection(&mut self, page: u32, selection: DraftTextBoxSelection) {
-        self.2 = None;
-        let Some(end) = page.checked_add(1).filter(|_| page >= 2 && self.0.text_box.is_none()) else { return };
-        let mut editor = crate::open();
-        let Ok(version) = self.restore(&mut editor) else { return };
-        let owner = selection.owner();
-        let Ok(layout) = editor.page_layout(version, page..end) else { return };
-        let [rendered] = layout.pages.as_slice() else { return };
-        if rendered.index != page || !matches!(rendered.text_boxes.as_slice(), [item]
-            if item.owner == owner && item.restorable_selection)
-        {
-            return;
-        }
-        let Some(index) = owner.anchor.index.checked_add(1) else { return };
-        let following = Paragraph { index, ..owner.anchor };
-        if [owner.anchor, following].into_iter().any(|paragraph| {
-            editor.caret_rect(version, crate::TextPosition { paragraph, byte: 0 })
-                .is_ok_and(|rect| rect.page_index == page)
-        }) && editor.body_object_text(version, owner, crate::BodyObjectStory::TextBox, 0)
-            .is_ok_and(|text| selection.restore(owner, text).is_some())
-        {
-            self.2 = Some((page, selection));
-        }
+        self.2 = ((2..u32::MAX).contains(&page) && self.0.text_box.is_none())
+            .then_some((page, selection));
     }
 
     pub fn with_metadata(mut self, metadata: DraftRecoveryMetadata) -> Self {

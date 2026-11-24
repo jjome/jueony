@@ -39,11 +39,15 @@ impl AutoRecovery {
             (state.state().active_workspace()?.get() == workspace)
                 .then_some((workspace, state.state().revision()))
         });
+        Self::with_activation(location, activation)
+    }
+
+    fn with_activation(location: ProfileDirectory, activation: Option<(u64, u64)>) -> Self {
         Self { location, observed: None, published: None, sent: None, retry_after: None, activation }
     }
 
     pub(crate) fn for_another_document(&self) -> Self {
-        Self { activation: self.activation, ..Self::new(self.location.clone()) }
+        Self::with_activation(self.location.clone(), self.activation)
     }
 
     pub(crate) fn poll(

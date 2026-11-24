@@ -33,3 +33,15 @@ cargo test --offline --locked --manifest-path apps/editor-native/Cargo.toml --ta
 ## 93e5e0a6 합류 검증
 
 고정 Windows GNU 캐시로 병합한 소스를 빌드하고 `build/rhwp-wrap/paragraph-numbering-93-tests.exe --nocapture --test-threads=1 native_paragraph_numbering_dialog body_style font_menu_command win32_menu_ids_match_only_genuine_menu_commands`를 실행했다. **8건 통과, 0건 실패**. 번호 적용·해제 및 Undo의 HWP/HWPX 재열기, 기존 스타일 생성·적용·가져오기, 글꼴 메뉴, 실제 Win32 메뉴 ID 고유성을 확인했다. 책갈피는 01의 메뉴 정의 대조 범위다. 로그는 `build/rhwp-wrap/paragraph-numbering-93-win32.log`에 있다.
+
+## 8a566a23 기능 단독 인계
+
+단일 부모 후보 `4f052722748bf739593416c193a7f24da7cb0429`는 `8a566a23`에 문단 번호 포트, Win32 명령, 표적 검사와 이 증거의 초기 버전만 적용한다. 제품의 공유 `window.rs` 차이는 기존 `WM_COMMAND` 분기에 번호 호출 한 줄이다. 홀짝 배경 후보 `ed2e6a75`의 홀수 배경은 역시 `1524`를 사용한다. 번호의 `1524`를 유지하려면 04/01에서 홀수 배경 ID를 옮겨야 한다. 배경의 명령 분기는 구역 배경 처리 쪽에 있고, 번호는 문단 스타일 처리 옆에 있다.
+
+| 기준과 실행 | 결과 | 로그 |
+| --- | --- | --- |
+| 8a566a23 번호 전용 후보의 `paragraph-numbering-8a-wrapper-tests.exe numbering_rolls_back --nocapture` | 1건 통과. HWP/HWPX 바이트와 레이아웃 롤백 | `build/rhwp-wrap/paragraph-numbering-8a-wrapper.log` |
+| 93e5e0a6 기반 기존 바이너리의 `native_paragraph_numbering_dialog` | 1건 통과. HWP/HWPX 적용·해제·취소·Undo·재열기 | `build/rhwp-wrap/paragraph-numbering-93-formats-only.log` |
+| 같은 기존 바이너리의 `body_style font_menu_command` | 6건 통과. 스타일 및 글꼴 | `build/rhwp-wrap/paragraph-numbering-93-style-font-only.log` |
+
+`8a566a23`에서 전체 제품 빌드 및 Win32 재실행은 01의 공용 릴리스 `E0599` 수정 뒤에 진행한다.

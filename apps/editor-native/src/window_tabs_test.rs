@@ -2657,3 +2657,130 @@ fn cancel_next_confirmation(owner: HWND) {
     }
     assert_ne!(unsafe { SetTimer(Some(owner), CANCEL_TIMER_ID, 10, Some(cancel)) }, 0);
 }
+
+#[test]
+#[ignore = "requires a local CLI and permission to create a Win32 test desktop"]
+fn native_administrative_merged_and_single_cell_selection_is_read_only() {
+    use jueony_editor_native::{
+        CellParagraph, CellTextPosition, CellTextRange, DocumentFormat, DocumentSourceLocation,
+        Paragraph, ReplaceCellText,
+    };
+
+    on_test_desktop("AdministrativeCellSelection", |desktop| {
+        windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+        assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut c_void)) }.as_bool());
+        let cli = std::path::PathBuf::from(std::env::var_os("JUEONY_G124_CLI").expect("local jueony-doc.exe"));
+        let output = std::path::PathBuf::from(std::env::var_os("JUEONY_G124_OUTPUT").expect("new evidence directory"));
+        let fixture = std::path::PathBuf::from(std::env::var_os("JUEONY_G124_FIXTURE").expect("synthetic HWPX seed"));
+        let template = std::fs::read(&fixture).unwrap();
+        std::fs::create_dir(&output).unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let mut editor = jueony_editor_native::open();
+        let cell = |table, row, column| CellParagraph { table, row, column, paragraph: 0 };
+
+        let point = |x: f64, y: f64| {
+            let (width, height) = state.document_viewport(hwnd).unwrap();
+            let view = state.view.get().page(width, height, state.preview.borrow().sheet());
+            let scale = f64::from(dpi(hwnd)) / 96.0;
+            let x = ((f64::from(view.left) + x * f64::from(view.zoom)) * scale).round() as u16;
+            let y = ((f64::from(view.top) + y * f64::from(view.zoom)) * scale).round() as u16
+                + state.tab_height.get() as u16;
+            LPARAM(((y as isize) << 16) | x as isize)
+        };
+        let click = |point| unsafe {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(point));
+            SendMessageW(hwnd, WM_LBUTTONUP, None, Some(point));
+        };
+
+        for (format, ext, text) in [(DocumentFormat::Hwp, "hwp", "한칸🧩끝"),
+            (DocumentFormat::Hwpx, "hwpx", "다른한칸🙂끝")] {
+            let seed = editor.open_document(&template).unwrap();
+            let tables: Vec<_> = (0..12).filter_map(|index| editor.tables(seed, Paragraph { section: 0, index }).ok())
+                .flatten().collect();
+            let [many, single] = tables.as_slice() else { panic!("expected two table owners") };
+            let source = editor.replace_cell_text(ReplaceCellText {
+                version: seed, range: CellTextRange { paragraph: cell(*single, 0, 0), bytes: 0.."원래한칸".len() },
+                replacement: text,
+            }).unwrap().version;
+            let bytes = editor.encode_document(source, format).unwrap();
+            let file = output.join(format!("selection.{ext}"));
+            std::fs::write(&file, &bytes).unwrap();
+            let source = editor.open_file(file.clone()).unwrap();
+            let layout = editor.page_layout(source, 0..1).unwrap();
+            assert_eq!(layout.total_pages, 1);
+            let page = &layout.pages[0];
+            assert_eq!((page.tables.len(), page.merged_cells.len(), page.table_cells.len()), (2, 5, 3));
+            for command in ["inspect", "audit"] {
+                let reply = std::process::Command::new(&cli).arg(command).arg(&file).arg("1").output().unwrap();
+                assert!(reply.status.success(), "{ext} {command}: {}", String::from_utf8_lossy(&reply.stderr));
+                std::fs::write(output.join(format!("{ext}-{command}.json")), &reply.stdout).unwrap();
+                let json: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+                if command == "inspect" {
+                    assert_eq!(json["format"], ext);
+                    assert_eq!(json["page_count"], layout.total_pages);
+                    assert_eq!(json["pages"][0]["table_count"], page.tables.len());
+                    assert_eq!(json["pages"][0]["table_cell_count"], page.table_cells.len());
+                } else {
+                    assert_eq!(json["source_format"], ext);
+                    assert_eq!(json["source_page_count"], layout.total_pages);
+                    assert_eq!(json["projected_cell_scan_limited"], false);
+                }
+            }
+
+            state.open_document_path(hwnd, file.clone());
+            window.draw_initial_frame().unwrap();
+            let tab = state.active_document_tab().unwrap();
+            assert_eq!(state.preview.borrow().page().unwrap(), page);
+            for row in 0..5 {
+                let merged = page.merged_cells.iter().find(|c| c.row == row && c.column == 0).unwrap();
+                assert_eq!(merged.table, *many);
+                click(table_cell_pointer_for(&window, Some(*many), row, 0, true));
+                assert_eq!(state.preview.borrow().selected_merged_cell(), Some(cell(*many, row, 0)));
+                let audit = state.preview.borrow().current_cell_audit().unwrap();
+                assert_eq!(audit.0.pages, 0..1);
+                assert!(!audit.1.limited);
+                let label = format!("병합{row}");
+                let line = page.text.iter().filter(|run| {
+                    (merged.bounds.y..merged.bounds.y + merged.bounds.height).contains(&run.baseline_y)
+                        && (merged.bounds.x..merged.bounds.x + merged.bounds.width).contains(&run.bounds.x)
+                }).map(|run| run.text.as_str()).collect::<String>();
+                assert_eq!(line, label);
+            }
+            let position = |byte| CellTextPosition { paragraph: cell(*single, 0, 0), byte };
+            let start = editor.cell_caret_rect(source, position(0)).unwrap();
+            let expected = editor.cell_caret_rect(source, position(text.chars().next().unwrap().len_utf8())).unwrap();
+            click(point(start.x, start.y + start.height / 2.0));
+            let (_, selection) = state.tsf.borrow().as_ref().unwrap().staging_view();
+            assert_eq!(selection, crate::text_store::Selection::caret(0));
+            assert!(!edit_menu_enabled(hwnd, MenuCommand::SplitTableCell));
+            shortcut(state, hwnd, VK_RIGHT.0, false, false);
+            assert_eq!(state.tsf.borrow().as_ref().unwrap().staging_view().1, crate::text_store::Selection::caret(1));
+            let (visible, _) = state.tsf.borrow().as_ref().unwrap().staging_view();
+            assert_eq!(String::from_utf16(&visible).unwrap(), text);
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().paragraph,
+                DocumentSourceLocation::Cell(position(0).paragraph));
+            assert!(state.preview.borrow().selected_merged_cell().is_none());
+            assert_eq!(state.preview.borrow().active_caret_at(text.chars().next().unwrap().len_utf8()), Ok(expected));
+            command(hwnd, MenuCommand::NewTab);
+            assert_ne!(state.active_document_tab(), Some(tab));
+            assert!(state.preview.borrow().page().unwrap().table_cells.is_empty());
+            assert!(!state.preview.borrow().cell_view_active());
+            assert!(state.preview.borrow().selected_merged_cell().is_none());
+            state.cycle_document_tab(hwnd, true);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, text);
+            state.cycle_document_tab(hwnd, false);
+            command(hwnd, MenuCommand::CloseTab);
+            assert_eq!(state.active_document_tab(), Some(tab));
+            assert_eq!(std::fs::read(file).unwrap(), bytes);
+            assert!(!state.preview.borrow().has_unsaved_changes());
+            println!("{ext}: five merged clicks, one text caret, other tab isolated, CLI read-only");
+        }
+        assert_eq!(std::fs::read(fixture).unwrap(), template);
+    });
+}

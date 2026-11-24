@@ -1762,6 +1762,11 @@ impl Preview {
 
     pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
 
+    #[cfg(test)]
+    pub(crate) fn selected_merged_cell(&self) -> Option<CellParagraph> {
+        self.merged_cell.filter(|(version, _)| *version == self.version).map(|(_, cell)| cell)
+    }
+
     pub(crate) fn cell_view_overlay(&self) -> (Option<BodyCaretRect>, &[jueony_editor_native::PageRect]) {
         self.active_cell_view().map_or((None, &[]), |focus| (focus.caret, focus.block.as_slice()))
     }

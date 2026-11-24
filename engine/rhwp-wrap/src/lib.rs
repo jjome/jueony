@@ -1931,6 +1931,11 @@ impl Document {
     }
 
     /// Applies one page setup atomically to every section that needs a change.
+    /// Changes the zero-based, end-exclusive contiguous section range atomically.
+    pub fn set_section_range_page_setup(&mut self, sections: Range<usize>, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
+        self.inner.set_section_range_page_setup(sections, setup)
+    }
+
     pub fn set_all_section_page_setup(&mut self, setup: SectionPageSetup) -> Result<bool, PageSetupError> {
         self.inner.set_all_section_page_setup(setup)
     }

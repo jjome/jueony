@@ -526,6 +526,33 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn page_setup_for_section_range(
+        &self, version: DocumentVersion, active: usize, sections: &std::ops::Range<usize>,
+    ) -> Result<SectionPageSetup, DocumentError> {
+        if self.version != version || self.active_section() != active {
+            return Err(DocumentError::StaleVersion);
+        }
+        if sections.is_empty() {
+            return Err(DocumentError::InvalidRange);
+        }
+        self.editor.section_page_setup(version, sections.end - 1)?;
+        self.editor.section_page_setup(version, sections.start)
+    }
+
+    pub(crate) fn apply_section_range_page_setup(
+        &mut self, version: DocumentVersion, active: usize, sections: std::ops::Range<usize>, setup: SectionPageSetup,
+    ) -> Result<bool, DocumentError> {
+        if self.version != version || self.active_section() != active {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_range_page_setup(version, sections, setup)?;
+        if updated == version {
+            return Ok(false);
+        }
+        self.publish_page_setup(updated);
+        Ok(true)
+    }
+
     pub(crate) fn preview_section_macro(
         &self, version: DocumentVersion, section: usize, updated: SectionPageSetup,
     ) -> Result<SectionPageSetupProposal, ReplayError> {

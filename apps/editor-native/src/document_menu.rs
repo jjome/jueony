@@ -153,6 +153,7 @@ pub(crate) enum MenuCommand {
     CenterHeader = 1584,
     CenterFooter = 1585,
     WorkspaceChatPane = 1586,
+    SectionRangePageSetup = 1587,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -190,6 +191,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::SaveAs, w!("새 이름으로 저장\tCtrl+Shift+S")),
         (MenuCommand::PageSetup, w!("용지 설정")),
         (MenuCommand::AllSectionsPageSetup, w!("전체 구역 용지 설정...")),
+        (MenuCommand::SectionRangePageSetup, w!("선택 구역 범위 용지 설정...")),
         (MenuCommand::SectionPageBorderPolicy, w!("현재 구역 쪽 테두리 범위...")),
         (MenuCommand::SectionLineNumbers, w!("본문 줄 번호 (HWPX)...")),
         (MenuCommand::SectionDefaultTabs, w!("구역 기본 탭 간격")),

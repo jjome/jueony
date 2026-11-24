@@ -951,6 +951,14 @@ impl Jueony {
         self.host.set_all_section_page_setup(version, setup)
     }
 
+    pub fn set_section_range_page_setup(
+        &mut self,
+        version: DocumentVersion,
+        sections: Range<usize>, setup: SectionPageSetup,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_section_range_page_setup(version, sections, setup)
+    }
+
     /// Returns actual engine geometry for a valid body position at the current version.
     pub fn caret_rect(&self, version: DocumentVersion, at: TextPosition) -> Result<BodyCaretRect, DocumentError> {
         self.host.caret_rect(version, at)

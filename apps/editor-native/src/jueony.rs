@@ -1050,6 +1050,41 @@ impl Jueony {
         self.host.preview_table_formulas(version, request)
     }
 
+    /// Compare a forward, one-page formula plan with its current cell text without editing.
+    pub(crate) fn compare_table_formula_plan(
+        &self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
+    ) -> Result<Vec<TableFormulaComparison>, DocumentError> {
+        let first = request.first;
+        if request.through.0 < first.row || request.through.1 < first.column {
+            return Err(DocumentError::InvalidRange);
+        }
+        let expressions = self.preview_table_formulas(version, request)?;
+        let layout = self.page_layout(version, 0..1)?;
+        let page = layout.pages.first().filter(|_| layout.total_pages == 1).ok_or(DocumentError::Unsupported)?;
+        if page.merged_cells.iter().any(|region| region.table == first.table) {
+            return Err(DocumentError::Unsupported);
+        }
+        let vertical = request.through.0 > first.row;
+        expressions.into_iter().enumerate().map(|(offset, expression)| {
+            let offset = u16::try_from(offset).map_err(|_| DocumentError::InvalidRange)?;
+            let target = CellParagraph {
+                row: first.row + if vertical { offset } else { 0 },
+                column: first.column + if vertical { 0 } else { offset },
+                ..first
+            };
+            if !page.table_cells.iter().any(|region| (region.table, region.row, region.column)
+                == (target.table, target.row, target.column))
+            {
+                return Err(DocumentError::Unsupported);
+            }
+            let stored = self.cell_paragraph(version, target)?.to_owned();
+            let calculated = self.preview_table_calculation(
+                version, target, &expression, request.precision, request.group_thousands,
+            )?;
+            Ok(TableFormulaComparison { target, expression, stored, calculated })
+        }).collect()
+    }
+
     /// Resolve a template for each selected cell and store the formulas in one versioned edit.
     pub fn fill_table_formulas(
         &mut self, version: DocumentVersion, request: crate::model::TableFormulaFill<'_>,
@@ -1605,3 +1640,15 @@ impl Jueony {
         self.host.close_document(version)
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TableFormulaComparison {
+    pub(crate) target: CellParagraph,
+    pub(crate) expression: String,
+    pub(crate) stored: String,
+    pub(crate) calculated: String,
+}
+
+#[cfg(all(test, windows))]
+#[path = "n009_formula_read_test.rs"]
+mod n009_formula_read_test;

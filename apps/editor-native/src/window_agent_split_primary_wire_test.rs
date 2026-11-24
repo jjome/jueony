@@ -137,8 +137,8 @@ fn native_openai_split_primary_release_menu() {
                     assert_eq!(REVIEW_ACTION.take().is_none(), visible);
                     if visible {
                         let [_, previous, after] = OBSERVED.take().unwrap();
-                        assert!(previous.contains("1행 1열"));
-                        assert!(after.contains("주 셀"));
+                        assert_eq!(previous, "1쪽 · 1행 1열\r\n가로 병합 셀");
+                        assert_eq!(after, "1쪽 · 1행 1열\r\n기존 격자로 분할 · 주 셀에 문단 유지");
                     } else {
                         assert_eq!(state.preview.borrow().notice(), Some(AgentEditError::ChangedContext.to_string().as_str()));
                     }

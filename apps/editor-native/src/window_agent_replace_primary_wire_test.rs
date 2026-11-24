@@ -74,9 +74,10 @@ fn native_openai_replace_primary_release_menu() {
                     continue;
                 }
                 set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+                let replacement = if scenario == "decline" { "첫\u{202E}ABC🙂" } else { "첫" };
                 let reply = json!({"status":"completed","output":[{
                     "type":"function_call","status":"completed","call_id":"call_replace_release","name":TOOL,
-                    "arguments":json!({"slot":0,"replacement":"첫"}).to_string()
+                    "arguments":json!({"slot":0,"replacement":replacement}).to_string()
                 }]}).to_string();
                 let (port, wire, server) = openai_server(reply.into_bytes(), false);
                 OPENAI_WIRE.set(Some(port));
@@ -95,7 +96,10 @@ fn native_openai_replace_primary_release_menu() {
                 unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); let _ = KillTimer(Some(owner), review); }
                 assert!(REVIEW_ACTION.take().is_none());
                 let [_, old, new] = OBSERVED.take().unwrap();
-                assert!(old.ends_with("\r\n둘") && new.ends_with("\r\n첫"));
+                let location = "1쪽 · 1행 1열 · 병합 주 셀 2번째 문단 · UTF-8 0–3";
+                assert_eq!(old, format!("{location}\r\n둘"));
+                let expected = if scenario == "decline" { "첫\\u{202E}ABC🙂" } else { "첫" };
+                assert_eq!(new, format!("{location}\r\n{expected}"));
                 let mut msg = MSG::default();
                 let queued = unsafe { PeekMessageW(&mut msg, Some(owner), AGENT_APPLY_MESSAGE, AGENT_APPLY_MESSAGE, PM_REMOVE) }.as_bool();
                 assert_eq!(queued, scenario == "apply");

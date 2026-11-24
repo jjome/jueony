@@ -185,6 +185,7 @@ fn excel_same_values_keep_the_selected_sheet_cell_through_approval() {
         std::fs::rename(&file, &parked).unwrap();
         std::fs::write(&file, &original).unwrap();
         assert!(original_view.open(&mut store).unwrap_err().contains("바뀌었습니다"));
+        assert!(reference.bind_original(&mut store, &citation).err().unwrap().contains("바뀌었습니다"));
         std::fs::remove_file(&file).unwrap();
         std::fs::rename(parked, &file).unwrap();
         assert_eq!(original_view.open(&mut store).unwrap(), query);
@@ -337,6 +338,14 @@ fn excel_original_button_displays_the_selected_sheet_and_cell() {
         set_text(window, QUERY, "CITE-48000")?;
         search.handle(window, SEARCH, 0)?;
         send(window, MATCHES, LB_SETCURSEL, Some(WPARAM(2)), None)?;
+        let before_selection = file.with_extension("before-selection");
+        std::fs::rename(&file, &before_selection).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        search.handle(window, MATCHES, LBN_SELCHANGE)?;
+        assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+        assert!(!unsafe { IsWindowEnabled(control(window, CHOOSE)?) }.as_bool());
+        std::fs::remove_file(&file).unwrap();
+        std::fs::rename(before_selection, &file).unwrap();
         search.handle(window, MATCHES, LBN_SELCHANGE)?;
         assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
         search.handle(window, OPEN_ORIGINAL, 0)?;

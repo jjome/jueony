@@ -35,7 +35,21 @@ impl LinkedOriginal {
         store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
         path: FolderRelativePath, digest: [u8; 32], location: DocumentSourceLocation,
     ) -> io::Result<Self> {
-        let (file, bytes) = LinkedFileSnapshot::bind(store, workspace, revision, folder, path.clone(), digest)?;
+        Self::bind_source(store, workspace, revision, folder, path, digest, None, location)
+    }
+
+    pub fn bind_identified(
+        store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
+        path: FolderRelativePath, digest: [u8; 32], identity: LinkedFileIdentity, location: DocumentSourceLocation,
+    ) -> io::Result<Self> {
+        Self::bind_source(store, workspace, revision, folder, path, digest, Some(identity), location)
+    }
+
+    fn bind_source(
+        store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
+        path: FolderRelativePath, digest: [u8; 32], identity: Option<LinkedFileIdentity>, location: DocumentSourceLocation,
+    ) -> io::Result<Self> {
+        let (file, bytes) = LinkedFileSnapshot::bind(store, workspace, revision, folder, path.clone(), digest, identity)?;
         let extension = path.as_path().extension().and_then(|name| name.to_str());
         let format = match extension.map(str::to_ascii_lowercase).as_deref() {
             Some("hwp") if bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") => DocumentFormat::Hwp,
@@ -55,13 +69,13 @@ impl LinkedOriginal {
 impl LinkedFileSnapshot {
     pub(crate) fn bind(
         store: &mut WorkspaceStore, workspace: WorkspaceId, revision: u64, folder: FolderId,
-        path: FolderRelativePath, digest: [u8; 32],
+        path: FolderRelativePath, digest: [u8; 32], expected_identity: Option<LinkedFileIdentity>,
     ) -> io::Result<(Self, Vec<u8>)> {
         let profile = store.directory().to_owned();
         check_scope(store, &profile, workspace, revision)?;
         let (bytes, identity) = store.read_linked_original_snapshot(workspace, folder, &path).map_err(io::Error::other)?;
         check_scope(store, &profile, workspace, revision)?;
-        if <[u8; 32]>::from(Sha256::digest(&bytes)) != digest {
+        if expected_identity.is_some_and(|expected| expected != identity) || <[u8; 32]>::from(Sha256::digest(&bytes)) != digest {
             return Err(changed_source());
         }
         Ok((Self { profile, workspace, revision, folder, path, identity, digest }, bytes))

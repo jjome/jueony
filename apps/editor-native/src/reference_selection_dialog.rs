@@ -6,7 +6,7 @@ use jueony_editor_native::{
     pdf_reference::PopplerPdfExtractor,
     temporary_references::{ExcelCitation, ExcelOriginal, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError},
-    workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
+    workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFileIdentity, LinkedFolderError, LinkedOriginal, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
 
@@ -105,7 +105,7 @@ pub(crate) fn select_workspace_citation(
     owner: HWND,
     store: &mut WorkspaceStore,
     pdf: Option<&PopplerPdfExtractor>,
-    load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<Vec<u8>, LinkedFolderError>,
+    load_file: impl Fn(&WorkspaceStore, WorkspaceId, FolderId, &FolderRelativePath) -> Result<(Vec<u8>, LinkedFileIdentity), LinkedFolderError>,
     pick_file: impl FnOnce(HWND) -> Result<Option<PathBuf>, Box<dyn std::error::Error>>,
 ) -> Result<Option<SelectedReference>, ReferenceSelectionDialogError> {
     use ReferenceSelectionDialogError::*;
@@ -1033,7 +1033,7 @@ mod original_preview_tests {
             }
             let sources = RefCell::new(native::NativeSources::new(&store.borrow(), workspace, revision, folder, vec![relative]).unwrap());
             let reader = |store: &WorkspaceStore, workspace, folder, path: &FolderRelativePath|
-                store.read_linked_document(workspace, folder, path);
+                store.read_linked_original_snapshot(workspace, folder, path);
             let find = |query: &str, question| {
                 let hits = sources.borrow_mut().search(&mut store.borrow_mut(), &reader, query, question)?;
                 Ok((hits.citations.into_iter().map(|hit| (citation_location(&hit), SearchCitation::Native(hit))).collect(), false, 0))
@@ -1072,6 +1072,14 @@ mod original_preview_tests {
                 search.handle(window, MATCHES, LBN_SELCHANGE)?;
                 assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
                 std::fs::write(&path, &bytes).unwrap();
+                let before_selection = path.with_extension("before-selection");
+                std::fs::rename(&path, &before_selection).unwrap();
+                std::fs::write(&path, &bytes).unwrap();
+                search.handle(window, MATCHES, LBN_SELCHANGE)?;
+                assert!(!unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
+                assert!(!unsafe { IsWindowEnabled(control(window, CHOOSE)?) }.as_bool());
+                std::fs::remove_file(&path).unwrap();
+                std::fs::rename(before_selection, &path).unwrap();
                 search.handle(window, MATCHES, LBN_SELCHANGE)?;
                 assert!(unsafe { IsWindowEnabled(control(window, OPEN_ORIGINAL)?) }.as_bool());
                 search.handle(window, OPEN_ORIGINAL, 0)?;

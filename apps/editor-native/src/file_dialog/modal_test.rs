@@ -40,6 +40,7 @@ thread_local! {
     pub(crate) static VIEW_BACKUP_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static TEMPORARY_REFERENCE_REQUEST: Cell<Option<(PathBuf, bool)>> = const { Cell::new(None) };
     pub(crate) static DOCUMENT_SAVE_FORMAT_REQUEST: Cell<Option<(DocumentFormat, DocumentFormat)>> = const { Cell::new(None) };
+    pub(crate) static REENTER_SAVE_COMMAND: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
 #[cfg(feature = "native-isolated-desktop-tests")]
@@ -205,15 +206,23 @@ impl IFileDialogEvents_Impl for Driver_Impl {
             return Ok(());
         }
         let dialog = source.ok()?;
-        if self.cancel {
-            return unsafe { dialog.Close(HRESULT::from_win32(ERROR_CANCELLED.0)) };
-        }
         let native: IOleWindow = dialog.cast()?;
         let hwnd = unsafe { native.GetWindow()? };
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
         if process != std::process::id() || unsafe { GetWindow(hwnd, GW_OWNER)? } != self.owner {
             return Err(Error::new(E_FAIL, "unexpected modal window owner"));
+        }
+        #[cfg(feature = "native-isolated-desktop-tests")]
+        if let Some(command) = REENTER_SAVE_COMMAND.take() {
+            unsafe {
+                windows::Win32::UI::WindowsAndMessaging::SendMessageW(
+                    self.owner, WM_COMMAND, Some(WPARAM(command)), None,
+                );
+            }
+        }
+        if self.cancel {
+            return unsafe { dialog.Close(HRESULT::from_win32(ERROR_CANCELLED.0)) };
         }
         let button = unsafe { GetDlgItem(Some(hwnd), IDOK.0)? };
         // The Shell performs its usual selection validation and invokes OnFileOk.

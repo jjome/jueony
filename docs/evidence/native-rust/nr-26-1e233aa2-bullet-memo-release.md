@@ -14,6 +14,10 @@
 
 ## 재현
 
+기본 기능의 정규 Windows Cargo 릴리스가 종료 코드 0으로 통과했다. 이전 `69bee461`의 의존성 캐시를 독립 출력 폴더에 복사했고, 고정 엔진·래퍼·앱은 이 기준에서 컴파일했다. 편집기·CLI·업무 실행 파일이 생성됐으며 편집기에 경고 18개가 있었다. `build/task17/release-1e233aa2/release-results.json`은 세 실행 파일의 해시를 포함한다. 결과 SHA-256은 `c686a99cdfb6026eefec87f3e71c39c05e65527bae7ea0f9fe0a17a3920ff0f6`, 빌드 로그 SHA-256은 `0d475f28f08156598853d6f010d4a64d07eed12cb37186f64d83a2a2fc219818`이다. 이 문서의 릴리스와 두 Win32 검사가 작업 17의 마지막 고정 검수 범위다.
+
+## 실행 명령
+
 `$tools`, `$rustToolchain`, `$mingwBin`은 기존 고정 도구 경로다. [오프라인 도구와 엔진 준비](nr-26-release-checkpoint-probe.md)
 
 ```powershell

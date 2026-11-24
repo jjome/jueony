@@ -642,6 +642,119 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes synthetic G127 verification artifacts; set JUEONY_G127_OUTPUT"]
+    fn native_g127_sources_and_memory_sheets() {
+        use crate::print_workflow::{PageOrder, PageParity, subset_pages};
+        use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition, open};
+        use jueony_editor_native::PageOrientation as SourceOrientation;
+        use std::{fs, path::PathBuf};
+
+        let out = PathBuf::from(std::env::var_os("JUEONY_G127_OUTPUT").unwrap());
+        fs::create_dir(&out).unwrap();
+        for (stock, width, height, orientation, paper) in [
+            ("a4-portrait", 59528, 84186, SourceOrientation::Portrait, (794, 1123)),
+            ("a4-landscape", 59528, 84186, SourceOrientation::Landscape, (1123, 794)),
+            ("letter-portrait", 61200, 79200, SourceOrientation::Portrait, (816, 1056)),
+            ("letter-landscape", 61200, 79200, SourceOrientation::Landscape, (1056, 816)),
+        ] {
+            let mut editor = open();
+            let blank = editor.create_document().unwrap();
+            let mut setup = editor.section_page_setup(blank, 0).unwrap();
+            setup.paper_width = PageLength(width);
+            setup.paper_height = PageLength(height);
+            setup.orientation = orientation;
+            let expected_margins = setup.margins;
+            let mut version = editor.set_section_page_setup(blank, 0, setup).unwrap();
+            let mut at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+            for page in 1..=5 {
+                let line = format!("G127 PAGE {page} {}", "X".repeat(page * 4));
+                let edit = editor.paste_body(version, at, at, &line).unwrap();
+                version = edit.version;
+                at = edit.caret;
+                if page < 5 {
+                    let next = editor.insert_page_break(version, at).unwrap();
+                    version = next.version;
+                    at = next.caret;
+                }
+            }
+            assert_eq!(editor.page_layout(version, 0..5).unwrap().total_pages, 5);
+            for (ext, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+                let source = out.join(format!("{stock}.{ext}"));
+                let original = editor.encode_document(version, format).unwrap();
+                fs::write(&source, &original).unwrap();
+                let reopened = editor.open_file(source.clone()).unwrap();
+                assert_eq!(editor.section_page_setup(reopened, 0).unwrap().margins, expected_margins);
+                let output = out.join(format!("{stock}-{ext}.pdf"));
+                editor.export_new_pdf(reopened, 0..5, output.clone()).unwrap();
+                editor.export_new_pdf(reopened, 2..4, out.join(format!("{stock}-{ext}-preview.pdf"))).unwrap();
+                let pdf = fs::read(output).unwrap();
+                let caps = PrinterCaps {
+                    dpi_x: 96, dpi_y: 96, paper_width: paper.0, paper_height: paper.1,
+                    offset_x: 24, offset_y: 32,
+                    printable_width: paper.0 - 24 - 47, printable_height: paper.1 - 32 - 53,
+                };
+                for (parity, expected) in [(PageParity::Odd, &[4, 2, 0][..]), (PageParity::Even, &[3, 1][..])] {
+                    let order = subset_pages(0..5, PageOrder { parity, reverse: true }).unwrap();
+                    assert_eq!(order, expected);
+                    for mode in [NUpMode::Two, NUpMode::Four] {
+                        let layout = SheetLayout::new(caps, PrintScale::Fit, mode).unwrap();
+                        let slots = mode.pages_per_sheet() as usize;
+                        let mut sequence = PageSequence::new(order.iter().copied(), mode);
+                        let mut side = None;
+                        let mut printed = Vec::new();
+                        let mut sheets = 0;
+                        render_page_sequence(&pdf, order.iter().copied(), 96, |page| {
+                            let step = sequence.position(page.index).unwrap();
+                            assert_eq!(page.index, order[sheets * slots + step.slot]);
+                            if step.slot == 0 { side = Some(MemoryDc::with_dimensions(paper.0, paper.1)); }
+                            let dc = side.as_ref().unwrap();
+                            let rect = layout.placement(caps, &page, step.slot).unwrap();
+                            draw_raster(dc.dc, &RasterView::new(&page).unwrap(), rect, caps).unwrap();
+                            printed.push(rect);
+                            if step.ends_sheet {
+                                assert!(unsafe { GdiFlush() }.as_bool());
+                                for (slot, rect) in printed.iter().enumerate() {
+                                    assert!(rect.x >= 0 && rect.y >= 0 && !rect.clipped);
+                                    assert!(rect.x + rect.width <= caps.printable_width);
+                                    assert!(rect.y + rect.height <= caps.printable_height);
+                                    assert!(has_ink(dc, *rect), "{stock} {ext}: occupied slot {slot}");
+                                    if slot > 0 {
+                                        let prior = printed[slot - 1];
+                                        assert!(rect.y > prior.y || (rect.y == prior.y && rect.x > prior.x));
+                                    }
+                                }
+                                for slot in printed.len()..slots {
+                                    assert!(!has_ink(dc, layout.placement(caps, &page, slot).unwrap()));
+                                }
+                                assert!(!has_ink(dc, Placement { x: caps.printable_width, y: 0,
+                                    width: paper.0 - caps.printable_width, height: paper.1, clipped: false }));
+                                assert!(!has_ink(dc, Placement { x: 0, y: caps.printable_height,
+                                    width: caps.printable_width, height: paper.1 - caps.printable_height, clipped: false }));
+                                sheets += 1;
+                                printed.clear();
+                                side.take();
+                            }
+                            sequence.advance();
+                            ControlFlow::Continue(())
+                        }).unwrap();
+                        assert!(sequence.is_complete());
+                        assert_eq!(sheets, order.len().div_ceil(slots));
+                        println!("{stock} {ext}: offsets {order:?}, {slots}-up, {sheets} sheets, {} blank slots",
+                            sheets * slots - order.len());
+                    }
+                }
+                assert_eq!(fs::read(source).unwrap(), original);
+            }
+        }
+    }
+
+    fn has_ink(dc: &MemoryDc, rect: Placement) -> bool {
+        (rect.y..rect.y + rect.height).any(|y| {
+            (rect.x..rect.x + rect.width).any(|x| dc.color(x as usize, y as usize).iter().any(|&c| c < 224))
+        })
+    }
+
+    #[test]
     fn invalid_pdf_offset_stops_before_any_raster_reaches_the_sink() {
         let pdf = imposition_fixture();
         let mut consumed = 0;

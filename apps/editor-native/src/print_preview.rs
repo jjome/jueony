@@ -540,13 +540,35 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop"]
     fn owned_preview_navigates_a_real_two_page_pdf() {
         if env::var_os(CHILD).is_some() {
-            exercise_modal();
+            if env::var_os("JUEONY_G127_PREVIEW_DIR").is_some() {
+                use std::ffi::c_void;
+                use windows::Win32::Foundation::HANDLE;
+                windows::core::link!("user32.dll" "system" fn CreateDesktopW(name: PCWSTR, device: PCWSTR,
+                    mode: *const c_void, flags: u32, access: u32, attrs: *const c_void) -> HANDLE);
+                windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+                let name = format!("Jueony-G127-{}", std::process::id()).encode_utf16().chain([0]).collect::<Vec<_>>();
+                let desktop = unsafe { CreateDesktopW(PCWSTR(name.as_ptr()), PCWSTR::null(),
+                    std::ptr::null(), 0, 0x0087, std::ptr::null()) };
+                assert!(!desktop.is_invalid());
+                assert!(unsafe { SetThreadDesktop(desktop) }.as_bool());
+                // Keep the handle until child exit, when WinRT can no longer hold desktop references.
+                let root = std::path::PathBuf::from(env::var_os("JUEONY_G127_PREVIEW_DIR").unwrap());
+                for stock in ["a4-portrait", "a4-landscape", "letter-portrait", "letter-landscape"] {
+                    for format in ["hwp", "hwpx"] {
+                        let pdf = std::fs::read(root.join(format!("{stock}-{format}-preview.pdf"))).unwrap();
+                        exercise_modal(pdf, false);
+                        println!("{stock} {format}: actual preview painted 1-, 2-, and 4-up");
+                    }
+                }
+            } else {
+                exercise_modal(synthetic_pdf(), true);
+            }
             return;
         }
         let mut child = TestChild(Command::new(env::current_exe().unwrap())
             .args(["--exact", UI_TEST, "--ignored", "--nocapture"])
             .env(CHILD, "1").spawn().unwrap());
-        let deadline = Instant::now() + Duration::from_secs(25);
+        let deadline = Instant::now() + Duration::from_secs(50);
         loop {
             if let Some(status) = child.0.try_wait().unwrap() {
                 assert!(status.success(), "the print preview child failed: {status}");
@@ -557,18 +579,18 @@ mod tests {
         }
     }
 
-    fn exercise_modal() {
+    fn exercise_modal(pdf: Vec<u8>, color_fixture: bool) {
         let owner = Owner(unsafe {
             CreateWindowExW(WINDOW_EX_STYLE::default(), w!("STATIC"), w!("Print preview test owner"),
                 WS_OVERLAPPEDWINDOW, 0, 0, 160, 100, None, None, None, None)
         }.unwrap());
-        let driver = Driver { phase: Cell::new(0), failure: Cell::new(None), start: Instant::now() };
+        let driver = Driver { phase: Cell::new(0), failure: Cell::new(None), start: Instant::now(), color_fixture };
         assert!(matches!(show_print_preview(owner.0, Vec::new(), 3..3), Err(PrintPreviewError::InvalidRange)));
         unsafe {
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, (&raw const driver) as isize);
             assert_ne!(SetTimer(Some(owner.0), DRIVER_TIMER, 25, Some(drive_modal)), 0);
         }
-        let result = show_print_preview(owner.0, synthetic_pdf(), 2..4);
+        let result = show_print_preview(owner.0, pdf, 2..4);
         unsafe {
             let _ = KillTimer(Some(owner.0), DRIVER_TIMER);
             SetWindowLongPtrW(owner.0, GWLP_USERDATA, 0);
@@ -583,6 +605,7 @@ mod tests {
         phase: Cell<u8>,
         failure: Cell<Option<&'static str>>,
         start: Instant,
+        color_fixture: bool,
     }
 
     unsafe extern "system" fn drive_modal(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -641,8 +664,16 @@ mod tests {
         if matches!(phase, 3 | 4) {
             let bitmap = state.bitmap.borrow();
             let Some(displayed) = bitmap.as_ref() else { return Err("missing imposed sheet") };
-            if !displayed.rasters.iter().map(center_color).eq([[0, 0, 255], [255, 0, 0]]) {
+            if driver.color_fixture && !displayed.rasters.iter().map(center_color).eq([[0, 0, 255], [255, 0, 0]]) {
                 return Err("the source pages did not retain order and color on the imposed sheet");
+            }
+            if !driver.color_fixture {
+                let [first, second] = displayed.rasters.as_slice() else { return Err("missing source pages") };
+                let ink = |page: &PrintRasterPage| page.bgrx.chunks_exact(4).filter(|pixel| pixel[0] < 128).count();
+                let (first_ink, second_ink) = (ink(first), ink(second));
+                if (first.index, second.index) != (0, 1) || first_ink == 0 || first_ink >= second_ink {
+                    return Err("the two source labels did not retain their order on the imposed sheet");
+                }
             }
         }
         driver.phase.set(phase + 1);

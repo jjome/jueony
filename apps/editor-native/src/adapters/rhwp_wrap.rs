@@ -740,6 +740,10 @@ impl DocumentEngine for RhwpWrap {
             .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
     }
 
+    fn join_table_with_next(&self, document: &mut Document, front: TableAddress, rear: TableAddress) -> Result<(), DocumentError> {
+        document.join_table_with_next(engine_table(front), engine_table(rear)).map_err(edit_error)
+    }
+
     fn split_table_at_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableAddress, DocumentError> {
         document.split_table_at_row(engine_table(table), row).map(app_table).map_err(edit_error)
     }

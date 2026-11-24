@@ -118,3 +118,50 @@ fn exact_hwpx_table_split_is_one_domain_history_entry() {
     let redone = editor.redo(undone).unwrap();
     assert_eq!(editor.encode_document(redone, DocumentFormat::Hwpx).unwrap(), bytes);
 }
+
+#[test]
+fn compatible_hwpx_pair_joins_as_one_history_entry_and_reopens() {
+    use jueony_editor_native::PageLength;
+
+    let bytes = include_bytes!("fixtures/a048-exact-split.hwpx");
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("original.hwpx");
+    let copy = scratch.path().join("joined.hwpx");
+    std::fs::write(&source, bytes).unwrap();
+    let mut editor = open();
+    let original = editor.open_file(source.clone()).unwrap();
+    let front = first_cell(&editor, original).table;
+    let (split, rear) = editor.split_table_at_row(original, front, 1).unwrap();
+    let gap = Paragraph { index: front.anchor.index + 1, ..front.anchor };
+    let adjacent = Paragraph { index: rear.anchor.index + 1, ..rear.anchor };
+    assert_eq!(editor.paragraph(split, gap), Ok(""));
+    assert_eq!(editor.paragraph(split, adjacent), Ok("인접 본문"));
+    assert_eq!(editor.page_layout(split, 0..1).unwrap().pages[0].tables.len(), 2);
+    let split_bytes = editor.encode_document(split, DocumentFormat::Hwpx).unwrap();
+    assert_eq!(editor.join_table_with_next(original, front, rear), Err(DocumentError::StaleVersion));
+    assert_eq!(editor.join_table_with_next(split, front, front), Err(DocumentError::InvalidRange));
+    assert_eq!(editor.encode_document(split, DocumentFormat::Hwpx).unwrap(), split_bytes);
+
+    let mut incompatible = open();
+    let mismatch = incompatible.open_document(&split_bytes).unwrap();
+    let cell = CellParagraph { table: rear, row: 0, column: 0, paragraph: 0 };
+    let (width, height) = incompatible.table_cell_size(mismatch, cell).unwrap();
+    let changed = incompatible.set_table_cell_size(mismatch, cell, (PageLength(width.0 - 500), height)).unwrap();
+    let changed_bytes = incompatible.encode_document(changed, DocumentFormat::Hwpx).unwrap();
+    assert_eq!(incompatible.join_table_with_next(changed, front, rear), Err(DocumentError::Unsupported));
+    assert_eq!(incompatible.encode_document(changed, DocumentFormat::Hwpx).unwrap(), changed_bytes);
+
+    let joined = editor.join_table_with_next(split, front, rear).unwrap();
+    assert_eq!(joined.revision, split.revision + 1);
+    editor.save_new_file(joined, copy.clone()).unwrap();
+    assert_eq!(std::fs::read(source).unwrap(), bytes.as_slice());
+    let mut reader = open();
+    let saved = reader.open_file(copy).unwrap();
+    let merged = first_cell(&reader, saved);
+    assert_eq!(merged.table, front);
+    assert_eq!(reader.cell_paragraph(saved, CellParagraph { row: 1, ..merged }), Ok("뒤🦀"));
+    assert_eq!(reader.paragraph(saved, gap), Ok("인접 본문"));
+    assert_eq!(reader.page_layout(saved, 0..1).unwrap().pages[0].tables.len(), 1);
+    let undone = editor.undo(joined).unwrap();
+    assert_eq!(editor.encode_document(undone, DocumentFormat::Hwpx).unwrap(), split_bytes);
+}

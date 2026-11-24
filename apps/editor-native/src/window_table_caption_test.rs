@@ -1588,62 +1588,110 @@ fn textbox_view_restart_probe() {
 const DRAFT_BOX_ROOT: &str = "JUEONY_G091_SYNTHETIC_ROOT";
 const DRAFT_BOX_PROBE: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_restart_probe";
 const DRAFT_BOX_TEXT: &str = "새😀글";
+const DRAFT_BOX_BODY: &str = "미저장 본문 ";
 
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
-    on_caption_desktop("draft_text_box_roundtrips_only_the_verified_dirty_selection", || {
+    let root = tempfile::tempdir().unwrap();
+    for (_, ext, _) in text_box_fixtures() {
+        let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", DRAFT_BOX_WRITER, "--nocapture"])
+            .env(DRAFT_BOX_ROOT, root.path()).env("JUEONY_G091_FORMAT", ext)
+            .env(DESKTOP_TEST_CHILD, "1")
+            .spawn().unwrap();
+        let ready = root.path().join(ext).join("ready");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(35);
+        let published = loop {
+            if let Some(status) = writer.try_wait().unwrap() {
+                panic!("Rectangle writer exited before interruption: {status}");
+            }
+            if std::fs::read(&ready).ok().as_deref() == Some(&writer.id().to_le_bytes()) {
+                break true;
+            }
+            if std::time::Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        writer.kill().unwrap();
+        assert!(!writer.wait().unwrap().success());
+        assert!(published, "Rectangle writer did not finish publication");
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", DRAFT_BOX_PROBE, "--nocapture"])
+        .env(DRAFT_BOX_ROOT, root.path()).output().unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success() && stdout.contains("1 passed"),
+        "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+}
+
+const DRAFT_BOX_WRITER: &str = "window::window_tabs_test::window_table_caption_test::draft_text_box_crash_writer";
+
+#[test]
+fn draft_text_box_crash_writer() {
+    if std::env::var_os(DRAFT_BOX_ROOT).is_none() { return; }
+    on_caption_desktop(DRAFT_BOX_WRITER, || {
         use jueony_editor_native::DraftRecovery;
         use jueony_editor_native::workspaces::WorkspaceCommand;
-        let root = tempfile::tempdir().unwrap();
-        for (_, ext, bytes) in text_box_fixtures() {
-            let profile_root = root.path().join(ext);
-            std::fs::create_dir(&profile_root).unwrap();
-            let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
-            let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
-            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
-            workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글상자 복구 업무" }).unwrap();
-            let location = profile.scope_recovery().unwrap();
-            let window = Window::create().unwrap();
-            let hwnd = window.hwnd;
-            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
-            window.draw_initial_frame().unwrap();
-            let source = profile_root.join(format!("source.{ext}"));
-            std::fs::write(&source, bytes).unwrap();
-            window.state.open_document_path(hwnd, source.clone());
-            let owner = select_text_box_for_view(&window);
-            let range = if ext == "hwp" { (3, 0) } else { (1, 1) };
-            let observed = crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
-                assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
-            });
-            assert_eq!(observed, range);
-            let preview = window.state.preview.borrow();
-            let selection = preview.selected_text_box_for_edit().unwrap();
-            assert_eq!(selection.owner(), owner);
-            assert_eq!(selection.original, DRAFT_BOX_TEXT);
-            let dirty = preview.dirty_version().unwrap();
-            let snapshot = preview.recovery_snapshot(dirty).unwrap();
-            assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
-            drop(preview);
-            let store = DraftRecovery::open(&location.ensure().unwrap()).unwrap();
-            window.state.start_recovery_timer(hwnd, location);
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-            let id = loop {
-                unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
-                if let Some(id) = store.drafts().unwrap().into_iter().next() { break id; }
-                assert!(std::time::Instant::now() < deadline, "dirty textbox was not published");
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            };
-            assert_eq!(store.read(&id).unwrap().unwrap().text_box_selection(), snapshot.text_box_selection());
-            assert_eq!(std::fs::read(source).unwrap(), bytes);
-            drop(window);
-            clear_quit();
+        let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
+        let requested = std::env::var("JUEONY_G091_FORMAT").unwrap();
+        let (_, ext, bytes) = text_box_fixtures().into_iter()
+            .find(|(_, ext, _)| *ext == requested).unwrap();
+        let profile_root = root.join(ext);
+        std::fs::create_dir(&profile_root).unwrap();
+        let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
+        let mut workspaces = WorkspaceStore::open(&profile.with_area(ProfileArea::Workspaces).ensure().unwrap()).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
+        workspaces.apply(WorkspaceCommand::CreateWorkspace { name: "글상자 복구 업무" }).unwrap();
+        let location = profile.scope_recovery().unwrap();
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+        window.draw_initial_frame().unwrap();
+        let source = profile_root.join(format!("source.{ext}"));
+        std::fs::write(&source, bytes).unwrap();
+        window.state.open_document_path(hwnd, source.clone());
+        {
+            let mut preview = window.state.preview.borrow_mut();
+            preview.replace_all_search_matches("지", "미저장 본문");
+            assert!(preview.has_unsaved_changes());
         }
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", DRAFT_BOX_PROBE, "--nocapture"])
-            .env(DRAFT_BOX_ROOT, root.path()).output().unwrap();
-        let stdout = String::from_utf8_lossy(&result.stdout);
-        assert!(result.status.success() && stdout.contains("1 passed"),
-            "{stdout} {}", String::from_utf8_lossy(&result.stderr));
+        let owner = select_text_box_for_view(&window);
+        let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
+        let observed = crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
+            assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
+        });
+        assert_eq!(observed, range);
+        let preview = window.state.preview.borrow();
+        let selection = preview.selected_text_box_for_edit().unwrap();
+        assert_eq!(selection.owner(), owner);
+        assert_eq!(selection.original, DRAFT_BOX_TEXT);
+        let dirty = preview.dirty_version().unwrap();
+        let snapshot = preview.recovery_snapshot(dirty).unwrap();
+        assert_eq!(snapshot.text_box_selection().unwrap().owner(), owner);
+        drop(preview);
+        let location_path = location.ensure().unwrap();
+        let store = DraftRecovery::open(&location_path).unwrap();
+        window.state.start_recovery_timer(hwnd, location);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        let id = loop {
+            unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(RECOVERY_TIMER)), None) };
+            if let Some(id) = store.drafts().unwrap().into_iter().next() { break id; }
+            assert!(std::time::Instant::now() < deadline, "dirty textbox was not published");
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        };
+        let stored = store.read(&id).unwrap().unwrap();
+        assert_eq!(stored.text_box_selection(), snapshot.text_box_selection());
+        let metadata = stored.metadata().unwrap();
+        assert_eq!(metadata.workspace_id, Some(workspaces.state().active_workspace().unwrap().get()));
+        assert_eq!(metadata.display_name, format!("source.{ext}"));
+        assert!(metadata.dirty && metadata.captured_at_ms > 0);
+        assert_eq!(std::fs::read(source).unwrap(), bytes);
+        let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "snapshot")).unwrap();
+        assert_eq!(&std::fs::read(entry).unwrap()[8..10], &3_u16.to_le_bytes());
+        std::fs::write(profile_root.join("ready"), std::process::id().to_le_bytes()).unwrap();
+        loop { std::thread::park(); }
     });
 }
 
@@ -1687,10 +1735,13 @@ fn draft_text_box_restart_probe() {
             let selection = state.preview.borrow().selected_text_box_for_edit().unwrap();
             assert_eq!(selection.owner(), owner);
             assert_eq!(selection.original, DRAFT_BOX_TEXT);
-            let range = if ext == "hwp" { (3, 0) } else { (1, 1) };
+            let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
             unsafe { let _ = SetFocus(Some(hwnd)); }
             assert_eq!(textbox_p_range(&window, None, false), range);
             assert_eq!(unsafe { GetFocus() }, hwnd);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().notice(), Some("이동할 편집 이력이 없습니다."));
+            assert_eq!(textbox_p_range(&window, None, false), range);
 
             let source = profile_root.join(format!("source.{ext}"));
             state.open_document_path(hwnd, source.clone());
@@ -1700,6 +1751,7 @@ fn draft_text_box_restart_probe() {
 
             let mut editor = jueony_editor_native::open();
             let version = snapshot.restore(&mut editor).unwrap();
+            assert!(editor.find_body_text(version, DRAFT_BOX_BODY.trim()).unwrap().ranges.len() == 1);
             let wrong = BodyObjectAddress { control: owner.control + 1, ..owner };
             let wrong_range = DraftTextBoxSelection::capture(wrong, DRAFT_BOX_TEXT, (0, 0)).unwrap();
             let other = DraftSnapshot::capture(&editor, version, format).unwrap().with_text_box_selection(Some(wrong_range));
@@ -1729,8 +1781,39 @@ fn draft_text_box_restart_probe() {
             assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
             assert!(state.preview.borrow().selected_rectangle().is_none());
             assert_eq!(store.drafts().unwrap(), [id]);
+            let rotated = editor.open_document(&rotated_text_box_fixture()).unwrap();
+            let draft = DraftSnapshot::capture(&editor, rotated, format).unwrap()
+                .with_text_box_selection(DraftTextBoxSelection::capture(owner, "가😀다", (0, 3)));
+            let rotated_id = foreign_store.publish(None, &draft).unwrap();
+            let rotated = foreign_store.read(&rotated_id).unwrap().unwrap();
+            assert!(rotated.text_box_selection().is_some());
+            state.preview.borrow_mut().restore_untitled(&rotated).unwrap();
+            assert!(state.preview.borrow().has_unsaved_changes());
+            assert!(state.preview.borrow().selected_text_box_for_edit().is_err());
+            assert!(state.preview.borrow().selected_rectangle().is_none());
             drop(window);
             clear_quit();
         }
     });
+}
+
+fn rotated_text_box_fixture() -> Vec<u8> {
+    use std::io::{Cursor, Read, Write};
+    let fixture = include_bytes!("../tests/fixtures/object-stories.hwpx");
+    let mut input = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
+    let mut output = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for index in 0..input.len() {
+        let mut entry = input.by_index(index).unwrap();
+        if entry.name() == "Contents/section0.xml" {
+            let mut xml = String::new();
+            entry.read_to_string(&mut xml).unwrap();
+            assert_eq!(xml.matches("<hp:rotationInfo angle=\"0\"").count(), 1);
+            let xml = xml.replace("<hp:rotationInfo angle=\"0\"", "<hp:rotationInfo angle=\"15\"");
+            output.start_file(entry.name(), zip::write::SimpleFileOptions::default()).unwrap();
+            output.write_all(xml.as_bytes()).unwrap();
+        } else {
+            output.raw_copy_file(entry).unwrap();
+        }
+    }
+    output.finish().unwrap().into_inner()
 }

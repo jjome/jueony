@@ -33,6 +33,27 @@ fn startup_backup_round_trip_preserves_workspace_document_and_failed_imports() {
     let invalid_v1 = br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"panes":[]}"#;
     assert!(matches!(view.import_startup_view(&current, invalid_v1), Err(ViewPreferencesError::CorruptSnapshot)));
     assert_eq!(fs::read(&view.target).unwrap(), opening);
+    let mut oversized = portable.clone();
+    oversized.resize(MAX_BYTES as usize + 1, b' ');
+    assert!(matches!(view.import_startup_view(&current, &oversized), Err(ViewPreferencesError::TooLarge)));
+    for invalid in [
+        br#"{"format":"jueony-startup-view","version":1,"version":1,"view":{"mode":"fit_page"}}"#.as_slice(),
+        br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"percent","percent":175,"percent":100}}"#,
+        br#"{"format":"another-backup","version":1,"view":{"mode":"fit_page"}}"#,
+        br#"{"format":"jueony-startup-view","version":1,"view":{"mode":"fit_page"},"credential":"synthetic"}"#,
+        opening.as_slice(),
+    ] {
+        assert!(matches!(view.import_startup_view(&current, invalid), Err(ViewPreferencesError::CorruptSnapshot)));
+        assert_eq!(fs::read(&view.target).unwrap(), opening);
+    }
+    let writer = lock_writers(&view.lock).unwrap();
+    assert!(matches!(view.import_startup_view(&current, &portable), Err(ViewPreferencesError::Busy)));
+    assert_eq!(fs::read(&view.target).unwrap(), opening);
+    drop(writer);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&portable).unwrap(),
+        serde_json::json!({"format":"jueony-startup-view","version":1,"view":{"mode":"percent","percent":175}})
+    );
 
     let workspace_file = target.path().join("workspaces.json");
     let workspace_bytes = fs::read(&workspace_file).unwrap();

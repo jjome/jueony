@@ -66,7 +66,8 @@ impl WindowState {
         }
         self.run_edit_key(hwnd, |preview| {
             match preview.apply_calculation(target, &approval.formula, approval.format, &approval.value) {
-                Ok(()) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
+                Ok(true) => preview.show_notice("계산 결과를 셀에 입력했습니다."),
+                Ok(false) => preview.show_notice("셀의 기존 값과 계산 결과가 같습니다."),
                 Err(DocumentError::StaleVersion) => preview.show_notice("선택이 바뀌었습니다. 다시 계산하세요."),
                 Err(_) => preview.show_notice("계산 결과를 적용할 수 없습니다."),
             }
@@ -93,6 +94,7 @@ mod tests {
         Format { precision: TablePrecision, grouped: bool, expected: &'static str },
         FormulaApply,
         FormulaCancel,
+        CalculationUnchanged,
         CalculationOverflow,
         FormulaOverflow,
     }
@@ -334,7 +336,7 @@ mod tests {
         };
         match mode {
             Mode::Apply | Mode::Format { .. } => {
-                apply.unwrap();
+                assert_eq!(apply, Ok(true));
                 assert_eq!(current.revision, original.revision + 1);
                 preview.restore_history(false);
                 assert_eq!(preview.text_snapshot().unwrap().text, "old");
@@ -408,6 +410,24 @@ mod tests {
                     assert_eq!(preview.page_with_version().unwrap().0, before);
                     assert!(std::fs::read(&path).unwrap() == bytes);
                 }
+                click_table_cell(&window, 0, 2, false);
+                for unit in "3.00".encode_utf16() {
+                    assert!(state.preview.borrow_mut().committed_unit(unit));
+                }
+                let current = || state.preview.borrow().page_with_version().unwrap().0;
+                let previous = current();
+                DRIVER.with(|driver| driver.replace(Some(Driver {
+                    preview: &state.preview, mode: Mode::CalculationUnchanged, cancel: false, attempts: 0, observed: false,
+                })));
+                assert_ne!(unsafe { SetTimer(Some(owner), 223, 25, Some(drive)) }, 0);
+                unsafe { SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::CalculateTableCell as usize)), None) };
+                let _ = unsafe { KillTimer(Some(owner), 223) };
+                assert!(DRIVER.with(|driver| driver.borrow_mut().take().is_some_and(|driver| driver.observed)));
+                assert_eq!(state.preview.borrow().notice(), Some("셀의 기존 값과 계산 결과가 같습니다."));
+                assert_eq!(current(), previous);
+                state.preview.borrow_mut().restore_history(false);
+                assert_eq!(state.preview.borrow().text_snapshot().unwrap().text, "3.0");
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
             }
         });
     }
@@ -445,6 +465,17 @@ mod tests {
         let (mode, cancel) = DRIVER.with(|driver| {
             driver.borrow().as_ref().map_or((None, true), |driver| (Some(driver.mode), driver.cancel))
         });
+        if matches!(mode, Some(Mode::CalculationUnchanged)) {
+            let observed = set(w!("=3")) && {
+                press(dialog::PREVIEW.into());
+                label().is_some_and(|text| text == "결과  3.00")
+            };
+            DRIVER.with(|driver| {
+                if let Some(driver) = driver.borrow_mut().as_mut() { driver.observed = observed; }
+            });
+            press(if observed { IDOK.0 } else { IDCANCEL.0 } as usize);
+            return;
+        }
         if matches!(mode, Some(Mode::CalculationOverflow | Mode::FormulaOverflow)) {
             let (expression, error) = match mode {
                 Some(Mode::CalculationOverflow) => (w!("=SUM(A1:A3)"), "수식과 참조 셀을 확인하세요."),

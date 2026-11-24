@@ -2485,6 +2485,7 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
                 let has_text = |value| state.preview.borrow().page().unwrap().text.iter().any(|run| run.text == value);
                 let before = revision();
                 answer_fill_dialog(hwnd, menu, title, IDNO.0);
+                assert_eq!(state.preview.borrow().notice(), Some("셀 채우기를 취소했습니다."));
                 assert_eq!(revision(), before);
                 assert!(!has_text(expected));
                 answer_fill_dialog(hwnd, menu, title, IDYES.0);
@@ -2496,12 +2497,27 @@ fn native_table_fill_modals_cancel_and_apply_in_both_formats() {
                 assert!(has_text(expected));
 
                 state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-                let reopened = editor.open_document(&std::fs::read(output).unwrap()).unwrap();
+                let filled = std::fs::read(output).unwrap();
+                let reopened = editor.open_document(&filled).unwrap();
                 let table = editor.tables(reopened, anchor).unwrap()[0];
                 for (row, value) in [(0, expected), (1, "보존")] {
                     let cell = CellParagraph { table, row, column: 2, paragraph: 0 };
                     assert_eq!(editor.cell_paragraph(reopened, cell).unwrap(), value);
                 }
+                let repeat = scratch.path().join(format!("{menu:?}-repeat.{ext}"));
+                std::fs::write(&repeat, &filled).unwrap();
+                state.open_document_path(hwnd, repeat.clone());
+                click_table_cell(&window, 0, 0, false);
+                for key in [VK_F5, VK_RIGHT, VK_RIGHT] {
+                    shortcut(state, hwnd, key.0, false, false);
+                }
+                let before = revision();
+                answer_fill_dialog(hwnd, menu, title, IDYES.0);
+                assert_eq!(state.preview.borrow().notice(), Some("채울 값이 기존 셀 값과 같습니다."));
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(revision(), before);
+                assert!(has_text(expected));
+                assert_eq!(std::fs::read(repeat).unwrap(), filled);
                 assert_eq!(std::fs::read(input).unwrap(), original);
             }
         }

@@ -11,7 +11,7 @@ impl WindowState {
             hwnd, "용지 적용 구역 범위", "첫 구역, 끝 구역 (문서 순서, 1부터 시작)", &format!("{section}, {section}"),
         ) {
             Ok(Some(value)) => value,
-            Ok(None) => return,
+            Ok(None) => return self.set_notice(hwnd, "구역 용지 설정을 취소했습니다."),
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let Some(sections) = parse_range(&input) else {
@@ -24,7 +24,7 @@ impl WindowState {
         let title = format!("{}–{} 구역 용지 설정", sections.start + 1, sections.end);
         let updated = match crate::page_setup_dialog::edit_page_setup_with_title(hwnd, initial, &title) {
             Ok(Some(updated)) => updated,
-            Ok(None) => return,
+            Ok(None) => return self.set_notice(hwnd, "구역 용지 설정을 취소했습니다."),
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let applied = self.preview.borrow_mut().apply_section_range_page_setup(version, active, sections, updated);
@@ -34,7 +34,7 @@ impl WindowState {
                 self.view.set(View::fit());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => {}
+            Ok(false) => self.set_notice(hwnd, "구역 용지 설정이 변경되지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "선택 범위에 용지 설정을 적용할 수 없습니다. 변경할 구역은 단순한 한 단이어야 합니다."),
         }
     }
@@ -46,7 +46,7 @@ impl WindowState {
         };
         let updated = match crate::page_setup_dialog::edit_page_setup_with_title(hwnd, original, "전체 구역 용지 설정") {
             Ok(Some(updated)) => updated,
-            Ok(None) => return,
+            Ok(None) => return self.set_notice(hwnd, "구역 용지 설정을 취소했습니다."),
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let applied = self.preview.borrow_mut().apply_all_section_page_setup(version, section, updated);
@@ -56,7 +56,7 @@ impl WindowState {
                 self.view.set(View::fit());
                 self.refresh_file_view(hwnd);
             }
-            Ok(false) => {}
+            Ok(false) => self.set_notice(hwnd, "구역 용지 설정이 변경되지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "전체 구역에 용지 설정을 적용할 수 없습니다."),
         }
     }
@@ -121,6 +121,13 @@ mod tests {
             assert_ne!(unsafe { SetTimer(Some(hwnd), 0x351, 30, Some(cancel)) }, 0);
             command(MenuCommand::AllSectionsPageSetup);
             assert!(window.state.preview.borrow().is_current_version(version));
+            assert_eq!(window.state.preview.borrow().notice(), Some("구역 용지 설정을 취소했습니다."));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 0x353, 30, Some(accept_unchanged)) }, 0);
+            command(MenuCommand::AllSectionsPageSetup);
+            assert_eq!(window.state.preview.borrow().notice(), Some("구역 용지 설정이 변경되지 않았습니다."));
+            command(MenuCommand::Undo);
+            assert!(window.state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(&source).unwrap(), bytes);
             assert_ne!(unsafe {
                 SetTimer(Some(hwnd), 0x352, 30, Some(crate::page_setup_dialog::apply_landscape_in_test))
             }, 0);
@@ -192,9 +199,17 @@ mod tests {
                 window.state.sync_active_tsf(&mut preview);
                 preview.current_page_setup().unwrap()
             };
-            for (value, next) in [(None, None), (Some("4, 2"), None), (Some("2, 5"), None), (Some("2, 3"), Some(false))] {
+            for (value, next, verdict) in [
+                (None, None, "구역 용지 설정을 취소했습니다."),
+                (Some("4, 2"), None, "첫 구역과 끝 구역을 쉼표로 나누어 오름차순으로 입력하세요."),
+                (Some("2, 5"), None, "현재 문서에 있는 구역 범위를 지정하세요."),
+                (Some("2, 3"), Some(false), "구역 용지 설정을 취소했습니다."),
+            ] {
                 run_range_dialog(hwnd, value, next);
+                assert_eq!(window.state.preview.borrow().notice(), Some(verdict));
+                command(MenuCommand::Undo);
                 assert!(window.state.preview.borrow().is_current_version(version));
+                assert_eq!(std::fs::read(&source).unwrap(), original);
             }
             run_range_dialog(hwnd, Some("2, 3"), Some(true));
             let (edited, section, current) = window.state.preview.borrow().current_page_setup().unwrap();
@@ -224,6 +239,25 @@ mod tests {
             assert!(window.state.print_job.borrow().is_none());
             assert_eq!(editor.section_page_setup(restored, 2), Ok(setup));
             assert_eq!(std::fs::read(source).unwrap(), original);
+            drop(preview);
+
+            let mut complex = rhwp_wrap::open_document(&original).unwrap();
+            complex.set_section_columns(1, 2, rhwp_wrap::PageLength(1200)).unwrap();
+            let protected = complex.encode(format).unwrap();
+            let complex_path = scratch.path().join(format!("two-columns.{suffix}"));
+            std::fs::write(&complex_path, &protected).unwrap();
+            let version = {
+                let mut preview = window.state.preview.borrow_mut();
+                preview.open_file(complex_path.clone()).unwrap();
+                window.state.sync_active_tsf(&mut preview);
+                preview.current_page_setup().unwrap().0
+            };
+            run_range_dialog(hwnd, Some("2, 3"), Some(true));
+            assert_eq!(window.state.preview.borrow().notice(),
+                Some("선택 범위에 용지 설정을 적용할 수 없습니다. 변경할 구역은 단순한 한 단이어야 합니다."));
+            command(MenuCommand::Undo);
+            assert!(window.state.preview.borrow().is_current_version(version));
+            assert_eq!(std::fs::read(complex_path).unwrap(), protected);
         }
     }
 
@@ -265,6 +299,16 @@ mod tests {
             unsafe {
                 let _ = KillTimer(Some(owner), timer);
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), None);
+            }
+        }
+    }
+
+    unsafe extern "system" fn accept_unchanged(owner: HWND, _: u32, timer: usize, _: u32) {
+        let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+        if dialog != owner {
+            unsafe {
+                let _ = KillTimer(Some(owner), timer);
+                SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             }
         }
     }

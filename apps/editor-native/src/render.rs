@@ -350,6 +350,18 @@ impl Surface {
                     None::<&ID2D1StrokeStyle>,
                 );
                 self.target.PushAxisAlignedClip(&paper, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                if let Some(rectangle) = document_page.and_then(|document| document.basic_rectangle) {
+                    let bounds = document_rect(rectangle.bounds, &page);
+                    if let Some([r, g, b]) = rectangle.fill {
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.FillRectangle(&bounds, &self.paper);
+                    }
+                    if let Some(([r, g, b], width)) = rectangle.stroke {
+                        self.paper.SetColor(&rgb(r, g, b));
+                        self.target.DrawRectangle(&bounds, &self.paper, width as f32 * page.zoom, None::<&ID2D1StrokeStyle>);
+                    }
+                    self.paper.SetColor(&rgb(255, 255, 255));
+                }
                 for picture in pictures {
                     picture.draw(&self.target);
                 }

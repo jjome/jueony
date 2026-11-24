@@ -1,6 +1,6 @@
 use ::rhwp::model::{
     control::Control, paragraph::Paragraph, raw_provenance::{record_digest, section_model_digest},
-    shape::ShapeObject,
+    shape::{ShapeObject, TextWrap}, style::FillType,
 };
 use ::rhwp::renderer::render_tree::{EquationNode, RectangleNode, RenderNode, RenderNodeType};
 use ::rhwp::DocumentCore;
@@ -10,9 +10,96 @@ use super::preservation::{
     character_shapes, copy_section_model, document_resource_state, other_section_state, raw_section_can_rebuild,
 };
 use super::{body_paragraph, has_unmapped_annotations, intersect_rects, page_rect, replacement_source, EngineDocument};
-use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageEquation, PageLength, PageTextBox, Rect};
+use crate::{BodyObject, BodyObjectAddress, BodyObjectKind, BodyParagraph, EditDocumentError, PageBasicRectangle, PageEquation, PageLength, PageTextBox, Rect};
 
 const TABLE_CAPTION_CELL: usize = 65_534;
+
+pub(super) fn preview_basic_rectangle(core: &DocumentCore, root: &RenderNode, page: Rect) -> Option<PageBasicRectangle> {
+    let RenderNodeType::Page(info) = &root.node_type else { return None };
+    let mut bodies = root.children.iter().filter(|node| matches!(node.node_type, RenderNodeType::Body { .. }));
+    let body = bodies.next()?;
+    let RenderNodeType::Body { clip_rect } = body.node_type else { return None };
+    if bodies.next().is_some() || !body.visible || body.editor_only {
+        return None;
+    }
+    let mut candidates = Vec::new();
+    body_rectangles(body, &mut candidates);
+    candidates.extend(root.children.iter().filter(|node| {
+        node.visible && !node.editor_only && matches!(node.node_type, RenderNodeType::Rectangle(_))
+            && node.layer.is_some_and(|layer| !layer.master_page)
+    }));
+    let [node] = candidates.as_slice() else { return None };
+    let RenderNodeType::Rectangle(rect) = &node.node_type else { return None };
+    let anchor = BodyParagraph { section: rect.section_index?, paragraph: rect.para_index? };
+    let control = rect.control_index?;
+    if anchor.section != info.section_index || !node.children.is_empty() || rect.transform.has_transform()
+        || rect.corner_radius != 0.0 || rect.cell_index.is_some() || rect.cell_para_index.is_some()
+        || rect.outer_table_control_index.is_some()
+    {
+        return None;
+    }
+    let Control::Shape(shape) = body_paragraph(core, anchor)?.controls.get(control)? else { return None };
+    let ShapeObject::Rectangle(source) = shape.as_ref() else { return None };
+    let drawing = &source.drawing;
+    let component = &drawing.shape_attr;
+    if component.group_level != 0 || component.rotation_angle != 0 || component.horz_flip || component.vert_flip
+        || component.render_sx != 1.0 || component.render_sy != 1.0
+        || [component.render_tx, component.render_ty, component.render_b, component.render_c] != [0.0; 4]
+        || drawing.text_box.is_some() || drawing.caption.is_some()
+        || !matches!(source.common.text_wrap, TextWrap::Square | TextWrap::TopAndBottom)
+        || !matches!(drawing.fill.fill_type, FillType::None | FillType::Solid)
+        || drawing.fill.gradient.is_some() || drawing.fill.image.is_some()
+        || drawing.border_line.outline_style != 0 || drawing.border_line.attr & (0xfff << 10) != 0
+        || drawing.border_line.attr & 0x3f > 1
+        || rect.style.stroke_color.is_some_and(|color| color >> 24 != 0)
+        || rect.gradient.is_some() || rect.style.pattern.is_some() || rect.style.shadow.is_some()
+        || rect.style.opacity != 1.0
+    {
+        return None;
+    }
+    let fill = rect.style.fill_color.map(super::page_background::rgb);
+    let stroke = rect.style.stroke_color.map(|color| (super::page_background::rgb(color), rect.style.stroke_width));
+    if fill.is_none() && stroke.is_none() {
+        return None;
+    }
+    let pad = stroke.map_or(0.0, |(_, width)| width / 2.0);
+    let bounds = page_rect(node.bbox);
+    let ink = Rect { x: bounds.x - pad, y: bounds.y - pad, width: bounds.width + 2.0 * pad, height: bounds.height + 2.0 * pad };
+    let clip = intersect_rects(page_rect(clip_rect.unwrap_or(body.bbox)), page)?;
+    if ![ink.x, ink.y, ink.width, ink.height].into_iter().all(f64::is_finite)
+        || bounds.width <= 0.0 || bounds.height <= 0.0
+        || ink.x < clip.x || ink.y < clip.y || ink.x + ink.width > clip.x + clip.width
+        || ink.y + ink.height > clip.y + clip.height || overlaps_rectangle(root, node.id, ink)
+    {
+        return None;
+    }
+    Some(PageBasicRectangle { owner: BodyObjectAddress { anchor, control }, bounds, fill, stroke })
+}
+
+fn body_rectangles<'a>(node: &'a RenderNode, candidates: &mut Vec<&'a RenderNode>) {
+    if !node.visible || node.editor_only {
+        return;
+    }
+    match node.node_type {
+        RenderNodeType::Body { .. } | RenderNodeType::Column(_) | RenderNodeType::TextLine(_) =>
+            node.children.iter().for_each(|child| body_rectangles(child, candidates)),
+        RenderNodeType::Rectangle(_) => candidates.push(node),
+        _ => {}
+    }
+}
+
+fn overlaps_rectangle(node: &RenderNode, owner_node: u32, ink: Rect) -> bool {
+    if !node.visible || node.editor_only || node.id == owner_node {
+        return false;
+    }
+    match node.node_type {
+        RenderNodeType::PageBackground(_) => false,
+        RenderNodeType::Page(_) | RenderNodeType::Body { .. } | RenderNodeType::Column(_) | RenderNodeType::TextLine(_) =>
+            node.children.iter().any(|child| overlaps_rectangle(child, owner_node, ink)),
+        _ => intersect_rects(page_rect(node.bbox), ink).is_some()
+            || node.children.iter().any(|child| overlaps_rectangle(child, owner_node, ink)),
+    }
+}
 
 pub(super) fn preview_text_box(
     core: &DocumentCore, node: &RenderNode, rectangle: &RectangleNode, clip: Rect,

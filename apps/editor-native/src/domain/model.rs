@@ -445,6 +445,16 @@ pub struct DocumentPage {
     pub pictures: Vec<PagePicture>,
     pub equations: Vec<PageEquation>,
     pub text_boxes: Vec<PageTextBox>,
+    /// Paint data only. Selection must also validate the active page, owner, and viewport.
+    pub basic_rectangle: Option<PageBasicRectangle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageBasicRectangle {
+    pub owner: BodyObjectAddress,
+    pub bounds: PageRect,
+    pub fill: Option<[u8; 3]>,
+    pub stroke: Option<([u8; 3], f64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

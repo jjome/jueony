@@ -7,11 +7,13 @@ impl WindowState {
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "HWPX의 가로쓰기 한 단 일반 본문에서 줄 번호를 설정하세요.");
         };
+        let tab = self.active_document_tab();
         let current = captured.2;
         let value = format!("{}, {}, {}, {}, {}", u8::from(current.enabled), current.restart as u8,
             current.start, current.interval, current.distance);
+        let label = format!("{}구역 · 표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 주기, 거리(HWPUNIT)", captured.1 + 1);
         let input = match crate::story_dialog::edit_single_line(
-            hwnd, "본문 줄 번호 (HWPX)", "표시(0/1), 재시작(쪽=1/구역=2), 시작 번호, 표시 주기, 거리(HWPUNIT)", &value,
+            hwnd, "본문 줄 번호 (HWPX)", &label, &value,
         ) {
             Ok(Some(input)) => input,
             Ok(None) => return,
@@ -20,6 +22,9 @@ impl WindowState {
         let Some(settings) = parse_settings(&input) else {
             return self.set_notice(hwnd, "표시, 다시 시작 방식, 시작 번호, 표시 주기, 거리를 쉼표로 구분해 입력하세요.");
         };
+        if self.active_document_tab() != tab {
+            return self.set_notice(hwnd, "확인한 문서 탭이 바뀌어 줄 번호를 적용하지 않았습니다.");
+        }
         let applied = self.preview.borrow_mut().apply_section_line_numbers(captured, settings);
         match applied {
             Ok(true) => {
@@ -27,6 +32,7 @@ impl WindowState {
                 self.refresh_file_view(hwnd);
             }
             Ok(false) => {}
+            Err(jueony_editor_native::DocumentError::StaleVersion) => self.set_notice(hwnd, "확인한 구역이나 문서가 바뀌어 줄 번호를 적용하지 않았습니다."),
             Err(_) => self.set_notice(hwnd, "현재 구역에 적용할 수 없습니다. 시작 번호와 표시 주기는 1 이상, 거리는 왼쪽 여백 미만으로 지정하세요."),
         }
     }
@@ -72,21 +78,56 @@ mod tests {
 
     fn exercise() {
         let window = Window::create().unwrap();
-        let fixture = include_bytes!("../tests/fixtures/section-default-tabs.hwpx");
+        use rhwp_wrap::{BodyParagraph, DocumentEdit, NewDocument, TextPosition, TextRange};
+
+        let mut fixture = rhwp_wrap::new_document(NewDocument::default()).unwrap();
+        let paragraph = BodyParagraph { section: 0, paragraph: 0 };
+        fixture.apply(DocumentEdit::ReplaceText {
+            range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫째둘째",
+        }).unwrap();
+        fixture.insert_section_break(TextPosition { paragraph, byte: "첫째".len() }).unwrap();
+        let hwp = fixture.encode(rhwp_wrap::DocumentFormat::Hwp).unwrap();
+        let hwpx = fixture.encode(rhwp_wrap::DocumentFormat::Hwpx).unwrap();
+        let mut editor = jueony_editor_native::open();
+        let format = jueony_editor_native::DocumentFormat::Hwpx;
+        let base = editor.open_document(&hwpx).unwrap();
+        let neighbor = SectionLineNumbers { enabled: true, start: 11, distance: 450, ..Default::default() };
+        let seeded = editor.set_section_line_numbers(base, 1, neighbor).unwrap();
+        let fixture = editor.encode_document(seeded, format).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         let path = scratch.path().join("source.hwpx");
-        std::fs::write(&path, fixture).unwrap();
+        let hwp_path = scratch.path().join("source.hwp");
+        std::fs::write(&hwp_path, &hwp).unwrap();
+        window.state.preview.borrow_mut().open_file(hwp_path.clone()).unwrap();
+        let hwp_version = window.state.preview.borrow().text_snapshot().unwrap().version;
+        assert!(window.state.preview.borrow().current_section_line_numbers().is_err());
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::SectionLineNumbers as usize)), None) };
+        assert!(window.state.preview.borrow().is_current_version(hwp_version));
+        assert_eq!(std::fs::read(&hwp_path).unwrap(), hwp);
+        let hwp_copy = scratch.path().join("copy.hwp");
+        window.state.preview.borrow_mut().save_new_file(hwp_copy.clone()).unwrap();
+        let reopened_hwp = editor.open_file(hwp_copy).unwrap();
+        let original_hwp = editor.open_file(hwp_path).unwrap();
+        assert_eq!(editor.page_layout(reopened_hwp, 0..2), editor.page_layout(original_hwp, 0..2));
+        assert_eq!(editor.section_line_numbers(reopened_hwp, 0), Err(jueony_editor_native::DocumentError::Unsupported));
+        std::fs::write(&path, &fixture).unwrap();
         {
             let mut preview = window.state.preview.borrow_mut();
             preview.open_file(path.clone()).unwrap();
             window.state.sync_active_tsf(&mut preview);
         }
         let captured = window.state.preview.borrow().current_section_line_numbers().unwrap();
-        let answer = |input| answer_dialog(window.hwnd, input);
+        let answer = |input| answer_dialog(window.hwnd, input, false);
         answer(None);
         assert_eq!(window.state.preview.borrow().current_section_line_numbers(), Ok(captured));
         answer(Some("1, 2, 7, 0, 500"));
         assert_eq!(window.state.preview.borrow().current_section_line_numbers(), Ok(captured));
+        answer_dialog(window.hwnd, Some("1, 2, 7, 1, 500"), true);
+        let revised = window.state.preview.borrow().current_section_line_numbers().unwrap();
+        assert_eq!(revised.0.revision, captured.0.revision + 1);
+        assert_eq!(revised.2, captured.2);
+        unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
+        let captured = window.state.preview.borrow().current_section_line_numbers().unwrap();
         answer(Some("1, 2, 7, 1, 500"));
         let actual = window.state.preview.borrow().current_section_line_numbers().unwrap();
         assert_eq!(actual.0.revision, captured.0.revision + 1);
@@ -94,17 +135,19 @@ mod tests {
         assert_eq!(actual.2.start, 7);
         let output = scratch.path().join("updated.hwpx");
         window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
-        let mut editor = jueony_editor_native::open();
         let reopened = editor.open_file(output).unwrap();
         assert_eq!(editor.section_line_numbers(reopened, actual.1), Ok(actual.2));
+        assert_eq!(editor.section_line_numbers(reopened, 1), Ok(neighbor));
+        assert_eq!(editor.encode_document(reopened, jueony_editor_native::DocumentFormat::Hwp),
+            Err(jueony_editor_native::DocumentError::ContentLoss));
         assert_eq!(std::fs::read(path).unwrap(), fixture);
         unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None) };
         assert_eq!(window.state.preview.borrow().current_section_line_numbers().unwrap().2, captured.2);
     }
 
-    fn answer_dialog(owner: HWND, input: Option<&'static str>) {
+    fn answer_dialog(owner: HWND, input: Option<&'static str>, edit_before_confirming: bool) {
         thread_local! {
-            static RESPONSE: Cell<Option<Option<&'static str>>> = const { Cell::new(None) };
+            static RESPONSE: Cell<Option<(Option<&'static str>, bool)>> = const { Cell::new(None) };
         }
 
         unsafe extern "system" fn respond(owner: HWND, _: u32, timer: usize, _: u32) {
@@ -113,7 +156,11 @@ mod tests {
                 return;
             }
             RESPONSE.with(|response| {
-                let Some(input) = response.take() else { return };
+                let Some((input, edit_before_confirming)) = response.take() else { return };
+                if edit_before_confirming {
+                    let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                    state.preview.borrow_mut().committed_unit('x' as u16);
+                }
                 let button = input.map(|input| {
                     let text: Vec<_> = input.encode_utf16().chain([0]).collect();
                     unsafe { SetDlgItemTextW(dialog, 610, PCWSTR(text.as_ptr())) }
@@ -126,7 +173,7 @@ mod tests {
             });
         }
 
-        RESPONSE.set(Some(input));
+        RESPONSE.set(Some((input, edit_before_confirming)));
         assert_ne!(unsafe { SetTimer(Some(owner), 0x358, 30, Some(respond)) }, 0);
         unsafe {
             SendMessageW(owner, WM_COMMAND, Some(WPARAM(MenuCommand::SectionLineNumbers as usize)), None);

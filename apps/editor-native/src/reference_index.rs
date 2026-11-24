@@ -1,3 +1,6 @@
+#[path = "reference_question.rs"]
+mod question;
+
 use crate::workspaces::WorkspaceId;
 use crate::{DocumentError, DocumentSourceLocation, DocumentVersion, Jueony};
 use std::collections::{BTreeMap, HashSet};

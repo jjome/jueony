@@ -103,6 +103,17 @@ impl Host {
         self.editing.paragraph_style_declarations(self.current_document(version)?)
     }
 
+    pub(crate) fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.editing.character_style_declarations(self.current_document(version)?)
+    }
+
+    pub(crate) fn apply_character_style(
+        &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.apply_character_style(document, version, selection, style)
+    }
+
     pub(crate) fn create_paragraph_style(
         &mut self, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -287,6 +298,17 @@ impl Host {
     ) -> Result<EditReceipt, DocumentError> {
         let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
         self.editing.split_paragraph(doc, version, at)
+    }
+
+    pub(crate) fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.editing.check_body_format_source(self.current_document(version)?, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.copy_body_format(doc, version, source, start, end)
     }
 
     pub(crate) fn join_paragraphs(

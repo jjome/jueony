@@ -12,11 +12,9 @@ use std::time::Instant;
 use jueony_editor_native::{BodyCaretRect, DocumentError, DocumentPage, DocumentVersion, FileError, HeaderFooterKind, ParagraphAlignment, SectionPageSetup, TableColumnSide, TableDateStep, TextPosition};
 use jueony_editor_native::model_runtime::{AnthropicMessages, ApiKey, GeminiGenerateContent, HyperClovaChatCompletions, ModelReferenceData, ModelSelection, ProviderId};
 use jueony_editor_native::note_editing::BodyNoteKind;
-use jueony_editor_native::reference_transfer::ReferenceTransferReview;
 use jueony_editor_native::macro_store::MacroStore;
 use jueony_editor_native::view_preferences::{ViewPreferences, ViewPreferencesStore};
 use jueony_editor_native::workspaces::{WorkspaceId, WorkspaceStore};
-use sha2::{Digest, Sha256};
 use windows::Win32::Foundation::{
     E_FAIL, ERROR_ACCESS_DENIED, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
@@ -68,6 +66,8 @@ mod window_table_pagination;
 mod window_table_cell_size;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_format_copy.rs"]
+mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_body_indent_test.rs"]
 mod window_body_indent_test;
@@ -150,7 +150,7 @@ use crate::{
     recovery_manager::show_recovery_manager,
     recovery_prompt::{RecoveryPromptError, startup_draft},
     reference_review_dialog::{confirm_excel_reference_transfer, confirm_pdf_reference_transfer, confirm_reference_transfer, confirm_word_reference_transfer},
-    reference_selection_dialog::{SelectedReference, SelectedWorkspaceCitation, select_workspace_citation},
+    reference_selection_dialog::{SelectedReference, select_workspace_citation},
     render::{DrawnCaret, Frame, Renderer, TextCaret},
     selection::Direction,
     story_dialog::edit_story_text,
@@ -704,12 +704,15 @@ impl WindowState {
             MenuCommand::Undo => self.run_edit_key(hwnd, |preview| preview.restore_history(false)),
             MenuCommand::Redo => self.run_edit_key(hwnd, |preview| preview.restore_history(true)),
             MenuCommand::Cut => self.run_clipboard(hwnd, ClipboardCommand::Cut),
+            MenuCommand::CaptureBodyFormat => self.capture_body_format(hwnd),
+            MenuCommand::ApplyBodyFormat => self.confirm_body_format(hwnd),
             MenuCommand::Copy => self.run_clipboard(hwnd, ClipboardCommand::Copy),
             MenuCommand::Paste => self.run_clipboard(hwnd, ClipboardCommand::Paste),
             MenuCommand::Bold => self.run_character_format(hwnd, CharacterCommand::Bold),
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
             MenuCommand::ExportParagraphStyle => self.export_body_style(hwnd),
@@ -1579,7 +1582,9 @@ impl WindowState {
         }
         if !control && self.cell_view_active() {
             if let Some((dx, dy)) = cell_view_arrow(key) {
-                self.run_edit_key(hwnd, |preview| preview.move_cell_view(dx, dy));
+                self.run_edit_key(hwnd, |preview| {
+                    if shift { preview.extend_cell_view(dx, dy); } else { preview.move_cell_view(dx, dy); }
+                });
                 return true;
             }
         }
@@ -1772,6 +1777,9 @@ impl WindowState {
         let preview = self.preview.try_borrow().ok().filter(|_| !self.file_prompt.get() && !self.tsf_is_composing());
         let preview = preview.as_deref();
         MenuCommand::InsertPageBreak.set_available(menu, preview.is_some_and(Preview::can_insert_page_break));
+        MenuCommand::CharacterStyle.set_available(menu, preview.is_some_and(|preview| {
+            preview.capture_character_style_selection().is_ok()
+        }));
         MenuCommand::MarkMergeStart.set_available(menu, preview.is_some_and(Preview::cell_has_focus));
         MenuCommand::MergeTableCells.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(false)));
         MenuCommand::FillTableFormulas.set_available(menu, preview.is_some_and(|preview| preview.formula_fill_target().is_some()));
@@ -3572,22 +3580,16 @@ fn current_macro_workspace(
 fn approve_reference_request(
     hwnd: HWND, store: &mut WorkspaceStore, source: &SelectedReference, model: &ModelSelection,
 ) -> std::result::Result<Option<ModelReferenceData>, Box<dyn std::error::Error>> {
-    let source = match source {
-        SelectedReference::Native(source) => source,
+    use crate::reference_approval::{review_native, review_temporary};
+
+    match source {
+        SelectedReference::Native(source) => review_native(store, source, model, |review| {
+            confirm_reference_transfer(hwnd, review)
+        }),
         SelectedReference::Temporary { references, citation, revision } => {
-            store.refresh()?;
-            if store.state().revision() != *revision {
-                return Err("참고 파일을 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
-            }
-            let review = references.capture_review(store, model, std::slice::from_ref(citation))?;
-            let Some(approved) = crate::reference_review_dialog::confirm_temporary_reference_transfer(hwnd, review)?
-            else { return Ok(None) };
-            store.refresh()?;
-            if store.state().revision() != *revision {
-                return Err("검토하는 동안 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
-            }
-            let data = references.consume_approval(store, model, approved)?;
-            return Ok(Some(ModelReferenceData::from_approved(data)));
+            review_temporary(store, model, references, citation, *revision, |review| {
+                crate::reference_review_dialog::confirm_temporary_reference_transfer(hwnd, review)
+            })
         }
         SelectedReference::Pdf { references, citation } => {
             let review = references.capture_pdf_review(store, model, std::slice::from_ref(citation))?;
@@ -3604,28 +3606,7 @@ fn approve_reference_request(
             let Some(approved) = confirm_word_reference_transfer(hwnd, review)? else { return Ok(None) };
             return Ok(Some(reference.consume_approval(store, model, approved)?));
         }
-    };
-    let review = ReferenceTransferReview::capture(&source.index, source.workspace, model, std::slice::from_ref(&source.citation))?;
-    let Some(approved) = confirm_reference_transfer(hwnd, review)? else { return Ok(None) };
-    check_reference_source(store, source)?;
-    let data = approved.into_data(&source.index, store.state().active_workspace(), model)?;
-    Ok(Some(ModelReferenceData::from_approved(data)))
-}
-
-fn check_reference_source(
-    store: &mut WorkspaceStore, source: &SelectedWorkspaceCitation,
-) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    store.refresh()?;
-    let state = store.state();
-    if state.active_workspace() != Some(source.workspace) || state.revision() != source.workspace_revision {
-        return Err("참고 자료를 선택한 뒤 업무 상태가 바뀌었습니다. 다시 선택하세요.".into());
     }
-    let bytes = store.read_linked_document(source.workspace, source.folder, &source.relative_path)?;
-    let digest: [u8; 32] = Sha256::digest(bytes).into();
-    if digest != source.source_sha256 {
-        return Err("검토하는 동안 참고 문서가 바뀌었습니다. 인용문을 다시 선택하세요.".into());
-    }
-    Ok(())
 }
 
 fn invalidate(hwnd: HWND) {
@@ -3752,51 +3733,6 @@ mod tests {
     };
 
     use crate::text_store::{ActiveEnd, Selection};
-
-    #[test]
-    fn approved_workspace_source_is_rechecked_for_external_changes() {
-        use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, open};
-        use jueony_editor_native::reference_index::ReferenceIndex;
-        use jueony_editor_native::workspaces::{FolderRelativePath, WorkspaceChange, WorkspaceCommand};
-
-        let scratch = tempfile::tempdir().unwrap();
-        let profile = scratch.path().join("profile");
-        let root = scratch.path().join("linked");
-        std::fs::create_dir(&profile).unwrap();
-        std::fs::create_dir(&root).unwrap();
-        let mut store = WorkspaceStore::open(&profile).unwrap();
-        let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(WorkspaceCommand::CreateWorkspace { name: "품질 검증" }).unwrap() else {
-            panic!("create workspace");
-        };
-        let folder = store.attach_folder(workspace, &root).unwrap();
-        let name = "공식 자료 📝.HWPX";
-        let mut editor = open();
-        let blank = editor.create_document().unwrap();
-        let version = editor.replace_text(ReplaceText {
-            version: blank,
-            range: TextRange { paragraph: Paragraph { section: 0, index: 0 }, bytes: 0..0 },
-            replacement: "확인할 근거 일부만",
-        }).unwrap();
-        let bytes = editor.encode_document(version, DocumentFormat::Hwpx).unwrap();
-        std::fs::write(root.join(name), &bytes).unwrap();
-        let mut index = ReferenceIndex::new(workspace).unwrap();
-        let document = index.attach(workspace, name.into(), &editor, version).unwrap();
-        let citation = index.find(workspace, &[document], "근거").unwrap().citations.pop().unwrap();
-        let source = SelectedWorkspaceCitation {
-            workspace, workspace_revision: store.state().revision(), folder,
-            relative_path: FolderRelativePath::parse(std::path::Path::new(name)).unwrap(),
-            source_sha256: Sha256::digest(&bytes).into(), index, citation,
-        };
-        check_reference_source(&mut store, &source).unwrap();
-        std::fs::write(root.join(name), b"another process replaced the file").unwrap();
-        assert!(check_reference_source(&mut store, &source).unwrap_err().to_string().contains("참고 문서"));
-        std::fs::write(root.join(name), &bytes).unwrap();
-
-        let mut another_process_state = WorkspaceStore::open(&profile).unwrap();
-        another_process_state.apply(WorkspaceCommand::CreateWorkspace { name: "다른 업무" }).unwrap();
-        assert!(check_reference_source(&mut store, &source).unwrap_err().to_string().contains("업무 상태"));
-        assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes);
-    }
 
     #[test]
     fn pdf_export_requires_both_shortcut_modifiers() {

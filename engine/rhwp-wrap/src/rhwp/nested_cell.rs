@@ -154,6 +154,12 @@ pub(super) fn resolve<'a>(
 fn resolve_leaf<'a>(
     core: &'a DocumentCore, address: &NestedCellAddress,
 ) -> Result<(&'a str, NativePath), EditDocumentError> {
+    resolve_leaf_model(core, address).map(|(paragraph, path)| (paragraph.text.as_str(), path))
+}
+
+pub(super) fn resolve_leaf_model<'a>(
+    core: &'a DocumentCore, address: &NestedCellAddress,
+) -> Result<(&'a Paragraph, NativePath), EditDocumentError> {
     if address.path.is_empty() {
         return Err(EditDocumentError::InvalidRange);
     }
@@ -176,7 +182,7 @@ fn resolve_leaf<'a>(
     if !sources::supports_cell_paragraph_source(host) {
         return Err(unsupported);
     }
-    Ok((host.text.as_str(), path))
+    Ok((host, path))
 }
 
 #[cfg(test)]
@@ -206,6 +212,56 @@ mod tests {
         }
         core.set_cell_properties_native(0, 0, control, 1, r#"{"cellProtect":true}"#).unwrap();
         document
+    }
+
+    #[test]
+    fn nested_character_style_copies_only_the_selected_shape_in_both_formats() {
+        use crate::CharacterStyleRange;
+        use super::super::body_fonts::effective_shape_ids;
+
+        let mut document = sample();
+        let info = &mut document.core.document_mut().doc_info;
+        let style = info.styles.iter().position(|style| style.style_type == 1).unwrap();
+        let id = info.char_shapes.len() as u16;
+        let mut shape = info.char_shapes[0].clone();
+        shape.bold = true;
+        shape.italic = true;
+        shape.raw_data = None;
+        info.char_shapes.push(shape);
+        info.styles[style].char_shape_id = id;
+        info.styles[style].raw_data = None;
+        info.raw_stream_dirty = true;
+
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let mut doc = EngineDocument::open(&document.encode(format).unwrap()).unwrap();
+            let listed: Vec<_> = doc.nested_cell_sources().map(|(address, _)| address).collect();
+            let target = &listed[0];
+            let adjacent = &listed[1];
+            let shape_ids = |doc: &EngineDocument, address: &NestedCellAddress| {
+                let paragraph = resolve_leaf_model(&doc.core, address).unwrap().0;
+                effective_shape_ids(paragraph).collect::<Vec<_>>()
+            };
+            let initial = shape_ids(&doc, target);
+            let neighbor = shape_ids(&doc, adjacent);
+            let resource_state = super::super::preservation::document_resource_state(doc.core.document());
+            let range = |address: &NestedCellAddress, bytes| CharacterStyleRange::NestedCell(NestedCellRange {
+                address: address.clone(), bytes,
+            });
+            let mut protected = target.clone();
+            protected.path[0].column = 1;
+            assert_eq!(doc.apply_character_style(range(&protected, 0..3), style as u8), Err(EditDocumentError::UnsupportedContent));
+            assert_eq!(doc.apply_character_style(range(target, 4..7), style as u8), Err(EditDocumentError::InvalidRange));
+            assert_eq!(doc.apply_character_style(range(target, 3..7), 0), Err(EditDocumentError::InvalidRange));
+            assert_eq!(shape_ids(&doc, target), initial);
+            assert_eq!(doc.apply_character_style(range(target, 3..7), style as u8), Ok(true), "{format:?}");
+            assert_eq!(doc.apply_character_style(range(target, 3..7), style as u8), Ok(false));
+            assert!(resource_state == super::super::preservation::document_resource_state(doc.core.document()));
+            let reopened = EngineDocument::open(&doc.encode(format).unwrap()).unwrap();
+            let actual = shape_ids(&reopened, target);
+            assert_eq!(actual, [initial[0], u32::from(id), initial[2]]);
+            assert_eq!(shape_ids(&reopened, adjacent), neighbor);
+            assert_eq!(reopened.nested_cell_text(target), Ok("한📝한"));
+        }
     }
 
     #[test]

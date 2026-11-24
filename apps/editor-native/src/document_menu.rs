@@ -93,6 +93,7 @@ pub(crate) enum MenuCommand {
     FontUser,
     MergeBodySection = 1508,
     ParagraphStyle = 1509,
+    CharacterStyle = 1575,
     ParagraphFirstLineIndent = 1510,
     SectionTwoColumns = 1511,
     ParagraphSpacingAfter = 1512,
@@ -141,6 +142,8 @@ pub(crate) enum MenuCommand {
     SectionPageBorderPolicy = 1572,
     TableCellSize = 1573,
     SectionMasterPosition = 1574,
+    CaptureBodyFormat = 1741,
+    ApplyBodyFormat = 1742,
 }
 
 type MenuItems = &'static [(MenuCommand, PCWSTR)];
@@ -203,12 +206,15 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::Undo, w!("실행 취소\tCtrl+Z")),
         (MenuCommand::Redo, w!("다시 실행\tCtrl+Y")),
         (MenuCommand::Cut, w!("잘라내기\tCtrl+X")),
+        (MenuCommand::CaptureBodyFormat, w!("본문 모양 복사")),
+        (MenuCommand::ApplyBodyFormat, w!("복사한 본문 모양 적용...")),
         (MenuCommand::Copy, w!("복사\tCtrl+C")),
         (MenuCommand::Paste, w!("붙여넣기\tCtrl+V")),
         (MenuCommand::Bold, w!("굵게\tCtrl+B")),
         (MenuCommand::Italic, w!("기울임\tCtrl+I")),
         (MenuCommand::Underline, w!("밑줄\tCtrl+U")),
         (MenuCommand::ParagraphStyle, w!("문단 스타일 적용")),
+        (MenuCommand::CharacterStyle, w!("글자 스타일 적용")),
         (MenuCommand::ParagraphStyleCreate, w!("새 문단 스타일")),
         (MenuCommand::ParagraphStyleImport, w!("문단 스타일 가져오기")),
         (MenuCommand::ExportParagraphStyle, w!("문단 스타일 사본 내보내기...")),
@@ -442,6 +448,7 @@ mod tests {
             (1017, MenuCommand::Replace),
             (1070, MenuCommand::CalculateTableCell),
             (1500, MenuCommand::InsertSectionBreak),
+            (1575, MenuCommand::CharacterStyle),
             (1516, MenuCommand::ResizePicture),
             (1517, MenuCommand::SectionColumnsDialog),
             (1518, MenuCommand::SectionMasterLine),
@@ -465,6 +472,8 @@ mod tests {
             (1572, MenuCommand::SectionPageBorderPolicy),
             (1573, MenuCommand::TableCellSize),
             (1574, MenuCommand::SectionMasterPosition),
+            (1741, MenuCommand::CaptureBodyFormat),
+            (1742, MenuCommand::ApplyBodyFormat),
         ] {
             assert!(ids.contains(&id));
             assert_eq!(MenuCommand::from_window_message(WPARAM(id), LPARAM(0)), Some(command));

@@ -46,6 +46,11 @@ pub struct NestedCellRange {
     pub bytes: Range<usize>,
 }
 
+pub enum CharacterStyleRange {
+    Body(TextRange),
+    NestedCell(NestedCellRange),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CellSearchFragment {
     pub page_index: u32,
@@ -1236,6 +1241,16 @@ impl Document {
         self.inner.paragraph_style_declarations()
     }
 
+    pub fn character_style_declarations(&self) -> Vec<(u8, String)> {
+        self.inner.character_style_declarations()
+    }
+
+    pub fn apply_character_style(
+        &mut self, range: CharacterStyleRange, style: u8,
+    ) -> Result<bool, EditDocumentError> {
+        self.inner.apply_character_style(range, style)
+    }
+
     pub fn create_paragraph_style(&mut self, source: u8, name: &str) -> Result<u8, EditDocumentError> {
         self.inner.create_paragraph_style(source, name)
     }
@@ -1250,6 +1265,14 @@ impl Document {
         &mut self, paragraph: BodyParagraph, style: u8,
     ) -> Result<AppliedEdit, EditDocumentError> {
         self.inner.set_body_paragraph_style(paragraph, style)
+    }
+
+    pub fn check_body_format_source(&self, source: TextPosition) -> Result<(), EditDocumentError> {
+        self.inner.check_body_format_source(source)
+    }
+
+    pub fn copy_body_format(&mut self, source: TextPosition, start: TextPosition, end: TextPosition) -> Result<bool, EditDocumentError> {
+        self.inner.copy_body_format(source, start, end)
     }
 
     pub fn body_paragraph_alignment(&self, paragraph: BodyParagraph) -> Result<ParagraphAlignment, EditDocumentError> {

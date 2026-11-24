@@ -99,6 +99,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style_declarations(&document.document)
     }
 
+    pub(crate) fn character_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.character_style_declarations(&document.document)
+    }
+
+    pub(crate) fn apply_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.apply_character_style(document, selection, style)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn create_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {
@@ -418,6 +435,23 @@ impl<E: DocumentEngine> Editing<E> {
             engine.split_paragraph(document, at)
         })?;
         Ok(EditReceipt { version, caret })
+    }
+
+    pub(crate) fn check_body_format_source(&self, doc: &EngineDocument<E>, source: TextPosition) -> Result<(), DocumentError> {
+        self.engine.check_body_format_source(&doc.document, source)
+    }
+
+    pub(crate) fn copy_body_format(
+        &self, doc: &mut EngineDocument<E>, version: DocumentVersion,
+        source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if version != doc.version() {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(doc, |engine, doc| {
+            let changed = engine.copy_body_format(doc, source, start, end)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
     }
 
     pub(crate) fn join_paragraphs(

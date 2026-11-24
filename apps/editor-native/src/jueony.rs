@@ -99,6 +99,18 @@ impl Jueony {
         self.host.paragraph_style_declarations(version)
     }
 
+    /// Lists available document-local character styles by declaration ID.
+    pub fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.host.character_style_declarations(version)
+    }
+
+    /// Copies the declared character shape to the selection without changing any style definitions.
+    pub fn apply_character_style(
+        &mut self, version: DocumentVersion, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.apply_character_style(version, selection, style)
+    }
+
     /// Adds one paragraph style reusing the source definition's stored shapes.
     /// Returns the revision and new document-local style ID.
     pub fn create_paragraph_style(
@@ -249,6 +261,16 @@ impl Jueony {
 
     pub fn split_paragraph(&mut self, version: DocumentVersion, at: TextPosition) -> Result<EditReceipt, DocumentError> {
         self.host.split_paragraph(version, at)
+    }
+
+    pub fn check_body_format_source(&self, version: DocumentVersion, source: TextPosition) -> Result<(), DocumentError> {
+        self.host.check_body_format_source(version, source)
+    }
+
+    pub fn copy_body_format(
+        &mut self, version: DocumentVersion, source: TextPosition, start: TextPosition, end: TextPosition,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.copy_body_format(version, source, start, end)
     }
 
     pub fn join_paragraphs(&mut self, version: DocumentVersion, first: Paragraph) -> Result<EditReceipt, DocumentError> {

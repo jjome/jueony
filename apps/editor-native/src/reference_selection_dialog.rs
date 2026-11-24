@@ -4,11 +4,13 @@ use std::{cell::{Cell, RefCell}, collections::BTreeMap, fmt, path::{Path, PathBu
 use jueony_editor_native::{
     DocumentError, DocumentFormat, DocumentSourceLocation, open,
     pdf_reference::PopplerPdfExtractor,
-    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences, WordCitation, WordReference},
+    temporary_references::{ExcelCitation, ExcelReference, MixedReferenceCitation, TemporaryReferenceError, TemporaryReferences},
     reference_index::{Citation, ReferenceError, ReferenceIndex},
     workspaces::{FolderEntry, FolderEntryKind, FolderId, FolderRelativePath, LinkedFolderError, WorkspaceId, WorkspaceStore},
 };
 use sha2::{Digest, Sha256};
+
+pub(crate) use crate::reference_approval::{SelectedReference, SelectedWorkspaceCitation};
 
 #[path = "reference_office_selection.rs"]
 mod office;
@@ -46,6 +48,7 @@ const PARENT: u16 = 105;
 const OPEN_FOLDER: u16 = 106;
 const QUERY: u16 = 107;
 const SEARCH: u16 = 108;
+const SEARCH_QUESTION: u16 = 115;
 const MATCHES: u16 = 109;
 const EXCERPT: u16 = 110;
 const SOURCE: u16 = 111;
@@ -55,24 +58,6 @@ const PASTE_FILE: u16 = 114;
 const FAILED: isize = 3;
 const MAX_QUERY_BYTES: usize = 4 * 1024;
 const DIALOG_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
-
-pub(crate) struct SelectedWorkspaceCitation {
-    pub(crate) workspace: WorkspaceId,
-    pub(crate) workspace_revision: u64,
-    pub(crate) folder: FolderId,
-    pub(crate) relative_path: FolderRelativePath,
-    pub(crate) source_sha256: [u8; 32],
-    pub(crate) index: ReferenceIndex,
-    pub(crate) citation: Citation,
-}
-
-pub(crate) enum SelectedReference {
-    Native(SelectedWorkspaceCitation),
-    Temporary { references: TemporaryReferences, citation: Citation, revision: u64 },
-    Pdf { references: TemporaryReferences, citation: MixedReferenceCitation },
-    Excel { reference: ExcelReference, citation: ExcelCitation },
-    Word { reference: WordReference, citation: WordCitation },
-}
 
 #[derive(Debug)]
 pub(crate) enum ReferenceSelectionDialogError {
@@ -175,8 +160,9 @@ pub(crate) fn select_workspace_citation(
         sources.insert(reference, (path, digest));
     }
     let ids: Vec<_> = sources.keys().copied().collect();
-    let find = |query: &str| {
-        let matches = index.find(workspace, &ids, query).map_err(|error| error.to_string())?;
+    let find = |query: &str, question| {
+        let matches = if question { index.find_question(workspace, &ids, query) }
+            else { index.find(workspace, &ids, query) }.map_err(|error| error.to_string())?;
         let rows = matches.citations.into_iter().map(|citation| {
             let (label, _) = index.read(workspace, &citation).map_err(|error| error.to_string())?;
             let row = format!("{} · {}", visible_text(label), citation_location(&citation));
@@ -189,7 +175,7 @@ pub(crate) fn select_workspace_citation(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    let citation = match search_citation(owner, ids.len(), &find, &preview)? {
+    let citation = match search_citation(owner, ids.len(), true, &find, &preview)? {
         Some(SearchCitation::Native(citation)) => citation,
         Some(_) => return Err(WrongFormat),
         None => return Ok(None),
@@ -214,9 +200,10 @@ fn select_temporary(
     }
     let id = references.attach(store, path).map_err(Temporary)?;
     let store = RefCell::new(store);
-    let find = |query: &str| {
+    let find = |query: &str, question| {
         let mut active = store.borrow_mut();
-        let matches = references.find(&mut active, &[id], query).map_err(|error| error.to_string())?;
+        let matches = if question { references.find_question(&mut active, &[id], query) }
+            else { references.find(&mut active, &[id], query) }.map_err(|error| error.to_string())?;
         let label = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let rows = matches.citations.into_iter().map(|citation| {
             let row = format!("{} · {}", visible_text(label), citation_location(&citation));
@@ -229,7 +216,7 @@ fn select_temporary(
             .map(|(_, excerpt)| excerpt.to_owned()).map_err(|error| error.to_string()),
         _ => Err(WrongFormat.to_string()),
     };
-    match search_citation(owner, 1, &find, &preview)? {
+    match search_citation(owner, 1, true, &find, &preview)? {
         Some(SearchCitation::Native(citation)) => Ok(Some(SelectedReference::Temporary { references, citation, revision })),
         Some(_) => Err(WrongFormat),
         None => Ok(None),
@@ -237,13 +224,15 @@ fn select_temporary(
 }
 
 fn search_citation(
-    owner: HWND, count: usize, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
+    owner: HWND, count: usize, questions: bool, find: &SearchQuery<'_>, preview: &SearchPreview<'_>,
 ) -> Result<Option<SearchCitation>, ReferenceSelectionDialogError> {
     let search = DialogState::new(Stage::Search(Search {
-        count, find, preview, results: RefCell::new(None), selected: RefCell::new(None),
+        count, questions, find, preview, results: RefCell::new(None), selected: RefCell::new(None),
         insufficient: Cell::new(false),
     }));
-    if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &SEARCH_CONTROLS)? {
+    let controls: Vec<_> = SEARCH_CONTROLS.into_iter()
+        .filter(|control| questions || control.0 != SEARCH_QUESTION).collect();
+    if !run_dialog(owner, &search, "참고 자료 인용문 선택", 296, &controls)? {
         return Ok(None);
     }
     let Stage::Search(search) = search.stage else { unreachable!() };
@@ -467,11 +456,12 @@ impl SearchCitation {
     }
 }
 
-type SearchQuery<'a> = dyn Fn(&str) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;
+type SearchQuery<'a> = dyn Fn(&str, bool) -> Result<(Vec<(String, SearchCitation)>, bool), String> + 'a;
 type SearchPreview<'a> = dyn Fn(&SearchCitation) -> Result<String, String> + 'a;
 
 struct Search<'a> {
     count: usize,
+    questions: bool,
     find: &'a SearchQuery<'a>,
     preview: &'a SearchPreview<'a>,
     results: RefCell<Option<SearchResults>>,
@@ -498,12 +488,12 @@ impl Search<'_> {
         set_buttons(window, [(CHOOSE, false)])
     }
 
-    fn find(&self, window: HWND) -> windows::core::Result<()> {
+    fn find(&self, window: HWND, question: bool) -> windows::core::Result<()> {
         self.reset(window)?;
         let Some(query) = read_query(window)? else {
             return set_text(window, STATUS, "검색어를 UTF-8 4 KiB 이하로 입력하세요.");
         };
-        match (self.find)(&query) {
+        match (self.find)(&query, question) {
             Ok((results, has_more)) => {
                 let count = results.len();
                 let status = if count == 0 {
@@ -538,9 +528,9 @@ impl Search<'_> {
         }
         if id == QUERY && notification == EN_CHANGE {
             self.reset(window)?;
-            set_text(window, STATUS, "검색할 원문을 입력한 뒤 찾기를 누르세요.")?;
-        } else if id == SEARCH && notification == 0 {
-            self.find(window)?;
+            set_text(window, STATUS, "문자열 또는 질문을 입력한 뒤 검색하세요.")?;
+        } else if notification == 0 && (id == SEARCH || (self.questions && id == SEARCH_QUESTION)) {
+            self.find(window, id == SEARCH_QUESTION)?;
         } else if (id == MATCHES && notification == LBN_SELCHANGE) || (id == CHOOSE && notification == 0) {
             let query = read_query(window)?;
             let row = selected_row(window, MATCHES)?;
@@ -825,13 +815,14 @@ const BROWSER_CONTROLS: [Control; 14] = [
     (CHOOSE, BUTTON, [220, 248, 86, 16], TABS, "선택 파일 검색"),
 ];
 
-const SEARCH_CONTROLS: [Control; 13] = [
+const SEARCH_CONTROLS: [Control; 14] = [
     (CANCEL, BUTTON, [312, 269, 74, 16], TABS | BS_DEFPUSHBUTTON as u32, "취소"),
     (LABEL, STATIC, [12, 10, 372, 10], 0, "선택한 참고 문서"),
     (SOURCE, EDIT, [12, 23, 374, 14], FIELD | ES_READONLY as u32, ""),
-    (LABEL, STATIC, [12, 45, 298, 10], 0, "찾을 문자열"),
-    (QUERY, EDIT, [12, 58, 298, 15], FIELD, ""),
-    (SEARCH, BUTTON, [318, 58, 68, 15], TABS, "찾기"),
+    (LABEL, STATIC, [12, 45, 298, 10], 0, "검색 입력"),
+    (QUERY, EDIT, [12, 58, 212, 15], FIELD, ""),
+    (SEARCH, BUTTON, [230, 58, 74, 15], TABS, "문자열 찾기"),
+    (SEARCH_QUESTION, BUTTON, [310, 58, 76, 15], TABS, "질문 검색"),
     (LABEL, STATIC, [12, 83, 374, 10], 0, "검색 결과의 문서 위치"),
     (MATCHES, LIST, [12, 96, 374, 83], LIST_BOX, ""),
     (LABEL, STATIC, [12, 185, 374, 10], 0, "선택한 인용문 원문"),

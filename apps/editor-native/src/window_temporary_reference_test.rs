@@ -3,19 +3,19 @@ use super::*;
 #[test]
 #[ignore = "requires an isolated Win32 desktop for native file dialogs"]
 fn native_folderless_reference_dispatch() {
-    on_test_desktop("TemporaryReference", |_| exercise(FileInput::Picker));
+    on_test_desktop("TemporaryReference", |_| exercise(FileInput::Picker, false));
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop for reference dialogs"]
 fn native_dropped_reference_dispatch() {
-    on_test_desktop("DroppedReference", |_| exercise(FileInput::Drop));
+    on_test_desktop("DroppedReference", |_| exercise(FileInput::Drop, false));
 }
 
 #[test]
 #[ignore = "requires an isolated Win32 desktop for reference dialogs"]
 fn native_synthetic_pasted_reference_dispatch() {
-    on_test_desktop("PastedReference", |_| exercise(FileInput::SyntheticClipboard));
+    on_test_desktop("PastedReference", |_| exercise(FileInput::SyntheticClipboard, false));
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn native_pasted_reference_dispatch() {
 #[ignore = "worker for the private Windows file clipboard test"]
 fn native_pasted_reference_worker() {
     crate::window::body_span_paste_test::private_clipboard::enter_private_clipboard_station();
-    exercise(FileInput::Clipboard);
+    exercise(FileInput::Clipboard, false);
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,7 +91,15 @@ fn click_paste_file(dialog: HWND) {
     unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(114)), Some(LPARAM(paste.0 as isize))) };
 }
 
-fn exercise(input: FileInput) {
+#[test]
+#[ignore = "requires an isolated Win32 desktop for question search dialogs"]
+fn native_question_reference_dispatch() {
+    on_test_desktop("QuestionReference", |_| {
+        pdf_driver::with_question("근거 미선택", || exercise(FileInput::Picker, true));
+    });
+}
+
+fn exercise(input: FileInput, question: bool) {
     let drop_input = !matches!(input, FileInput::Picker);
     use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange};
     use serde_json::{Value, json};
@@ -99,6 +107,9 @@ fn exercise(input: FileInput) {
     let owner = window.hwnd;
     let state = &window.state;
     unsafe { let _ = ShowWindow(owner, SW_SHOWNOACTIVATE); }
+    state.enable_document_tabs(owner).unwrap();
+    menu(owner, MenuCommand::NewTab);
+    let active_tab = state.active_document_tab().unwrap();
     let scratch = tempfile::tempdir().unwrap();
     let mut store = WorkspaceStore::open(scratch.path()).unwrap();
     let WorkspaceChange::WorkspaceCreated(workspace) =
@@ -135,13 +146,18 @@ fn exercise(input: FileInput) {
             1 => "1구역 본문 2번째 문단",
             _ => "1구역 본문 3번째 문단",
         };
+        let (excerpt, excluded): (&str, &[&str]) = if question {
+            ("근거 😀 미선택", &["다른 줄"])
+        } else {
+            ("근거 😀", &["미선택", "다른 줄"])
+        };
         let scenario = pdf_driver::Scenario {
             files: 0, hits: 1, selection: 0, expected_rows: &[], verify_stale_query: false,
-            insufficient_status: None, needle: "근거 😀", label, location, excluded: &["미선택", "다른 줄"],
+            insufficient_status: None, needle: excerpt, label, location, excluded,
         };
-        for action in ["approve", "cancel_picker", "close_search", "cancel_review", "replace", "switch_chat", "switch_workspace", "multiple", "unsupported", "text_only"] {
+        for action in ["approve", "cancel_picker", "close_search", "cancel_review", "switch_tab", "replace", "switch_chat", "switch_workspace", "multiple", "unsupported", "text_only"] {
             let bad_input = matches!(action, "multiple" | "unsupported" | "text_only");
-            if (drop_input && action == "cancel_picker") || (!drop_input && bad_input)
+            if (drop_input && matches!(action, "cancel_picker" | "switch_tab")) || (!drop_input && bad_input)
                 || (action == "text_only" && !matches!(input, FileInput::Clipboard)) {
                 continue;
             }
@@ -162,6 +178,21 @@ fn exercise(input: FileInput) {
             let decide = move || match action {
                 "approve" => { delivered.replace(Some(queue_openai_reference_response())); true }
                 "cancel_review" => false,
+                "switch_tab" => {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{
+                        GetKeyboardState, SetKeyboardState, VK_CONTROL, VK_TAB,
+                    };
+                    let mut saved = [0; 256];
+                    unsafe {
+                        GetKeyboardState(&mut saved).unwrap();
+                        let mut pressed = saved;
+                        pressed[VK_CONTROL.0 as usize] = 0x80;
+                        SetKeyboardState(&pressed).unwrap();
+                        SendMessageW(owner, WM_KEYDOWN, Some(WPARAM(VK_TAB.0.into())), Some(LPARAM(1)));
+                        SetKeyboardState(&saved).unwrap();
+                    }
+                    false
+                }
                 "replace" => std::fs::write(&changed_path, "교체\n근거 😀").is_ok(),
                 "switch_chat" => competing.apply(WorkspaceCommand::CreateThread { workspace, title: "타 채팅" }).is_ok(),
                 "switch_workspace" => competing.apply(WorkspaceCommand::CreateWorkspace { name: "타 업무" }).is_ok(),
@@ -219,7 +250,7 @@ fn exercise(input: FileInput) {
                 assert_eq!(citation, json!({
                     "type": "jueony_reference_data", "citations": [{
                         "label": label, "location": {"kind":"body", "section":0, "paragraph": paragraph},
-                        "bytes": {"start":0, "end":"근거 😀".len()}, "excerpt": "근거 😀"
+                        "bytes": {"start":0, "end":excerpt.len()}, "excerpt": excerpt
                     }]
                 }));
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
@@ -228,6 +259,10 @@ fn exercise(input: FileInput) {
                 assert!(wire.take().is_none(), "{action}");
             }
             assert!(observed.try_recv().is_err(), "{action}");
+            assert_eq!(state.active_document_tab(), Some(active_tab));
+            if action != "replace" {
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            }
             println!("{input:?} {label} {action}: {visited} dialogs, expected dispatch verified");
         }
     }

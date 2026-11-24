@@ -112,8 +112,8 @@ impl ExcelReference {
         Ok(self.sheets.keys().map(String::as_str).collect())
     }
 
-    /// Cite the stored value of one explicitly chosen cell. Blank and unsupported cells
-    /// yield no citation. The range addresses the UTF-8 bytes of the extracted cell value.
+    /// Cite the extracted value of one explicitly chosen cell. Supported date serials use ISO text.
+    /// Blank and unsupported cells yield no citation. The range addresses the extracted UTF-8 value.
     pub fn cite_cell(
         &self, store: &mut WorkspaceStore, sheet: &str, cell: &str,
     ) -> Result<Option<ExcelCitation>, TemporaryReferenceError> {

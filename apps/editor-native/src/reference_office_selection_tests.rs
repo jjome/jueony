@@ -5,6 +5,8 @@ use jueony_editor_native::{model_runtime::ModelSelection, workspaces::{Workspace
 mod word_fixture;
 #[path = "../tests/support/office_ranking_corpus.rs"]
 mod corpus;
+#[path = "../tests/support/excel_fixture.rs"]
+mod date_fixture;
 
 #[test]
 fn office_batch_rejects_duplicate_sources_and_duplicate_approved_citations() {
@@ -194,5 +196,53 @@ fn excel_same_values_keep_the_selected_sheet_cell_through_approval() {
             Err(TemporaryReferenceError::SourceChanged)));
         assert_eq!(std::fs::read(&file).unwrap(), changed);
         std::fs::write(&file, &original).unwrap();
+    }
+}
+
+#[test]
+fn excel_builtin_date_display_remains_bound_to_the_serial_cell() {
+    let scratch = tempfile::tempdir().unwrap();
+    let linked = scratch.path().join("linked");
+    std::fs::create_dir(&linked).unwrap();
+    let file = linked.join("dates.xlsx");
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    let WorkspaceChange::WorkspaceCreated(workspace) =
+        store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 날짜 서식" }).unwrap()
+    else { panic!("workspace") };
+    let folder = store.attach_folder(workspace, &linked).unwrap();
+    let revision = store.state().revision();
+    let path = FolderRelativePath::parse(Path::new("dates.xlsx")).unwrap();
+    let model = ModelSelection::gemini("gemini-xlsx-date-synthetic".into()).unwrap();
+
+    for (epoch, date, before, zero, previous) in [
+        ("0", "1900-03-01", "60", "0", "1900-02-28"),
+        ("1", "1904-03-02", "1904-03-01", "1904-01-01", "1904-02-29"),
+    ] {
+        let bytes = date_fixture::date_style_fixture(epoch);
+        std::fs::write(&file, &bytes).unwrap();
+        let mut sources = Sources::attach(&mut store, folder, vec![path.clone()], None, revision).unwrap();
+        let (rows, more) = sources.search(&mut store, date, folder, None, revision).unwrap();
+        assert!(!more);
+        let [(label, SearchCitation::Office(hit))] = rows.as_slice() else { panic!("one date hit") };
+        assert_eq!(label, "dates.xlsx · 일정!A12");
+        assert_eq!(sources.preview(&mut store, hit).unwrap(), date);
+        let (raw, _) = sources.search(&mut store, "61", folder, None, revision).unwrap();
+        assert_eq!(raw.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(),
+            ["dates.xlsx · 일정!B12", "dates.xlsx · 일정!C12", "dates.xlsx · 일정!D12", "dates.xlsx · 일정!G12"]);
+
+        let SelectedReference::Excel { reference, citation } = sources.selected(hit.clone()).unwrap()
+        else { panic!("excel selection") };
+        assert_eq!((citation.sheet(), citation.cell(), citation.bytes()), ("일정", "A12", 0..date.len()));
+        for (address, expected) in [("B12", "61"), ("C12", "61"), ("D12", "61"),
+            ("E12", before), ("F12", zero), ("G12", "61.5"), ("H12", previous)]
+        {
+            let cell = reference.cite_cell(&mut store, "일정", address).unwrap().unwrap();
+            assert_eq!(reference.read_citation(&mut store, &cell).unwrap(), expected);
+        }
+        assert_eq!(reference.load_citation(&mut store, &citation).unwrap(), bytes);
+        let review = reference.capture_review(&mut store, &model, &citation).unwrap();
+        assert_eq!((review.citation(), review.excerpt()), (&citation, date));
+        reference.consume_approval(&mut store, &model, review.approve()).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
     }
 }

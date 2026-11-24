@@ -1267,8 +1267,8 @@ impl DocumentEngine for RhwpWrap {
         document.body_note_text(engine_note(address)).map_err(note_error)
     }
 
-    fn footnote_view_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
-        document.footnote_view_text(engine_note(address)).map_err(note_error)
+    fn body_note_view_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+        document.body_note_view_text(engine_note(address)).map_err(note_error)
     }
 
     fn add_body_note(&self, document: &mut Document, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {

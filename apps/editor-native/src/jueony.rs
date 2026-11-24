@@ -386,10 +386,10 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
-    pub(crate) fn footnote_view_text(
+    pub(crate) fn body_note_view_text(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {
-        self.host.footnote_view_text(version, address)
+        self.host.body_note_view_text(version, address)
     }
 
     pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {

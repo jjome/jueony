@@ -942,26 +942,27 @@ impl Preview {
         self.formatting_owner.clone()
     }
 
-    pub(crate) fn capture_footnote_view(
+    pub(crate) fn capture_body_note_view(
         &self, fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
         version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
         range: (usize, usize),
-    ) -> Option<jueony_editor_native::view_preferences::footnote_view::FootnoteView> {
+    ) -> Option<jueony_editor_native::view_preferences::footnote_view::BodyNoteView> {
+        self.body_insertion().ok()?;
         let (current, current_address, _) = self.body_note_for_edit(address.kind).ok()??;
         if current != version || current_address != address {
             return None;
         }
-        jueony_editor_native::view_preferences::footnote_view::FootnoteView::capture(
+        jueony_editor_native::view_preferences::footnote_view::BodyNoteView::capture_note(
             fingerprint, &self.editor, version, address, range,
         )
     }
 
-    pub(crate) fn restore_footnote_view(
-        &self, stored: jueony_editor_native::view_preferences::footnote_view::FootnoteView,
+    pub(crate) fn restore_body_note_view(
+        &self, stored: jueony_editor_native::view_preferences::footnote_view::BodyNoteView,
         fingerprint: jueony_editor_native::view_preferences::CellDocumentFingerprint,
         version: DocumentVersion, address: jueony_editor_native::note_editing::BodyNoteAddress,
     ) -> Option<(usize, usize)> {
-        stored.restore(fingerprint, &self.editor, version, address)
+        stored.restore_note(fingerprint, &self.editor, version, address)
     }
 
     pub(crate) fn body_note_for_edit(

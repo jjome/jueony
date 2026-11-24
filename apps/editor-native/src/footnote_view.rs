@@ -3,10 +3,18 @@ use crate::note_editing::{BodyNoteAddress, BodyNoteKind};
 
 const MAX_NOTE_BYTES: u64 = 2048;
 
-/// One saved first-paragraph footnote selection, independent of body and story views.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SavedNoteKind {
+    Endnote,
+}
+
+/// One saved root-note selection, independent of other note kinds and views.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FootnoteView {
+pub struct BodyNoteView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<SavedNoteKind>,
     fingerprint: CellDocumentFingerprint,
     section: usize,
     paragraph: usize,
@@ -16,7 +24,9 @@ pub struct FootnoteView {
     focus: usize,
 }
 
-impl FootnoteView {
+pub type FootnoteView = BodyNoteView;
+
+impl BodyNoteView {
     pub fn capture(
         fingerprint: CellDocumentFingerprint,
         editor: &crate::Jueony,
@@ -24,15 +34,26 @@ impl FootnoteView {
         address: BodyNoteAddress,
         range: (usize, usize),
     ) -> Option<Self> {
-        if address.kind != BodyNoteKind::Footnote || address.paragraph != 0 {
+        if address.kind != BodyNoteKind::Footnote {
             return None;
         }
-        let text = editor.footnote_view_text(version, address).ok()?;
+        Self::capture_note(fingerprint, editor, version, address, range)
+    }
+
+    pub fn capture_note(
+        fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        address: BodyNoteAddress, range: (usize, usize),
+    ) -> Option<Self> {
+        if address.paragraph != 0 {
+            return None;
+        }
+        let text = editor.body_note_view_text(version, address).ok()?;
         if !text.is_char_boundary(range.0) || !text.is_char_boundary(range.1) {
             return None;
         }
         let marker = editor.body_note_return_position(version, address).ok()?;
         Some(Self {
+            kind: kind_tag(address.kind),
             fingerprint, section: address.anchor.section, paragraph: address.anchor.index, control: address.control,
             marker_byte: marker.byte, anchor: range.0, focus: range.1,
         })
@@ -42,20 +63,32 @@ impl FootnoteView {
         self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony,
         version: crate::DocumentVersion, address: BodyNoteAddress,
     ) -> Option<(usize, usize)> {
+        if address.kind != BodyNoteKind::Footnote {
+            return None;
+        }
+        self.restore_note(fingerprint, editor, version, address)
+    }
+
+    pub fn restore_note(
+        self, fingerprint: CellDocumentFingerprint, editor: &crate::Jueony, version: crate::DocumentVersion,
+        address: BodyNoteAddress,
+    ) -> Option<(usize, usize)> {
         let range = (self.anchor, self.focus);
-        (Self::capture(fingerprint, editor, version, address, range)? == self).then_some(range)
+        (Self::capture_note(fingerprint, editor, version, address, range)? == self).then_some(range)
     }
 }
 
 #[derive(Clone, Debug)]
-pub struct FootnoteViewSnapshot {
+pub struct BodyNoteViewSnapshot {
     target: PathBuf,
     bytes: Option<Vec<u8>>,
-    value: Option<FootnoteView>,
+    value: Option<BodyNoteView>,
 }
 
-impl FootnoteViewSnapshot {
-    pub fn value(&self) -> Option<FootnoteView> {
+pub type FootnoteViewSnapshot = BodyNoteViewSnapshot;
+
+impl BodyNoteViewSnapshot {
+    pub fn value(&self) -> Option<BodyNoteView> {
         self.value
     }
 }
@@ -64,16 +97,34 @@ impl FootnoteViewSnapshot {
 #[serde(deny_unknown_fields)]
 struct Saved {
     schema: u32,
-    selection: FootnoteView,
+    selection: BodyNoteView,
+}
+
+fn kind_tag(kind: BodyNoteKind) -> Option<SavedNoteKind> {
+    match kind {
+        BodyNoteKind::Footnote => None,
+        BodyNoteKind::Endnote => Some(SavedNoteKind::Endnote),
+    }
+}
+
+fn note_extension(kind: BodyNoteKind) -> &'static str {
+    match kind {
+        BodyNoteKind::Footnote => "footnote.json",
+        BodyNoteKind::Endnote => "endnote.json",
+    }
 }
 
 impl ViewPreferencesStore {
     pub fn load_footnote_view(&self) -> Result<FootnoteViewSnapshot, ViewPreferencesError> {
+        self.load_body_note_view(BodyNoteKind::Footnote)
+    }
+
+    pub fn load_body_note_view(&self, kind: BodyNoteKind) -> Result<BodyNoteViewSnapshot, ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension("footnote.json");
+        let target = self.target.with_extension(note_extension(kind));
         let bytes = snapshot_bytes(&target, MAX_NOTE_BYTES)?;
         let value = bytes.as_deref().map(|bytes| {
             let invalid = |_| ViewPreferencesError::CorruptSnapshot;
@@ -82,23 +133,29 @@ impl ViewPreferencesStore {
                 return Err(ViewPreferencesError::UnsupportedSchema(header.schema));
             }
             let saved: Saved = serde_json::from_slice(bytes).map_err(invalid)?;
-            if saved.selection.fingerprint.scope != self.cell_scope() {
+            if saved.selection.kind != kind_tag(kind) || saved.selection.fingerprint.scope != self.cell_scope() {
                 return Err(ViewPreferencesError::Conflict);
             }
             Ok(saved.selection)
         }).transpose()?;
-        Ok(FootnoteViewSnapshot { target, bytes, value })
+        Ok(BodyNoteViewSnapshot { target, bytes, value })
     }
 
     pub fn save_footnote_view(
         &self, expected: &FootnoteViewSnapshot, selection: FootnoteView,
     ) -> Result<(), ViewPreferencesError> {
+        self.save_body_note_view(BodyNoteKind::Footnote, expected, selection)
+    }
+
+    pub fn save_body_note_view(
+        &self, kind: BodyNoteKind, expected: &BodyNoteViewSnapshot, selection: BodyNoteView,
+    ) -> Result<(), ViewPreferencesError> {
         if !self.document {
             return Err(ViewPreferencesError::InvalidEntry);
         }
         let _directory = checked_directory(&self.directory)?;
-        let target = self.target.with_extension("footnote.json");
-        if expected.target != target || selection.fingerprint.scope != self.cell_scope() {
+        let target = self.target.with_extension(note_extension(kind));
+        if expected.target != target || selection.kind != kind_tag(kind) || selection.fingerprint.scope != self.cell_scope() {
             return Err(ViewPreferencesError::Conflict);
         }
         let _writer = lock_writers(&self.lock)?;
@@ -130,6 +187,45 @@ mod tests {
     use super::*;
     use crate::{DocumentFormat, ReplaceText, TextRange};
     use crate::note_editing::ReplaceBodyNoteText;
+
+    #[test]
+    fn endnote_view_scope_and_kind_cannot_alias_footnote_storage() {
+        let root = tempfile::tempdir().unwrap();
+        let mut workspaces = crate::workspaces::WorkspaceStore::open(root.path()).unwrap();
+        workspaces.apply(crate::workspaces::WorkspaceCommand::CreateWorkspace { name: "미주 보기" }).unwrap();
+        let workspace = workspaces.state().active_workspace().unwrap();
+        let mut editor = crate::open();
+        let paragraph = crate::Paragraph { section: 0, index: 0 };
+        let blank = editor.create_document().unwrap();
+        let body = editor.replace_text(ReplaceText {
+            version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "가😀나다",
+        }).unwrap();
+        let note = editor.add_body_note(body, crate::TextPosition { paragraph, byte: 7 }, BodyNoteKind::Endnote).unwrap();
+        for (extension, format) in [("hwp", DocumentFormat::Hwp), ("hwpx", DocumentFormat::Hwpx)] {
+            let path = root.path().join(format!("endnote.{extension}"));
+            let original = editor.encode_document(note.version, format).unwrap();
+            std::fs::write(&path, &original).unwrap();
+            let store = ViewPreferencesStore::open_document(root.path(), workspace, &path).unwrap();
+            let fingerprint = store.cell_document_fingerprint(&original).unwrap();
+            let version = editor.open_document(&original).unwrap();
+            let [address] = editor.body_notes(version, paragraph).unwrap().try_into().unwrap();
+            let selection = BodyNoteView::capture_note(fingerprint, &editor, version, address, (0, 0)).unwrap();
+            assert_eq!(selection.restore_note(fingerprint, &editor, version, address), Some((0, 0)));
+            assert!(selection.restore_note(fingerprint, &editor, version,
+                BodyNoteAddress { kind: BodyNoteKind::Footnote, ..address }).is_none());
+            assert!(selection.restore_note(store.cell_document_fingerprint(b"different content").unwrap(),
+                &editor, version, address).is_none());
+            let footnote = store.load_footnote_view().unwrap();
+            let endnote = store.load_body_note_view(BodyNoteKind::Endnote).unwrap();
+            assert!(matches!(store.save_footnote_view(&footnote, selection), Err(ViewPreferencesError::Conflict)));
+            store.save_body_note_view(BodyNoteKind::Endnote, &endnote, selection).unwrap();
+            assert_eq!(store.load_footnote_view().unwrap().value(), None);
+            assert_eq!(store.load_body_note_view(BodyNoteKind::Endnote).unwrap().value(), Some(selection));
+            std::fs::copy(&endnote.target, &footnote.target).unwrap();
+            assert!(matches!(store.load_footnote_view(), Err(ViewPreferencesError::Conflict)));
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
+    }
 
     #[test]
     fn footnote_view_rejects_other_scope_revision_and_composite_notes_in_both_formats() {
@@ -191,6 +287,9 @@ mod tests {
             let footnote = *notes.iter().find(|note| note.kind == BodyNoteKind::Footnote).unwrap();
             assert!(FootnoteView::capture(store.cell_document_fingerprint(composite).unwrap(),
                 &editor, composite_version, footnote, (0, 0)).is_none());
+            let endnote = *notes.iter().find(|note| note.kind == BodyNoteKind::Endnote).unwrap();
+            assert!(BodyNoteView::capture_note(store.cell_document_fingerprint(composite).unwrap(),
+                &editor, composite_version, endnote, (0, 0)).is_none());
         }
     }
 }

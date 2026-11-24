@@ -634,10 +634,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_note_text(&document.document, address)
     }
 
-    pub(crate) fn footnote_view_text<'a>(
+    pub(crate) fn body_note_view_text<'a>(
         &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&'a str, DocumentError> {
-        self.engine.footnote_view_text(&document.document, address)
+        self.engine.body_note_view_text(&document.document, address)
     }
 
     pub(crate) fn add_body_note(

@@ -105,6 +105,10 @@ impl Preview {
         self.editor.stored_paragraph_style_basics(self.version, self.caret.paragraph)
     }
 
+    pub(crate) fn gallery_fonts_match(&self, current: &rhwp_wrap::ParagraphStyleBasics, fonts: &[String; 7]) -> bool {
+        self.editor.match_paragraph_style_basics(self.version, current, fonts.each_ref().map(String::as_str)).is_ok()
+    }
+
     pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
         self.check_body_style_target()?;
         let (_, declarations) = self.stored_body_styles()?;

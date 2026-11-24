@@ -107,6 +107,14 @@ impl Host {
             .map_err(|_| DocumentError::Unsupported)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn match_paragraph_style_basics(
+        &self, version: DocumentVersion, expected: &rhwp_wrap::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), DocumentError> {
+        self.current_document(version)?.engine_document().match_paragraph_style_basics(expected, fonts)
+            .map_err(|_| DocumentError::Unsupported)
+    }
+
     pub(crate) fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
         self.editing.next_paragraph_style(self.current_document(version)?, style)
     }

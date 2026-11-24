@@ -186,6 +186,13 @@ impl Jueony {
         self.host.stored_paragraph_style_basics(version, paragraph)
     }
 
+    #[cfg(windows)]
+    pub fn match_paragraph_style_basics(
+        &self, version: DocumentVersion, expected: &rhwp_wrap::ParagraphStyleBasics, fonts: [&str; 7],
+    ) -> Result<(), DocumentError> {
+        self.host.match_paragraph_style_basics(version, expected, fonts)
+    }
+
     /// Lists stored paragraph-style IDs and display names for this revision.
     pub fn next_paragraph_style(&self, version: DocumentVersion, style: u8) -> Result<Option<u8>, DocumentError> {
         self.host.next_paragraph_style(version, style)

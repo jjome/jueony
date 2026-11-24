@@ -67,6 +67,7 @@ pub struct StylePreview {
 
 #[derive(Debug)]
 pub struct StyleBasics {
+    pub fonts: [String; 7],
     pub font_size: f64,
     pub bold: bool,
     pub italic: bool,
@@ -254,6 +255,7 @@ fn styles(package: Package) -> Result<Vec<StylePreview>> {
         validate_shapes(&style.char, &style.para)?;
         let definition = serde_json::to_vec(style).map_err(|_| InvalidDefinition)?;
         let basics = StyleBasics {
+            fonts: serde_json::from_value(style.char["fontFamilies"].clone()).map_err(|_| InvalidDefinition)?,
             font_size: style.char["fontSize"].as_f64().ok_or(InvalidDefinition)?,
             bold: style.char["bold"].as_bool().ok_or(InvalidDefinition)?,
             italic: style.char["italic"].as_bool().ok_or(InvalidDefinition)?,

@@ -1,0 +1,36 @@
+# NR-26 2a7a4bae 홀짝 배경·문단 번호·누름틀
+
+작업 17 · NR-08/NR-26 · 2026-11-24 · Windows x64 GNU Rust 1.93.1
+
+기준은 `2a7a4bae8851cae88a0e6d9cd1cc243afbe5260a`다. Git 아카이브의 커밋 ID와 SHA-256 `cc2389c8cf19f4800b46c282a75144fa859e6330f278eb6e0316c798b477b213`을 확인했다. 준비 엔진 입력 ID는 `1bf746d86ab660f6`이다.
+
+## 정규 비테스트 릴리스
+
+기본 기능의 최적화 Cargo 빌드는 종료 코드 0으로 완료됐다. 편집기·문서 CLI·업무 실행 파일이 생성됐으며 편집기 경고 18개를 기록했다. `build/task17/release-2a7a4bae/release-results.json`에 세 실행 파일의 SHA-256이 있다. 결과 파일의 SHA-256은 `ef26ffd72b00fdd77a02d9e3a4589f69567a6e91a066109d02bcc2913abcf36f`다. 같은 폴더의 `release-build.log` SHA-256은 `0876c40ba7055d0aecfa8c01f02544a091e84b3f26fd911fef3d387a121e9035`다.
+
+## 재현
+
+`$tools`, `$rustToolchain`, `$mingwBin`은 검증된 오프라인 도구 경로다. [준비 엔진과 정규 빌드 실행기](nr-26-release-checkpoint-probe.md)
+
+```powershell
+$root = 'build/task17/release-2a7a4bae'
+& ./scripts/Verify-NativeReleaseCheckpoint.ps1 `
+  -Commit 2a7a4bae8851cae88a0e6d9cd1cc243afbe5260a `
+  -ToolsDirectory $tools -OutputDirectory $root -PrepareOnly
+# 고정 Cargo 및 GNU 도구 환경에서 실행
+& "$rustToolchain/bin/cargo.exe" build --release --locked --offline `
+  --target x86_64-pc-windows-gnu --jobs 2 --lib --bins `
+  --manifest-path "$root/source/apps/editor-native/Cargo.toml" --target-dir "$root/cargo-target"
+# 위 릴리스 빌드가 성공한 뒤 실행
+& ./scripts/New-NativeAgentVerificationSource.ps1 -SourceDirectory "$root/source" `
+  -OutputDirectory "$root/parity-source" -ParityNumberingFields
+& ./scripts/Build-NativeCheckpointProbe.ps1 -SourceDirectory "$root/parity-source" `
+  -CargoTargetDirectory build/task17/target -RustToolchainDirectory $rustToolchain `
+  -MingwBinDirectory $mingwBin -OutputDirectory "$root/parity-build" -IsolatedDesktopTests
+& ./scripts/Verify-NativeAgentChildren.ps1 -TestExecutable "$root/parity-build/editor-app-tests.exe" `
+  -OutputDirectory "$root/parity-results" -ParityNumberingFields
+```
+
+정규 단계는 `59c36598`의 릴리스 의존성 캐시를 별도 출력 폴더로 복사해 사용했다. 이전 릴리스 출력은 그대로 보관했다. 검수용 소스 사본은 문단 번호의 HWPX 입력을 추가하고, 누름틀 편집본과 Undo본을 원본과 분리해 저장한다.
+
+한글 2024, 외부 실계정, 실제 두벌식·화면 읽기, 물리 장치·인쇄 및 최종 출시는 환경 응답 대기로 `NOT_RUN`이다.

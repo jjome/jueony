@@ -504,6 +504,7 @@ pub struct Page {
     pub index: u32,
     pub solid_background: Option<(Rect, [u8; 3])>,
     pub gradient_background: Option<PageGradientPaint>,
+    pub png_background: Option<PagePngBackground>,
     pub size: Rect,
     /// Visible horizontal text runs for the current preview path.
     pub text: Vec<PageTextRun>,
@@ -2060,4 +2061,11 @@ pub struct PageGradientPaint {
     pub start: (f64, f64),
     pub end: (f64, f64),
     pub stops: Vec<(f64, [u8; 3])>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePngBackground {
+    pub bounds: Rect,
+    pub clip: Rect,
+    pub png: Vec<u8>,
 }

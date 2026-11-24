@@ -69,5 +69,5 @@ pub use rhwp_wrap::{LineNumberRestart, SectionLineNumbers};
 pub use rhwp_wrap::ParagraphOutline;
 pub use rhwp_wrap::{PageBorderInclusion, PageBorderPages, SectionPageBorderPolicy};
 
-pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint};
+pub use rhwp_wrap::{BackgroundParity, PageGradient, PageGradientPaint, PagePngBackground};
 pub use rhwp_wrap::{CellPadding, TablePageBreak, TablePagination};

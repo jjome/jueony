@@ -370,6 +370,20 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn apply_section_png_background(
+        &mut self, target: (DocumentVersion, TextPosition), bytes: &[u8], sha256: [u8; 32],
+    ) -> Result<bool, DocumentError> {
+        if self.body_insertion()? != target {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.set_section_png_background(target.0, target.1.paragraph.section, bytes, sha256)?;
+        if updated == self.version {
+            return Ok(false);
+        }
+        self.refresh_formatted_body(updated);
+        Ok(true)
+    }
+
     pub(crate) fn current_solid_background(&self, parity: Option<jueony_editor_native::BackgroundParity>) -> Result<((DocumentVersion, TextPosition), Option<[u8; 3]>), DocumentError> {
         let target = self.body_insertion()?;
         let section = target.1.paragraph.section;

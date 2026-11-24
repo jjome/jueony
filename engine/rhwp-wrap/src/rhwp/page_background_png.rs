@@ -33,6 +33,33 @@ fn is_rgb_png(bytes: &[u8]) -> bool {
 }
 
 impl EngineDocument {
+    pub(super) fn project_png_background(
+        &self, page: u32, root: &::rhwp::renderer::render_tree::RenderNode,
+    ) -> Option<crate::PagePngBackground> {
+        use ::rhwp::renderer::render_tree::RenderNodeType;
+        let (node, image) = root.children.iter().find_map(|node| {
+            let RenderNodeType::PageBackground(background) = &node.node_type else { return None };
+            Some((node, background.image.as_ref()?))
+        })?;
+        if image.data.len() > MAX_BYTES || image.fill_mode != ImageFillMode::Center {
+            return None;
+        }
+        let info: serde_json::Value = serde_json::from_str(&self.core.get_page_info_native(page).ok()?).ok()?;
+        let section = usize::try_from(info["sectionIndex"].as_u64()?).ok()?;
+        if self.section_png_background_sha256(section).ok().flatten()? != sha256(&image.data) {
+            return None;
+        }
+        let rgba = |slice: &[u8]| Some(f64::from(u32::from_be_bytes(slice.try_into().ok()?)));
+        let width = rgba(image.data.get(16..20)?)?;
+        let height = rgba(image.data.get(20..24)?)?;
+        let clip = super::page_rect(node.bbox);
+        let bounds = crate::Rect {
+            x: clip.x + (clip.width - width) / 2.0,
+            y: clip.y + (clip.height - height) / 2.0,
+            width, height,
+        };
+        Some(crate::PagePngBackground { bounds, clip, png: image.data.clone() })
+    }
     pub(crate) fn section_png_background_sha256(&self, index: usize) -> Result<Option<[u8; 32]>, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;
         let doc = self.core.document();

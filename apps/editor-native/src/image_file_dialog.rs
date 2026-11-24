@@ -127,7 +127,7 @@ fn drive_letter(path: &Path) -> Option<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::Cell;
     use std::os::windows::ffi::OsStrExt;
@@ -202,6 +202,14 @@ mod tests {
         }
         assert_eq!(fs::read(scratch.path().join(IMAGE)).unwrap(), PNG);
         assert_eq!(fs::read(scratch.path().join(OTHER)).unwrap(), b"synthetic non-PNG file");
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    pub(crate) fn exercise_synthetic_png_picker() {
+        let scratch = tempfile::tempdir().unwrap();
+        fs::write(scratch.path().join(IMAGE), PNG).unwrap();
+        fs::write(scratch.path().join(OTHER), b"synthetic non-PNG file").unwrap();
+        exercise_dialogs(scratch.path());
     }
 
     fn exercise_dialogs(directory: &Path) {

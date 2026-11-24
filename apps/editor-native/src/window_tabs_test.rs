@@ -3900,9 +3900,16 @@ fn native_local_read_loop_uses_the_approved_active_document() {
                 state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
             }
             wire::verify_consent_ui(hwnd, &state.preview);
+            wire::verify_selection_command(hwnd, || command(hwnd, MenuCommand::ReadSelection));
+            let (selection_review, _) = state.preview.borrow().review_local_selection_read().unwrap();
+            state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
+            assert!(state.preview.borrow().finish_local_selection_read(selection_review.respond(true).unwrap()).is_none());
+            state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Left, true);
+            let (tab_review, _) = state.preview.borrow().review_local_selection_read().unwrap();
             let mut wire = wire::verify(&state.preview.borrow(), before, first);
             let mut run = approve();
             command(hwnd, MenuCommand::NewTab);
+            assert!(state.preview.borrow().finish_local_selection_read(tab_review.respond(true).unwrap()).is_none());
             assert!(matches!(wire.step(&state.preview.borrow(), &cancelled, |_| panic!("stale wire request")),
                 Err(ReadLoopError::Context(ContextError::WrongEditor))));
             assert!(matches!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| panic!("wrong tab delivered an observation")),

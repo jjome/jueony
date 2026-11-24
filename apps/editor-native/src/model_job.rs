@@ -12,6 +12,8 @@ use std::time::Duration;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) enum ModelOutput {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    OpenAiBookmark(crate::agent_review::BookmarkTarget, String),
     Text(GenerationOutcome),
     OpenAiRewrite(Vec<u8>),
     AnthropicRewrite(Vec<u8>),
@@ -59,6 +61,18 @@ pub(crate) struct ModelJob {
 }
 
 impl ModelJob {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    pub(crate) fn spawn_bookmark_prototype(
+        target: crate::agent_review::BookmarkTarget, port: u16, selection: ModelSelection,
+        prompt: String, consent: NetworkConsent, key: ApiKey,
+    ) -> io::Result<Self> {
+        Self::start(move |cancellation| {
+            let request = GenerationRequest { selection: &selection, prompt: &prompt, consent: Some(&consent) };
+            let name = OpenAiResponses::generate_bookmark_loopback(port, request, &key, cancellation, REQUEST_TIMEOUT)?;
+            Ok(ModelOutput::OpenAiBookmark(target, name))
+        })
+    }
+
     pub(crate) fn spawn_openai_rewrite(
         selection: ModelSelection, prompt: String, consent: NetworkConsent, key: Arc<ApiKey>,
     ) -> io::Result<Self> {

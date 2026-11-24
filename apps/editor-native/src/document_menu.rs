@@ -11,6 +11,8 @@ use windows::core::{PCWSTR, Result, w};
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuCommand {
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    ModelBookmarkPrototype = 900,
     New = 1000,
     Open,
     Save,
@@ -336,6 +338,8 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
+        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+        (MenuCommand::ModelBookmarkPrototype, w!("OpenAI 점 책갈피 제안 (시험)")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
@@ -481,6 +485,9 @@ mod tests {
                 }
             }
         }
+        let has_bookmark_prototype = cfg!(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"));
+        assert_eq!(ids.contains(&900), has_bookmark_prototype);
+        assert_eq!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_some(), has_bookmark_prototype);
         for (id, command) in [
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),

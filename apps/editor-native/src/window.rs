@@ -83,6 +83,9 @@ mod window_body_spacing_test;
 #[path = "window_agent_review.rs"]
 mod window_agent_review;
 use window_agent_review::AGENT_APPLY_MESSAGE;
+#[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+#[path = "window_agent_bookmark_request.rs"]
+mod window_agent_bookmark_request;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
@@ -279,6 +282,8 @@ enum ModelCommand {
     Prompt,
     Rewrite,
     WithReference,
+    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+    BookmarkPrototype,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -804,6 +809,8 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            MenuCommand::ModelBookmarkPrototype => self.run_model_command(hwnd, ModelCommand::BookmarkPrototype, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -860,6 +867,8 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            ModelCommand::BookmarkPrototype => return self.start_bookmark_prototype(hwnd),
             ModelCommand::Prompt | ModelCommand::WithReference => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
@@ -1016,6 +1025,10 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
+            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
+            Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
+                self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
+            }
             Ok(Ok(ModelOutput::OpenAiRewrite(bytes))) => match edit {
                 Some(edit) => self.review_openai_tools(hwnd, edit, &bytes, &cancellation),
                 None => self.set_notice(hwnd, "현재 요청에 본문 변경 응답을 사용할 수 없습니다."),

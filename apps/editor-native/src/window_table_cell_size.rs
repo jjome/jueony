@@ -546,6 +546,33 @@ mod tests {
             assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
             assert_eq!(std::fs::read(input).unwrap(), bytes);
 
+            use crate::agent_edit_controller::ReviewDecision;
+            for (allow, move_cell) in [(false, false), (true, true), (true, false)] {
+                point(0);
+                let before = version();
+                let sealed = state.preview.borrow().capture_agent_join_tables().unwrap();
+                let (id, text) = state.model_session.prepare_join_tables(&state.preview.borrow(), sealed).unwrap();
+                assert!(text.after.contains("빈 구분 문단"));
+                assert_eq!(version(), before);
+                let decision = state.model_session.resolve_document_review(id, Ok(allow));
+                if allow {
+                    assert!(matches!(decision, ReviewDecision::Queue));
+                    if move_cell { point(1); }
+                    state.apply_queued_agent_review(hwnd, id);
+                }
+                if !allow || move_cell {
+                    assert_eq!(version(), before);
+                } else {
+                    assert_eq!(version().revision, before.revision + 1);
+                    let path = scratch.path().join("agent-joined.hwpx");
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let saved = editor.open_file(path).unwrap();
+                    let cell = CellParagraph { table: front, row: 1, column: 0, paragraph: 0 };
+                    assert_eq!(editor.cell_paragraph(saved, cell), Ok("뒤🦀"));
+                    shortcut(state, hwnd, VK_Z.0, true, false);
+                    assert_eq!(state.preview.borrow().page().unwrap().tables.len(), 2);
+                }
+            }
             let cell = CellParagraph { table: rear, row: 0, column: 0, paragraph: 0 };
             let (width, height) = editor.table_cell_size(split, cell).unwrap();
             let changed = editor.set_table_cell_size(split, cell, (PageLength(width.0 - 500), height)).unwrap();

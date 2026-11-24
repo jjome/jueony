@@ -17,6 +17,10 @@ pub(crate) struct TableCellTarget {
     text_focus: Option<CellFocus>,
 }
 
+fn agent_join_context(target: &TableCellTarget, next: TableAddress) -> crate::agent_review::JoinTablesContext {
+    crate::agent_review::JoinTablesContext { version: target.version, cell: target.cell, next, page: target.page }
+}
+
 impl Preview {
     pub(crate) fn merged_paragraph_target(&self) -> Option<MergedParagraphTarget> {
         Some(MergedParagraphTarget {
@@ -80,6 +84,24 @@ impl Preview {
         };
         let notice = if by_row { "선택한 행을 삭제했습니다." } else { "선택한 열을 삭제했습니다." };
         self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, notice);
+    }
+
+    pub(crate) fn capture_agent_join_tables(&self) -> Result<crate::agent_review::JoinTablesTarget, AgentEditError> {
+        let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ProtectedRange)?;
+        crate::agent_review::JoinTablesTarget::capture(&self.editor, agent_join_context(&target, next))
+    }
+
+    pub(crate) fn propose_agent_join_tables(
+        &self, sealed: crate::agent_review::JoinTablesTarget,
+    ) -> Result<(crate::agent_review::JoinTablesReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ChangedContext)?;
+        sealed.propose(&self.editor, agent_join_context(&target, next))
+    }
+
+    pub(crate) fn apply_agent_join_tables(&mut self, review: crate::agent_review::ApprovedJoinTables) -> Result<(), AgentEditError> {
+        let (target, next) = self.next_table_join_target().ok_or(AgentEditError::ChangedContext)?;
+        review.checked_target(&self.editor, agent_join_context(&target, next))?;
+        self.join_selected_with_next(target, next).map_err(AgentEditError::Engine)
     }
 
     pub(crate) fn next_table_join_target(&self) -> Option<(TableCellTarget, TableAddress)> {

@@ -94,6 +94,14 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_join_tables(
+        &self, preview: &Preview, target: crate::agent_review::JoinTablesTarget,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_join_tables(target)
+            .map(|(review, text)| (PendingDocumentEdit::JoinTables(review), text))
+            .map_err(|error| error.to_string()))
+    }
+
     pub(crate) fn prepare_subdivision(
         &self, preview: &Preview, target: crate::agent_review::SubdivisionTarget,
         calls: Option<&[crate::agent_review::SubdivisionCall]>,
@@ -153,6 +161,8 @@ impl ModelSession {
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::SplitPrimary(review) => preview.apply_agent_split_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::JoinTables(review) => preview.apply_agent_join_tables(review.approve()).map(|()| true)
+                .map_err(|error| error.to_string()),
             PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::ReplacePrimary(review) => preview.apply_agent_replace_primary(review.approve())

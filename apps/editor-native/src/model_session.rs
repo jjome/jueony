@@ -35,6 +35,7 @@ pub(crate) enum PendingDocumentEdit {
     DeleteBookmark(DeleteBookmarkReview),
     SplitPrimary(SplitPrimaryReview),
     ReplacePrimary(ReplacePrimaryReview),
+    JoinTables(crate::agent_review::JoinTablesReview),
     Subdivision(crate::agent_review::SubdivisionReview),
 }
 
@@ -113,6 +114,7 @@ impl ModelSession {
             PendingDocumentEdit::ReplaceBody(review) => review.confirm(),
             PendingDocumentEdit::Bookmark(_) | PendingDocumentEdit::DeleteBookmark(_)
             | PendingDocumentEdit::SplitPrimary(_) | PendingDocumentEdit::ReplacePrimary(_)
+            | PendingDocumentEdit::JoinTables(_)
             | PendingDocumentEdit::Subdivision(_) => Ok(()),
         };
         Some(result.map(|()| pending.confirmed = true))

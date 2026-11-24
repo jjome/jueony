@@ -13,6 +13,7 @@ param(
     [switch]$NotesEquations,
     [switch]$StyleBackgroundStory,
     [switch]$PageTextboxAudit,
+    [switch]$ParityNumberingFields,
     [switch]$MacroStyle
 )
 
@@ -48,8 +49,53 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ParityNumberingFields) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($ParityNumberingFields) {
+    Update-Source 'window_input_field_test.rs' {
+        param($text)
+        $text.Replace("`r`n", "`n").
+            Replace('                state.preview.borrow_mut().save_file().unwrap();', @'
+                let stage = if undo { "undone" } else { "edited" };
+                let output = scratch.path().join(format!("{stage}.{extension}"));
+                state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+'@).Replace('                let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();',
+            '                let reopened = editor.open_file(output).unwrap();').
+            Replace('                assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);', @'
+                assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);
+                assert_eq!(std::fs::read(&path).unwrap(), bytes);
+                println!("{extension}: field {stage} reopened, original preserved");
+'@)
+    }
+    Update-Source 'window_tabs_test.rs' {
+        param($text)
+        $text = $text.Replace("`r`n", "`n")
+        $start = $text.IndexOf('fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats()')
+        $end = $text.IndexOf('#[test]', $start + 1)
+        $case = $text.Substring($start, $end - $start)
+        $updated = $case.Replace('        let input = scratch.path().join("source.hwp");' + "`n" +
+            '        std::fs::write(&input, editor.encode_document(version, DocumentFormat::Hwp).unwrap()).unwrap();' + "`n" +
+            '        state.open_document_path(hwnd, input);', @'
+        let source_extension = std::env::var("JUEONY_VERIFY_SCENARIO").unwrap();
+        let source_format = match source_extension.as_str() {
+            "hwp" => DocumentFormat::Hwp,
+            "hwpx" => DocumentFormat::Hwpx,
+            _ => panic!("invalid numbering fixture format"),
+        };
+        let input = scratch.path().join(format!("source.{source_extension}"));
+        let original = editor.encode_document(version, source_format).unwrap();
+        std::fs::write(&input, &original).unwrap();
+        state.open_document_path(hwnd, input.clone());
+'@).Replace('        verify(&mut editor, "undo-apply", None);', @'
+        verify(&mut editor, "undo-apply", None);
+        assert_eq!(std::fs::read(input).unwrap(), original);
+        println!("{source_extension}: numbering apply, clear, Undo and original preserved");
+'@)
+        $text.Replace($case, $updated)
+    }
+    return
 }
 
 if ($PageTextboxAudit) {

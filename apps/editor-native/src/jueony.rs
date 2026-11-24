@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -364,6 +365,20 @@ impl Jueony {
         &mut self, version: DocumentVersion, address: BodyBookmarkAddress,
     ) -> Result<DocumentVersion, DocumentError> {
         self.host.delete_body_bookmark(version, address)
+    }
+
+    pub fn body_memos(&self, version: DocumentVersion) -> Result<Vec<BodyMemo>, DocumentError> {
+        self.host.body_memos(version)
+    }
+
+    pub fn update_body_memo(
+        &mut self, version: DocumentVersion, address: BodyMemoAddress, text: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.update_body_memo(version, address, text)
+    }
+
+    pub fn delete_body_memo(&mut self, version: DocumentVersion, address: BodyMemoAddress) -> Result<DocumentVersion, DocumentError> {
+        self.host.delete_body_memo(version, address)
     }
 
     pub fn header_footers(&self, version: DocumentVersion, section: usize) -> Result<Vec<HeaderFooterAddress>, DocumentError> {

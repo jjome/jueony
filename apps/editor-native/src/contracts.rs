@@ -1,3 +1,4 @@
+use crate::memo_editing::{BodyMemo, BodyMemoAddress};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress};
 use crate::model::{ParagraphTabs};
@@ -100,6 +101,18 @@ pub(crate) trait DocumentEngine {
     fn delete_body_bookmark(
         &self, _document: &mut Self::Document, _address: BodyBookmarkAddress,
     ) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn body_memos(&self, _document: &Self::Document) -> Result<Vec<BodyMemo>, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn update_body_memo(&self, _document: &mut Self::Document, _address: BodyMemoAddress, _text: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn delete_body_memo(&self, _document: &mut Self::Document, _address: BodyMemoAddress) -> Result<(), DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

@@ -206,6 +206,68 @@ fn native_paragraph_numbering_dialog_applies_and_clears_in_both_formats() {
 }
 
 #[test]
+fn native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files() {
+    on_worker_desktop("native_startup_view_backup_menu_preserves_cancelled_existing_and_damaged_files", || {
+        use crate::file_dialog::VIEW_BACKUP_REQUEST;
+        use jueony_editor_native::view_preferences::ZoomPercent;
+        let window = Window::create().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let profile = ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap();
+        let store = ViewPreferencesStore::open(&profile.ensure().unwrap()).unwrap();
+        let source = scratch.path().join("보기 백업.json");
+        let value = ViewPreferences::Percent(ZoomPercent::new(175).unwrap());
+        store.save(&store.load().unwrap(), value).unwrap();
+        window.state.load_view_profile(profile);
+        let invoke = |menu, path: &std::path::Path, cancel| {
+            VIEW_BACKUP_REQUEST.set(Some((path.to_path_buf(), cancel)));
+            command(window.hwnd, menu);
+            assert!(VIEW_BACKUP_REQUEST.take().is_none());
+        };
+        invoke(MenuCommand::ExportStartupView, &source, true);
+        assert!(!source.exists());
+        invoke(MenuCommand::ExportStartupView, &source, false);
+        let backup = std::fs::read(&source).unwrap();
+        assert_eq!(backup, store.export_startup_view().unwrap());
+        let existing = scratch.path().join("기존.json");
+        std::fs::write(&existing, b"existing").unwrap();
+        invoke(MenuCommand::ExportStartupView, &existing, false);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"existing");
+        store.save(&store.load().unwrap(), ViewPreferences::ActualSize).unwrap();
+        invoke(MenuCommand::ImportStartupView, &source, true);
+        assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::ActualSize));
+        invoke(MenuCommand::ImportStartupView, &existing, false);
+        assert_eq!(store.load().unwrap().value(), Some(ViewPreferences::ActualSize));
+        for (extension, bytes) in [
+            ("hwp", include_bytes!("../tests/fixtures/win32-point-memo.hwp").as_slice()),
+            ("hwpx", include_bytes!("../tests/fixtures/win32-point-memo.hwpx").as_slice()),
+        ] {
+            let path = scratch.path().join(format!("document.{extension}"));
+            std::fs::write(&path, bytes).unwrap();
+            window.state.open_document_path(window.hwnd, path.clone());
+            window.state.view.set(View::from_preference(ViewPreferences::ActualSize));
+            store.save(&store.load().unwrap(), ViewPreferences::ActualSize).unwrap();
+            let preview_before = window.state.preview.borrow().page_with_version().unwrap().0;
+            let text = window.state.preview.borrow().paragraph_snapshot().unwrap().text.to_owned();
+            assert_eq!(text, "가😀나다");
+
+            invoke(MenuCommand::ImportStartupView, &source, false);
+            assert_eq!(store.load().unwrap().value(), Some(value));
+            assert_eq!(window.state.startup_view.get().preference(), value);
+            assert_eq!(window.state.view.get().preference(), ViewPreferences::ActualSize);
+            let preview = window.state.preview.borrow();
+            assert_eq!(preview.page_with_version().unwrap().0, preview_before);
+            assert_eq!(preview.paragraph_snapshot().unwrap().text, text);
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+        drop(window);
+        let fresh = Window::create().unwrap();
+        fresh.state.load_view_profile(ProfileDirectory::from_local_app_data(scratch.path(), ProfileArea::ViewPreferences).unwrap());
+        assert_eq!(fresh.state.view.get().preference(), value);
+        assert_eq!(std::fs::read(source).unwrap(), backup);
+    });
+}
+
+#[test]
 fn native_story_range_and_body_return_restore_in_both_formats() {
     use windows::Win32::UI::Controls::{EM_GETSEL, EM_SETSEL};
     use windows::Win32::UI::WindowsAndMessaging::{GetWindow, GW_ENABLEDPOPUP, IDOK, KillTimer, SetTimer};

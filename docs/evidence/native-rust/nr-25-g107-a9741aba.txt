@@ -1,0 +1,77 @@
+forced_editor_exit_restores_both_native_formats
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ...
+running 1 test
+Hwp: timer published in the owner workspace; original SHA-256 87020bf7385b35870b67c19d5d8a55c7864b8bc7bda98c1da1864f56173b78aa unchanged
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 0.44s
+
+
+running 1 test
+Hwp: canceled dirty close, suppressed duplicate save, canceled and accepted owned Shell picker with Ctrl+S
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 2.85s
+
+
+running 1 test
+Hwp: fresh HWND saved a separate name and preserved the recovered copy
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 1.65s
+
+Hwp: writer PID 17504, forced exit exit code: 1; foreign PID 19444, restore PID 7692, readback PID 5020 exited normally; source SHA-256 ce806068529298caa4798725143b3d4880f234fbd1ba203c06d575a52af8f5a1
+
+running 1 test
+Hwpx: timer published in the owner workspace; original SHA-256 5dcefe7e4006fb39122028f43571ee3b76a38774030021e3fe7429588129b4ba unchanged
+
+running 1 test
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 0.34s
+
+
+running 1 test
+Hwpx: canceled dirty close, suppressed duplicate save, canceled and accepted owned Shell picker with Ctrl+S
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 2.03s
+
+
+running 1 test
+Hwpx: fresh HWND saved a separate name and preserved the recovered copy
+test window::recovery_process_test::forced_editor_exit_restores_both_native_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 1.26s
+
+Hwpx: writer PID 17428, forced exit exit code: 1; foreign PID 19532, restore PID 5792, readback PID 21060 exited normally; source SHA-256 c98836747ac5d03c268743a65fcc562c0df0a25bc59dd23a0ebe87ed909e9d15
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 25.81s
+
+failed_discard_keeps_both_open_tabs_and_undo_history
+running 1 test
+Hwp: Windows Some(32), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwpx: Windows Some(32), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwp: Windows Some(5), preserved dirty selection/history and bytes, retried discard and closed HWND
+Hwpx: Windows Some(5), preserved dirty selection/history and bytes, retried discard and closed HWND
+test window::recovery_process_test::failed_discard_keeps_both_open_tabs_and_undo_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 5.78s
+
+saved_history_restart_starts_empty_in_both_formats
+running 1 test
+test window::recovery_process_test::saved_history_restart_starts_empty_in_both_formats ...
+running 1 test
+test window::recovery_process_test::saved_history_restart_starts_empty_in_both_formats ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 1.83s
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 391 filtered out; finished in 1.98s
+
+Executable SHA-256 3533d651e76ca14a70acc268029a3dbc5d7f988d1e24ea43fd2ca5ea62a15dc7

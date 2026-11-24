@@ -894,6 +894,31 @@ fn close_clean_window(window: &Window) {
     assert!(!unsafe { IsWindow(Some(window.hwnd)).as_bool() });
 }
 
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn cancel_dirty_close(window: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, IDCANCEL, IsWindow, KillTimer, SetTimer, WM_CLOSE};
+    unsafe extern "system" fn cancel(owner: HWND, _: u32, timer: usize, _: u32) {
+        if let Ok(dialog) = unsafe { GetWindow(owner, GW_ENABLEDPOPUP) } {
+            if unsafe { GetWindow(dialog, GW_OWNER) }.ok() == Some(owner)
+                && unsafe { GetDlgItem(Some(dialog), IDCANCEL.0) }.is_ok()
+            {
+                let _ = unsafe { KillTimer(Some(owner), timer) };
+                let _ = unsafe { PostMessageW(Some(dialog), WM_COMMAND, WPARAM(IDCANCEL.0 as usize), LPARAM(0)) };
+            }
+        }
+    }
+    let hwnd = window.hwnd;
+    assert_ne!(unsafe { SetTimer(Some(hwnd), 178, 25, Some(cancel)) }, 0);
+    unsafe { SendMessageW(hwnd, WM_CLOSE, None, None); }
+    assert!(unsafe { IsWindow(Some(hwnd)).as_bool() });
+}
+
+#[cfg(feature = "native-isolated-desktop-tests")]
+fn shell_path(path: &Path) -> PathBuf {
+    let path = path.to_str().unwrap();
+    PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(path))
+}
+
 fn run_saved_copy_readback(root: &Path, format: DocumentFormat) {
     let window = show_test_window();
     let copy = restored_path(root, format);
@@ -904,6 +929,18 @@ fn run_saved_copy_readback(root: &Path, format: DocumentFormat) {
     assert_eq!(preview.paragraph_snapshot().unwrap().text, RECOVERED);
     assert!(!preview.has_unsaved_changes());
     drop(preview);
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    {
+        let before = fs::read(&copy).unwrap();
+        let output = root.join(format!("재시작 사본.{}", extension(format)));
+        crate::file_dialog::modal_test::FORM_SAVE_REQUEST.set(Some((shell_path(&output), false)));
+        history_command(&window, super::MenuCommand::SaveAs);
+        assert_eq!(fs::read(&copy).unwrap(), before);
+        let mut reader = open();
+        let version = reader.open_file(output).unwrap();
+        assert_eq!(reader.paragraph(version, BODY).unwrap(), RECOVERED);
+        eprintln!("{format:?}: fresh HWND saved a separate name and preserved the recovered copy");
+    }
     close_clean_window(&window);
 }
 
@@ -960,20 +997,26 @@ fn run_restore(root: &Path, format: DocumentFormat, desktop: &str) {
     drop(preview);
     #[cfg(feature = "native-isolated-desktop-tests")]
     {
-        use crate::file_dialog::modal_test::FORM_SAVE_REQUEST;
-        // The scratch root was canonicalized for child ownership checks. The
-        // Shell parser expects an ordinary drive path, without the Win32 verbatim prefix.
-        let path = copy.to_str().unwrap();
-        let shell_copy = PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(path));
+        use crate::file_dialog::modal_test::{FORM_SAVE_REQUEST, REENTER_SAVE_COMMAND};
+        use super::{MenuCommand, window_tabs_test::shortcut};
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_S;
+        let shell_copy = shell_path(&copy);
+        let before = state.preview.borrow().text_snapshot().unwrap().version;
+        cancel_dirty_close(&window);
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
+        assert!(state.preview.borrow().has_unsaved_changes());
         FORM_SAVE_REQUEST.set(Some((shell_copy.clone(), true)));
-        history_command(&window, super::MenuCommand::SaveAs);
+        REENTER_SAVE_COMMAND.set(Some(MenuCommand::Save as usize));
+        shortcut(state, window.hwnd, VK_S.0, true, false);
         assert!(FORM_SAVE_REQUEST.take().is_none(), "canceled Shell picker was not reached");
+        assert!(REENTER_SAVE_COMMAND.take().is_none());
         assert!(!copy.exists());
         assert!(state.preview.borrow().has_unsaved_changes());
+        assert_eq!(state.preview.borrow().text_snapshot().unwrap().version, before);
         FORM_SAVE_REQUEST.set(Some((shell_copy, false)));
-        history_command(&window, super::MenuCommand::SaveAs);
+        shortcut(state, window.hwnd, VK_S.0, true, false);
         assert!(FORM_SAVE_REQUEST.take().is_none(), "accepted Shell picker was not reached");
-        eprintln!("{format:?}: canceled and accepted the real owned Windows Save As picker");
+        eprintln!("{format:?}: canceled dirty close, suppressed duplicate save, canceled and accepted owned Shell picker with Ctrl+S");
     }
     #[cfg(not(feature = "native-isolated-desktop-tests"))]
     state.preview.borrow_mut().save_new_file(copy.clone()).unwrap();
@@ -1103,6 +1146,7 @@ fn saved_history_restart_starts_empty_in_both_formats() {
         let scratch = tempfile::Builder::new().prefix(SCRATCH_PREFIX).tempdir().unwrap();
         let root = scratch.path().canonicalize().unwrap();
         fs::write(root.join(FIXTURE_MARKER), root.file_name().unwrap().to_str().unwrap()).unwrap();
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         let window = Window::create().unwrap();
         let state = &window.state;
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -1159,6 +1203,7 @@ fn saved_history_restart_probe() {
     if env::var_os(SAVED_HISTORY_ROOT).is_none() { return; }
     super::window_tabs_test::on_worker_desktop(SAVED_HISTORY_PROBE, || {
         let root = isolated_child_profile(Path::new(&env::var_os(SAVED_HISTORY_ROOT).unwrap()));
+        crate::profile_directory::MACRO_TEST_PROFILE.set(Some(root.clone()));
         let window = Window::create().unwrap();
         let state = &window.state;
         state.enable_document_tabs(window.hwnd).unwrap();
@@ -1183,5 +1228,7 @@ fn saved_history_restart_probe() {
         assert_eq!(state.active_document_tab(), Some(second_tab));
         assert_eq!(state.preview.borrow().file_path(), Some(second.as_path()));
         assert_empty_history(&window);
+        close_clean_window(&window);
+        crate::profile_directory::MACRO_TEST_PROFILE.set(None);
     });
 }

@@ -1,9 +1,10 @@
 use std::ops::Range;
 
 use ::rhwp::model::{
-    control::{Control, FieldType, CTRL_CHAR_CODE_UNITS},
-    paragraph::FieldRange,
+    control::{Control, FieldType, Parameter, CTRL_CHAR_CODE_UNITS},
+    paragraph::{FieldRange, Paragraph},
     raw_provenance::section_model_digest,
+    shape::{Caption, ShapeObject},
 };
 
 use super::{
@@ -13,7 +14,59 @@ use super::{
 };
 use crate::{BodyField, BodyFieldAddress, BodyFieldError, BodyParagraph, EditDocumentError, TextRange};
 
+fn has_unrepresentable_parameters(paragraphs: &[Paragraph]) -> bool {
+    paragraphs.iter().flat_map(|paragraph| &paragraph.controls).any(|control| match control {
+        Control::Field(field) => field.parameters.items.iter().any(|item| {
+            let name = match item {
+                Parameter::Boolean { name, .. } | Parameter::Integer { name, .. }
+                | Parameter::Float { name, .. } | Parameter::String { name, .. } => name,
+                Parameter::List(list) => &list.name,
+            };
+            // HWP CTRL_DATA has no slots for the other HWPX field parameters.
+            !matches!(name.as_deref(), Some("Command" | "Number"))
+        }) || has_unrepresentable_parameters(&field.memo_paragraphs),
+        Control::Table(table) => caption_has_parameters(table.caption.as_ref())
+            || table.cells.iter().any(|cell| has_unrepresentable_parameters(&cell.paragraphs)),
+        Control::Shape(shape) => shape_has_parameters(shape),
+        Control::Picture(picture) => caption_has_parameters(picture.caption.as_ref()),
+        Control::Header(header) => has_unrepresentable_parameters(&header.paragraphs),
+        Control::Footer(footer) => has_unrepresentable_parameters(&footer.paragraphs),
+        Control::Footnote(note) => has_unrepresentable_parameters(&note.paragraphs),
+        Control::Endnote(note) => has_unrepresentable_parameters(&note.paragraphs),
+        Control::HiddenComment(comment) => has_unrepresentable_parameters(&comment.paragraphs),
+        Control::SectionDef(section) => section.master_pages.iter()
+            .any(|page| has_unrepresentable_parameters(&page.paragraphs)),
+        _ => false,
+    })
+}
+
+fn caption_has_parameters(caption: Option<&Caption>) -> bool {
+    caption.is_some_and(|caption| has_unrepresentable_parameters(&caption.paragraphs))
+}
+
+fn shape_has_parameters(shape: &ShapeObject) -> bool {
+    let special_caption = match shape {
+        ShapeObject::Group(group) => return caption_has_parameters(group.caption.as_ref())
+            || group.children.iter().any(shape_has_parameters),
+        ShapeObject::Picture(picture) => return caption_has_parameters(picture.caption.as_ref()),
+        ShapeObject::Chart(chart) => chart.caption.as_ref(),
+        ShapeObject::Ole(ole) => ole.caption.as_ref(),
+        _ => None,
+    };
+    caption_has_parameters(special_caption) || shape.drawing().is_some_and(|drawing| {
+        caption_has_parameters(drawing.caption.as_ref()) || drawing.text_box.as_ref()
+            .is_some_and(|text_box| has_unrepresentable_parameters(&text_box.paragraphs))
+    })
+}
+
 impl EngineDocument {
+    pub(super) fn has_unrepresentable_hwp_field_parameters(&self) -> bool {
+        self.core.document().sections.iter().any(|section| {
+            has_unrepresentable_parameters(&section.paragraphs)
+                || section.section_def.master_pages.iter().any(|page| has_unrepresentable_parameters(&page.paragraphs))
+        })
+    }
+
     pub(crate) fn body_fields(&self) -> Result<Vec<BodyField>, BodyFieldError> {
         let mut fields = Vec::new();
         for (section, value) in self.core.document().sections.iter().enumerate() {
@@ -167,6 +220,21 @@ fn field_stream_offsets(text: &str, leading_controls: usize, start: usize, end: 
 mod tests {
     use super::*;
     use crate::{new_document, open_document, DocumentFormat, NewDocument};
+
+    #[test]
+    fn hwpx_only_field_parameter_refuses_hwp_but_keeps_the_hwpx_copy() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        fixture.inner.core.insert_click_here_field_at(0, 0, 0, "입력", "", "이름", true).unwrap();
+        let field = fixture.inner.core.document_mut().sections[0].paragraphs[0].controls.iter_mut()
+            .find_map(|control| match control { Control::Field(field) => Some(field), _ => None }).unwrap();
+        field.parameters.items.push(Parameter::Integer { name: Some("Direction".into()), value: 1 });
+        let xml = fixture.encode(DocumentFormat::Hwpx).unwrap();
+        let parsed = open_document(&xml).unwrap();
+        assert!(parsed.inner.has_unrepresentable_hwp_field_parameters());
+        assert_eq!(parsed.encode(DocumentFormat::Hwp), Err(crate::EncodeDocumentError::ContentLoss));
+        let reopened = open_document(&parsed.encode(DocumentFormat::Hwpx).unwrap()).unwrap();
+        assert!(reopened.inner.has_unrepresentable_hwp_field_parameters());
+    }
 
     #[test]
     fn body_input_field_value_preserves_identity_and_surrounding_text() {

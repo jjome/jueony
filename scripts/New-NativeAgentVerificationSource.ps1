@@ -14,6 +14,8 @@ param(
     [switch]$StyleBackgroundStory,
     [switch]$PageTextboxAudit,
     [switch]$ParityNumberingFields,
+    [switch]$MemoViewBackup,
+    [switch]$BulletMemoDelete,
     [switch]$MacroStyle
 )
 
@@ -49,8 +51,47 @@ Update-Source 'window_tabs_test.rs' {
         Replace('    assert!(unsafe { CloseDesktop(HANDLE(address as *mut c_void)) }.as_bool());', '')
 }
 
-if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ParityNumberingFields) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($TableFill, $OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $NotesEquations, $StyleBackgroundStory, $PageTextboxAudit, $ParityNumberingFields, $MemoViewBackup, $BulletMemoDelete) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification overlay.'
+}
+
+if ($BulletMemoDelete) {
+    Update-Source 'window_paragraph_tabs.rs' {
+        param($text)
+        $text.Replace('            return self.set_notice(hwnd, "글머리표 메뉴 위치를 확인할 수 없습니다.");',
+            '            point = POINT { x: 32, y: 32 }; // Synthetic point on the inactive desktop.')
+    }
+}
+
+if ($MemoViewBackup -or $BulletMemoDelete) {
+    Update-Source 'window_point_memo_test.rs' {
+        param($text)
+        $save = 'state.preview.borrow_mut().save_file().unwrap();'
+        $check = 'assert_eq!(editor.paragraph(reopened, at.paragraph).unwrap(), body);'
+        $indent = if ($BulletMemoDelete) { '            ' } else { '                ' }
+        $text.Replace($indent + $save, (@(
+            'let stage = if undo { "undone" } else { "edited" };',
+            'let output = scratch.path().join(format!("{stage}.{extension}"));',
+            'state.preview.borrow_mut().save_new_file(output.clone()).unwrap();'
+        ) | ForEach-Object { $indent + $_ }) -join "`n").
+            Replace('let reopened = editor.open_document(&std::fs::read(&path).unwrap()).unwrap();',
+                'let reopened = editor.open_file(output).unwrap();').
+            Replace($indent + $check, (@(
+                $check,
+                'assert_eq!(std::fs::read(&path).unwrap(), bytes);',
+                'println!("{extension}: memo {stage} reopened, original preserved");'
+            ) | ForEach-Object { $indent + $_ }) -join "`n")
+    }
+    if ($BulletMemoDelete) { return }
+    Update-Source 'window_tabs_test.rs' {
+        param($text)
+        $text.Replace('        assert_eq!(std::fs::read(source).unwrap(), backup);', @'
+        assert_eq!(std::fs::read(source).unwrap(), backup);
+        assert_eq!(std::fs::read(existing).unwrap(), b"existing");
+        println!("startup view: Shell cancel, backup, import and both document originals preserved");
+'@)
+    }
+    return
 }
 
 if ($ParityNumberingFields) {

@@ -200,6 +200,7 @@ enum FileCommand {
     AddBodyBookmark,
     EditBodyInputField,
     EditBodyMemo,
+    DeleteBodyMemo,
     EditStory(HeaderFooterKind),
     EditObjectCaption,
     EditTextBox,
@@ -645,6 +646,7 @@ impl WindowState {
             MenuCommand::EditBodyInputField => self.run_file_command(hwnd, FileCommand::EditBodyInputField),
             MenuCommand::AddBodyBookmark => self.run_file_command(hwnd, FileCommand::AddBodyBookmark),
             MenuCommand::EditBodyMemo => self.run_file_command(hwnd, FileCommand::EditBodyMemo),
+            MenuCommand::DeleteBodyMemo => self.run_file_command(hwnd, FileCommand::DeleteBodyMemo),
             MenuCommand::EditHeader => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Header)),
             MenuCommand::EditFooter => self.run_file_command(hwnd, FileCommand::EditStory(HeaderFooterKind::Footer)),
             MenuCommand::EditObjectCaption => self.run_file_command(hwnd, FileCommand::EditObjectCaption),
@@ -1864,6 +1866,7 @@ impl WindowState {
             FileCommand::EditBodyInputField => self.edit_body_input_field(hwnd),
             FileCommand::AddBodyBookmark => self.add_body_bookmark(hwnd),
             FileCommand::EditBodyMemo => self.edit_body_memo(hwnd),
+            FileCommand::DeleteBodyMemo => self.delete_body_memo(hwnd),
             FileCommand::EditStory(kind) => self.edit_header_footer(hwnd, kind),
             FileCommand::EditObjectCaption => self.edit_selected_object_caption(hwnd),
             FileCommand::EditTextBox => self.edit_selected_text_box(hwnd),
@@ -2228,6 +2231,29 @@ impl WindowState {
             }
             Ok(false) => {}
             Err(_) => self.set_notice(hwnd, "현재 책갈피에 이 이름을 적용할 수 없습니다."),
+        }
+    }
+
+    fn delete_body_memo(&self, hwnd: HWND) {
+        let target = self.preview.borrow().body_memo_at_caret();
+        let Ok(Some((version, memo))) = target else {
+            return self.set_notice(hwnd, "삭제할 하나의 본문 메모 위치에 캐럿을 놓으세요.");
+        };
+        let answer = unsafe {
+            MessageBoxW(Some(hwnd), w!("캐럿 위치의 본문 메모를 삭제할까요?"), w!("메모 삭제"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING)
+        };
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if answer != IDYES {
+            return;
+        }
+        let result = self.preview.borrow_mut().delete_body_memo(version, memo);
+        match result {
+            Ok(()) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 메모를 삭제할 수 없습니다."),
         }
     }
 

@@ -652,6 +652,13 @@ impl Jueony {
         self.host.encode(version, format)
     }
 
+    /// Project the page selected by the committed caret in this exact document version.
+    pub fn page_after_caret(
+        &self, version: DocumentVersion, at: TextPosition, displayed: u32,
+    ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
+        self.host.page_after_caret(version, at, displayed)
+    }
+
     pub fn page_layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         self.host.layout(version, pages)
     }

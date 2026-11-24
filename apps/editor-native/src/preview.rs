@@ -799,6 +799,17 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn delete_body_memo(
+        &mut self, version: DocumentVersion, memo: jueony_editor_native::memo_editing::BodyMemo,
+    ) -> Result<(), DocumentError> {
+        if !self.body_memo_at_caret()?.is_some_and(|(current, target)| current == version && target == memo) {
+            return Err(DocumentError::StaleVersion);
+        }
+        let updated = self.editor.delete_body_memo(version, memo.address)?;
+        self.apply_edit(Ok(EditReceipt { version: updated, caret: memo.position }));
+        Ok(())
+    }
+
     fn refresh_story_page(&mut self, updated: DocumentVersion) {
         let index = self.page().map_or(0, |page| page.index);
         self.version = updated;
@@ -2422,8 +2433,9 @@ impl Preview {
         match result {
             Ok(EditReceipt { version, caret }) => {
                 let displayed = self.page().map_or(0, |page| page.index);
-                let page_index = self.editor.caret_rect(version, caret).map_or(displayed, |rect| rect.page_index);
-                let page = document_page(&self.editor, version, page_index).or_else(|_| first_page(&self.editor, version));
+                let page = self.editor.page_after_caret(version, caret, displayed)
+                    .and_then(|(rect, layout)| validate_page(layout, rect.map_or(displayed, |rect| rect.page_index)))
+                    .or_else(|_| first_page(&self.editor, version));
                 self.version = version;
                 self.caret = caret;
                 self.selection.clear();
@@ -2455,7 +2467,11 @@ fn first_page(editor: &Jueony, version: DocumentVersion) -> Result<DocumentPage,
 
 fn document_page(editor: &Jueony, version: DocumentVersion, index: u32) -> Result<DocumentPage, DocumentError> {
     let end = index.checked_add(1).ok_or(DocumentError::InvalidPageRange)?;
-    let page = editor.page_layout(version, index..end)?.pages.into_iter().next()
+    validate_page(editor.page_layout(version, index..end)?, index)
+}
+
+fn validate_page(layout: jueony_editor_native::PageLayout, index: u32) -> Result<DocumentPage, DocumentError> {
+    let page = layout.pages.into_iter().next()
         .ok_or(DocumentError::EngineFailure)?;
     let width = page.size.width as f32;
     let height = page.size.height as f32;
@@ -2614,7 +2630,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_drag_stays_in_its_paragraph_and_revision() {
+    fn mouse_drag_spans_paragraphs_only_for_its_revision() {
         let mut preview = Preview::new().unwrap();
         for unit in "한\r둘".encode_utf16() {
             assert!(preview.committed_unit(unit));
@@ -2624,10 +2640,11 @@ mod tests {
         let hit_y = |rect: BodyCaretRect| rect.y + rect.height / 2.0;
         let drag = preview.begin_text_drag(source.x, hit_y(source)).unwrap();
         assert_eq!(preview.caret, START);
-        assert!(!preview.extend_text_drag(drag, other.x, hit_y(other)));
-        assert_eq!(preview.caret, START);
-        assert!(preview.selection.anchor().is_none());
+        assert!(preview.extend_text_drag(drag, other.x, hit_y(other)));
+        assert_eq!(preview.caret, TextPosition { paragraph: Paragraph { section: 0, index: 1 }, byte: 0 });
+        assert_eq!(preview.selection.anchor(), Some(START));
 
+        assert!(preview.begin_text_drag(source.x, hit_y(source)).is_some());
         assert!(preview.committed_unit('새' as u16));
         let current = preview.caret;
         assert!(!preview.extend_text_drag(drag, source.x, hit_y(source)));
@@ -2643,6 +2660,22 @@ mod tests {
 
     #[test]
     fn nr23_win32_cell_modal_cancel_approve_and_single_undo() {
+        const TEST: &str = "preview::tests::nr23_win32_cell_modal_cancel_approve_and_single_undo";
+        const CHILD: &str = "JUEONY_NR23_WIN32_MACRO_TEST_CHILD";
+        // On an inactive desktop, running this modal and WinRT print raster tests in
+        // one process can fail after the test harness has reported both as passing.
+        if std::env::var_os(CHILD).is_none() {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("launch the Win32 macro test process");
+            assert!(
+                child.status.success(), "Win32 macro test process failed ({}):\n{}\n{}",
+                child.status, String::from_utf8_lossy(&child.stdout), String::from_utf8_lossy(&child.stderr),
+            );
+            return;
+        }
         #[cfg(feature = "native-isolated-desktop-tests")]
         crate::window::on_test_desktop("StoredMacro", |_| exercise_nr23_win32_cell_and_section_modals());
         #[cfg(not(feature = "native-isolated-desktop-tests"))]

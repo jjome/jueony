@@ -686,6 +686,12 @@ impl Host {
         self.editing.encode(doc, format)
     }
 
+    pub(crate) fn page_after_caret(
+        &self, version: DocumentVersion, at: TextPosition, displayed: u32,
+    ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
+        RhwpWrap::page_after_caret(self.current_document(version)?.document(), at, displayed)
+    }
+
     pub(crate) fn layout(&self, version: DocumentVersion, pages: Range<u32>) -> Result<PageLayout, DocumentError> {
         let doc = self.current_document(version)?;
         self.editing.layout(doc, pages)

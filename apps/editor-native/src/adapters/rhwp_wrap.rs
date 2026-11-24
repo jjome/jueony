@@ -1199,48 +1199,7 @@ impl DocumentEngine for RhwpWrap {
             LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
             LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
         })?;
-        let pages = layout.pages.into_iter().map(|page| DocumentPage {
-            index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
-            size: page_rect(page.size),
-            text: page.text.into_iter().map(|run| PageTextRun {
-                text: run.text,
-                bounds: page_rect(run.bounds),
-                baseline_y: run.baseline_y,
-                font_family: run.font_family,
-                font_size: run.font_size,
-                font_weight: app_weight(run.font_weight),
-                font_slant: app_slant(run.font_slant),
-                underline: app_underline(run.underline),
-            }).collect(),
-            tables: page.tables.into_iter().map(page_rect).collect(),
-            table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
-            merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
-            text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
-                owner: BodyObjectAddress {
-                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
-                    control: item.owner.control,
-                },
-                bounds: page_rect(item.bounds),
-            }).collect(),
-            equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
-                owner: BodyObjectAddress {
-                    anchor: Paragraph { section: equation.owner.anchor.section, index: equation.owner.anchor.paragraph },
-                    control: equation.owner.control,
-                },
-                bounds: page_rect(equation.bounds),
-                script: equation.script,
-                svg_content: equation.svg_content,
-            }).collect(),
-            pictures: page.pictures.into_iter().map(|picture| PagePicture {
-                inline: picture.inline,
-                owner: Some(BodyObjectAddress {
-                    anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
-                    control: picture.address.control,
-                }),
-                bounds: page_rect(picture.bounds), png: picture.png,
-            }).collect(),
-        }).collect();
-        Ok(PageLayout { total_pages: layout.total_pages, pages })
+        Ok(project_layout(layout))
     }
 
     fn project_table_cells(
@@ -1352,5 +1311,63 @@ impl DocumentEngine for RhwpWrap {
             bytes: range.bytes.clone(),
         }).collect();
         document.replace_body_text_ranges(&original_ranges, replacement).map_err(edit_error)
+    }
+}
+
+fn project_layout(layout: rhwp_wrap::PageLayout) -> PageLayout {
+        let pages = layout.pages.into_iter().map(|page| DocumentPage {
+            index: page.index, solid_background: page.solid_background.map(|(bounds, color)| (page_rect(bounds), color)),
+            size: page_rect(page.size),
+            text: page.text.into_iter().map(|run| PageTextRun {
+                text: run.text,
+                bounds: page_rect(run.bounds),
+                baseline_y: run.baseline_y,
+                font_family: run.font_family,
+                font_size: run.font_size,
+                font_weight: app_weight(run.font_weight),
+                font_slant: app_slant(run.font_slant),
+                underline: app_underline(run.underline),
+            }).collect(),
+            tables: page.tables.into_iter().map(page_rect).collect(),
+            table_cells: page.table_cells.into_iter().map(app_cell_region).collect(),
+            merged_cells: page.merged_cells.into_iter().map(app_cell_region).collect(),
+            text_boxes: page.text_boxes.into_iter().map(|item| crate::model::PageTextBox {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: item.owner.anchor.section, index: item.owner.anchor.paragraph },
+                    control: item.owner.control,
+                },
+                bounds: page_rect(item.bounds),
+            }).collect(),
+            equations: page.equations.into_iter().map(|equation| crate::model::PageEquation {
+                owner: BodyObjectAddress {
+                    anchor: Paragraph { section: equation.owner.anchor.section, index: equation.owner.anchor.paragraph },
+                    control: equation.owner.control,
+                },
+                bounds: page_rect(equation.bounds),
+                script: equation.script,
+                svg_content: equation.svg_content,
+            }).collect(),
+            pictures: page.pictures.into_iter().map(|picture| PagePicture {
+                inline: picture.inline,
+                owner: Some(BodyObjectAddress {
+                    anchor: Paragraph { section: picture.address.anchor.section, index: picture.address.anchor.paragraph },
+                    control: picture.address.control,
+                }),
+                bounds: page_rect(picture.bounds), png: picture.png,
+            }).collect(),
+        }).collect();
+        PageLayout { total_pages: layout.total_pages, pages }
+}
+
+impl RhwpWrap {
+    pub(crate) fn page_after_caret(
+        document: &Document, at: TextPosition, displayed: u32,
+    ) -> Result<(Option<BodyCaretRect>, PageLayout), DocumentError> {
+        let position = rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte };
+        let (caret, layout) = document.page_after_caret(position, displayed).map_err(|error| match error {
+            LayoutDocumentError::InvalidPageRange => DocumentError::InvalidPageRange,
+            LayoutDocumentError::LayoutFailed => DocumentError::EngineFailure,
+        })?;
+        Ok((caret.map(app_caret), project_layout(layout)))
     }
 }

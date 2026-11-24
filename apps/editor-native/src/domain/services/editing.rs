@@ -869,6 +869,19 @@ impl<E: DocumentEngine> Editing<E> {
         }).map(|(version, ())| version)
     }
 
+    pub(crate) fn can_delete_table_strip(&self, document: &EngineDocument<E>, cell: CellParagraph, by_row: bool) -> bool {
+        self.engine.can_delete_table_strip(&document.document, cell, by_row)
+    }
+
+    pub(crate) fn delete_table_strip(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_change(document, |engine, document| engine.delete_table_strip(document, cell, by_row))
+    }
+
     pub(crate) fn insert_table_row(
         &self,
         document: &mut EngineDocument<E>,

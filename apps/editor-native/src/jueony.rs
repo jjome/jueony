@@ -548,6 +548,16 @@ impl Jueony {
     }
 
     /// Inserts a blank row before the given index, or appends it at the old row count.
+    pub fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
+        self.host.can_delete_table_strip(version, cell, by_row)
+    }
+
+    pub fn delete_table_strip(
+        &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        self.host.delete_table_strip(version, cell, by_row)
+    }
+
     pub fn insert_table_row(
         &mut self,
         version: DocumentVersion,

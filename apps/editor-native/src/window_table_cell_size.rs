@@ -5,6 +5,14 @@ use jueony_editor_native::PageLength;
 const TITLE: &str = "표·셀 크기";
 
 impl WindowState {
+    pub(super) fn run_delete_table_strip(&self, hwnd: HWND, by_row: bool) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        self.run_edit_key(hwnd, |preview| preview.delete_table_strip(by_row));
+    }
+
     pub(super) fn run_equal_table_sizes(&self, hwnd: HWND, by_rows: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;
@@ -201,6 +209,149 @@ mod tests {
             output.write_all(&data).unwrap();
         }
         output.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn native_delete_table_strips_preserves_survivors_and_history_in_both_formats() {
+        use jueony_editor_native::{TablePageBreak, TablePagination};
+
+        on_test_desktop("DeleteTableStrips", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            state.enable_document_tabs(hwnd).unwrap();
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
+            window.draw_initial_frame().unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let paragraph = |index| Paragraph { section: 0, index };
+            let at = TextPosition { paragraph: paragraph(0), byte: 0 };
+            let blank = editor.create_document().unwrap();
+            let body = editor.paste_body(blank, at, at, "\n보존 본문").unwrap().version;
+            let created = editor.insert_table_with_width(body, at, 3, 3, PageLength(27000)).unwrap();
+            let table = created.table;
+            let cell = |row, column| CellParagraph { table, row, column, paragraph: 0 };
+            let entries = [["AA", "AB", "AC"], ["BA", "BB", "BC"], ["CA", "CB", "CC"]];
+            let widths = [9000, 9100, 9200];
+            let heights = [3100, 4200, 5300];
+            let mut seed = created.version;
+            for row in 0..3 {
+                seed = editor.set_table_cell_size(seed, cell(row, row),
+                    (PageLength(widths[usize::from(row)]), PageLength(heights[usize::from(row)]))).unwrap();
+                for col in 0..3 {
+                    seed = editor.replace_cell_text(ReplaceCellText {
+                        version: seed, range: CellTextRange { paragraph: cell(row, col), bytes: 0..0 },
+                        replacement: entries[usize::from(row)][usize::from(col)],
+                    }).unwrap().version;
+                }
+            }
+            let body_index = (1..=3).find(|&index| editor.paragraph(seed, paragraph(index)) == Ok("보존 본문")).unwrap();
+            let fixture = editor.encode_document(seed, DocumentFormat::Hwpx).unwrap();
+            let merged_source = editor.open_document(&fixture).unwrap();
+            let merged = editor.edit_table_span(merged_source, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
+            let heading_source = editor.open_document(&fixture).unwrap();
+            let heading = editor.set_table_pagination(heading_source, table,
+                TablePagination { page_break: TablePageBreak::None, header_rows: 1, repeat_header: true }).unwrap();
+            let nested = editor.open_document(include_bytes!("../tests/fixtures/g132-nested-span.hwpx")).unwrap();
+            let single_row = editor.open_document(&fixture).unwrap();
+            let single_row = editor.delete_table_strip(single_row, cell(0, 0), true).unwrap().0;
+            let single_row = editor.delete_table_strip(single_row, cell(0, 0), true).unwrap().0;
+            let single_column = editor.open_document(&fixture).unwrap();
+            let single_column = editor.delete_table_strip(single_column, cell(0, 0), false).unwrap().0;
+            let single_column = editor.delete_table_strip(single_column, cell(0, 0), false).unwrap().0;
+            let version = || state.preview.borrow().page_with_version().unwrap().0;
+            let shown = || state.preview.borrow().page().unwrap().table_cells.clone();
+            let focused_size = || state.preview.borrow().table_cell_size_target().map(|(_, size)| size);
+            let reject = |menu| {
+                assert!(!edit_menu_enabled(hwnd, menu));
+                let before = version();
+                let grid = shown();
+                command(hwnd, menu);
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(version(), before);
+                assert_eq!(shown(), grid);
+            };
+            let row_menu = MenuCommand::DeleteTableRow;
+            let column_menu = MenuCommand::DeleteTableColumn;
+            for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+                for (name, source, row, col, menus) in [
+                    ("merged", merged, 1, 1, vec![row_menu, column_menu]),
+                    ("heading", heading, 1, 1, vec![row_menu, column_menu]),
+                    ("last-row", single_row, 0, 0, vec![row_menu]),
+                    ("last-column", single_column, 0, 0, vec![column_menu]),
+                ] {
+                    let input = scratch.path().join(format!("{name}.{ext}"));
+                    let bytes = editor.encode_document(source, format).unwrap();
+                    std::fs::write(&input, &bytes).unwrap();
+                    state.open_document_path(hwnd, input.clone());
+                    click_table_cell(&window, row, col, false);
+                    for menu in menus { reject(menu); }
+                    assert_eq!(std::fs::read(input).unwrap(), bytes);
+                }
+                let input = scratch.path().join(format!("nested.{ext}"));
+                let bytes = editor.encode_document(nested, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let mark = state.preview.borrow().page().unwrap().text.iter().find(|run| run.text == "왼쪽").unwrap().bounds;
+                assert!(state.preview.borrow_mut().begin_text_drag(mark.x + mark.width / 2.0, mark.y + mark.height / 2.0).is_some());
+                reject(row_menu);
+                reject(column_menu);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+
+                for by_row in [true, false] {
+                    let menu = if by_row { row_menu } else { column_menu };
+                    let input = scratch.path().join(format!("plain-{by_row}.{ext}"));
+                    let bytes = editor.encode_document(seed, format).unwrap();
+                    std::fs::write(&input, &bytes).unwrap();
+                    state.open_document_path(hwnd, input.clone());
+                    click_table_cell(&window, 1, 1, false);
+                    for key in [VK_F5, VK_RIGHT] {
+                        shortcut(state, hwnd, key.0, false, false);
+                    }
+                    assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 2);
+                    reject(menu);
+                    assert_eq!(state.preview.borrow().cell_view_overlay().1.len(), 2);
+                    click_table_cell(&window, 1, 1, false);
+                    let before = version();
+                    let original = shown();
+                    let initial_focus = (PageLength(9100), PageLength(4200));
+                    assert_eq!(focused_size(), Some(initial_focus));
+                    assert!(edit_menu_enabled(hwnd, menu));
+                    command(hwnd, menu);
+                    assert_eq!(version().revision, before.revision + 1, "{:?}", state.preview.borrow().notice());
+                    let remaining = shown();
+                    assert_eq!(remaining.len(), 6);
+                    let next_focus = if by_row { (PageLength(9100), PageLength(5300)) } else { (PageLength(9200), PageLength(4200)) };
+                    assert_eq!(focused_size(), Some(next_focus));
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(shown(), original);
+                    assert_eq!(focused_size(), None);
+                    let undone = version();
+                    command(hwnd, MenuCommand::Undo);
+                    assert_eq!(version(), undone);
+                    command(hwnd, MenuCommand::Redo);
+                    assert_eq!(shown(), remaining);
+                    assert_eq!(focused_size(), None);
+                    let output = scratch.path().join(format!("result-{by_row}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+                    let saved = editor.open_file(output.clone()).unwrap();
+                    let surviving_rows: &[u16] = if by_row { &[0, 2] } else { &[0, 1, 2] };
+                    let surviving_columns: &[u16] = if by_row { &[0, 1, 2] } else { &[0, 2] };
+                    for (row, &old_row) in surviving_rows.iter().enumerate() {
+                        for (col, &old_col) in surviving_columns.iter().enumerate() {
+                            let address = cell(row as u16, col as u16);
+                            let (old_row, old_col) = (usize::from(old_row), usize::from(old_col));
+                            assert_eq!(editor.cell_paragraph(saved, address), Ok(entries[old_row][old_col]));
+                            assert_eq!(editor.table_cell_size(saved, address), Ok((PageLength(widths[old_col]), PageLength(heights[old_row]))));
+                        }
+                    }
+                    assert_eq!(editor.paragraph(saved, paragraph(body_index)), Ok("보존 본문"));
+                    state.open_document_path(hwnd, output);
+                    assert_eq!(shown(), remaining);
+                    assert_eq!(std::fs::read(input).unwrap(), bytes);
+                }
+            }
+        });
     }
 
     #[test]

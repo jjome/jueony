@@ -492,6 +492,14 @@ pub(crate) trait DocumentEngine {
         anchor: Paragraph,
     ) -> Result<Vec<TableAddress>, DocumentError>;
 
+    fn can_delete_table_strip(&self, _document: &Self::Document, _cell: CellParagraph, _by_row: bool) -> bool {
+        false
+    }
+
+    fn delete_table_strip(&self, _document: &mut Self::Document, _cell: CellParagraph, _by_row: bool) -> Result<TableDimensions, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn insert_table_row(
         &self,
         document: &mut Self::Document,

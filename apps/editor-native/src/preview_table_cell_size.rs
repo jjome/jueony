@@ -11,6 +11,31 @@ pub(crate) struct TableCellTarget {
 }
 
 impl Preview {
+    fn deletable_table_cell(&self, by_row: bool) -> Option<CellParagraph> {
+        let cell = self.single_table_cell_target()?.cell;
+        self.editor.can_delete_table_strip(self.version, cell, by_row).then_some(cell)
+    }
+
+    pub(crate) fn can_delete_table_strip(&self, by_row: bool) -> bool {
+        self.deletable_table_cell(by_row).is_some()
+    }
+
+    pub(crate) fn delete_table_strip(&mut self, by_row: bool) {
+        let Some(source) = self.deletable_table_cell(by_row) else {
+            return self.show_notice("삭제할 일반 본문 표의 셀 하나를 선택하세요.");
+        };
+        let Ok((version, dimensions)) = self.editor.delete_table_strip(self.version, source, by_row) else {
+            return self.show_notice("이 표에서 선택한 행 또는 열을 삭제할 수 없습니다.");
+        };
+        let paragraph = CellParagraph {
+            row: source.row.min(dimensions.rows - 1),
+            column: source.column.min(dimensions.columns - 1),
+            ..source
+        };
+        let notice = if by_row { "선택한 행을 삭제했습니다." } else { "선택한 열을 삭제했습니다." };
+        self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, notice);
+    }
+
     fn single_table_cell_target(&self) -> Option<TableCellTarget> {
         let (path, location) = self.cell_view_location()?;
         let page = self.page()?.index;

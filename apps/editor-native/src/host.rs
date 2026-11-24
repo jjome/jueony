@@ -598,6 +598,17 @@ impl Host {
         self.editing.replace_header_footer_text(doc, request)
     }
 
+    pub(crate) fn can_delete_table_strip(&self, version: DocumentVersion, cell: CellParagraph, by_row: bool) -> bool {
+        self.current_document(version).is_ok_and(|document| self.editing.can_delete_table_strip(document, cell, by_row))
+    }
+
+    pub(crate) fn delete_table_strip(
+        &mut self, version: DocumentVersion, cell: CellParagraph, by_row: bool,
+    ) -> Result<(DocumentVersion, crate::TableDimensions), DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.delete_table_strip(doc, version, cell, by_row)
+    }
+
     pub(crate) fn insert_table_row(
         &mut self,
         version: DocumentVersion,

@@ -1606,6 +1606,16 @@ impl Document {
         self.inner.can_edit_table_span(table, start, end)
     }
 
+    /// Checks whether one strip of a direct simple body table can be deleted.
+    pub fn can_delete_table_strip(&self, table: TableAddress, index: u16, by_row: bool) -> bool {
+        self.inner.can_delete_table_strip(table, index, by_row)
+    }
+
+    /// Deletes one row or column and returns the surviving row and column counts.
+    pub fn delete_table_strip(&mut self, table: TableAddress, index: u16, by_row: bool) -> Result<(u16, u16), EditDocumentError> {
+        self.inner.delete_table_strip(table, index, by_row)
+    }
+
     /// Insert a blank row at a zero-based position in an ordinary direct table.
     /// The current row count is the append position. Existing content and the
     /// table address are preserved, and rows at or after the position shift down.

@@ -677,6 +677,15 @@ impl DocumentEngine for RhwpWrap {
         returned_caret(document.merge_section_boundary(right_section).map_err(edit_error)?)
     }
 
+    fn can_delete_table_strip(&self, document: &Document, cell: CellParagraph, by_row: bool) -> bool {
+        document.can_delete_table_strip(engine_table(cell.table), if by_row { cell.row } else { cell.column }, by_row)
+    }
+
+    fn delete_table_strip(&self, document: &mut Document, cell: CellParagraph, by_row: bool) -> Result<TableDimensions, DocumentError> {
+        document.delete_table_strip(engine_table(cell.table), if by_row { cell.row } else { cell.column }, by_row)
+            .map(|(rows, columns)| TableDimensions { rows, columns }).map_err(edit_error)
+    }
+
     fn insert_table_row(&self, document: &mut Document, table: TableAddress, row: u16) -> Result<TableDimensions, DocumentError> {
         use rhwp_wrap::TableStructureError::*;
         let inserted = document.insert_table_row(engine_table(table), row).map_err(|error| match error {

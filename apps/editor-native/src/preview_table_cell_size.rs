@@ -63,6 +63,12 @@ impl Preview {
         self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_cell_padding(version, cell, padding))
     }
 
+    pub(crate) fn apply_table_default_padding(
+        &mut self, target: TableCellTarget, padding: [i16; 4],
+    ) -> Result<bool, DocumentError> {
+        self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
+    }
+
     fn apply_to_table_cell(
         &mut self, target: TableCellTarget,
         edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,

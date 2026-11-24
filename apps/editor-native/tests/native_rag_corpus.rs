@@ -250,3 +250,59 @@ fn question_search_ranks_labelled_editions_and_rechecks_the_source() {
     assert!(matches!(references.find_question(&mut store, &[new], "점검 주기"), Err(TemporaryReferenceError::SourceChanged)));
     assert!(matches!(references.consume_approval(&mut store, &model, approved), Err(TemporaryReferenceError::SourceChanged)));
 }
+
+
+#[test]
+fn question_search_independent_variants() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut store = WorkspaceStore::open(scratch.path()).unwrap();
+    store.apply(WorkspaceCommand::CreateWorkspace { name: "합성 시설 지침" }).unwrap();
+    let mut references = TemporaryReferences::new(&mut store).unwrap();
+    let sources = [
+        ("spring.md", "발행일: 2025. 2. 9. | 개정 번호: 4\n냉각수 수질 점검은 월요일에 실시한다."),
+        ("autumn.md", "개정일: 2026년 8월 3일 | 개정 번호: 5\n냉각수 수질 점검은 수요일에 실시한다."),
+        ("alarms.txt", "비상 경보 점검 후 경보 장치를 재가동한다.\n정비 기록은 기술실로 보낸다."),
+        ("stock.txt", "예비 필터의 보관 온도는 15도다.\n정비 기록은 기술실로 보낸다."),
+    ];
+    let mut selected = Vec::new();
+    for (label, contents) in sources {
+        let path = scratch.path().join(label);
+        fs::write(&path, contents).unwrap();
+        selected.push(references.attach(&mut store, &path).unwrap());
+    }
+    let cases = [
+        ("현행 냉각수 수질 점검은 언제인가요?", Some(("autumn.md", "수요일"))),
+        ("이전 냉각수 수질 점검은 언제인가요?", Some(("spring.md", "월요일"))),
+        ("예비 필터의 보관 온도는 얼마인가요?", Some(("stock.txt", "15도"))),
+        ("비상 경보 장치를 재가동하는 절차", Some(("alarms.txt", "재가동"))),
+        ("예비 필터의 제조사 고객센터 전화번호", None),
+        ("냉각수 수질과 경보 장치의 공통 교체 이력", None),
+    ];
+    let mut correct = 0;
+    let mut false_positives = 0;
+    for (query, expected) in cases {
+        let result = references.find_question(&mut store, &selected, query).unwrap();
+        let first = result.citations.first().map(|citation| references.read_citation(&mut store, citation).unwrap());
+        let hit = match expected {
+            Some((label, word)) => first.is_some_and(|(actual, excerpt)| actual == label && excerpt.contains(word)),
+            None => first.is_none(),
+        };
+        correct += usize::from(hit);
+        false_positives += usize::from(expected.is_none() && first.is_some());
+        println!("{}", json!({"holdout": query, "top1": first.map(|(label, _)| label), "correct": hit}));
+    }
+    println!("{}", json!({"holdout_correct": correct, "holdout_false_positives": false_positives, "total": cases.len()}));
+    assert_eq!(correct, cases.len());
+
+    // Revisions are a fallback when dates are absent or tied.
+    let mut revisions = Vec::new();
+    for (name, header) in [("v2.md", "Revision: 2"), ("v3.md", "버전: v3")] {
+        let path = scratch.path().join(name);
+        fs::write(&path, format!("{header}\n전동기 윤활 점검은 정기적으로 실시한다.")).unwrap();
+        revisions.push(references.attach(&mut store, &path).unwrap());
+    }
+    let result = references.find_question(&mut store, &revisions, "최신 전동기 윤활 점검").unwrap();
+    assert_eq!(references.read_citation(&mut store, &result.citations[0]).unwrap().0, "v3.md");
+    let exact = references.find(&mut store, &revisions, "전동기 윤활 점검").unwrap();
+    assert_eq!(references.read_citation(&mut store, &exact.citations[0]).unwrap(), ("v2.md", "전동기 윤활 점검"));
+}

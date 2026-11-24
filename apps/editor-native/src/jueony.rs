@@ -99,6 +99,13 @@ impl Jueony {
         self.host.paragraph_style_declarations(version)
     }
 
+    /// Changes the local name of an existing paragraph style while keeping its declaration ID.
+    pub fn rename_paragraph_style(
+        &mut self, version: DocumentVersion, id: u8, name: &str,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.rename_paragraph_style(version, id, name)
+    }
+
     /// Lists available document-local character styles by declaration ID.
     pub fn character_style_declarations(&self, version: DocumentVersion) -> Result<Vec<(u8, String)>, DocumentError> {
         self.host.character_style_declarations(version)
@@ -476,6 +483,12 @@ impl Jueony {
         self.host.delete_header_footer(version, address)
     }
 
+    pub fn center_header_footer(
+        &mut self, version: DocumentVersion, address: HeaderFooterAddress,
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.center_header_footer(version, address)
+    }
+
     pub fn replace_header_footer_text(&mut self, request: ReplaceHeaderFooterText<'_>) -> Result<DocumentVersion, DocumentError> {
         self.host.replace_header_footer_text(request)
     }
@@ -538,6 +551,17 @@ impl Jueony {
         &mut self, version: DocumentVersion, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<crate::model::TableValueReceipt, DocumentError> {
         self.host.edit_table_values(version, edit)
+    }
+
+    pub fn table_default_padding(&self, version: DocumentVersion, table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        self.host.table_default_padding(version, table)
+    }
+
+    /// Set the four default margins that inheriting cells use.
+    pub fn set_table_default_padding(
+        &mut self, version: DocumentVersion, table: TableAddress, padding: [i16; 4],
+    ) -> Result<DocumentVersion, DocumentError> {
+        self.host.set_table_default_padding(version, table, padding)
     }
 
     pub fn table_cell_padding(&self, version: DocumentVersion, cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
@@ -861,6 +885,10 @@ impl Jueony {
 
     pub fn set_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient) -> Result<DocumentVersion, DocumentError> {
         self.host.set_section_page_gradient(version, section, parity, gradient)
+    }
+
+    pub fn replace_section_page_gradient(&mut self, version: DocumentVersion, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>) -> Result<DocumentVersion, DocumentError> {
+        self.host.replace_section_page_gradient(version, section, parity, color)
     }
 
     /// Reads a section's basic one-line master shared by odd and even pages.

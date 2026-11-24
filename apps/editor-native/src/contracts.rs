@@ -170,6 +170,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn rename_paragraph_style(&self, _: &mut Self::Document, _: u8, _: &str) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn character_style_declarations(&self, _: &Self::Document) -> Result<Vec<(u8, String)>, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -408,6 +412,10 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn center_header_footer(&self, _document: &mut Self::Document, _address: HeaderFooterAddress) -> Result<bool, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn body_object_owners(
         &self, _document: &Self::Document, _anchor: Paragraph, _story: BodyObjectStory,
     ) -> Result<Vec<BodyObjectAddress>, DocumentError> {
@@ -476,6 +484,14 @@ pub(crate) trait DocumentEngine {
     fn edit_table_values(
         &self, document: &mut Self::Document, edit: crate::model::TableValueEdit<'_>,
     ) -> Result<(crate::model::TableValueOutcome, bool), DocumentError>;
+    fn table_default_padding(&self, _document: &Self::Document, _table: TableAddress) -> Result<[i16; 4], DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
+    fn set_table_default_padding(&self, _document: &mut Self::Document, _table: TableAddress, _padding: [i16; 4]) -> Result<(), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn table_cell_padding(&self, _document: &Self::Document, _cell: CellParagraph) -> Result<crate::CellPadding, DocumentError> {
         Err(DocumentError::Unsupported)
     }
@@ -619,6 +635,10 @@ pub(crate) trait DocumentEngine {
 
     fn set_section_page_gradient(
         &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, gradient: crate::PageGradient,
+    ) -> Result<bool, DocumentError>;
+
+    fn replace_section_page_gradient(
+        &self, document: &mut Self::Document, section: usize, parity: Option<crate::BackgroundParity>, color: Option<[u8; 3]>,
     ) -> Result<bool, DocumentError>;
 
     fn section_page_setup(&self, document: &Self::Document, section: usize) -> Result<SectionPageSetup, DocumentError>;

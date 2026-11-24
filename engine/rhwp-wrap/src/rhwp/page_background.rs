@@ -60,7 +60,7 @@ impl EngineDocument {
         let token = self.solid_background_token(index, scope)?;
         let kind = if color.is_some() { "solid" } else { "none" };
         let json = serde_json::json!({ "fillType": kind, "color": css_color(color.unwrap_or_default()), "token": token });
-        self.update_background(index, parity, json, |border| solid_fill(border, color))
+        self.update_background(index, parity, Some(json), |border| solid_fill(border, color))
     }
 
     pub(crate) fn section_page_gradient(
@@ -88,7 +88,7 @@ impl EngineDocument {
             "fillType": "gradient", "color": css_color(gradient.start), "endColor": css_color(gradient.end),
             "angle": gradient.angle, "token": token,
         });
-        self.update_background(index, parity, json, |border| {
+        self.update_background(index, parity, Some(json), |border| {
             let mut shape = border.fill.gradient.clone().unwrap_or_else(|| GradientFill {
                 gradient_type: 1, center_x: 50, center_y: 50, blur: 100, step_center: 50, ..GradientFill::default()
             });
@@ -98,8 +98,21 @@ impl EngineDocument {
         })
     }
 
+    pub(crate) fn replace_section_page_gradient(
+        &mut self, index: usize, parity: Option<BackgroundParity>, color: Option<[u8; 3]>,
+    ) -> Result<bool, PageSetupError> {
+        self.background_token(index, parity.map_or("both", BackgroundParity::engine_kind), "gradientToken")?;
+        self.update_background(index, parity, None, |border| {
+            if border.fill.fill_type != FillType::Gradient {
+                return Ok(border.fill.clone());
+            }
+            // Preserve the existing border definition while changing its fill.
+            solid_fill(&BorderFill::default(), color)
+        })
+    }
+
     fn update_background(
-        &mut self, index: usize, parity: Option<BackgroundParity>, command: serde_json::Value,
+        &mut self, index: usize, parity: Option<BackgroundParity>, command: Option<serde_json::Value>,
         replacement: impl Fn(&BorderFill) -> Result<Fill, PageSetupError>,
     ) -> Result<bool, PageSetupError> {
         let unsupported = PageSetupError::UnsupportedContent;
@@ -132,10 +145,23 @@ impl EngineDocument {
         **owner = expected.section_def.clone();
         let neighbors = other_section_state(document, index);
         let resources = document_resource_state_with_doc_info(document, &info);
-        let json = command.to_string();
+        let updated = command.is_none().then(|| {
+            let mut updated = document.clone();
+            info.raw_stream_dirty = true;
+            updated.doc_info = info;
+            let section = &mut updated.sections[index];
+            section.section_def = expected.section_def.clone();
+            section.paragraphs.clone_from(&expected.paragraphs);
+            section.raw_stream = None;
+            updated
+        });
         self.atomic_edit(|core| {
             let failed = EditDocumentError::EditFailed;
-            core.set_agent_page_background_native(index, scope, &json).map_err(|_| failed)?;
+            if let Some(updated) = updated {
+                core.set_document(updated);
+            } else if let Some(command) = command {
+                core.set_agent_page_background_native(index, scope, &command.to_string()).map_err(|_| failed)?;
+            }
             let document = core.document();
             let section = document.sections.get(index).ok_or(failed)?;
             if !matches_updated_section(expected, section, false)
@@ -281,6 +307,8 @@ mod tests {
                 let original = doc.encode(format).unwrap();
                 for parity in [None, Some(BackgroundParity::Odd)] {
                     assert_eq!(doc.set_section_page_gradient(0, parity, gradient), Err(PageSetupError::UnsupportedContent));
+                    assert_eq!(doc.replace_section_page_gradient(0, parity, Some([32, 64, 96])), Err(PageSetupError::UnsupportedContent));
+                    assert_eq!(doc.replace_section_page_gradient(0, parity, None), Err(PageSetupError::UnsupportedContent));
                 }
                 assert_eq!(doc.encode(format).unwrap(), original);
                 doc.set_section_page_gradient(0, Some(BackgroundParity::Even), gradient).unwrap();
@@ -296,7 +324,7 @@ mod tests {
         core.insert_text_native(0, 0, 0, "앞뒤").unwrap();
         core.insert_page_break_native(0, 0, 1).unwrap();
         core.set_page_border_fill_entry_native(0, "both", r##"{
-            "basis":"page","fillArea":"border","firstPageFill":true,"firstPageBorder":false,
+            "basis":"page","fillArea":"border","firstPageFill":true,"firstPageBorder":false,"headerInside":true,"footerInside":true,
             "spacingLeft":650,"spacingRight":500,"fillType":"solid","fillColor":"#90B0C0"
         }"##).unwrap();
         let gradient = PageGradient { start: [10, 20, 30], end: [140, 180, 220], angle: 30 };
@@ -304,13 +332,26 @@ mod tests {
             let mut doc = open_document(&fixture.encode(format).unwrap()).unwrap();
             let region = doc.layout(PageRange(0..2)).unwrap().pages[0].solid_background.unwrap().0;
             assert_eq!(doc.set_section_page_gradient(0, None, gradient), Ok(true));
-            let reopened = open_document(&doc.encode(format).unwrap()).unwrap();
+            let mut reopened = open_document(&doc.encode(format).unwrap()).unwrap();
             let pages = reopened.layout(PageRange(0..2)).unwrap().pages;
             assert_eq!(pages[0].gradient_background.as_ref().unwrap().bounds, region);
             assert!(pages[1].gradient_background.is_none());
             let svg = reopened.inner.core.render_page_svg_native(0).unwrap();
             assert!(svg.contains("linearGradient"));
             assert!(svg.to_ascii_lowercase().contains("#0a141e"));
+            let before = &reopened.inner.core.document().sections[0].section_def;
+            let policy = (before.flags, before.page_border_fill.attr, before.page_border_fill.spacing_left,
+                before.page_border_fill.spacing_right);
+            assert_eq!(reopened.replace_section_page_gradient(0, None, Some([32, 64, 96])), Ok(true));
+            let mut solid = open_document(&reopened.encode(format).unwrap()).unwrap();
+            let after = &solid.inner.core.document().sections[0].section_def;
+            assert_eq!((after.flags, after.page_border_fill.attr, after.page_border_fill.spacing_left,
+                after.page_border_fill.spacing_right), policy);
+            assert!(after.first_page_fill);
+            let pages = solid.layout(PageRange(0..2)).unwrap().pages;
+            assert_eq!(pages[0].solid_background, Some((region, [32, 64, 96])));
+            assert_eq!(pages[1].solid_background.unwrap().1, [255, 255, 255]);
+            assert_eq!(solid.replace_section_page_gradient(0, None, None), Ok(false));
         }
     }
 

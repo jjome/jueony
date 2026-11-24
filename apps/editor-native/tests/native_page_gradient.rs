@@ -39,6 +39,9 @@ fn two_color_page_background_round_trips_in_each_format() {
         assert_eq!(editor.section_page_gradient(reopened, 0, Some(BackgroundParity::Even)), Ok(Some(common)));
         assert_eq!(editor.section_page_gradient(reopened, 1, None), Ok(None));
         assert_eq!(editor.set_section_solid_background(reopened, 0, base_color), Err(DocumentError::Unsupported));
+        assert!(jueony_editor_native::macro_replay::SectionBackgroundProposal::preview(
+            &editor, reopened, 0, base_color,
+        ).is_err());
         let pages = editor.page_layout(reopened, 0..3).unwrap();
         assert_eq!(pages.pages[2], original.pages[2]);
         for (index, expected) in [odd, common].into_iter().enumerate() {
@@ -54,6 +57,24 @@ fn two_color_page_background_round_trips_in_each_format() {
                 assert!(paint.end.0 > paint.start.0);
             }
         }
+        let changed = editor.replace_section_page_gradient(reopened, 0, Some(BackgroundParity::Odd), base_color).unwrap();
+        assert_eq!(changed.revision, reopened.revision + 1);
+        assert_eq!(editor.replace_section_page_gradient(reopened, 0, None, None), Err(DocumentError::StaleVersion));
+        assert_eq!(editor.section_parity_background(changed, 0, BackgroundParity::Odd), Ok(base_color));
+        assert_eq!(editor.section_page_gradient(changed, 0, Some(BackgroundParity::Even)), Ok(Some(common)));
+        let cleared = editor.replace_section_page_gradient(changed, 0, None, None).unwrap();
+        assert_eq!(editor.replace_section_page_gradient(cleared, 0, None, None), Ok(cleared));
+        let cleared_bytes = editor.encode_document(cleared, format).unwrap();
+        let restored_file = editor.open_document(&cleared_bytes).unwrap();
+        let restored_pages = editor.page_layout(restored_file, 0..3).unwrap();
+        assert!(restored_pages.pages.iter().all(|page| page.gradient_background.is_none()));
+        assert_eq!(restored_pages.pages[0].solid_background.unwrap().1, base_color.unwrap());
+        assert_eq!(restored_pages.pages[1].solid_background.unwrap().1, [255, 255, 255]);
+        assert_eq!(restored_pages.pages[2], original.pages[2]);
+        assert_eq!(editor.section_page_border_policy(restored_file, 0), Ok(policy));
+        let restored = editor.undo(cleared).unwrap();
+        let restored = editor.undo(restored).unwrap();
+        assert_eq!(editor.encode_document(restored, format).unwrap(), saved);
         let undone = editor.undo(modified).unwrap();
         assert_eq!(editor.section_page_gradient(undone, 0, Some(BackgroundParity::Odd)), Ok(Some(common)));
         let redone = editor.redo(undone).unwrap();

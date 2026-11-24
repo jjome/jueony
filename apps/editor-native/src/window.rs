@@ -70,6 +70,8 @@ mod window_table_cell_size;
 mod window_table_cell_padding;
 #[path = "window_body_style.rs"]
 mod window_body_style;
+#[path = "window_special_input.rs"]
+mod window_special_input;
 #[path = "window_format_copy.rs"]
 mod window_format_copy;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
@@ -231,6 +233,7 @@ enum FileCommand {
     InspectEquation,
     CreateStory(HeaderFooterKind),
     DeleteStory(HeaderFooterKind),
+    CenterStory(HeaderFooterKind),
     Close,
 }
 
@@ -377,7 +380,16 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                 -1 => return Err(Error::from_thread()),
                 0 => return Ok(()),
                 _ => {
-                    if window.state.route_find_dialog(&message) || window.state.route_tsf_key(&message)
+                    if window.state.route_find_dialog(&message) {
+                        continue;
+                    }
+                    if message.hwnd == window.hwnd
+                        && window_special_input::special_character(message.message, message.wParam).is_some()
+                    {
+                        DispatchMessageW(&message);
+                        continue;
+                    }
+                    if window.state.route_tsf_key(&message)
                         || window.state.route_object_properties_key(window.hwnd, &message)
                     {
                         continue;
@@ -585,6 +597,7 @@ unsafe extern "system" fn window_proc(
             state.layout_chat_pane(hwnd);
         }
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
+        message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
@@ -662,7 +675,8 @@ impl WindowState {
             MenuCommand::CalculateTableCell => self.run_table_calculation(hwnd),
             MenuCommand::TablePagination => self.run_table_pagination(hwnd),
             MenuCommand::TableCellSize => self.run_table_cell_size(hwnd),
-            MenuCommand::TableCellPadding => self.run_table_cell_padding(hwnd),
+            MenuCommand::TableCellPadding => self.run_table_padding(hwnd, false),
+            MenuCommand::TableDefaultPadding => self.run_table_padding(hwnd, true),
             MenuCommand::FillTableIntegers => self.run_table_fill(hwnd, TableFillKind::Integers),
             MenuCommand::FillTableDatesDaily => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Days(1))),
             MenuCommand::FillTableDatesMonthly => self.run_table_fill(hwnd, TableFillKind::Dates(TableDateStep::Months(1))),
@@ -703,6 +717,8 @@ impl WindowState {
             MenuCommand::CreateFooter => self.run_file_command(hwnd, FileCommand::CreateStory(HeaderFooterKind::Footer)),
             MenuCommand::DeleteHeader => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Header)),
             MenuCommand::DeleteFooter => self.run_file_command(hwnd, FileCommand::DeleteStory(HeaderFooterKind::Footer)),
+            MenuCommand::CenterHeader => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Header)),
+            MenuCommand::CenterFooter => self.run_file_command(hwnd, FileCommand::CenterStory(HeaderFooterKind::Footer)),
             MenuCommand::ExportPdf => self.run_file_command(hwnd, FileCommand::ExportPdf),
             MenuCommand::Print => self.run_file_command(hwnd, FileCommand::Print(NUpMode::One)),
             MenuCommand::PrintOrdered => self.run_file_command(hwnd, FileCommand::PrintOrdered(NUpMode::One)),
@@ -724,6 +740,7 @@ impl WindowState {
             MenuCommand::Italic => self.run_character_format(hwnd, CharacterCommand::Italic),
             MenuCommand::Underline => self.run_character_format(hwnd, CharacterCommand::Underline),
             MenuCommand::ParagraphStyle => self.choose_body_style(hwnd),
+            MenuCommand::ParagraphStyleRename => self.rename_body_style(hwnd),
             MenuCommand::CharacterStyle => self.choose_character_style(hwnd),
             MenuCommand::ParagraphStyleCreate => self.create_body_style(hwnd),
             MenuCommand::ParagraphStyleImport => self.import_body_style(hwnd),
@@ -1816,7 +1833,9 @@ impl WindowState {
         MenuCommand::SplitTableCell.set_available(menu, preview.is_some_and(|preview| preview.can_edit_table_span(true)));
         MenuCommand::TablePagination.set_available(menu, preview.is_some_and(|preview| preview.table_pagination_target().is_some()));
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
-        MenuCommand::TableCellPadding.set_available(menu, preview.is_some_and(|preview| preview.table_cell_padding_target().is_some()));
+        let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
+        MenuCommand::TableCellPadding.set_available(menu, padding_available);
+        MenuCommand::TableDefaultPadding.set_available(menu, padding_available);
         true
     }
 
@@ -2007,6 +2026,7 @@ impl WindowState {
             FileCommand::InspectEquation => self.inspect_selected_equation(hwnd),
             FileCommand::CreateStory(kind) => self.create_header_footer(hwnd, kind),
             FileCommand::DeleteStory(kind) => self.delete_header_footer(hwnd, kind),
+            FileCommand::CenterStory(kind) => self.center_header_footer(hwnd, kind),
             FileCommand::Close if self.confirm_all_documents(hwnd) => {
                 self.persist_document_view();
                 let _ = unsafe { DestroyWindow(hwnd) };
@@ -2565,6 +2585,39 @@ impl WindowState {
         }
     }
 
+    fn center_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
+        let target = self.preview.borrow().header_footer_for_alignment(kind);
+        let Ok(Some(target)) = target else {
+            return self.set_notice(hwnd, "현재 쪽에는 정렬할 단순 머리말 또는 꼬리말이 없습니다.");
+        };
+        let name = match kind { HeaderFooterKind::Header => "머리말", HeaderFooterKind::Footer => "꼬리말" };
+        let pages = match target.address.pages {
+            HeaderFooterPages::All => "모든 쪽",
+            HeaderFooterPages::Odd => "홀수 쪽",
+            HeaderFooterPages::Even => "짝수 쪽",
+        };
+        let section = target.address.anchor.section + 1;
+        let question: Vec<_> = format!("{section}구역의 {pages} {name} 문단을 가운데 정렬할까요? 이 정의를 이어받는 쪽에도 반영됩니다.")
+            .encode_utf16().chain([0]).collect();
+        let confirmed = unsafe {
+            MessageBoxW(Some(hwnd), PCWSTR(question.as_ptr()), w!("머리말·꼬리말 정렬"),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION)
+        } == IDYES;
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        if !confirmed {
+            return;
+        }
+        let result = self.preview.borrow_mut().center_header_footer(target);
+        match result {
+            Ok(true) => {
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Ok(false) => self.set_notice(hwnd, "이미 가운데 정렬되어 있습니다."),
+            Err(_) => self.set_notice(hwnd, "현재 머리말·꼬리말 문단을 정렬할 수 없습니다."),
+        }
+    }
+
     fn delete_header_footer(&self, hwnd: HWND, kind: HeaderFooterKind) {
         let target = self.preview.borrow().header_footer_for_deletion(kind);
         let Ok(Some(target)) = target else {
@@ -2739,6 +2792,39 @@ impl WindowState {
                         return Ok(Some("셀을 변경했지만 업무에 기록을 저장하지 못했습니다."));
                     }
                     Ok(Some("셀을 변경하고 업무에 기록했습니다."))
+                }
+                MacroLibraryAction::SaveBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let captured = self.preview.borrow().body_insertion()
+                        .map_err(|_| "빈 본문 문단에 캐럿을 놓으세요.")?;
+                    let Some(options) = insert_table_options(hwnd)? else { return Ok(None) };
+                    let recipe = self.preview.borrow().blank_table_recipe(captured, options.dimensions, options.width)
+                        .map_err(|_| "빈 본문 문단과 표 크기를 확인하세요.")?;
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    store.save_recording(workspace, definition.name(), &recipe)?;
+                    Ok(Some("빈 표 레시피를 저장했습니다. 목록에서 실행할 수 있습니다."))
+                }
+                MacroLibraryAction::RunBlankTable(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let recipe = store.load_recording(workspace, definition.name())?
+                        .ok_or("이 정의에 저장된 빈 표 레시피가 없습니다.")?;
+                    let proposal = self.preview.borrow().preview_blank_table_recipe(&recipe)
+                        .map_err(|_| "레시피의 빈 본문 문단과 표 크기를 확인하세요.")?;
+                    let (paragraph, rows, columns, width) = proposal.review();
+                    let width = width.map_or_else(|| "자동".into(), |width| format!("{} HWPUNIT", width.0));
+                    let detail = format!("구역 {} · 문단 {}\n{}행 × {}열 · 너비 {width}",
+                        paragraph.section.saturating_add(1), paragraph.index.saturating_add(1), rows, columns);
+                    if !crate::model_dialog::confirm_blank_table_recipe(hwnd, &detail)? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    self.preview.borrow_mut().apply_blank_table_recipe(proposal.approve())
+                        .map_err(|_| "선택 또는 문서가 바뀌었거나 이 위치에는 표를 만들 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some("빈 표를 만들었습니다."))
                 }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;

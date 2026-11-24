@@ -410,6 +410,7 @@ pub fn run(launch: LaunchArguments) -> Result<()> {
                     }
                     if message.hwnd == window.hwnd
                         && (window_special_input::special_character(message.message, message.wParam).is_some()
+                            || window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
                             || window_paragraph_measure::measure_shortcut(message.message, message.wParam).is_some())
                     {
                         DispatchMessageW(&message);
@@ -625,6 +626,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => state.wheel(hwnd, wparam),
         message if state.handle_special_input(hwnd, message, wparam, lparam) => (),
         message if state.handle_paragraph_measure(hwnd, message, wparam) => (),
+        WM_KEYDOWN if state.handle_default_body_style(hwnd, wparam, lparam) => (),
         WM_KEYDOWN if state.key(hwnd, wparam, lparam) => (),
         WM_CHAR => state.character(hwnd, wparam),
         WM_INITMENUPOPUP if state.prepare_recent_menu(wparam, lparam) || state.prepare_edit_menu(hwnd, wparam) => (),
@@ -1271,7 +1273,8 @@ impl WindowState {
     fn route_tsf_key(&self, message: &MSG) -> bool {
         if message.message == WM_KEYDOWN {
             let (key, control, shift) = (message.wParam.0 as u16, pressed(VK_CONTROL.0), pressed(VK_SHIFT.0));
-            if file_shortcut(key, control, shift).is_some()
+            if window_body_style::default_style_shortcut(message.message, message.wParam).is_some()
+                || file_shortcut(key, control, shift).is_some()
                 || find_shortcut(key, control, shift).is_some()
                 || model_shortcut(key, control, shift).is_some()
                 || workspace_shortcut(key, control, shift)

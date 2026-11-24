@@ -9,6 +9,31 @@ thread_local! {
     static STYLE_TEST_ANCHOR: std::cell::Cell<Option<POINT>> = const { std::cell::Cell::new(None) };
 }
 
+pub(super) fn default_style_shortcut(message: u32, key: super::WPARAM) -> Option<&'static str> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_MENU, VK_SHIFT};
+    const NAMES: [&str; 10] = ["개요 8", "바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6", "개요 7"];
+    if message != super::WM_KEYDOWN || !super::pressed(VK_CONTROL.0)
+        || super::pressed(VK_MENU.0) || super::pressed(VK_SHIFT.0)
+    {
+        return None;
+    }
+    NAMES.get(key.0.checked_sub(usize::from(b'0'))?).copied()
+}
+
+impl super::WindowState {
+    pub(super) fn handle_default_body_style(&self, hwnd: HWND, key: super::WPARAM, flags: super::LPARAM) -> bool {
+        let Some(name) = default_style_shortcut(super::WM_KEYDOWN, key) else { return false };
+        if flags.0 & super::PREVIOUS_KEY_STATE == 0 && unsafe { super::GetFocus() } == hwnd {
+            self.run_body_format_shortcut(hwnd, |preview| {
+                if preview.apply_default_body_style(name).is_err() {
+                    preview.show_notice("현재 본문에 지정된 기본 스타일을 적용할 수 없습니다.");
+                }
+            });
+        }
+        true
+    }
+}
+
 fn style_menu_position() -> Result<POINT, &'static str> {
     #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
     if let Some(position) = STYLE_TEST_ANCHOR.get() {
@@ -296,6 +321,68 @@ mod tests {
         window_tabs_test::{answer_single_line_dialog, shortcut},
     };
     use crate::selection::Direction;
+
+    #[test]
+    fn g020_default_style_shortcut_roundtrips() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+        on_test_desktop("G020Styles", |_| {
+            let window = Window::create().unwrap();
+            let hwnd = window.hwnd;
+            let state = &window.state;
+            unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); let _ = SetActiveWindow(hwnd); let _ = SetFocus(Some(hwnd)); }
+            window.draw_initial_frame().unwrap();
+            let mut editor = jueony_editor_native::open();
+            let scratch = tempfile::tempdir().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let blank = editor.create_document().unwrap();
+            let body = editor.paragraph_style_declarations(blank).unwrap().into_iter()
+                .find(|(_, label)| label == "본문").unwrap().0;
+            let text = "한🙂글";
+            let range = |bytes| TextRange { paragraph, bytes };
+            let source = editor.replace_text(ReplaceText { version: blank, range: range(0..0), replacement: text }).unwrap();
+            let source = editor.set_body_underline(source, range(3..7), true).unwrap();
+            for (format, ext) in [(DocumentFormat::Hwp,"hwp"), (DocumentFormat::Hwpx,"hwpx")] {
+                let input = scratch.path().join(format!("source.{ext}"));
+                let bytes = editor.encode_document(source, format).unwrap();
+                std::fs::write(&input, &bytes).unwrap();
+                state.open_document_path(hwnd, input.clone());
+                let revision = || state.preview.borrow().text_snapshot().unwrap().version;
+                let before = revision();
+                let key = || shortcut(state, hwnd, b'2'.into(), true, false);
+                state.file_prompt.set(true);
+                key();
+                state.file_prompt.set(false);
+                assert_eq!(revision(), before);
+                let service = state.tsf.borrow().as_ref().unwrap().scripted_composition().unwrap();
+                assert!(service.start().unwrap());
+                key();
+                assert_eq!(revision(), before);
+                assert!(state.tsf_is_composing());
+                service.end().unwrap();
+                state.tsf_update(hwnd);
+                key();
+                let applied = revision();
+                assert_eq!(applied.revision, before.revision + 1);
+                key();
+                assert_eq!(revision(), applied);
+                let read = |name, expected| {
+                    let path = scratch.path().join(format!("{name}.{ext}"));
+                    state.preview.borrow_mut().save_new_file(path.clone()).unwrap();
+                    let mut probe = jueony_editor_native::open();
+                    let saved = probe.open_file(path).unwrap();
+                    assert_eq!(probe.paragraph_style(saved, paragraph), Ok(expected));
+                    assert_eq!(probe.paragraph(saved, paragraph), Ok(text));
+                    assert_eq!(probe.body_underline_at(saved, TextPosition { paragraph, byte: 3 }), Ok(BodyUnderline::Single));
+                };
+                read("applied", body);
+                send_command(hwnd, MenuCommand::Undo);
+                read("undo", 0);
+                send_command(hwnd, MenuCommand::Redo);
+                read("redo", body);
+                assert_eq!(std::fs::read(input).unwrap(), bytes);
+            }
+        });
+    }
 
     #[test]
     fn native_character_style_menu_round_trips_body_and_nested_reverse_ranges() {

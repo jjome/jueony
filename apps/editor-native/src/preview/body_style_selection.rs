@@ -86,6 +86,28 @@ impl Preview {
         })
     }
 
+    pub(crate) fn apply_default_body_style(&mut self, name: &str) -> Result<(), DocumentError> {
+        if self.block_selection_active() || self.cell_focus.is_some() || self.cell_view_active()
+            || self.picture_focus.is_some() || self.rectangle_focus.is_some()
+            || self.equation_focus.is_some() || self.text_box_focus.is_some()
+            || self.merged_cell.is_some() || self.pending_high_surrogate.is_some()
+        {
+            return Err(DocumentError::Unsupported);
+        }
+        self.selected_bytes()?;
+        let (_, declarations) = self.stored_body_styles()?;
+        let mut matching = declarations.iter().filter(|(_, label)| label == name);
+        let Some((id, _)) = matching.next() else { return Err(DocumentError::InvalidRange) };
+        if matching.next().is_some() {
+            return Err(DocumentError::InvalidRange);
+        }
+        let version = self.editor.set_paragraph_style(self.version, self.caret.paragraph, *id)?;
+        if version != self.version {
+            self.refresh_formatted_body(version);
+        }
+        Ok(())
+    }
+
     pub(crate) fn stored_body_styles(
         &self,
     ) -> Result<(DocumentVersion, Vec<(u8, String)>), DocumentError> {

@@ -44,6 +44,18 @@ impl WindowState {
     }
 
     fn apply_paragraph_measure(&self, hwnd: HWND, measure: ParagraphMeasure) {
+        self.run_body_format_shortcut(hwnd, |preview| {
+            let (left, right, indent) = match measure {
+                ParagraphMeasure::Left(delta) => (delta, 0, 0),
+                ParagraphMeasure::Right(delta) => (0, delta, 0),
+                ParagraphMeasure::Both(delta) => (delta, delta, 0),
+                ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
+            };
+            preview.adjust_body_paragraph_measure(left, right, indent);
+        });
+    }
+
+    pub(super) fn run_body_format_shortcut(&self, hwnd: HWND, edit: impl FnOnce(&mut super::Preview)) {
         if self.file_prompt.get() || self.tsf_is_composing() || self.text_drag.get().is_some()
             || !self.find_dialog.try_borrow().is_ok_and(|dialog| dialog.as_ref().and_then(FindDialog::window).is_none())
         {
@@ -62,13 +74,7 @@ impl WindowState {
         }
         let Ok(mut preview) = self.preview.try_borrow_mut() else { return };
         if preview.matches_body_formatting_target(&target) {
-            let (left, right, indent) = match measure {
-                ParagraphMeasure::Left(delta) => (delta, 0, 0),
-                ParagraphMeasure::Right(delta) => (0, delta, 0),
-                ParagraphMeasure::Both(delta) => (delta, delta, 0),
-                ParagraphMeasure::FirstLine(delta) => (0, 0, delta),
-            };
-            preview.adjust_body_paragraph_measure(left, right, indent);
+            edit(&mut preview);
             self.sync_active_tsf(&mut preview);
             invalidate(hwnd);
         }

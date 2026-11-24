@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','Notes','Forms')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'))
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','Notes','Forms')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -29,6 +29,14 @@ public static class OwnedEditorKeys {
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr window,out Rect bounds);
+    [DllImport("user32")] public static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
+    public static int[] Size(IntPtr window) {
+        if(!GetWindowRect(window,out Rect bounds)) throw new InvalidOperationException("Window geometry unavailable.");
+        return new[]{bounds.right-bounds.left,bounds.bottom-bounds.top};
+    }
+    public static bool IsForeground(IntPtr window) { return GetForegroundWindow()==window; }
     [DllImport("user32",EntryPoint="SendMessageTimeoutW")]
     static extern IntPtr Send(IntPtr window,uint message,UIntPtr key,IntPtr state,uint flags,uint timeout,out UIntPtr result);
     public static void Right(IntPtr window,int count) {
@@ -51,8 +59,7 @@ public static class OwnedEditorKeys {
         try {
             for(int i=0;i<count;i++) {
                 Verify(window);
-                if(Send(window,0x100,(UIntPtr)key,(IntPtr)1,2,1500,out _)==IntPtr.Zero)
-                    throw new InvalidOperationException("Editor did not process the shifted arrow.");
+                Key(key,false); Key(key,true);
                 Thread.Sleep(80);
             }
         } finally { if(shift) Key(0x10,true); }
@@ -63,22 +70,45 @@ $scratch = (New-Item -Path $ScratchDirectory -ItemType Directory).FullName
 $install = & "$run/kit/Install-NativeEditorPortable.ps1" -PackageDirectory "$run/kit/package" -ExpectedManifestSha256 $receipt.ManifestSha256 -InstallRoot $scratch
 $fixtures = "$root/apps/editor-native/tests/fixtures"
 $originals = @()
+function Save-WindowEvidence([IntPtr]$Window,[string]$Name) {
+    try {
+        Add-Type -AssemblyName System.Drawing.Common
+        $size = [OwnedEditorKeys]::Size($Window)
+        $bitmap = [Drawing.Bitmap]::new($size[0],$size[1])
+        try {
+            $graphics = [Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $dc = $graphics.GetHdc()
+                try {
+                    if (![OwnedEditorKeys]::PrintWindow($Window,$dc,2)) { throw 'PrintWindow failed.' }
+                } finally { $graphics.ReleaseHdc($dc) }
+            } finally { $graphics.Dispose() }
+            $bitmap.Save((Join-Path $scratch "$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
+            Write-Host "Window capture: $Name.png"
+        } finally { $bitmap.Dispose() }
+    } catch { Write-Host "Window capture unavailable: $($_.Exception.Message)" }
+}
 function Copy-TestFixture([string]$Source,[string]$Leaf) {
     $target = Join-Path $scratch $Leaf
     [IO.File]::Copy($Source,$target)
     return $target
 }
 if ($Mode -eq 'Style') {
-    $source = (Resolve-Path "$root/build/nr25/main-837175fd/import-retry/docx.hwpx").Path
+    if (!$StyleFixture) { $StyleFixture = "$root/build/nr25/main-837175fd/import-retry/docx.hwpx" }
+    $source = (Resolve-Path -LiteralPath $StyleFixture).Path
     $originals = @(Get-FileHash -LiteralPath $source)
     $path = Copy-TestFixture $source 'style.hwpx'
     Use-Editor $path {
         param($editor,$window)
-        [OwnedEditorKeys]::Right($window,3)
+        [OwnedEditorKeys]::Move($window,0x27,3,$false)
         [OwnedEditorKeys]::Move($window,0x25,2,$true)
         if ([JueonyPortableQa.Menu]::CommandId($window,'새 문단 스타일') -ne 1515) { throw 'Unexpected style command ID.' }
+        $enabled = [JueonyPortableQa.Menu]::IsCommandEnabled($window,1515)
+        Write-Host "Style pre-command: ID=1515 enabled=$enabled foreground=$([OwnedEditorKeys]::IsForeground($window)); Right x3, Shift+Left x2."
+        Save-WindowEvidence $window 'style-before-command'
         [JueonyPortableQa.Menu]::Invoke($window,'새 문단 스타일')
-        $dialog = Wait-EditorWindow $editor '새 문단 스타일'
+        try { $dialog = Wait-EditorWindow $editor '새 문단 스타일' }
+        catch { Save-WindowEvidence $window 'style-after-command'; throw }
         Set-DialogValue $dialog '설치 키보드 검수'
         Save-TestCopy $window $path
     }
@@ -142,7 +172,7 @@ if ($Mode -eq 'Style') {
     foreach ($format in $Formats) {
         $path = "$scratch/form.$format"
         $before = (Get-FileHash -LiteralPath $path).Hash
-        $output = "$scratch/form-copy.$format"
+        $output = [IO.Path]::Combine($scratch,"form-copy.$format")
         try { Use-Editor $path {
             param($editor,$window)
             [JueonyPortableQa.Menu]::Invoke($window,'업무 반복 치환 정의')
@@ -162,8 +192,18 @@ if ($Mode -eq 'Style') {
                 if ([DateTime]::UtcNow -ge $deadline) { throw 'Shell filename control unavailable.' }
                 Start-Sleep -Milliseconds 100
             }
-            End-Dialog $save 1
-            if (!(Test-Path -LiteralPath $output)) { throw 'Form copy not published.' }
+            Write-Host "$format Shell save pre-command: filename helper returned success; foreground=$([OwnedEditorKeys]::IsForeground($save)); command=1."
+            Save-WindowEvidence $save "$format-save-before-command"
+            try { End-Dialog $save 1 }
+            catch { Save-WindowEvidence $save "$format-save-after-command"; throw }
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            while (!(Test-Path -LiteralPath $output -PathType Leaf)) {
+                if ([DateTime]::UtcNow -ge $deadline) {
+                    Save-WindowEvidence $window "$format-editor-after-save"
+                    throw 'Form copy not published.'
+                }
+                Start-Sleep -Milliseconds 100
+            }
         } } finally {
             if ((Get-FileHash -LiteralPath $path).Hash -ne $before) { throw 'Form original changed.' }
             Write-Host "$format form original hash preserved."
@@ -171,7 +211,20 @@ if ($Mode -eq 'Style') {
         $inspect = & $install.CommandLineExecutable inspect $output
         if ($LASTEXITCODE -or ($inspect|ConvertFrom-Json).format -cne $format -or
             (Get-FileHash -LiteralPath $path).Hash -ne $before) { throw 'Form output or original failed verification.' }
-        "PASS $format approved copy reopened and original preserved."
+        $textCopy = $output
+        if ($format -eq 'hwp') {
+            $textCopy = [IO.Path]::Combine($scratch,'form-copy-reopened.hwpx')
+            $null = & $install.CommandLineExecutable convert $output $textCopy
+            if ($LASTEXITCODE) { throw 'Could not extract the reopened HWP form text.' }
+        }
+        $zip = [IO.Compression.ZipFile]::OpenRead($textCopy)
+        try {
+            $reader = [IO.StreamReader]::new($zip.GetEntry('Contents/section0.xml').Open())
+            try { $body = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if (!$body.Contains('합성 승인 WORD-FIRST') -or !$body.Contains('합성 승인 WORD-LAST') -or
+                $body.Contains('CITE-48000')) { throw 'Approved replacements missing from the reopened form.' }
+        } finally { $zip.Dispose() }
+        "PASS $format approved copy reopened with both replacements and original preserved."
     }
 }
 if (Compare-Object $originals (Get-FileHash -LiteralPath $originals.Path) -Property Path,Hash) { throw 'Fixture source changed.' }

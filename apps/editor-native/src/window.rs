@@ -729,6 +729,7 @@ impl WindowState {
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
+            MenuCommand::SplitTableAtRow => self.run_split_table_at_row(hwnd),
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
             MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
@@ -2021,6 +2022,7 @@ impl WindowState {
         MenuCommand::TableCellSize.set_available(menu, preview.is_some_and(|preview| preview.table_cell_size_target().is_some()));
         MenuCommand::EqualTableColumns.set_available(menu, preview.is_some_and(|preview| preview.equal_columns_target().is_some()));
         MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
+        MenuCommand::SplitTableAtRow.set_available(menu, preview.is_some_and(|preview| preview.table_row_split_target().is_some()));
         MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
         MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
         MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));

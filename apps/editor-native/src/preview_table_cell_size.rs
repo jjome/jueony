@@ -82,6 +82,28 @@ impl Preview {
         self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, notice);
     }
 
+    pub(crate) fn table_row_split_target(&self) -> Option<TableCellTarget> {
+        let target = self.single_table_cell_target()?;
+        let page = self.page()?;
+        if self.preferred_format() != DocumentFormat::Hwpx || target.cell.row != 1
+            || page.tables.len() != 1 || !page.merged_cells.is_empty() || page.table_cells.len() != 4
+            || ![(0, 0), (0, 1), (1, 0), (1, 1)].iter().all(|&(row, column)| {
+                page.table_cells.iter().any(|cell| cell.table == target.cell.table && cell.row == row && cell.column == column)
+            })
+        {
+            return None;
+        }
+        Some(target)
+    }
+
+    pub(crate) fn split_selected_table_at_row(&mut self, target: TableCellTarget) -> Result<(), DocumentError> {
+        self.verify_table_cell_target(&target)?;
+        let (version, table) = self.editor.split_table_at_row(target.version, target.cell.table, target.cell.row)?;
+        let paragraph = CellParagraph { table, row: 0, ..target.cell };
+        self.finish_table_structure(version, CellTextPosition { paragraph, byte: 0 }, "표를 두 개로 나눴습니다.");
+        Ok(())
+    }
+
     fn single_table_cell_target(&self) -> Option<TableCellTarget> {
         let (path, location) = self.cell_view_location()?;
         let page = self.page()?.index;
@@ -189,10 +211,7 @@ impl Preview {
         self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
     }
 
-    fn apply_to_table_cell(
-        &mut self, target: TableCellTarget,
-        edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,
-    ) -> Result<bool, DocumentError> {
+    fn verify_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
             || self.version != target.version
             || self.file != target.file
@@ -205,6 +224,15 @@ impl Preview {
         if !path.owners().is_empty() || path.root() != target.cell.table || location != target.location {
             return Err(DocumentError::StaleVersion);
         }
+        Ok(())
+    }
+
+    fn apply_to_table_cell(
+        &mut self, target: TableCellTarget,
+        edit: impl FnOnce(&mut jueony_editor_native::Jueony, DocumentVersion, CellParagraph) -> Result<DocumentVersion, DocumentError>,
+    ) -> Result<bool, DocumentError> {
+        self.verify_table_cell_target(&target)?;
+        let (path, location) = self.cell_view_location().ok_or(DocumentError::StaleVersion)?;
         let version = edit(&mut self.editor, target.version, target.cell)?;
         if version == target.version {
             return Ok(false);

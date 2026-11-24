@@ -30,6 +30,8 @@ pub(crate) use agent_line_numbers::LineNumberTarget;
 pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[path = "agent_cell_width.rs"]
 pub(crate) mod agent_cell_width;
+#[path = "agent_cell_padding.rs"]
+mod agent_cell_padding;
 #[path = "agent_repeated_header_row.rs"]
 pub(crate) mod agent_repeated_header_row;
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$MingwBinDirectory,
     [switch]$ApprovedCopiesAndInputs,
-    [switch]$QuestionFormattingAndRecovery
+    [switch]$QuestionFormattingAndRecovery,
+    [switch]$BookmarkAndProtectedEditing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +25,7 @@ $cases = [ordered]@{
     latest_recovery = @('recovery_prompt::tests::startup_prefers_latest_valid_draft_after_a_failed_update_and_restart')
     forced_recovery = @('window::recovery_process_test::forced_editor_exit_restores_both_native_formats', '--ignored')
 }
-if ($ApprovedCopiesAndInputs -and $QuestionFormattingAndRecovery) {
+if (@($ApprovedCopiesAndInputs, $QuestionFormattingAndRecovery, $BookmarkAndProtectedEditing).Where({ $_ }).Count -gt 1) {
     throw 'Choose one targeted regression suite.'
 }
 if ($ApprovedCopiesAndInputs) {
@@ -58,6 +59,22 @@ if ($QuestionFormattingAndRecovery) {
         institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
     }
 }
+if ($BookmarkAndProtectedEditing) {
+    $cases = [ordered]@{
+        bookmark_release_menu = @('window::window_model_agent_test::window_agent_bookmark_test::menu_test::native_openai_bookmark_release_menu', '--ignored')
+        bookmark_wire = @('window::window_model_agent_test::window_agent_bookmark_test::wire_test::native_openai_bookmark_loopback_approval', '--ignored')
+        bookmark_tab_guard = @('window::window_bookmark_test::native_point_bookmark_edits_reject_stale_tab_selection_and_document_end')
+        agent_render_rollback = @('preview::tests::g067_agent_render_failure_keeps_dirty_view_and_both_history_stacks')
+        table_delete = @('window::window_table_cell_size::tests::native_delete_table_strips_preserves_survivors_and_history_in_both_formats')
+        png_cut = @('window::window_tabs_test::window_table_caption_test::native_inline_png_cut_requires_confirmed_publication_in_both_formats')
+        png_publication = @('clipboard::tests::png_publication_requires_the_same_handle_and_bytes')
+        png_background = @('window::window_page_background_png::tests::native_first_page_png_background_approval_repaints_and_reopens')
+        png_picker = @('window::window_page_background_png::tests::native_background_png_picker_selects_and_cancels_on_private_desktop')
+        png_print_raster = @('window::window_page_background_png::tests::native_png_windows_print_raster', '--ignored')
+        institution_policy = @('window::window_model_agent_test::window_institution_policy_test::native_institution_policy_guards_model_menu_dispatch', '--ignored')
+    }
+    $pngArtifacts = (New-Item -ItemType Directory -Path (Join-Path $out 'png-artifacts')).FullName
+}
 $results = foreach ($entry in $cases.GetEnumerator()) {
     $scratch = (New-Item -ItemType Directory -Path (Join-Path $out $entry.Key)).FullName
     $start = [Diagnostics.ProcessStartInfo]::new($exe)
@@ -77,6 +94,12 @@ $results = foreach ($entry in $cases.GetEnumerator()) {
     $start.Environment['PATH'] = "$mingw;$env:SystemRoot/System32;$env:SystemRoot"
     foreach ($name in 'TMP', 'TEMP', 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE') {
         $start.Environment[$name] = $scratch
+    }
+    if ($BookmarkAndProtectedEditing -and $entry.Key -in 'png_background', 'png_print_raster') {
+        $start.Environment['JUEONY_G055_VISUAL_OUTPUT'] = $pngArtifacts
+    }
+    if ($BookmarkAndProtectedEditing -and $entry.Key -eq 'png_cut') {
+        $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1'
     }
     $child = [Diagnostics.Process]::Start($start)
     try {
@@ -100,4 +123,11 @@ $results = foreach ($entry in $cases.GetEnumerator()) {
 if ((Get-FileHash -LiteralPath $exe).Hash -ne $binaryHash) { throw 'Test executable changed.' }
 [ordered]@{ probeSha256 = $binaryHash; cases = @($results) } |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $out 'result.json') -Encoding utf8
+if ($BookmarkAndProtectedEditing) {
+    $pdfs = @(Get-ChildItem -LiteralPath $pngArtifacts -Filter '*.pdf' -File | Sort-Object Name | ForEach-Object {
+        [ordered]@{ name = $_.Name; sha256 = (Get-FileHash -LiteralPath $_.FullName).Hash }
+    })
+    ConvertTo-Json -InputObject $pdfs | Set-Content -LiteralPath (Join-Path $out 'png-artifacts.json') -Encoding utf8
+    if ($pdfs.Count -ne 8) { throw 'Expected four synthetic PDFs for each native format.' }
+}
 if (@($results | Where-Object { !$_.passed }).Count) { throw 'One or more Win32 cases failed.' }

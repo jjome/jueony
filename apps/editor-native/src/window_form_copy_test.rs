@@ -96,6 +96,10 @@ fn run_macro_steps(window: &Window, steps: VecDeque<(&str, usize)>, output: Opti
 #[test]
 #[ignore = "requires permission to create an inactive Win32 desktop"]
 fn native_business_form_menu_saves_only_approved_new_paths() {
+    const FORM_ID: &str = "SYN-N040-001 / v1 / 시험용 합성 양식";
+    const UNFILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: PLACEHOLDER";
+    const FILLED: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: 검토 완료";
+    const REPLACEMENT: &str = "시험용 합성 양식 SYN-N040-001 v1 / 상태: ${term}";
     const REOPEN: &str = "JUEONY_NR23_REOPEN_COPY";
     if std::env::var_os(REOPEN).is_some() {
         on_test_desktop("BusinessFormReopen", |_| {
@@ -106,7 +110,7 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             window.state.open_document_path(window.hwnd, path.clone());
             let view = window.state.preview.borrow();
             assert_eq!(view.file_path(), Some(path.as_path()));
-            assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: 검토 완료");
+            assert_eq!(view.paragraph_snapshot().unwrap().text, FILLED);
         });
         return;
     }
@@ -119,8 +123,12 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
         let WorkspaceChange::WorkspaceCreated(workspace) = store.apply(
             WorkspaceCommand::CreateWorkspace { name: "합성 업무" }
         ).unwrap() else { panic!("workspace creation") };
-        MacroStore::open(&macros).unwrap().save(workspace, "합성 양식", "PLACEHOLDER", "${term}").unwrap();
+        MacroStore::open(&macros).unwrap().save(workspace, FORM_ID, UNFILLED, REPLACEMENT).unwrap();
 
+        let definitions = MacroStore::open(&macros).unwrap().list(workspace).unwrap();
+        assert_eq!(definitions[0].name(), FORM_ID);
+        assert_eq!(definitions[0].needle_template(), UNFILLED);
+        assert_eq!(definitions[0].replacement_template(), REPLACEMENT);
         let window = Window::create().unwrap();
         window.state.enable_document_tabs(window.hwnd).unwrap();
         let paragraph = Paragraph { section: 0, index: 0 };
@@ -132,16 +140,43 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             let mut editor = jueony_editor_native::open();
             let blank = editor.create_document().unwrap();
             let template = editor.replace_text(ReplaceText {
-                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "상태: PLACEHOLDER",
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: UNFILLED,
             }).unwrap();
             let source = scratch.path().join(format!("source.{ext}"));
             editor.save_new_file(template, source.clone()).unwrap();
             let baseline = Sha256::digest(std::fs::read(&source).unwrap());
-            window.state.open_document_path(window.hwnd, source.clone());
-            let original_version = window.state.preview.borrow().paragraph_snapshot().unwrap().version;
             let target = scratch.path().join(format!("output.{ext}"));
             let occupied = scratch.path().join(format!("occupied.{ext}"));
             std::fs::write(&occupied, b"existing target").unwrap();
+
+            let wrong_source = scratch.path().join(format!("wrong-version.{ext}"));
+            let wrong_text = UNFILLED.replace("v1", "v2");
+            let version = editor.replace_text(ReplaceText {
+                version: template, range: TextRange { paragraph, bytes: 0..UNFILLED.len() }, replacement: &wrong_text,
+            }).unwrap();
+            editor.save_new_file(version, wrong_source.clone()).unwrap();
+            let wrong_baseline = std::fs::read(&wrong_source).unwrap();
+            window.state.open_document_path(window.hwnd, wrong_source.clone());
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 622),
+                ("본문 반복 치환", IDOK.0 as usize),
+            ]), Some((target.clone(), false)), false);
+            assert_eq!(window.state.preview.borrow().notice(), Some("원본에 찾을 문구가 없습니다."));
+            assert_eq!(std::fs::read(wrong_source).unwrap(), wrong_baseline);
+            assert!(!target.exists());
+            window.state.open_document_path(window.hwnd, source.clone());
+            let original_version = window.state.preview.borrow().paragraph_snapshot().unwrap().version;
+            DRAFT_VALUES.set(Some(vec![0]));
+            run_macro_steps(&window, VecDeque::from([
+                ("저장된 반복 치환", 622),
+                ("본문 반복 치환", IDOK.0 as usize),
+                ("본문 반복 치환", IDCANCEL.0 as usize),
+            ]), Some((target.clone(), false)), false);
+            DRAFT_VALUES.set(None);
+            assert!(!target.exists());
+            run_menu(&window, Some(true), Some((source.clone(), false)));
+            assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()), baseline);
+            assert_eq!(window.state.preview.borrow().file_path(), Some(source.as_path()));
 
             run_menu(&window, Some(false), Some((target.clone(), true)));
             assert!(!target.exists());
@@ -167,14 +202,14 @@ fn native_business_form_menu_saves_only_approved_new_paths() {
             }
             let saved = editor.open_file(target).unwrap();
             assert!(editor.encode_document(saved, format).is_ok());
-            assert_eq!(editor.paragraph(saved, paragraph).unwrap(), "상태: 검토 완료");
+            assert_eq!(editor.paragraph(saved, paragraph).unwrap(), FILLED);
             unsafe {
                 SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), Some(LPARAM(0)));
             }
             let view = window.state.preview.borrow();
             assert_eq!(view.file_path(), Some(source.as_path()));
             assert_eq!(view.paragraph_snapshot().unwrap().version, original_version);
-            assert_eq!(view.paragraph_snapshot().unwrap().text, "상태: PLACEHOLDER");
+            assert_eq!(view.paragraph_snapshot().unwrap().text, UNFILLED);
             assert_eq!(Sha256::digest(std::fs::read(source).unwrap()), baseline);
         }
         let WorkspaceChange::WorkspaceCreated(other) = store.apply(

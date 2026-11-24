@@ -748,6 +748,10 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.body_fields(&document.document)
     }
 
+    pub(crate) fn body_field_view_text<'a>(&self, document: &'a EngineDocument<E>, address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
+        self.engine.body_field_view_text(&document.document, address)
+    }
+
     pub(crate) fn replace_body_field_value(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, address: BodyFieldAddress, value: &str,
     ) -> Result<DocumentVersion, DocumentError> {

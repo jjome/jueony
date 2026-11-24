@@ -1365,6 +1365,12 @@ impl DocumentEngine for RhwpWrap {
         }).collect())
     }
 
+    fn body_field_view_text<'a>(&self, document: &'a Document, address: BodyFieldAddress) -> Result<&'a str, DocumentError> {
+        document.body_field_view_text(rhwp_wrap::BodyFieldAddress {
+            anchor: body_paragraph(address.anchor), control: address.control, field_id: address.field_id,
+        }).map_err(body_field_error)
+    }
+
     fn replace_body_field_value(
         &self, document: &mut Document, address: BodyFieldAddress, value: &str,
     ) -> Result<bool, DocumentError> {

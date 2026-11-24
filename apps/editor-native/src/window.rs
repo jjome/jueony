@@ -2619,7 +2619,11 @@ impl WindowState {
                     let Some(output) = file_dialog::save_new_document(hwnd, format)
                         .map_err(|error| error.to_string())? else { return Ok(None) };
                     current_macro_workspace(&mut workspaces, workspace, revision)?;
-                    review.approve().save_new_file(output).map_err(file_error_message)?;
+                    let saved = review.approve().save_new_file(output).map_err(file_error_message)?;
+                    if !self.create_document_tab(hwnd, Some(saved.path)) {
+                        return Ok(Some("업무 양식 사본을 저장했습니다. 새 탭에서 열지 못했습니다."));
+                    }
+                    self.record_recent_document(hwnd);
                     Ok(Some("업무 양식 사본을 저장했습니다."))
                 }
                 MacroLibraryAction::Delete(index) => {

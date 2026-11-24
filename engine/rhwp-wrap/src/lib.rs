@@ -1640,6 +1640,11 @@ impl Document {
         self.inner.edit_table_span(table, start, Some(end))
     }
 
+    /// Reads an editable paragraph of a first-level horizontal merged primary.
+    pub fn merged_primary_paragraph(&self, target: CellParagraph) -> Result<&str, EditDocumentError> {
+        self.inner.merged_primary_paragraph(target)
+    }
+
     /// Replaces one verified paragraph of a first-level horizontal merged primary.
     pub fn replace_merged_primary_paragraph(
         &mut self, target: CellParagraph, original: &str, replacement: &str,

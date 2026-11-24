@@ -1762,7 +1762,6 @@ impl Preview {
 
     pub(crate) fn cell_view_active(&self) -> bool { self.active_cell_view().is_some() }
 
-    #[cfg(test)]
     pub(crate) fn selected_merged_cell(&self) -> Option<CellParagraph> {
         self.merged_cell.filter(|(version, _)| *version == self.version).map(|(_, cell)| cell)
     }

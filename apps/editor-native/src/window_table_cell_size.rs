@@ -3,8 +3,63 @@ use crate::page_setup_dialog::{format_mm, parse_mm};
 use jueony_editor_native::PageLength;
 
 const TITLE: &str = "표·셀 크기";
+const MERGED_NUMBER: &str = "병합 셀 문단 선택";
+const MERGED_REPLACE: &str = "병합 셀 문단 교체";
+const MERGED_STALE: &str = "병합 셀 문단을 선택했을 때의 대상이 변경되었습니다.";
 
 impl WindowState {
+    pub(super) fn run_merged_primary_paragraph(&self, hwnd: HWND) {
+        if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
+            return;
+        }
+        self.cancel_text_drag(hwnd);
+        let tab = self.active_document_tab();
+        let target = self.preview.borrow().merged_paragraph_target();
+        let Some(target) = target else {
+            return self.set_notice(hwnd, "교체할 문단이 있는 병합 셀을 선택하세요.");
+        };
+        let ask = |title, label, initial| {
+            self.file_prompt.set(true);
+            let result = crate::story_dialog::edit_single_line(hwnd, title, label, initial);
+            self.file_prompt.set(false);
+            result
+        };
+        let number = match ask(MERGED_NUMBER, "교체할 문단 번호 (첫 문단은 1)", "1") {
+            Ok(Some(number)) => number,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, MERGED_STALE);
+        }
+        let number = number.trim();
+        let paragraph = number.bytes().all(|byte| byte.is_ascii_digit())
+            .then(|| number.parse::<usize>().ok()?.checked_sub(1)).flatten();
+        let Some(paragraph) = paragraph else {
+            return self.set_notice(hwnd, "문단 번호 하나를 양의 정수로 입력하세요.");
+        };
+        let original = self.preview.borrow().merged_paragraph_original(&target, paragraph).map(str::to_owned);
+        let original = match original {
+            Ok(original) => original,
+            Err(DocumentError::StaleVersion) => return self.set_notice(hwnd, MERGED_STALE),
+            Err(_) => return self.set_notice(hwnd, "선택한 병합 셀에서 그 문단을 교체할 수 없습니다."),
+        };
+        let replacement = match ask(MERGED_REPLACE, "표시된 원문을 확인하고 교체할 문장을 입력하세요.", &original) {
+            Ok(Some(replacement)) => replacement,
+            Ok(None) => return,
+            Err(error) => return self.set_notice(hwnd, error.to_string()),
+        };
+        if tab != self.active_document_tab() {
+            return self.set_notice(hwnd, MERGED_STALE);
+        }
+        self.run_edit_key(hwnd, |preview| match preview.apply_merged_paragraph(&target, paragraph, &original, &replacement) {
+            Ok(true) => preview.show_notice("선택한 병합 셀의 문단을 교체했습니다."),
+            Ok(false) => {}
+            Err(DocumentError::StaleVersion) => preview.show_notice(MERGED_STALE),
+            Err(_) => preview.show_notice("이 문단에 교체 내용을 적용할 수 없습니다."),
+        });
+    }
+
     pub(super) fn run_delete_table_strip(&self, hwnd: HWND, by_row: bool) {
         if self.file_prompt.get() || self.tsf_is_composing() || !self.drain_tsf(hwnd, true) {
             return;

@@ -710,6 +710,7 @@ impl WindowState {
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
             MenuCommand::DeleteTableRow => self.run_delete_table_strip(hwnd, true),
             MenuCommand::DeleteTableColumn => self.run_delete_table_strip(hwnd, false),
+            MenuCommand::EditMergedPrimaryParagraph => self.run_merged_primary_paragraph(hwnd),
             MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
@@ -1926,6 +1927,7 @@ impl WindowState {
         MenuCommand::EqualTableRows.set_available(menu, preview.is_some_and(|preview| preview.equal_rows_target().is_some()));
         MenuCommand::DeleteTableRow.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(true)));
         MenuCommand::DeleteTableColumn.set_available(menu, preview.is_some_and(|preview| preview.can_delete_table_strip(false)));
+        MenuCommand::EditMergedPrimaryParagraph.set_available(menu, preview.is_some_and(|preview| preview.merged_paragraph_target().is_some()));
         let padding_available = preview.is_some_and(|preview| preview.table_cell_padding_target().is_some());
         MenuCommand::TableCellPadding.set_available(menu, padding_available);
         MenuCommand::TableDefaultPadding.set_available(menu, padding_available);

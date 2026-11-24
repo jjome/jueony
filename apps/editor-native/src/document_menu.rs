@@ -171,6 +171,7 @@ pub(crate) enum MenuCommand {
     ModelBookmarkRename = 1610,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
+    EditMergedPrimaryParagraph = 1753,
     CaptureBodyFormat = 1741,
     ApplyBodyFormat = 1742,
 }
@@ -298,6 +299,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::InsertColumnRight, w!("표 오른쪽에 열 넣기")),
         (MenuCommand::DeleteTableRow, w!("선택한 행 삭제")),
         (MenuCommand::DeleteTableColumn, w!("선택한 열 삭제")),
+        (MenuCommand::EditMergedPrimaryParagraph, w!("병합 셀 문단 교체…")),
         (MenuCommand::AddFootnote, w!("새 각주 삽입")),
         (MenuCommand::EditFootnote, w!("캐럿 위치의 각주 편집")),
         (MenuCommand::EditEndnote, w!("캐럿 위치의 미주 편집")),
@@ -545,6 +547,7 @@ mod tests {
             (1610, MenuCommand::ModelBookmarkRename),
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
+            (1753, MenuCommand::EditMergedPrimaryParagraph),
             (1574, MenuCommand::SectionMasterPosition),
             (1578, MenuCommand::TableCellPadding),
             (1576, MenuCommand::SectionOddGradient),

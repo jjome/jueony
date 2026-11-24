@@ -665,6 +665,10 @@ pub(crate) trait DocumentEngine {
     ) -> Result<&'a str, DocumentError>;
 
     /// Returns the caret and whether the engine changed the document.
+    fn merged_primary_paragraph<'a>(&self, _document: &'a Self::Document, _target: CellParagraph) -> Result<&'a str, DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn replace_merged_primary_paragraph(
         &self, _document: &mut Self::Document, _target: CellParagraph, _original: &str, _replacement: &str,
     ) -> Result<(), DocumentError> {

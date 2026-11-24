@@ -1569,6 +1569,10 @@ impl DocumentEngine for RhwpWrap {
         document.cell_paragraph_text(engine_cell(address)).map_err(read_error)
     }
 
+    fn merged_primary_paragraph<'a>(&self, document: &'a Document, target: CellParagraph) -> Result<&'a str, DocumentError> {
+        document.merged_primary_paragraph(engine_cell(target)).map_err(edit_error)
+    }
+
     fn replace_merged_primary_paragraph(
         &self, document: &mut Document, target: CellParagraph, original: &str, replacement: &str,
     ) -> Result<(), DocumentError> {

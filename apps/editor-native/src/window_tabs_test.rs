@@ -22,6 +22,8 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
                 version: seed, range: CellTextRange { paragraph, bytes: 0..0 }, replacement,
             }).unwrap().version;
         }
+        let vertical = editor.open_document(&editor.encode_document(seed, DocumentFormat::Hwpx).unwrap()).unwrap();
+        let vertical = editor.edit_table_span(vertical, table, TableSpanEdit::Merge { start: (0, 0), end: (1, 0) }).unwrap();
         let seed = editor.edit_table_span(seed, table, TableSpanEdit::Merge { start: (0, 0), end: (0, 1) }).unwrap();
         let window = Window::create().unwrap();
         let hwnd = window.hwnd;
@@ -30,6 +32,18 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
         unsafe { let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE); }
         window.draw_initial_frame().unwrap();
         for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let unsupported = scratch.path().join(format!("vertical.{ext}"));
+            let unsupported_bytes = editor.encode_document(vertical, format).unwrap();
+            std::fs::write(&unsupported, &unsupported_bytes).unwrap();
+            state.open_document_path(hwnd, unsupported.clone());
+            click_table_cell(&window, 0, 0, true);
+            let unsupported_version = state.preview.borrow().page_with_version().unwrap().0;
+            drive_single_line_dialogs(&window, MenuCommand::EditMergedPrimaryParagraph,
+                &[("병합 셀 문단 선택", Some("1"), None)]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(state.preview.borrow().page_with_version().unwrap().0, unsupported_version);
+            assert_eq!(std::fs::read(unsupported).unwrap(), unsupported_bytes);
+
             let input = scratch.path().join(format!("input.{ext}"));
             let bytes = editor.encode_document(seed, format).unwrap();
             std::fs::write(&input, &bytes).unwrap();
@@ -56,6 +70,57 @@ fn native_merged_primary_paragraph_replacement_round_trips_both_formats() {
                 assert_eq!(editor.encode_document(version, format).unwrap(), before);
             }
             assert_eq!(editor.undo(version), Err(DocumentError::HistoryUnavailable));
+            let menu = MenuCommand::EditMergedPrimaryParagraph;
+            let stamp = || state.preview.borrow().page_with_version().unwrap().0;
+            let number = "병합 셀 문단 선택";
+            let replace = "병합 셀 문단 교체";
+            let unchanged = stamp();
+            for invalid in ["0", "+1", "1-2", "3"] {
+                drive_single_line_dialogs(&window, menu, &[(number, Some(invalid), None)]);
+                assert_eq!(stamp(), unchanged);
+            }
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, None, None)]);
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("원래"), None)]);
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(stamp(), unchanged);
+
+            fn select_other_cell(owner: HWND) {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                let bounds = state.preview.borrow().page().unwrap().table_cells[0].bounds;
+                state.preview.borrow_mut().begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0);
+            }
+            fn open_other_tab(owner: HWND) {
+                let state = unsafe { &*(GetWindowLongPtrW(owner, GWLP_USERDATA) as *const WindowState) };
+                state.create_document_tab(owner, None);
+            }
+            for move_target in [select_other_cell as fn(HWND), open_other_tab] {
+                click_table_cell(&window, 0, 0, true);
+                drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("메뉴"), Some(move_target))]);
+                assert_eq!(state.preview.borrow().notice(), Some("병합 셀 문단을 선택했을 때의 대상이 변경되었습니다."));
+                state.open_document_path(hwnd, input.clone());
+                command(hwnd, MenuCommand::Undo);
+                assert_eq!(stamp().revision, unchanged.revision);
+            }
+            click_table_cell(&window, 1, 0, false);
+            assert!(!edit_menu_enabled(hwnd, menu));
+            command(hwnd, menu);
+            click_table_cell(&window, 0, 0, true);
+            assert!(edit_menu_enabled(hwnd, menu));
+            let ui_before = stamp();
+            drive_single_line_dialogs(&window, menu, &[(number, Some("2"), None), (replace, Some("메뉴"), None)]);
+            assert_eq!(stamp().revision, ui_before.revision + 1, "{:?}", state.preview.borrow().notice());
+            command(hwnd, MenuCommand::Undo);
+            let ui_undone = stamp();
+            command(hwnd, MenuCommand::Undo);
+            assert_eq!(stamp(), ui_undone);
+            command(hwnd, MenuCommand::Redo);
+            let ui_output = scratch.path().join(format!("menu-output.{ext}"));
+            state.preview.borrow_mut().save_new_file(ui_output.clone()).unwrap();
+            let ui_saved = editor.open_file(ui_output).unwrap();
+            assert_eq!(editor.merged_primary_paragraph(ui_saved, target), Ok("메뉴"));
+            assert_eq!(editor.merged_primary_paragraph(ui_saved, selected), Ok("유지"));
+            assert_eq!(editor.cell_paragraph(ui_saved, foreign), Ok("원래"));
+
             let applied = editor.replace_merged_primary_paragraph(version, target, "원래", "교체").unwrap();
             assert_eq!(applied.revision, version.revision + 1);
             assert_eq!(editor.replace_merged_primary_paragraph(version, target, "원래", "교체"), Err(DocumentError::StaleVersion));
@@ -1952,19 +2017,28 @@ pub(super) fn drive_single_line_dialog(
     window: &Window, menu: MenuCommand, title: &'static str, input: Option<&str>,
     before_submit: Option<fn(HWND)>,
 ) {
+    drive_single_line_dialogs(window, menu, &[(title, input, before_submit)]);
+}
+
+type DialogStep<'a> = (&'static str, Option<&'a str>, Option<fn(HWND)>);
+
+fn drive_single_line_dialogs(window: &Window, menu: MenuCommand, steps: &[DialogStep<'_>]) {
+    use std::collections::VecDeque;
     use windows::Win32::UI::WindowsAndMessaging::{GetDlgItem, IDOK, SetDlgItemTextW};
 
     type DialogAnswer = (&'static str, Option<String>, Option<fn(HWND)>);
-    thread_local! { static SAMPLE: Cell<Option<DialogAnswer>> = const { Cell::new(None) }; }
+    thread_local! { static SAMPLE: RefCell<VecDeque<DialogAnswer>> = const { RefCell::new(VecDeque::new()) }; }
     unsafe extern "system" fn submit(owner: HWND, _: u32, timer: usize, _: u32) {
-        let Some((title, sample, before_submit)) = SAMPLE.take() else { return };
+        let Some((title, sample, before_submit)) = SAMPLE.with_borrow_mut(VecDeque::pop_front) else { return };
         let caption: Vec<_> = title.encode_utf16().chain([0]).collect();
         let Ok(dialog) = (unsafe { FindWindowExW(None, None, w!("#32770"), PCWSTR(caption.as_ptr())) }) else {
-            SAMPLE.set(Some((title, sample, before_submit)));
+            SAMPLE.with_borrow_mut(|steps| steps.push_front((title, sample, before_submit)));
             return;
         };
         unsafe {
-            let _ = KillTimer(Some(owner), timer);
+            if SAMPLE.with_borrow(VecDeque::is_empty) {
+                let _ = KillTimer(Some(owner), timer);
+            }
             let Some(sample) = sample else {
                 SendMessageW(dialog, WM_CLOSE, None, None);
                 return;
@@ -1978,16 +2052,16 @@ pub(super) fn drive_single_line_dialog(
                 }
                 SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None);
             } else {
-                SAMPLE.set(Some((title, Some(sample), before_submit)));
+                SAMPLE.with_borrow_mut(|steps| steps.push_front((title, Some(sample), before_submit)));
                 SendMessageW(dialog, WM_CLOSE, None, None);
             }
         }
     }
-    SAMPLE.set(Some((title, input.map(str::to_owned), before_submit)));
+    SAMPLE.with_borrow_mut(|pending| pending.extend(steps.iter().map(|&(title, text, before)| (title, text.map(str::to_owned), before))));
     assert_ne!(unsafe { SetTimer(Some(window.hwnd), 125, 10, Some(submit)) }, 0);
     command(window.hwnd, menu);
     let _ = unsafe { KillTimer(Some(window.hwnd), 125) };
-    assert!(SAMPLE.replace(None).is_none(), "native text dialog did not receive an answer");
+    assert!(SAMPLE.take().is_empty(), "native text dialog did not receive an answer");
 }
 
 #[test]

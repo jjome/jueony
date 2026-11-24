@@ -953,6 +953,10 @@ impl Host {
         self.editing.replace_all_cell_text(doc, version, needle, replacement)
     }
 
+    pub(crate) fn merged_primary_paragraph(&self, version: DocumentVersion, target: CellParagraph) -> Result<&str, DocumentError> {
+        self.editing.merged_primary_paragraph(self.current_document(version)?, target)
+    }
+
     pub(crate) fn replace_merged_primary_paragraph(
         &mut self, version: DocumentVersion, target: CellParagraph, original: &str, replacement: &str,
     ) -> Result<DocumentVersion, DocumentError> {

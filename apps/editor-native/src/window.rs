@@ -3170,6 +3170,58 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some("빈 표를 만들었습니다."))
                 }
+                MacroLibraryAction::RecordPngResize(index) | MacroLibraryAction::RunPngResize(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordPngResize(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let tab = self.active_document_tab();
+                    let (capture, format) = {
+                        let preview = self.preview.borrow();
+                        (preview.picture_resize_for_edit().map_err(|_| "크기를 바꿀 본문 PNG를 선택하세요.")?, preview.preferred_format())
+                    };
+                    let size = if record {
+                        let initial = format!("{}, {}", capture.size.0.0, capture.size.1.0);
+                        let Some(input) = crate::story_dialog::edit_single_line(
+                            hwnd, "PNG 크기 기록", "너비, 높이 (HWPUNIT, 1/7200인치)", &initial,
+                        )? else { return Ok(None) };
+                        let (width, height) = input.split_once(',').and_then(|(width, height)| {
+                            Some((width.trim().parse::<u32>().ok()?, height.trim().parse::<u32>().ok()?))
+                        }).ok_or("너비와 높이를 쉼표로 구분해 양의 정수로 입력하세요.")?;
+                        Ok((jueony_editor_native::PageLength(width), jueony_editor_native::PageLength(height)))
+                    } else {
+                        Err(saved.as_ref().ok_or("이 정의에 저장된 PNG 크기 기록이 없습니다.")?)
+                    };
+                    let proposal = self.preview.borrow().preview_png_resize_macro(capture, size)
+                        .map_err(|_| "한 쪽의 단일 PNG와 기존 그림 크기 및 새 크기를 확인하세요.")?;
+                    let [before, after] = proposal.review();
+                    let describe = |(width, height): (jueony_editor_native::PageLength, jueony_editor_native::PageLength)| {
+                        format!("너비 {} × 높이 {} HWPUNIT", width.0, height.0)
+                    };
+                    if !crate::model_dialog::confirm_png_resize_macro(hwnd, &describe(before), &describe(after))? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if tab != self.active_document_tab() || format != self.preview.borrow().preferred_format()
+                        || !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved
+                    {
+                        return Ok(Some("문서 탭, 형식 또는 업무 기록이 바뀌었습니다. 다시 검토하세요."));
+                    }
+                    let publish = record.then_some(|recipe: &jueony_editor_native::macro_replay::DocumentMacro| {
+                        store.insert_recording(workspace, definition.name(), recipe)
+                    });
+                    let result = self.preview.borrow_mut().apply_png_resize_macro(capture, proposal.approve(), publish)
+                        .map_err(|_| "선택한 PNG가 바뀌었거나 크기를 적용할 수 없습니다.")?;
+                    if result.is_err() {
+                        return Ok(Some("업무 기록을 저장하지 못해 PNG 크기 변경을 취소했습니다."));
+                    }
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    Ok(Some(if record { "PNG 크기를 바꾸고 업무에 기록했습니다." } else { "PNG 크기 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordTableRowBreak(index) | MacroLibraryAction::RunTableRowBreak(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

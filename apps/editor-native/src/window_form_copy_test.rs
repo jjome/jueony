@@ -45,7 +45,7 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640) {
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638 | 639 | 640 | 641 | 642) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
@@ -1036,5 +1036,104 @@ fn native_table_row_break_macro_approves_and_replays() {
         run(false, true);
         assert!(macros.load_recording(id, "여백").unwrap().is_some());
         assert!(current().0.revision > before.0.revision);
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_png_resize_macro_menu_preserves_picture_and_history() {
+    use jueony_editor_native::{PageLength, TextPosition, macro_replay::DocumentMacro};
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
+
+    on_test_desktop("PngResizeMacro", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let directory = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let macros = MacroStore::open(&directory).unwrap();
+        let window = Window::create().unwrap();
+        let select = || {
+            let bounds = window.state.preview.borrow().page().unwrap().pictures[0].bounds;
+            assert!(window.state.preview.borrow_mut().begin_text_drag(
+                bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0,
+            ).is_some());
+        };
+        let current = || {
+            let preview = window.state.preview.borrow();
+            (preview.page_with_version().unwrap().0, preview.picture_resize_for_edit().unwrap().size)
+        };
+        let run = |record, approved| {
+            DRAFT_VALUES.set(Some("3800, 2600".encode_utf16().chain([0]).collect()));
+            MASTER_REVIEW.set(None);
+            let mut steps = VecDeque::from([("저장된 반복 치환", if record { 641 } else { 642 })]);
+            if record { steps.push_back(("PNG 크기 기록", IDOK.0 as usize)); }
+            steps.push_back(("PNG 크기 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+            run_macro_steps(&window, steps, None, true);
+            assert_eq!(MASTER_REVIEW.take(), Some((
+                "너비 3000 × 높이 2200 HWPUNIT".into(),
+                "너비 3800 × 높이 2600 HWPUNIT".into(),
+            )));
+        };
+        let mut editor = jueony_editor_native::open();
+        let fixture = editor.open_document(include_bytes!("../tests/fixtures/picture-caption.hwpx")).unwrap();
+        let png = editor.page_layout(fixture, 0..1).unwrap().pages[0].pictures[0].png.clone();
+        let before = (PageLength(3000), PageLength(2200));
+        let after = (PageLength(3800), PageLength(2600));
+        let undo = || unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(workspace, "PNG", "old", "new").unwrap();
+            let mut legacy = DocumentMacro::default();
+            legacy.add_replacement("old", "new").unwrap();
+            macros.save_recording(workspace, "legacy", &legacy).unwrap();
+            let recording = directory.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let saved_before = std::fs::read(&recording).unwrap();
+
+            let blank = editor.create_document().unwrap();
+            let at = TextPosition { paragraph: Paragraph { section: 0, index: 0 }, byte: 0 };
+            let seeded = editor.insert_inline_png(blank, at, before.0, before.1, &png).unwrap();
+            let source = scratch.path().join(format!("png-source.{ext}"));
+            editor.save_new_file(seeded, source.clone()).unwrap();
+            let source_bytes = std::fs::read(&source).unwrap();
+            window.state.open_document_path(window.hwnd, source.clone());
+            select();
+            let initial = current();
+            run(true, false);
+            assert_eq!(current(), initial);
+            let blocker = OpenOptions::new().read(true).share_mode(1).open(&recording).unwrap();
+            run(true, true);
+            assert_eq!(current(), initial);
+            assert_eq!(window.state.preview.borrow().notice(), Some("업무 기록을 저장하지 못해 PNG 크기 변경을 취소했습니다."));
+            assert_eq!(std::fs::read(&recording).unwrap(), saved_before);
+            drop(blocker);
+            run(true, true);
+            assert_eq!(current().1, after);
+            assert_eq!(current().0.revision, initial.0.revision + 1);
+            let saved = std::fs::read(&recording).unwrap();
+
+            undo();
+            select();
+            assert_eq!(current().1, before);
+            let restored = current();
+            run(false, false);
+            assert_eq!(current(), restored);
+            run(false, true);
+            assert_eq!(current().0.revision, restored.0.revision + 1);
+            let output = scratch.path().join(format!("png-result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let reopened = editor.open_file(output).unwrap();
+            let picture = &editor.page_layout(reopened, 0..1).unwrap().pages[0].pictures[0];
+            assert_eq!(editor.inline_png_size(reopened, picture.owner.unwrap()), Ok(after));
+            assert_eq!(picture.png, png);
+            assert!(editor.encode_document(reopened, format).is_ok());
+            undo();
+            select();
+            assert_eq!(current().1, before);
+            assert_eq!(std::fs::read(source).unwrap(), source_bytes);
+            assert_eq!(std::fs::read(recording).unwrap(), saved);
+        }
     });
 }

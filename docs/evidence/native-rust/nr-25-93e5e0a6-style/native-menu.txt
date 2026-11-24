@@ -1,0 +1,8 @@
+New document window: Jueony
+Window capture: new-style-typed.png
+Body search returned; command 1515 enabled=True.
+Window capture: new-style-selected.png
+Native menu mode verified and highlighted style item invoked.
+Window capture: new-style-dialog.png
+PASS new paragraph style dialog opened.
+PASS installed package hashes preserved.

@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','Notes','Forms')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture)
+param([Parameter(Mandatory)][string]$BuildRun,[Parameter(Mandatory)][string]$ScratchDirectory,[Parameter(Mandatory)][ValidateSet('Style','NewStyle','Notes','Forms')][string]$Mode,[ValidateSet('hwp','hwpx')][string[]]$Formats = @('hwp','hwpx'),[ValidateSet('footnote','endnote')][string[]]$Notes = @('footnote','endnote'),[string]$StyleFixture,[switch]$StyleCommandOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $run = (Resolve-Path -LiteralPath $BuildRun).Path
@@ -29,7 +29,23 @@ public static class OwnedEditorKeys {
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32")] static extern IntPtr GetMenu(IntPtr window);
+    [DllImport("user32")] static extern IntPtr GetSubMenu(IntPtr menu,int index);
+    [DllImport("user32")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32")] static extern uint GetMenuState(IntPtr menu,uint item,uint flags);
+    [DllImport("user32")] static extern bool PostMessageW(IntPtr window,uint message,UIntPtr wparam,IntPtr lparam);
     [StructLayout(LayoutKind.Sequential)] struct Rect { public int left,top,right,bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct GuiThreadInfo {
+        public int size;
+        public uint flags;
+        public IntPtr active,focus,capture,menuOwner,moveSize,caret;
+        public Rect caretBounds;
+    }
+    delegate bool EnumWindow(IntPtr window,IntPtr context);
+    [DllImport("user32")] static extern bool EnumWindows(EnumWindow callback,IntPtr context);
+    [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr window,int id);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window,out uint processId);
+    [DllImport("user32")] static extern bool GetGUIThreadInfo(uint threadId,ref GuiThreadInfo info);
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr window,out Rect bounds);
     [DllImport("user32")] public static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
     public static int[] Size(IntPtr window) {
@@ -43,6 +59,50 @@ public static class OwnedEditorKeys {
         for(int i=0;i<count;i++)
             if(Send(window,0x100,(UIntPtr)0x27,(IntPtr)1,2,1500,out _)==IntPtr.Zero)
                 throw new InvalidOperationException("Editor did not process Right.");
+    }
+    public static void Text(IntPtr window,string text) {
+        foreach(char unit in text)
+            if(Send(window,0x102,(UIntPtr)unit,(IntPtr)1,2,1500,out _)==IntPtr.Zero)
+                throw new InvalidOperationException("Editor did not process test text.");
+    }
+    public static IntPtr FindTextDialog(uint process) {
+        IntPtr found=IntPtr.Zero;
+        EnumWindows((window,context) => {
+            GetWindowThreadProcessId(window,out uint owner);
+            if(owner!=process || GetDlgItem(window,1152)==IntPtr.Zero) return true;
+            found=window;
+            return false;
+        },IntPtr.Zero);
+        return found;
+    }
+    public static void OpenEditMenu(IntPtr window) {
+        SetForegroundWindow(window);
+        Verify(window);
+        if(!PostMessageW(window,0x112,(UIntPtr)0xF100,(IntPtr)'e'))
+            throw new InvalidOperationException("Could not send the Edit menu mnemonic.");
+    }
+    public static void ChooseStyleMenuItem(IntPtr window) {
+        Verify(window);
+        var gui = new GuiThreadInfo { size=Marshal.SizeOf<GuiThreadInfo>() };
+        if(!GetGUIThreadInfo(GetWindowThreadProcessId(window,out _),ref gui) ||
+            gui.menuOwner!=window || (gui.flags & 4)==0)
+            throw new InvalidOperationException("The editor thread did not enter native menu mode.");
+        IntPtr menu=GetSubMenu(GetMenu(window),1);
+        int count=GetMenuItemCount(menu);
+        for(int i=0;i<count;i++) {
+            uint state=GetMenuState(menu,1515,0);
+            if(state!=uint.MaxValue && (state & 0x80)!=0) {
+                MenuKey(window,0x0D);
+                return;
+            }
+            MenuKey(window,0x28);
+        }
+        throw new InvalidOperationException("Style command did not highlight in the Edit menu.");
+    }
+    static void MenuKey(IntPtr window,uint key) {
+        if(!PostMessageW(window,0x100,(UIntPtr)key,(IntPtr)1))
+            throw new InvalidOperationException("Could not send native menu key.");
+        Thread.Sleep(50);
     }
     static void Key(byte key,bool up) {
         uint flags = key==0x25 || key==0x27 ? 1u : 0u;
@@ -93,7 +153,57 @@ function Copy-TestFixture([string]$Source,[string]$Leaf) {
     [IO.File]::Copy($Source,$target)
     return $target
 }
-if ($Mode -eq 'Style') {
+if ($Mode -eq 'NewStyle') {
+    $editor = Start-TestProcess $install.EditorExecutable @() $scratch
+    try {
+        $window = $editor.MainWindowHandle
+        $deadline = [DateTime]::UtcNow.AddSeconds(12)
+        while ($window -eq [IntPtr]::Zero) {
+            if ($editor.HasExited -or [DateTime]::UtcNow -ge $deadline) { throw 'New document window unavailable.' }
+            Start-Sleep -Milliseconds 100
+            $editor.Refresh()
+            $window = $editor.MainWindowHandle
+        }
+        Write-Host "New document window: $($editor.MainWindowTitle)"
+        [OwnedEditorKeys]::Text($window,'ABC')
+        Save-WindowEvidence $window 'new-style-typed'
+        [JueonyPortableQa.Menu]::Invoke($window,'본문 찾기')
+        $search = [IntPtr]::Zero
+        $deadline = [DateTime]::UtcNow.AddSeconds(8)
+        while ($search -eq [IntPtr]::Zero) {
+            if ([DateTime]::UtcNow -ge $deadline) { throw 'Find dialog unavailable.' }
+            Start-Sleep -Milliseconds 100
+            $search = [OwnedEditorKeys]::FindTextDialog($editor.Id)
+        }
+        if (![JueonyPortableQa.Menu]::SetDialogText($search,1152,'B')) { throw 'Find field unavailable.' }
+        [PdfReferenceList]::Click($search,1)
+        Start-Sleep -Milliseconds 200
+        End-Dialog $search 2
+        Write-Host "Body search returned; command 1515 enabled=$([JueonyPortableQa.Menu]::IsCommandEnabled($window,1515))."
+        Save-WindowEvidence $window 'new-style-selected'
+        try {
+            if ($StyleCommandOnly) {
+                [JueonyPortableQa.Menu]::Invoke($window,'새 문단 스타일')
+                Write-Host 'Control run posted style command 1515.'
+            } else {
+                [OwnedEditorKeys]::OpenEditMenu($window)
+                Start-Sleep -Milliseconds 350
+                [OwnedEditorKeys]::ChooseStyleMenuItem($window)
+                Write-Host 'Native menu mode verified and highlighted style item invoked.'
+            }
+            $dialog = Wait-EditorWindow $editor '새 문단 스타일'
+        } catch {
+            Save-WindowEvidence $window 'new-style-no-popup'
+            throw
+        }
+        Save-WindowEvidence $dialog 'new-style-dialog'
+        End-Dialog $dialog 2
+        'PASS new paragraph style dialog opened.'
+    } finally { Stop-TestProcess $editor; $editor.Dispose() }
+    $null = & "$run/kit/Package-NativeEditor.ps1" -VerifyDirectory $install.Directory -ExpectedManifestSha256 $receipt.ManifestSha256
+    'PASS installed package hashes preserved.'
+    return
+} elseif ($Mode -eq 'Style') {
     if (!$StyleFixture) { $StyleFixture = "$root/build/nr25/main-837175fd/import-retry/docx.hwpx" }
     $source = (Resolve-Path -LiteralPath $StyleFixture).Path
     $originals = @(Get-FileHash -LiteralPath $source)

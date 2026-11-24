@@ -702,6 +702,15 @@ impl DocumentEngine for RhwpWrap {
         })
     }
 
+    fn page_hide_target(&self, doc: &Document, page: u32) -> Result<rhwp_wrap::PageHideTarget, DocumentError> {
+        doc.page_hide_target(page).map_err(edit_error)
+    }
+
+    fn set_page_hide_flags(&self, doc: &mut Document, page: u32, target: &rhwp_wrap::PageHideTarget,
+        flags: crate::PageHideFlags) -> Result<bool, DocumentError> {
+        doc.set_page_hide_flags(page, target, flags).map_err(edit_error)
+    }
+
     fn preview_body_page_removal(&self, document: &Document, page: u32) -> Result<rhwp_wrap::BodyPageRemoval, DocumentError> {
         document.preview_body_page_removal(page).map_err(edit_error)
     }

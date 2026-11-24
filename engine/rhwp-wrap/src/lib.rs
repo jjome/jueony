@@ -122,6 +122,12 @@ pub struct BodyParagraph {
     pub paragraph: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParagraphStyleOwners {
+    pub body: Vec<BodyParagraph>,
+    pub next_style_sources: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderFooterKind {
     Header,
@@ -1352,6 +1358,12 @@ impl Document {
     /// Read the stored next style, if it resolves to a valid paragraph style.
     pub fn next_paragraph_style(&self, style: u8) -> Result<Option<u8>, EditDocumentError> {
         self.inner.next_paragraph_style(style)
+    }
+
+    /// Lists explicit references in plain body paragraphs and incoming next-style links.
+    /// Rejects documents whose other stories or resources cannot be accounted for.
+    pub fn paragraph_style_owners(&self, style: u8) -> Result<ParagraphStyleOwners, EditDocumentError> {
+        self.inner.paragraph_style_owners(style)
     }
 
     /// Change one existing paragraph style's next-style link.

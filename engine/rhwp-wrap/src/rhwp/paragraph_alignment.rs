@@ -624,7 +624,77 @@ impl EngineDocument {
             return Ok(false);
         }
 
-        // Style IDs are positional. The narrow native port can prove coverage
+        self.check_plain_style_references()?;
+        let unsupported = EditDocumentError::UnsupportedContent;
+
+        let mut order: Vec<_> = (0..count).collect();
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        let mut new_ids = [0; 256];
+        for (new, &old) in order.iter().enumerate() {
+            new_ids[old] = new as u8;
+        }
+        let mut planned = document.clone();
+        let styles = &mut planned.doc_info.styles;
+        let moved = styles.remove(from);
+        styles.insert(to, moved);
+        for style in styles {
+            let new_next = new_ids[usize::from(style.next_style_id)];
+            if style.next_style_id != new_next {
+                style.next_style_id = new_next;
+                style.raw_data = None;
+            }
+        }
+        planned.doc_info.raw_stream_dirty = true;
+
+        for section in &mut planned.sections {
+            if section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
+                let model = copy_section_model(section);
+                if !raw_section_can_rebuild(section, &model) {
+                    return Err(unsupported);
+                }
+                for paragraph in &mut section.paragraphs {
+                    paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
+                }
+                section.raw_stream = None;
+                section.raw_provenance = None;
+            }
+        }
+
+        let expected_resources = document_resource_state(&planned);
+        let expected_sections = other_section_state(&planned, usize::MAX);
+        self.atomic_edit(move |core| {
+            core.set_document(planned);
+            let actual = core.document();
+            if document_resource_state(actual) != expected_resources
+                || other_section_state(actual, usize::MAX) != expected_sections
+            {
+                return Err(EditDocumentError::EditFailed);
+            }
+            Ok(true)
+        })
+    }
+
+    pub(crate) fn paragraph_style_owners(&self, id: u8) -> Result<crate::ParagraphStyleOwners, EditDocumentError> {
+        let document = self.core.document();
+        style_shapes(&document.doc_info, id)?;
+        self.check_plain_style_references()?;
+        let body = document.sections.iter().enumerate().flat_map(|(section, model)| {
+            model.paragraphs.iter().enumerate().filter_map(move |(paragraph, model)| {
+                (model.style_id == id).then_some(BodyParagraph { section, paragraph })
+            })
+        }).collect();
+        let next_style_sources = document.doc_info.styles.iter().enumerate()
+            .filter_map(|(source, style)| (style.next_style_id == id).then_some(source as u8))
+            .collect();
+        Ok(crate::ParagraphStyleOwners { body, next_style_sources })
+    }
+
+    fn check_plain_style_references(&self) -> Result<(), EditDocumentError> {
+        let document = self.core.document();
+        let resources = &document.doc_info;
+        let count = resources.styles.len();
+        // The narrow native port can prove coverage
         // of plain body paragraphs and the next-style links in DocInfo.
         let unsupported = EditDocumentError::UnsupportedContent;
         use ::rhwp::parser::tags::{
@@ -679,52 +749,7 @@ impl EngineDocument {
             }
         }
 
-        let mut order: Vec<_> = (0..count).collect();
-        let moved = order.remove(from);
-        order.insert(to, moved);
-        let mut new_ids = [0; 256];
-        for (new, &old) in order.iter().enumerate() {
-            new_ids[old] = new as u8;
-        }
-        let mut planned = document.clone();
-        let styles = &mut planned.doc_info.styles;
-        let moved = styles.remove(from);
-        styles.insert(to, moved);
-        for style in styles {
-            let new_next = new_ids[usize::from(style.next_style_id)];
-            if style.next_style_id != new_next {
-                style.next_style_id = new_next;
-                style.raw_data = None;
-            }
-        }
-        planned.doc_info.raw_stream_dirty = true;
-
-        for section in &mut planned.sections {
-            if section.paragraphs.iter().any(|para| para.style_id != new_ids[usize::from(para.style_id)]) {
-                let model = copy_section_model(section);
-                if !raw_section_can_rebuild(section, &model) {
-                    return Err(unsupported);
-                }
-                for paragraph in &mut section.paragraphs {
-                    paragraph.style_id = new_ids[usize::from(paragraph.style_id)];
-                }
-                section.raw_stream = None;
-                section.raw_provenance = None;
-            }
-        }
-
-        let expected_resources = document_resource_state(&planned);
-        let expected_sections = other_section_state(&planned, usize::MAX);
-        self.atomic_edit(move |core| {
-            core.set_document(planned);
-            let actual = core.document();
-            if document_resource_state(actual) != expected_resources
-                || other_section_state(actual, usize::MAX) != expected_sections
-            {
-                return Err(EditDocumentError::EditFailed);
-            }
-            Ok(true)
-        })
+        Ok(())
     }
 
     pub(crate) fn rename_paragraph_style(&mut self, id: u8, name: &str) -> Result<bool, EditDocumentError> {
@@ -1394,6 +1419,14 @@ mod tests {
             let before = doc.encode(format).unwrap();
             let checkpoint = doc.checkpoint().unwrap();
             let styles = doc.paragraph_style_declarations();
+            let owners = doc.paragraph_style_owners(builtin).unwrap();
+            assert_eq!(owners.body, [BODY]);
+            assert!(owners.next_style_sources.contains(&user));
+            assert!(owners.next_style_sources.contains(&middle));
+            let remote_owners = doc.paragraph_style_owners(user).unwrap();
+            assert_eq!(remote_owners.body, [remote]);
+            assert!(remote_owners.next_style_sources.contains(&builtin));
+            assert_eq!(doc.encode(format).unwrap(), before);
             let builtin_name = styles.iter().find(|(id, _)| *id == builtin).unwrap().1.clone();
             for (from, to) in [(0, user), (user, 0), (user, u8::MAX)] {
                 assert_eq!(doc.move_paragraph_style(from, to), Err(EditDocumentError::InvalidRange));
@@ -1438,6 +1471,7 @@ mod tests {
             columns: 1,
         }).unwrap();
         let before = document.encode(DocumentFormat::Hwpx).unwrap();
+        assert_eq!(document.paragraph_style_owners(user), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(document.move_paragraph_style(user, 1), Err(EditDocumentError::UnsupportedContent));
         assert_eq!(document.encode(DocumentFormat::Hwpx).unwrap(), before);
 

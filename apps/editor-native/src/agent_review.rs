@@ -18,6 +18,9 @@ pub(crate) use agent_bookmark::{ApprovedDeleteBookmarkReview, DeleteBookmarkCall
 mod agent_split_primary;
 pub(crate) use agent_split_primary::{ApprovedSplitPrimaryReview, SplitPrimaryCall, SplitPrimaryReview, SplitPrimaryTarget};
 pub(crate) use agent_split_primary::{ApprovedReplacePrimaryReview, ReplacePrimaryCall, ReplacePrimaryReview, ReplacePrimaryTarget};
+#[path = "agent_cell_subdivision.rs"]
+mod agent_cell_subdivision;
+pub(crate) use agent_cell_subdivision::{ApprovedSubdivision, SubdivisionCall, SubdivisionReview, SubdivisionTarget};
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 pub(crate) use agent_split_primary::split_primary_fixture;
 

@@ -2206,6 +2206,27 @@ impl Preview {
             .then_some((self.version, focus.caret))
     }
 
+    pub(crate) fn capture_agent_subdivision(&self, rows: u16, columns: u16) -> Result<crate::agent_review::SubdivisionTarget, AgentEditError> {
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ProtectedRange)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        crate::agent_review::SubdivisionTarget::capture(&self.editor, target, page, rows, columns)
+    }
+
+    pub(crate) fn propose_agent_subdivision(
+        &self, sealed: crate::agent_review::SubdivisionTarget, calls: Option<&[crate::agent_review::SubdivisionCall]>,
+    ) -> Result<(crate::agent_review::SubdivisionReview, crate::agent_review::AgentReviewText), AgentEditError> {
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        sealed.propose(&self.editor, target, page, calls)
+    }
+
+    pub(crate) fn apply_agent_subdivision(&mut self, approved: crate::agent_review::ApprovedSubdivision) -> Result<(), AgentEditError> {
+        let target = self.body_cell_subdivision_target().ok_or(AgentEditError::ChangedContext)?;
+        let page = self.page().ok_or(AgentEditError::ChangedContext)?.index;
+        let (rows, columns) = approved.checked_dimensions(&self.editor, target, page)?;
+        self.subdivide_selected_body_cell(target, rows, columns).map_err(AgentEditError::Engine)
+    }
+
     pub(crate) fn subdivide_selected_body_cell(
         &mut self, target: (DocumentVersion, CellTextPosition), rows: u16, columns: u16,
     ) -> Result<(), DocumentError> {

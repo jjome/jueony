@@ -82,6 +82,15 @@ impl ModelSession {
         })
     }
 
+    pub(crate) fn prepare_subdivision(
+        &self, preview: &Preview, target: crate::agent_review::SubdivisionTarget,
+        calls: Option<&[crate::agent_review::SubdivisionCall]>,
+    ) -> Result<(usize, AgentReviewText), String> {
+        self.stage_internal_review(|| preview.propose_agent_subdivision(target, calls)
+            .map(|(review, text)| (PendingDocumentEdit::Subdivision(review), text))
+            .map_err(|error| error.to_string()))
+    }
+
     fn stage_internal_review(
         &self, propose: impl FnOnce() -> Result<(PendingDocumentEdit, AgentReviewText), String>,
     ) -> Result<(usize, AgentReviewText), String> {
@@ -131,6 +140,8 @@ impl ModelSession {
             PendingDocumentEdit::DeleteBookmark(review) => preview.apply_agent_bookmark_delete(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::SplitPrimary(review) => preview.apply_agent_split_primary(review.approve())
+                .map(|()| true).map_err(|error| error.to_string()),
+            PendingDocumentEdit::Subdivision(review) => preview.apply_agent_subdivision(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),
             PendingDocumentEdit::ReplacePrimary(review) => preview.apply_agent_replace_primary(review.approve())
                 .map(|()| true).map_err(|error| error.to_string()),

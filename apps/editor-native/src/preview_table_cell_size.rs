@@ -7,6 +7,8 @@ pub(crate) struct MergedParagraphTarget {
     selection: CellParagraph,
 }
 
+pub(crate) type PreparedCellWidth = (TableCellTarget, crate::agent_review::agent_cell_width::CellWidthReview, crate::agent_review::AgentReviewText);
+
 pub(crate) struct TableCellTarget {
     editor: Arc<()>,
     version: DocumentVersion,
@@ -304,7 +306,7 @@ impl Preview {
         self.apply_to_table_cell(target, |editor, version, cell| editor.set_table_default_padding(version, cell.table, padding))
     }
 
-    fn verify_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {
+    pub(crate) fn verify_table_cell_target(&self, target: &TableCellTarget) -> Result<(), DocumentError> {
         if !Arc::ptr_eq(&self.editor.review_identity(), &target.editor)
             || self.version != target.version
             || self.file != target.file

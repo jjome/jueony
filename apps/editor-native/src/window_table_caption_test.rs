@@ -491,7 +491,7 @@ fn exercise_png_resize(format: DocumentFormat, ext: &str) {
     assert_eq!(std::fs::read(input).unwrap(), source);
 }
 
-fn on_caption_desktop(test: &'static str, exercise: fn()) {
+pub(in crate::window) fn on_caption_desktop(test: &'static str, exercise: fn()) {
     if std::env::var_os(DESKTOP_TEST_CHILD).is_none() {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([test, "--test-threads=1", "--nocapture"])

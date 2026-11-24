@@ -282,6 +282,13 @@ impl Jueony {
         self.host.paste_body(version, anchor, caret, clipboard)
     }
 
+    /// Replace one body range with inline text and explicit weight in one history step.
+    pub fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        self.host.paste_inline_body(version, range, runs)
+    }
+
     pub fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.host.can_insert_page_break(version, at)
     }

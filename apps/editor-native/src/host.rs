@@ -311,6 +311,13 @@ impl Host {
         self.editing.paste_body(doc, version, anchor, caret, clipboard)
     }
 
+    pub(crate) fn paste_inline_body(
+        &mut self, version: DocumentVersion, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<EditReceipt, DocumentError> {
+        let doc = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.paste_inline_body(doc, version, range, runs)
+    }
+
     pub(crate) fn can_insert_page_break(&self, version: DocumentVersion, at: TextPosition) -> bool {
         self.current_document(version).is_ok_and(|document| self.editing.can_insert_page_break(document, at))
     }

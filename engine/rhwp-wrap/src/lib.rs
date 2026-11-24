@@ -1825,6 +1825,13 @@ impl Document {
         self.inner.paste_body(start, end, paragraphs)
     }
 
+    /// Replace one plain body range with text and explicit weight as a single edit.
+    pub fn paste_inline_body(
+        &mut self, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<AppliedEdit, EditDocumentError> {
+        self.inner.paste_inline_body(range, runs)
+    }
+
     /// Set weight or slant in a plain body paragraph's UTF-8 range.
     /// Empty and already-matching selections preserve the document.
     pub fn set_body_character_format(

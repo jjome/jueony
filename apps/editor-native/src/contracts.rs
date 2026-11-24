@@ -341,6 +341,12 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
+    fn paste_inline_body(
+        &self, _document: &mut Self::Document, _range: TextRange, _runs: &[(&str, bool)],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        Err(DocumentError::Unsupported)
+    }
+
     fn can_insert_page_break(&self, document: &Self::Document, at: TextPosition) -> bool;
 
     fn insert_page_break(&self, document: &mut Self::Document, at: TextPosition) -> Result<TextPosition, DocumentError>;

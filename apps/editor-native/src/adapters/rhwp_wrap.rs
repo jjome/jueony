@@ -1126,6 +1126,15 @@ impl DocumentEngine for RhwpWrap {
         Ok((returned_caret(edit)?, changed))
     }
 
+    fn paste_inline_body(
+        &self, document: &mut Document, range: TextRange, runs: &[(&str, bool)],
+    ) -> Result<(TextPosition, bool), DocumentError> {
+        let range = rhwp_wrap::TextRange { paragraph: body_paragraph(range.paragraph), bytes: range.bytes };
+        let edit = document.paste_inline_body(range, runs).map_err(edit_error)?;
+        let changed = edit.changed;
+        Ok((returned_caret(edit)?, changed))
+    }
+
     fn can_insert_page_break(&self, document: &Document, at: TextPosition) -> bool {
         document.can_insert_page_break(rhwp_wrap::TextPosition { paragraph: body_paragraph(at.paragraph), byte: at.byte })
     }

@@ -1,14 +1,15 @@
 use super::*;
-use crate::model_dialog::{confirm_model_request, chat_model_win32_test::decline_network_review};
-use jueony_editor_native::model_runtime::{OPENAI_BOOKMARK_MODEL as MODEL, institutional_policy::check_configured_request};
+use crate::model_dialog::chat_model_win32_test::decline_network_review;
+use super::super::super::window_institution_policy_test::set_institutional_policy_fixture;
+use jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL as MODEL;
 use serde_json::{Value, json};
 
 const TOOL: &str = "split_table_cell_into";
 const PROMPT: &str = "로컬에서 지정한 셀 분할을 제안하세요.";
 
 #[test]
-fn native_openai_a051_subdivision_loopback() {
-    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_loopback", || {
+fn native_openai_a051_subdivision_release_menu() {
+    window_tabs_test::on_worker_desktop("native_openai_a051_subdivision_release_menu", || {
         let window = Window::create().unwrap();
         let owner = window.hwnd;
         let state = &window.state;
@@ -17,6 +18,11 @@ fn native_openai_a051_subdivision_loopback() {
         let scratch = tempfile::tempdir().unwrap();
         let (fallback, _) = mpsc::channel();
         FIXTURE.set(Some(Fixture { directory: scratch.path().to_owned(), port: SyntheticPort(fallback), pdf_tool: None }));
+        state.last_provider.set(ProviderId::OpenAiResponses);
+        state.model_preferences.borrow_mut().push(ModelPreferences {
+            provider: ProviderId::OpenAiResponses, model: MODEL.into(),
+            key: Arc::new(ApiKey::new("synthetic-only".into()).unwrap()),
+        });
         let policy = scratch.path().join("policy.json");
         let destination = ModelSelection::openai(MODEL.into()).unwrap().destination();
         std::fs::write(&policy, json!({"version":1,"rules":[{
@@ -40,50 +46,65 @@ fn native_openai_a051_subdivision_loopback() {
                 assert!(preview.begin_text_drag(bounds.x + bounds.width / 2.0, bounds.y + bounds.height / 2.0).is_some());
             }
             assert!(state.preview.borrow().capture_agent_subdivision(2, 2).is_err());
+            menu(owner, MenuCommand::ModelSubdivideGrid);
+            assert!(!state.model_session.has_request());
             assert!(std::fs::read(path).unwrap() == bytes);
         }
         for (case, rows, columns) in [
-            ("deny", 2, 2), ("policy", 2, 2), ("coordinates", 2, 2), ("duplicate", 2, 2),
+            ("deny", 2u16, 2u16), ("policy", 2, 2), ("coordinates", 2, 2), ("duplicate", 2, 2),
             ("stale", 2, 2), ("decline", 2, 2), ("wide", 1, 2), ("tall", 2, 1), ("grid", 2, 2),
         ] {
             let path = scratch.path().join(format!("{case}.hwpx"));
             std::fs::write(&path, &original).unwrap();
             assert!(state.create_document_tab(owner, Some(path.clone())));
             window_tabs_test::click_table_cell(&window, 0, 0, false);
-            let target = state.preview.borrow().capture_agent_subdivision(rows, columns).unwrap();
+            let command = match (rows, columns) {
+                (1, 2) => MenuCommand::ModelSubdivideWide,
+                (2, 1) => MenuCommand::ModelSubdivideTall,
+                _ => MenuCommand::ModelSubdivideGrid,
+            };
             let stamp = || state.preview.borrow().page_with_version().unwrap().0;
             let before = stamp();
-            let dialog = || confirm_model_request(owner, ProviderId::OpenAiResponses, Some(MODEL), true, Some(PROMPT)).unwrap();
-            let approval = if case == "deny" {
-                decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, dialog)
-            } else {
-                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, dialog)
-            };
             if case == "deny" {
-                assert!(approval.is_none());
+                decline_network_review(owner, ProviderId::OpenAiResponses, MODEL, || menu(owner, command));
+                assert!(!state.model_session.has_request());
                 assert_eq!(stamp(), before);
                 continue;
             }
-            let approval = approval.unwrap();
-            assert!(approval.replacement_key.is_none());
-            let configured = if case == "policy" { scratch.path().join("missing.json") } else { policy.clone() };
-            let request = GenerationRequest { selection: &approval.selection, prompt: &approval.prompt, consent: Some(&approval.consent) };
-            let verdict = check_configured_request(Some(&configured), &request, false, false);
             if case == "policy" {
-                assert!(verdict.is_err());
+                let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let port = listener.local_addr().unwrap().port();
+                OPENAI_WIRE.set(Some(port));
+                set_institutional_policy_fixture(Some(scratch.path().join("missing.json").into_os_string()));
+                with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+                set_institutional_policy_fixture(None);
+                assert_eq!(OPENAI_WIRE.take(), Some(port));
+                assert!(listener.accept().is_err());
+                assert!(!state.model_session.has_request());
+                assert_eq!(state.preview.borrow().notice(), Some(jueony_editor_native::model_runtime::institutional_policy::PolicyError::Read.to_string().as_str()));
                 assert_eq!(stamp(), before);
                 continue;
             }
-            verdict.unwrap();
             let args = if case == "coordinates" { json!({"slot":0,"row":1,"columns":2}) } else { json!({"slot":0}) };
             let call = json!({"type":"function_call","status":"completed","call_id":"call_grid","name":TOOL,"arguments":args.to_string()});
             let output = if case == "duplicate" { vec![call.clone(), call] } else { vec![call] };
             let payload = serde_json::to_vec(&json!({"status":"completed","output":output})).unwrap();
-            let (port, wire, server) = openai_server_with_response_gate(payload, false, None);
-            let result = OpenAiResponses::generate_subdivision_loopback(port, request,
-                &ApiKey::new("synthetic-only".into()).unwrap(), &Cancellation::default(), Duration::from_secs(5));
+            let (release, gate) = mpsc::channel();
+            let (port, wire, server) = openai_server_with_response_gate(payload, false, Some(gate));
+            OPENAI_WIRE.set(Some(port));
+            set_institutional_policy_fixture(Some(policy.clone().into_os_string()));
+            with_review_driver(owner, ProviderId::OpenAiResponses, Some(MODEL), None, None, || menu(owner, command));
+            set_institutional_policy_fixture(None);
+            assert!(state.model_session.has_request());
             let sent: Value = serde_json::from_slice(&wire.recv_timeout(Duration::from_secs(3)).unwrap()).unwrap();
+            if case == "stale" {
+                window_tabs_test::click_table_cell(&window, 0, 1, false);
+            }
+            release.send(()).unwrap();
             server.join().unwrap();
+            wait_for_worker(state);
+            let worker = state.model_session.test_worker().unwrap().id;
             assert_eq!(sent["input"], PROMPT);
             assert_eq!(sent["tools"].as_array().unwrap().len(), 1);
             assert_eq!(sent["tool_choice"], json!({"type":"function","name":TOOL}));
@@ -92,18 +113,15 @@ fn native_openai_a051_subdivision_loopback() {
                 "required":["slot"],"additionalProperties":false
             }));
             if matches!(case, "duplicate" | "coordinates") {
-                assert_eq!(result, Err(ModelFailure::InvalidResponse));
+                unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
+                assert_eq!(state.preview.borrow().notice(), Some(ModelFailure::InvalidResponse.to_string().as_str()));
                 assert_eq!(stamp(), before);
                 continue;
-            }
-            result.unwrap();
-            if case == "stale" {
-                window_tabs_test::click_table_cell(&window, 0, 1, false);
             }
             let apply = matches!(case, "wide" | "tall" | "grid");
             REVIEW_ACTION.set(Some((apply, Instant::now() + Duration::from_secs(5))));
             assert_ne!(unsafe { SetTimer(Some(owner), 127, 25, Some(drive_bookmark_dialog)) }, 0);
-            state.review_agent_subdivision(owner, target, Some(&[SubdivisionCall { slot: 0 }]));
+            unsafe { SendMessageW(owner, WM_TIMER, Some(WPARAM(worker)), None); }
             unsafe { let _ = KillTimer(Some(owner), 127); }
             assert_eq!(REVIEW_ACTION.take().is_some(), case == "stale");
             if case != "stale" {

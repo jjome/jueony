@@ -45,7 +45,18 @@ impl SubdivisionTarget {
         }
         self.verify(editor, target, page)?;
         let cell = self.caret.paragraph;
-        preflight_document(editor, target.0, DocumentFormat::Hwpx,
+        self.check_supported(editor, target.0)?;
+        let description = AgentReviewText {
+            before: format!("{}쪽 · {}행 {}열의 비병합 셀", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
+            after: format!("{}행 × {}열로 나눕니다. 원래 내용은 왼쪽 위에 유지합니다.", self.rows, self.columns),
+            changed: 1,
+        };
+        Ok((SubdivisionReview(self), description))
+    }
+
+    pub(crate) fn check_supported(&self, editor: &Jueony, version: DocumentVersion) -> Result<(), AgentEditError> {
+        let cell = self.caret.paragraph;
+        preflight_document(editor, version, DocumentFormat::Hwpx,
             |copy, version| copy.subdivide_body_cell(version, cell, self.rows, self.columns).map_err(document_error),
             |copy, version, path| copy.save_new_file(version, path).map(|_| ()).map_err(|_| AgentEditError::PreflightSave),
             |before, version, after, reopened| {
@@ -57,13 +68,7 @@ impl SubdivisionTarget {
                 }
                 Ok(())
             },
-        )?;
-        let description = AgentReviewText {
-            before: format!("{}쪽 · {}행 {}열의 비병합 셀", u64::from(page) + 1, u32::from(cell.row) + 1, u32::from(cell.column) + 1),
-            after: format!("{}행 × {}열로 나눕니다. 원래 내용은 왼쪽 위에 유지합니다.", self.rows, self.columns),
-            changed: 1,
-        };
-        Ok((SubdivisionReview(self), description))
+        )
     }
 }
 

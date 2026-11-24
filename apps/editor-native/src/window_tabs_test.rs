@@ -3896,6 +3896,10 @@ fn native_local_read_loop_uses_the_approved_active_document() {
             assert_eq!(state.preview.borrow().step_test_read_loop(&mut run, &cancelled, |_| Ok(read(7, 1))),
                 Err(ReadLoopError::CallLimit));
 
+            for _ in 0..3 {
+                state.preview.borrow_mut().move_horizontal(crate::selection::Direction::Right, true);
+            }
+            wire::verify_consent_ui(hwnd, &state.preview);
             let mut wire = wire::verify(&state.preview.borrow(), before, first);
             let mut run = approve();
             command(hwnd, MenuCommand::NewTab);

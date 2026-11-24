@@ -11,6 +11,13 @@ use crate::preview::Preview;
 
 const MAX_REPLY_BYTES: usize = 1024;
 
+#[path = "read_loop_consent_test_adapter.rs"]
+mod consent;
+
+pub(super) fn verify_consent_ui(owner: windows::Win32::Foundation::HWND, preview: &std::cell::RefCell<Preview>) {
+    consent::verify(owner, preview);
+}
+
 pub(super) struct ApprovedLocalWire {
     run: DocumentReadLoop,
     paragraph: Paragraph,

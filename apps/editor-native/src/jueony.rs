@@ -271,6 +271,14 @@ impl Jueony {
         self.host.replace_batch(version, requests)
     }
 
+    /// Commits a body edit only after the updated document can produce a validated preview page.
+    pub fn replace_text_batch_for_preview(
+        &mut self, version: DocumentVersion, requests: Vec<ReplaceText<'_>>, caret: TextPosition,
+        displayed: u32, validate: impl Fn(PageLayout, u32) -> Result<crate::DocumentPage, DocumentError>,
+    ) -> Result<(DocumentVersion, Option<crate::DocumentPage>), DocumentError> {
+        self.host.replace_batch_for_preview(version, requests, caret, displayed, validate)
+    }
+
     pub fn undo(&mut self, version: DocumentVersion) -> Result<DocumentVersion, DocumentError> {
         self.host.restore(version, Direction::Undo)
     }
@@ -414,10 +422,10 @@ impl Jueony {
         self.host.body_note_text(version, address)
     }
 
-    pub(crate) fn footnote_view_text(
+    pub(crate) fn body_note_view_text(
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {
-        self.host.footnote_view_text(version, address)
+        self.host.body_note_view_text(version, address)
     }
 
     pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {

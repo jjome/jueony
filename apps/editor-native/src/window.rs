@@ -84,8 +84,9 @@ mod window_body_spacing_test;
 mod window_agent_review;
 use window_agent_review::AGENT_APPLY_MESSAGE;
 #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-#[path = "window_agent_bookmark_request.rs"]
-mod window_agent_bookmark_request;
+pub(crate) fn take_bookmark_test_port() -> Option<u16> {
+    window_model_agent_test::take_openai_loopback_port()
+}
 #[cfg(all(test, feature = "native-isolated-desktop-tests"))]
 #[path = "window_model_agent_test.rs"]
 mod window_model_agent_test;
@@ -282,8 +283,7 @@ enum ModelCommand {
     Prompt,
     Rewrite,
     WithReference,
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    BookmarkPrototype,
+    Bookmark,
 }
 
 fn model_shortcut(key: u16, control: bool, shift: bool) -> Option<ModelCommand> {
@@ -813,8 +813,7 @@ impl WindowState {
             MenuCommand::ModelGemini => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::GeminiGenerateContent)),
             MenuCommand::ModelHyperClova => self.run_model_command(hwnd, ModelCommand::Prompt, Some(ProviderId::HyperClovaChatCompletions)),
             MenuCommand::ModelRewrite => self.run_model_command(hwnd, ModelCommand::Rewrite, None),
-            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-            MenuCommand::ModelBookmarkPrototype => self.run_model_command(hwnd, ModelCommand::BookmarkPrototype, None),
+            MenuCommand::ModelBookmark => self.run_model_command(hwnd, ModelCommand::Bookmark, None),
             MenuCommand::ModelWithReference => self.run_model_command(hwnd, ModelCommand::WithReference, None),
         }
         true
@@ -871,9 +870,7 @@ impl WindowState {
 
     fn start_model_request(&self, hwnd: HWND, command: ModelCommand, provider: Option<ProviderId>) {
         let edit = match command {
-            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-            ModelCommand::BookmarkPrototype => return self.start_bookmark_prototype(hwnd),
-            ModelCommand::Prompt | ModelCommand::WithReference => None,
+            ModelCommand::Prompt | ModelCommand::WithReference | ModelCommand::Bookmark => None,
             ModelCommand::Rewrite => {
                 let captured = self.preview.borrow().capture_agent_tool_review(None);
                 match captured {
@@ -900,6 +897,18 @@ impl WindowState {
             || (provider.unwrap_or(fallback), None),
             |chat| chat.preferred_model(provider, fallback),
         );
+        let bookmark = if command == ModelCommand::Bookmark {
+            if provider != ProviderId::OpenAiResponses {
+                return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI 모델을 선택하세요.");
+            }
+            let captured = self.preview.borrow().capture_supported_agent_bookmark();
+            match captured {
+                Ok(target) => Some(target),
+                Err(error) => return self.set_notice(hwnd, error.to_string()),
+            }
+        } else {
+            None
+        };
         let (session_model, key) = {
             let preferences = self.model_preferences.borrow();
             preferences.iter().find(|saved| saved.provider == provider).map_or(
@@ -911,6 +920,9 @@ impl WindowState {
         } else {
             session_model.as_deref()
         };
+        if bookmark.is_some() && preferred != Some(jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL) {
+            return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        }
         let key = key.or_else(|| match load_window_model_key(provider) {
             Ok(key) => key.map(Arc::new),
             Err(error) => {
@@ -931,7 +943,10 @@ impl WindowState {
                 );
                 confirm_model_request(hwnd, provider, preferred, key.is_some(), Some(&prompt))
             }
-            None => confirm_model_request(hwnd, provider, preferred, key.is_some(), None),
+            None => {
+                let prompt = bookmark.as_ref().map(|_| "현재 본문 캐럿의 점 책갈피 이름을 하나 제안하세요.");
+                confirm_model_request(hwnd, provider, preferred, key.is_some(), prompt)
+            }
         };
         let approved = match request {
             Ok(Some(request)) => request,
@@ -939,6 +954,9 @@ impl WindowState {
             Err(error) => return show_file_error(hwnd, &error.to_string()),
         };
         let ApprovedModelRequest { selection, replacement_key, prompt, consent } = approved;
+        if bookmark.is_some() && selection.name() != jueony_editor_native::model_runtime::OPENAI_BOOKMARK_MODEL {
+            return self.set_notice(hwnd, "점 책갈피 제안에는 OpenAI gpt-4.1-mini 설정이 필요합니다.");
+        }
         use jueony_editor_native::model_runtime::{
             GenerationRequest,
             institutional_policy::{POLICY_PATH_VARIABLE, check_configured_request},
@@ -993,14 +1011,18 @@ impl WindowState {
             },
             None => (selection, consent),
         };
-        let recording = chat.filter(|_| edit.is_none()).map(|chat| chat.recording(&prompt));
+        let recording = chat.filter(|_| edit.is_none() && bookmark.is_none()).map(|chat| chat.recording(&prompt));
         let preferred = selection.name().to_owned();
         let rewrite = edit.is_some();
         let started = self.model_session.start(edit, recording, |id| {
             if unsafe { SetTimer(Some(hwnd), id, 125, None) } == 0 {
                 return Err("AI 작업 상태 확인을 시작할 수 없습니다.");
             }
-            spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite).map_err(|_| {
+            let job = match bookmark {
+                Some(target) => ModelJob::spawn_openai_bookmark(target, selection, prompt, consent, Arc::clone(&key)),
+                None => spawn_window_model(selection, prompt, consent, Arc::clone(&key), references, rewrite),
+            };
+            job.map_err(|_| {
                 let _ = unsafe { KillTimer(Some(hwnd), id) };
                 "AI 요청 작업을 시작할 수 없습니다."
             })
@@ -1029,7 +1051,6 @@ impl WindowState {
         self.cancel_text_drag(hwnd);
         match result {
             _ if cancellation.is_cancelled() => self.set_notice(hwnd, "AI 요청을 취소했습니다."),
-            #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
             Ok(Ok(ModelOutput::OpenAiBookmark(target, name))) => {
                 self.review_agent_bookmark(hwnd, target, vec![crate::agent_review::AddBookmarkCall { slot: 0, name }]);
             }
@@ -2407,7 +2428,7 @@ impl WindowState {
             Ok(None) => return self.set_notice(hwnd, format!("편집할 본문 {name} 표시 위치에 캐럿을 놓으세요.")),
             Err(_) => return self.set_notice(hwnd, format!("현재 위치의 {name}를 하나로 확인할 수 없습니다.")),
         };
-        let opened = self.open_footnote_view(version, address);
+        let opened = self.open_body_note_view(version, address);
         let edited = crate::story_dialog::edit_note_text(
             hwnd, &format!("{name} 첫 문단 편집"), &format!("선택한 본문 {name}에 적용"), &original,
             opened.as_ref().map(|view| view.range),
@@ -2418,7 +2439,7 @@ impl WindowState {
             Err(_) => return self.set_notice(hwnd, format!("한 줄의 {name} 편집 창을 열 수 없습니다.")),
         };
         if let (Some(opened), Some(range)) = (opened, range) {
-            self.persist_footnote_view(opened, version, address, range);
+            self.persist_body_note_view(opened, version, address, range);
         }
         let Some(edited) = edited else { return };
         let result = self.preview.borrow_mut().apply_body_note_text(version, address, &original, &edited);

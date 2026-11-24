@@ -6,13 +6,13 @@ use serde_json::json;
 use super::{OpenAiResponses, request_payload};
 use crate::model_runtime::{
     ApiKey, Cancellation, GenerationRequest, ModelFailure, ProviderId, RequestBudget,
-    winhttp::{Endpoint, post_tool_json},
+    winhttp::post_tool_json,
 };
 
 const TOOL: &str = "add_body_bookmark";
+pub const OPENAI_BOOKMARK_MODEL: &str = "gpt-4.1-mini";
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct BookmarkResponse {
     status: String,
     output: Vec<BookmarkOutput>,
@@ -27,6 +27,8 @@ struct BookmarkOutput {
     name: String,
     call_id: String,
     arguments: String,
+    #[serde(rename = "id")]
+    _id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -37,13 +39,22 @@ struct BookmarkArguments {
 }
 
 impl OpenAiResponses {
-    /// Synthetic transport entry point. It can only construct a loopback endpoint.
+    #[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
     pub fn generate_bookmark_loopback(
         port: u16, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
+    ) -> Result<String, ModelFailure> {
+        Self::loopback(port).generate_bookmark(request, key, cancellation, timeout)
+    }
+
+    pub fn generate_bookmark(
+        &self, request: GenerationRequest<'_>, key: &ApiKey, cancellation: &Cancellation, timeout: Duration,
     ) -> Result<String, ModelFailure> {
         let budget = RequestBudget::new(cancellation, timeout)?;
         budget.remaining()?;
         request.validate(ProviderId::OpenAiResponses)?;
+        if request.selection.name() != OPENAI_BOOKMARK_MODEL {
+            return Err(ModelFailure::InvalidModel);
+        }
         let mut payload = request_payload(&request, json!(request.prompt));
         payload["tools"] = json!([{
             "type": "function", "name": TOOL, "strict": true,
@@ -59,7 +70,7 @@ impl OpenAiResponses {
         payload["parallel_tool_calls"] = json!(false);
         let bytes = serde_json::to_vec(&payload).map_err(|_| ModelFailure::InvalidPrompt)?;
         let response = post_tool_json(
-            Endpoint::Loopback(ProviderId::OpenAiResponses, port), request.selection, key, bytes, &budget,
+            self.endpoint, request.selection, key, bytes, &budget,
         )?;
         budget.remaining()?;
         decode_bookmark(&response)

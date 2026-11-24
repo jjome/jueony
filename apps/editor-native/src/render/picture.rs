@@ -1,13 +1,13 @@
 use std::io::Cursor;
 use std::mem;
 
-use jueony_editor_native::{PagePicture, PageRect};
+use jueony_editor_native::{PagePicture, PagePngBackground, PageRect};
 use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1Bitmap, ID2D1RenderTarget,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, ID2D1Bitmap, ID2D1RenderTarget,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::core::Result;
@@ -39,7 +39,36 @@ pub(super) struct DrawPicture {
     bitmap: ID2D1Bitmap,
 }
 
+pub(super) struct DrawPageBackground {
+    clip: D2D_RECT_F,
+    pictures: Vec<DrawPicture>,
+}
+
+impl DrawPageBackground {
+    pub(super) fn draw(&self, target: &ID2D1RenderTarget) {
+        unsafe { target.PushAxisAlignedClip(&self.clip, D2D1_ANTIALIAS_MODE_ALIASED) };
+        for picture in &self.pictures {
+            picture.draw(target);
+        }
+        unsafe { target.PopAxisAlignedClip() };
+    }
+}
+
 impl PictureCache {
+    pub(super) fn prepare_background(
+        &mut self, target: &ID2D1RenderTarget, page: &Page, viewport: D2D_RECT_F,
+        image: Option<&PagePngBackground>,
+    ) -> Result<Option<DrawPageBackground>> {
+        let to_rect = |rect: rhwp_wrap::Rect| PageRect {
+            x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+        };
+        let pictures = self.prepare_sources(target, page, viewport,
+            image.map(|image| (to_rect(image.bounds), image.png.as_slice())))?;
+        Ok(image.filter(|_| !pictures.is_empty()).map(|image| DrawPageBackground {
+            clip: document_rect(to_rect(image.clip), page), pictures,
+        }))
+    }
+
     pub(super) fn prepare(
         &mut self,
         target: &ID2D1RenderTarget,
@@ -203,14 +232,14 @@ fn create_bitmap(target: &ID2D1RenderTarget, decoded: &DecodedBitmap) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::ffi::c_void;
     use std::ptr;
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Direct2D::Common::D2D1_ALPHA_MODE_IGNORE;
     use windows::Win32::Graphics::Direct2D::{
-        D2D1_ANTIALIAS_MODE_ALIASED, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+        D2D1_FACTORY_TYPE_SINGLE_THREADED,
         D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1CreateFactory,
         ID2D1Factory,
     };
@@ -318,6 +347,46 @@ mod tests {
             assert!(cache.entries.is_empty());
         }
         Ok(())
+    }
+
+    #[cfg(feature = "native-isolated-desktop-tests")]
+    pub(crate) fn sample_page_background(document: &jueony_editor_native::DocumentPage) -> Result<[[u8; 3]; 2]> {
+        let dc = MemoryDc::new();
+        let factory: ID2D1Factory = unsafe { D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)? };
+        let properties = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let target = unsafe { factory.CreateDCRenderTarget(&properties)? };
+        unsafe { target.BindDC(dc.dc, &RECT { left: 0, top: 0, right: 12, bottom: 12 })? };
+        let size = document.size;
+        let width = size.width as f32 * 0.5;
+        let height = size.height as f32 * 0.5;
+        let page = Page {
+            left: 6.0 - width / 2.0, top: 6.0 - height / 2.0,
+            right: 6.0 + width / 2.0, bottom: 6.0 + height / 2.0,
+            zoom: 0.5, fit: false,
+        };
+        let mut cache = PictureCache::default();
+        let drawn = cache.prepare_background(&target, &page, viewport(), document.png_background.as_ref())?;
+        unsafe {
+            target.BeginDraw();
+            target.Clear(Some(&super::super::rgb(255, 255, 255)));
+            target.PushAxisAlignedClip(&page_rect(&page), D2D1_ANTIALIAS_MODE_ALIASED);
+            if let Some(drawn) = drawn {
+                drawn.draw(&target);
+            }
+            target.PopAxisAlignedClip();
+            target.EndDraw(None, None)?;
+            assert!(GdiFlush().as_bool());
+        }
+        Ok([dc.color(6, 6), dc.color(1, 1)])
     }
 
     fn encode(

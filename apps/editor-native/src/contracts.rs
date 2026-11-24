@@ -58,7 +58,7 @@ pub(crate) trait DocumentEngine {
         Err(DocumentError::Unsupported)
     }
 
-    fn footnote_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
+    fn body_note_view_text<'a>(&self, _document: &'a Self::Document, _address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
         Err(DocumentError::Unsupported)
     }
 

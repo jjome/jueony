@@ -11,9 +11,9 @@ use super::{
 
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 
-#[cfg(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-#[path = "openai_bookmark_loopback.rs"]
-mod bookmark_loopback;
+#[path = "openai_bookmark.rs"]
+mod bookmark;
+pub use bookmark::OPENAI_BOOKMARK_MODEL;
 
 #[derive(Deserialize)]
 struct ToolResponse<'a> {

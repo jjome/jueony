@@ -11,8 +11,6 @@ use windows::core::{PCWSTR, Result, w};
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum MenuCommand {
-    #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-    ModelBookmarkPrototype = 900,
     New = 1000,
     Open,
     Save,
@@ -165,6 +163,7 @@ pub(crate) enum MenuCommand {
     SectionPngBackground = 1591,
     EqualTableColumns = 1596,
     EqualTableRows = 1597,
+    ModelBookmark = 1599,
     DeleteTableRow = 1751,
     DeleteTableColumn = 1752,
     CaptureBodyFormat = 1741,
@@ -346,8 +345,7 @@ const MENUS: &[(PCWSTR, MenuItems)] = &[
         (MenuCommand::ModelGemini, w!("Gemini 요청")),
         (MenuCommand::ModelHyperClova, w!("HyperCLOVA X 요청")),
         (MenuCommand::ModelRewrite, w!("선택 본문 수정 제안\tCtrl+Shift+R")),
-        #[cfg(all(test, feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"))]
-        (MenuCommand::ModelBookmarkPrototype, w!("OpenAI 점 책갈피 제안 (시험)")),
+        (MenuCommand::ModelBookmark, w!("OpenAI 점 책갈피 제안…")),
         (MenuCommand::ModelWithReference, w!("참고 자료와 AI 요청")),
     ]),
 ];
@@ -493,9 +491,8 @@ mod tests {
                 }
             }
         }
-        let has_bookmark_prototype = cfg!(all(feature = "native-isolated-desktop-tests", feature = "model-loopback-tests"));
-        assert_eq!(ids.contains(&900), has_bookmark_prototype);
-        assert_eq!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_some(), has_bookmark_prototype);
+        assert!(!ids.contains(&900));
+        assert!(MenuCommand::from_window_message(WPARAM(900), LPARAM(0)).is_none());
         for (id, command) in [
             (1016, MenuCommand::Find),
             (1017, MenuCommand::Replace),
@@ -530,6 +527,7 @@ mod tests {
             (1573, MenuCommand::TableCellSize),
             (1596, MenuCommand::EqualTableColumns),
             (1597, MenuCommand::EqualTableRows),
+            (1599, MenuCommand::ModelBookmark),
             (1751, MenuCommand::DeleteTableRow),
             (1752, MenuCommand::DeleteTableColumn),
             (1574, MenuCommand::SectionMasterPosition),

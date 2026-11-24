@@ -769,8 +769,10 @@ impl Preview {
     }
 
     pub(crate) fn rename_body_bookmark(
-        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
+        &mut self, owner: (Arc<()>, DocumentVersion), bookmark: jueony_editor_native::bookmark_editing::BodyBookmark, name: &str,
     ) -> Result<bool, DocumentError> {
+        self.verify_bookmark_owner(&owner)?;
+        let version = owner.1;
         if self.body_bookmark_at_caret()? != Some((version, bookmark.clone())) {
             return Err(DocumentError::StaleVersion);
         }
@@ -783,8 +785,10 @@ impl Preview {
     }
 
     pub(crate) fn delete_body_bookmark(
-        &mut self, version: DocumentVersion, bookmark: jueony_editor_native::bookmark_editing::BodyBookmark,
+        &mut self, owner: (Arc<()>, DocumentVersion), bookmark: jueony_editor_native::bookmark_editing::BodyBookmark,
     ) -> Result<(), DocumentError> {
+        self.verify_bookmark_owner(&owner)?;
+        let version = owner.1;
         if self.body_bookmark_at_caret()?.as_ref() != Some(&(version, bookmark.clone())) {
             return Err(DocumentError::StaleVersion);
         }
@@ -801,12 +805,13 @@ impl Preview {
     }
 
     pub(crate) fn add_body_bookmark(
-        &mut self, target: (DocumentVersion, TextPosition), name: &str,
+        &mut self, owner: (Arc<()>, DocumentVersion), at: TextPosition, name: &str,
     ) -> Result<(), DocumentError> {
-        if self.body_insertion()? != target {
+        self.verify_bookmark_owner(&owner)?;
+        if self.body_insertion()? != (owner.1, at) {
             return Err(DocumentError::StaleVersion);
         }
-        let receipt = self.editor.add_body_bookmark(target.0, target.1, name)?;
+        let receipt = self.editor.add_body_bookmark(owner.1, at, name)?;
         self.refresh_story_page(receipt.version);
         Ok(())
     }

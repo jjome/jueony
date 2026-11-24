@@ -99,6 +99,23 @@ impl<E: DocumentEngine> Editing<E> {
         self.engine.paragraph_style_declarations(&document.document)
     }
 
+    pub(crate) fn character_style_declarations(&self, document: &EngineDocument<E>) -> Result<Vec<(u8, String)>, DocumentError> {
+        self.engine.character_style_declarations(&document.document)
+    }
+
+    pub(crate) fn apply_character_style(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion,
+        selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<DocumentVersion, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        self.record_optional_change(document, |engine, document| {
+            let changed = engine.apply_character_style(document, selection, style)?;
+            Ok(((), changed))
+        }).map(|(version, ())| version)
+    }
+
     pub(crate) fn create_paragraph_style(
         &self, document: &mut EngineDocument<E>, version: DocumentVersion, source: u8, name: &str,
     ) -> Result<(DocumentVersion, u8), DocumentError> {

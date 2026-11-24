@@ -485,6 +485,36 @@ impl DocumentEngine for RhwpWrap {
         Ok(document.paragraph_style_declarations())
     }
 
+    fn character_style_declarations(&self, document: &Document) -> Result<Vec<(u8, String)>, DocumentError> {
+        Ok(document.character_style_declarations())
+    }
+
+    fn apply_character_style(
+        &self, document: &mut Document, selection: crate::CharacterStyleSelection, style: u8,
+    ) -> Result<bool, DocumentError> {
+        use crate::CharacterStyleSelection;
+        use rhwp_wrap::CharacterStyleRange;
+
+        let bytes = |anchor: usize, caret: usize| anchor.min(caret)..anchor.max(caret);
+        let target = match selection {
+            CharacterStyleSelection::Body { anchor, caret } => {
+                if anchor.paragraph != caret.paragraph {
+                    return Err(DocumentError::InvalidRange);
+                }
+                CharacterStyleRange::Body(rhwp_wrap::TextRange {
+                    paragraph: body_paragraph(anchor.paragraph),
+                    bytes: bytes(anchor.byte, caret.byte),
+                })
+            }
+            CharacterStyleSelection::NestedCell { address, anchor, caret } => {
+                CharacterStyleRange::NestedCell(rhwp_wrap::NestedCellRange {
+                    address: engine_nested_cell(&address), bytes: bytes(anchor, caret),
+                })
+            }
+        };
+        document.apply_character_style(target, style).map_err(edit_error)
+    }
+
     fn create_paragraph_style(&self, document: &mut Document, source: u8, name: &str) -> Result<u8, DocumentError> {
         document.create_paragraph_style(source, name).map_err(edit_error)
     }

@@ -3060,6 +3060,43 @@ impl WindowState {
                     self.refresh_file_view(hwnd);
                     Ok(Some("빈 표를 만들었습니다."))
                 }
+                MacroLibraryAction::RecordMasterPosition(index) | MacroLibraryAction::RunMasterPosition(index) => {
+                    let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
+                    let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;
+                    let record = matches!(action, MacroLibraryAction::RecordMasterPosition(_));
+                    let saved = store.load_recording(workspace, definition.name())?;
+                    if record && saved.is_some() {
+                        return Ok(Some("이 이름에 이미 업무 기록이 있습니다. 다른 정의를 선택하세요."));
+                    }
+                    let (target, before) = self.preview.borrow().current_master_position()
+                        .map_err(|_| "현재 구역에 편집 가능한 한 줄 바탕쪽이 필요합니다.")?;
+                    let proposal = if record {
+                        let Some(input) = crate::story_dialog::edit_single_line(
+                            hwnd, "바탕쪽 위치 기록", "가로 위치 (HWPUNIT 정수)", &before.0.to_string(),
+                        )? else { return Ok(None) };
+                        let position = input.trim().parse::<u32>()
+                            .map_err(|_| "가로 위치를 0 이상의 정수로 입력하세요.")?;
+                        self.preview.borrow().preview_master_position_macro(target, jueony_editor_native::PageLength(position))
+                    } else {
+                        let recording = saved.as_ref().ok_or("이 정의에 저장된 바탕쪽 위치 기록이 없습니다.")?;
+                        self.preview.borrow().preview_recorded_master_position(recording, target)
+                    }.map_err(|_| "현재 구역의 바탕쪽 문구와 변경 전 위치 및 용지 범위를 확인하세요.")?;
+                    if !crate::model_dialog::confirm_master_position_macro(hwnd, proposal.review())? {
+                        return Ok(None);
+                    }
+                    current_macro_workspace(&mut workspaces, workspace, revision)?;
+                    if !store.list(workspace)?.contains(definition) || store.load_recording(workspace, definition.name())? != saved {
+                        return Ok(Some("선택한 업무 정의나 기록이 변경되었습니다. 목록을 다시 여세요."));
+                    }
+                    let recording = self.preview.borrow_mut().apply_master_position_macro(target, proposal.approve())
+                        .map_err(|_| "선택한 구역 또는 문서가 변경됐거나 위치를 적용할 수 없습니다.")?;
+                    self.sync_active_tsf(&mut self.preview.borrow_mut());
+                    self.refresh_file_view(hwnd);
+                    if record && store.save_recording(workspace, definition.name(), &recording).is_err() {
+                        return Ok(Some("위치를 바꿨지만 업무에 기록을 저장하지 못했습니다."));
+                    }
+                    Ok(Some(if record { "바탕쪽 위치를 바꾸고 업무에 기록했습니다." } else { "바탕쪽 위치 기록을 실행했습니다." }))
+                }
                 MacroLibraryAction::RecordBackground(index) | MacroLibraryAction::RunBackground(index) => {
                     let definition = definitions.get(index).ok_or("사용할 업무 정의를 다시 선택하세요.")?;
                     let store = store.ok_or("선택한 정의의 저장소를 찾을 수 없습니다.")?;

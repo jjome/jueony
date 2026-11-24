@@ -7,7 +7,7 @@ use jueony_editor_native::{DocumentFormat, Paragraph, ReplaceText, TextRange, wo
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, time::{Duration, Instant}};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GW_OWNER, GetDlgItem, GetWindow, IDCANCEL, IDOK, KillTimer, LB_SETCURSEL,
+    FindWindowExW, GW_OWNER, GetDlgItem, GetDlgItemTextW, GetWindow, IDCANCEL, IDOK, KillTimer, LB_SETCURSEL,
     LBN_SELCHANGE, PostQuitMessage, SendDlgItemMessageW, SendMessageW, SetDlgItemTextW, SetTimer,
 };
 
@@ -20,6 +20,7 @@ thread_local! {
     static TABLE_ROWS: std::cell::Cell<u16> = const { std::cell::Cell::new(2) };
     static MACRO_INDEX: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DRAFT_VALUES: RefCell<Option<Vec<u16>>> = const { RefCell::new(None) };
+    static MASTER_REVIEW: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static STEPS: RefCell<Option<ModalSteps>> = const { RefCell::new(None) };
 }
 
@@ -44,15 +45,25 @@ unsafe extern "system" fn drive(owner: HWND, _: u32, _: usize, _: u32) {
     });
     if let Some((popup, command)) = item {
         unsafe {
-            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636) {
+            if matches!(command, 617 | 619 | 622 | 630 | 631 | 632 | 633 | 634 | 635 | 636 | 637 | 638) {
                 let _ = SendDlgItemMessageW(popup, 611, LB_SETCURSEL, WPARAM(MACRO_INDEX.get()), LPARAM(0));
                 let _ = SendMessageW(popup, WM_COMMAND, Some(WPARAM(611 | (LBN_SELCHANGE as usize) << 16)), Some(LPARAM(0)));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 580).is_ok() {
                 let rows: Vec<_> = TABLE_ROWS.get().to_string().encode_utf16().chain([0]).collect();
                 SetDlgItemTextW(popup, 580, PCWSTR(rows.as_ptr())).unwrap();
                 SetDlgItemTextW(popup, 581, w!("2")).unwrap();
+            } else if GetDlgItem(Some(popup), 108).is_ok() {
+                let read = |id| {
+                    let mut text = [0; 256];
+                    let len = GetDlgItemTextW(popup, id, &mut text) as usize;
+                    String::from_utf16_lossy(&text[..len])
+                };
+                MASTER_REVIEW.set(Some((read(108), read(109))));
             } else if command == IDOK.0 as usize && GetDlgItem(Some(popup), 610).is_ok() {
-                SetDlgItemTextW(popup, 610, w!("#CFE5FA")).unwrap();
+                DRAFT_VALUES.with_borrow(|value| {
+                    let value = value.as_ref().map_or(w!("#CFE5FA"), |text| PCWSTR(text.as_ptr()));
+                    SetDlgItemTextW(popup, 610, value).unwrap();
+                });
             } else if GetDlgItem(Some(popup), 592).is_ok() {
                 DRAFT_VALUES.with_borrow(|value| {
                     let value = value.as_ref().map_or(w!("term=검토 완료"), |text| PCWSTR(text.as_ptr()));
@@ -763,5 +774,123 @@ fn native_workspace_body_recipes_keep_names_templates_and_values_isolated() {
         assert_eq!(workspace_bytes(second, "json"), second_defs);
         assert_eq!(workspace_bytes(first, "recordings.json"), first_records);
         assert_eq!(macros.load_recording(first, "legacy").unwrap(), Some(old_record));
+    });
+}
+
+#[test]
+#[ignore = "requires permission to create an inactive Win32 desktop"]
+fn native_master_position_recording_menu_round_trip() {
+    use crate::find_dialog::FindDirection;
+    use jueony_editor_native::{PageLength, TextPosition};
+    use windows::Win32::UI::Input::KeyboardAndMouse::VK_RIGHT;
+
+    on_test_desktop("MasterPositionRecording", |_| {
+        let scratch = tempfile::tempdir().unwrap();
+        MACRO_TEST_PROFILE.set(Some(scratch.path().to_owned()));
+        let profiles = ProfileDirectory::for_current_user(ProfileArea::Workspaces).unwrap().ensure().unwrap();
+        let macro_path = ProfileDirectory::for_current_user(ProfileArea::MacroDefinitions).unwrap().ensure().unwrap();
+        let mut workspaces = WorkspaceStore::open(&profiles).unwrap();
+        let macros = MacroStore::open(&macro_path).unwrap();
+        let window = Window::create().unwrap();
+        let open = |path: &Path| window.state.open_document_path(window.hwnd, path.to_owned());
+        let current = || window.state.preview.borrow().current_master_position().unwrap();
+        let run = |index, command, position: Option<&str>, approval| {
+            MACRO_INDEX.set(index);
+            DRAFT_VALUES.set(position.map(|x| x.encode_utf16().chain([0]).collect()));
+            MASTER_REVIEW.set(None);
+            let mut steps = VecDeque::from([("저장된 반복 치환", command)]);
+            if position.is_some() {
+                steps.push_back(("바탕쪽 위치 기록", IDOK.0 as usize));
+            }
+            if let Some(approved) = approval {
+                steps.push_back(("바탕쪽 위치 기록 확인", if approved { IDOK.0 } else { IDCANCEL.0 } as usize));
+            }
+            run_macro_steps(&window, steps, None, true);
+            let reviewed = MASTER_REVIEW.take();
+            if approval.is_some() {
+                assert_eq!(reviewed, Some(("구역 1 · 가로 위치 1200 HWPUNIT".into(), "구역 1 · 가로 위치 2600 HWPUNIT".into())));
+            } else {
+                assert!(reviewed.is_none());
+            }
+        };
+        for (format, ext) in [(DocumentFormat::Hwp, "hwp"), (DocumentFormat::Hwpx, "hwpx")] {
+            let WorkspaceChange::WorkspaceCreated(workspace) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: ext },
+            ).unwrap() else { panic!("workspace creation") };
+            for name in ["a-master", "b-other-name"] {
+                macros.save(workspace, name, "old", "new").unwrap();
+            }
+            let mut editor = jueony_editor_native::open();
+            let blank = editor.create_document().unwrap();
+            let paragraph = Paragraph { section: 0, index: 0 };
+            let body = editor.replace_text(ReplaceText {
+                version: blank, range: TextRange { paragraph, bytes: 0..0 }, replacement: "첫 구역둘째 구역",
+            }).unwrap();
+            let split = editor.insert_section_break(body, TextPosition { paragraph, byte: "첫 구역".len() }).unwrap();
+            let first = editor.set_section_master_line(split.version, 0, Some("같은 바탕쪽")).unwrap();
+            let seeded = editor.set_section_master_line(first, 1, Some("같은 바탕쪽")).unwrap();
+            let source = scratch.path().join(format!("master-source.{ext}"));
+            editor.save_new_file(seeded, source.clone()).unwrap();
+            let baseline = std::fs::read(&source).unwrap();
+            open(&source);
+            let initial = current();
+            run(0, 637, Some("999999999"), None);
+            run(0, 637, Some("2600"), Some(false));
+            assert_eq!(current(), initial);
+            assert!(macros.load_recording(workspace, "a-master").unwrap().is_none());
+            run(0, 637, Some("2600"), Some(true));
+            assert_eq!(current().1, PageLength(2600));
+            let path = macro_path.join(format!("macro-definitions-{}.recordings.json", workspace.get()));
+            let recording = std::fs::read(&path).unwrap();
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&recording).unwrap()["schema"], 8);
+            open(&source);
+            let original = current();
+            run(0, 637, None, None);
+            run(1, 638, None, None);
+            assert_eq!(current(), original);
+
+            window.state.preview.borrow_mut().find_body("둘째 구역", FindDirection::Forward).unwrap();
+            super::window_tabs_test::shortcut(&window.state, window.hwnd, VK_RIGHT.0, false, false);
+            let other = current();
+            assert_eq!(other.0.1.paragraph.section, 1);
+            assert_eq!(other.1, PageLength(1200));
+            run(0, 638, None, None);
+            assert_eq!(current(), other);
+
+            let changed = editor.set_section_master_line(seeded, 0, Some("다른 원문")).unwrap();
+            let wrong = scratch.path().join(format!("wrong-source.{ext}"));
+            editor.save_new_file(changed, wrong.clone()).unwrap();
+            open(&wrong);
+            let different_text = current();
+            run(0, 638, None, None);
+            assert_eq!(current(), different_text);
+
+            open(&source);
+            let WorkspaceChange::WorkspaceCreated(isolated) = workspaces.apply(
+                WorkspaceCommand::CreateWorkspace { name: &format!("isolated-{ext}") },
+            ).unwrap() else { panic!("workspace creation") };
+            macros.save(isolated, "a-master", "old", "new").unwrap();
+            let untouched = current();
+            run(0, 638, None, None);
+            assert_eq!(current(), untouched);
+            assert!(macros.load_recording(isolated, "a-master").unwrap().is_none());
+            workspaces.apply(WorkspaceCommand::SwitchWorkspace { workspace }).unwrap();
+
+            run(0, 638, None, Some(false));
+            assert_eq!(current(), untouched);
+            run(0, 638, None, Some(true));
+            assert_eq!(current().0.0.revision, untouched.0.0.revision + 1);
+            let output = scratch.path().join(format!("master-result.{ext}"));
+            window.state.preview.borrow_mut().save_new_file(output.clone()).unwrap();
+            let saved = editor.open_file(output).unwrap();
+            assert!(editor.encode_document(saved, format).is_ok());
+            assert_eq!(editor.section_master_position(saved, 0), Ok(PageLength(2600)));
+            assert_eq!(editor.section_master_position(saved, 1), Ok(PageLength(1200)));
+            assert_eq!(editor.section_master_line(saved, 0).unwrap().as_deref(), Some("같은 바탕쪽"));
+            unsafe { SendMessageW(window.hwnd, WM_COMMAND, Some(WPARAM(MenuCommand::Undo as usize)), None); }
+            assert_eq!(current().1, PageLength(1200));
+            assert_eq!(std::fs::read(source).unwrap(), baseline);
+            assert_eq!(std::fs::read(path).unwrap(), recording);
+        }
     });
 }

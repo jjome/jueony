@@ -325,6 +325,40 @@ impl Preview {
         Ok(true)
     }
 
+    pub(crate) fn preview_master_position_macro(
+        &self, captured: (DocumentVersion, TextPosition), position: PageLength,
+    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        jueony_editor_native::macro_replay::MasterPositionProposal::preview(
+            &self.editor, captured.0, captured.1.paragraph.section, position,
+        )
+    }
+
+    pub(crate) fn preview_recorded_master_position(
+        &self, recording: &DocumentMacro, captured: (DocumentVersion, TextPosition),
+    ) -> Result<jueony_editor_native::macro_replay::MasterPositionProposal, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        recording.preview_recorded_master_position(&self.editor, captured.0, captured.1.paragraph.section)
+    }
+
+    pub(crate) fn apply_master_position_macro(
+        &mut self, captured: (DocumentVersion, TextPosition),
+        approved: jueony_editor_native::macro_replay::ApprovedMasterPosition,
+    ) -> Result<DocumentMacro, ReplayError> {
+        if self.body_insertion().ok() != Some(captured) {
+            return Err(ReplayError::ChangedMasterPosition);
+        }
+        let mut recording = DocumentMacro::default();
+        let updated = recording.record_master_position(&mut self.editor, captured.0, approved)?;
+        self.cancel_pending_input();
+        self.refresh_formatted_body(updated);
+        Ok(recording)
+    }
+
     pub(crate) fn preview_background_recording(
         &self, captured: (DocumentVersion, TextPosition), color: Option<[u8; 3]>,
     ) -> Result<jueony_editor_native::macro_replay::SectionBackgroundProposal, ReplayError> {

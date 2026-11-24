@@ -71,6 +71,13 @@ pub fn drive_refresh_and_cancel<T>(
     result
 }
 
+pub fn with_first_linked_file<T>(invoke: impl FnOnce() -> T) -> T {
+    FIRST_LINKED_FILE.set(true);
+    let result = invoke();
+    FIRST_LINKED_FILE.set(false);
+    result
+}
+
 pub fn with_question<T>(question: &'static str, invoke: impl FnOnce() -> T) -> T {
     QUESTION.set(Some(question));
     let result = invoke();
@@ -96,6 +103,7 @@ const CHECK: u32 = WM_APP + 91;
 thread_local! {
     static OWNER: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static PASSED: Cell<u8> = const { Cell::new(0) };
+    static FIRST_LINKED_FILE: Cell<bool> = const { Cell::new(false) };
     static QUESTION: Cell<Option<&'static str>> = const { Cell::new(None) };
     static FILE_INPUT: Cell<Option<Box<dyn FnOnce(HWND)>>> = const { Cell::new(None) };
     static CLOSE_SEARCH: Cell<bool> = const { Cell::new(false) };
@@ -154,7 +162,8 @@ fn exercise(dialog: HWND) -> bool {
             }
             return true;
         }
-        unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(-1))) };
+        let row = if FIRST_LINKED_FILE.get() { 0 } else { -1 };
+        unsafe { SendMessageW(files, LB_SETSEL, Some(WPARAM(1)), Some(LPARAM(row))) };
         command(dialog, 103, LBN_SELCHANGE);
     } else if title == "참고 자료 인용문 선택" {
         if !put_query(dialog, QUESTION.get().unwrap_or(scenario.needle)) {

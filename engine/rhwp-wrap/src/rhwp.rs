@@ -1361,6 +1361,10 @@ fn collect_preview(
 }
 
 #[cfg(test)]
+#[path = "terminal_page_owner_tests.rs"]
+mod terminal_page_owner_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

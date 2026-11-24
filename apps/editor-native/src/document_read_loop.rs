@@ -30,12 +30,23 @@ pub enum ReadLoopError {
     Duplicate,
     CallLimit,
     InvalidSequence,
+    PlannerFailed(PlannerFailure),
+    RetryLimit,
     Context(ContextError),
+}
+
+/// Failures reported by the local planner before it returns a tool action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlannerFailure {
+    TemporarilyUnavailable,
+    InvalidResponse,
+    Refused,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Progress {
     AwaitingAction,
+    RetryPending,
     Confirmed,
 }
 
@@ -46,24 +57,46 @@ pub struct DocumentReadLoop {
     calls: Vec<ReadAction>,
     listed: Vec<Paragraph>,
     observation: Option<Observation>,
+    retried: bool,
 }
 
 impl DocumentReadLoop {
     pub fn new(context: ApprovedDocumentContext) -> Self {
-        Self { context, calls: Vec::new(), listed: Vec::new(), observation: Some(Observation::Start) }
+        Self {
+            context, calls: Vec::new(), listed: Vec::new(),
+            observation: Some(Observation::Start), retried: false,
+        }
     }
 
-    /// Any error closes the execution. Cancellation is observed before and
-    /// after the callback, which is responsible for returning promptly.
     pub fn step(
         &mut self, editor: &Jueony, cancelled: &AtomicBool,
         observe: impl FnOnce(&Observation) -> ReadAction,
     ) -> Result<Progress, ReadLoopError> {
+        self.step_with_planner(editor, cancelled, |observation| Ok(observe(observation)))
+    }
+
+    /// Allows one replan per execution after a transient planner failure.
+    /// The observation is retained, and no tool or document budget is consumed.
+    /// Every terminal error closes the execution.
+    pub fn step_with_planner(
+        &mut self, editor: &Jueony, cancelled: &AtomicBool,
+        plan: impl FnOnce(&Observation) -> Result<ReadAction, PlannerFailure>,
+    ) -> Result<Progress, ReadLoopError> {
         let previous = self.observation.take().ok_or(ReadLoopError::Closed)?;
         check_cancelled(cancelled)?;
         self.context.check_current(editor).map_err(ReadLoopError::Context)?;
-        let action = observe(&previous);
+        let planned = plan(&previous);
         check_cancelled(cancelled)?;
+        let action = match planned {
+            Ok(action) => action,
+            Err(PlannerFailure::TemporarilyUnavailable) if !self.retried => {
+                self.retried = true;
+                self.observation = Some(previous);
+                return Ok(Progress::RetryPending);
+            }
+            Err(PlannerFailure::TemporarilyUnavailable) => return Err(ReadLoopError::RetryLimit),
+            Err(error) => return Err(ReadLoopError::PlannerFailed(error)),
+        };
 
         if action == ReadAction::Confirm {
             return if matches!(previous, Observation::Read { .. }) {

@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -330,6 +331,10 @@ impl Jueony {
         &self, version: DocumentVersion, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&str, DocumentError> {
         self.host.body_note_text(version, address)
+    }
+
+    pub fn add_body_note(&mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        self.host.add_body_note(version, at, kind)
     }
 
     /// Navigate between body-owned notes of the same kind without changing the document version.

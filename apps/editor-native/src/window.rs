@@ -202,6 +202,7 @@ enum FileCommand {
     MacroReplace,
     CompareBody,
     MacroLibrary,
+    AddFootnote,
     EditBodyNote(BodyNoteKind),
     MoveBodyNote { kind: BodyNoteKind, forward: bool },
     RenameBodyBookmark,
@@ -662,6 +663,7 @@ impl WindowState {
             MenuCommand::InsertRowBelow => self.edit_table_row(hwnd, true),
             MenuCommand::InsertColumnLeft => self.edit_table_column(hwnd, TableColumnSide::Left),
             MenuCommand::InsertColumnRight => self.edit_table_column(hwnd, TableColumnSide::Right),
+            MenuCommand::AddFootnote => self.run_file_command(hwnd, FileCommand::AddFootnote),
             MenuCommand::EditFootnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Footnote)),
             MenuCommand::EditEndnote => self.run_file_command(hwnd, FileCommand::EditBodyNote(BodyNoteKind::Endnote)),
             MenuCommand::PreviousEndnote => self.run_file_command(hwnd, FileCommand::MoveBodyNote { kind: BodyNoteKind::Endnote, forward: false }),
@@ -1921,6 +1923,7 @@ impl WindowState {
             FileCommand::ChatHistory => self.open_chat_history(hwnd),
             FileCommand::MacroReplace => self.run_body_macro(hwnd),
             FileCommand::MacroLibrary => self.open_macro_library(hwnd),
+            FileCommand::AddFootnote => self.add_footnote(hwnd),
             FileCommand::EditBodyNote(kind) => self.edit_body_note(hwnd, kind),
             FileCommand::MoveBodyNote { kind, forward } => self.move_body_note(hwnd, kind, forward),
             FileCommand::RenameBodyBookmark => self.rename_body_bookmark(hwnd),
@@ -2191,6 +2194,18 @@ impl WindowState {
                 None => "이전 본문 메모가 없습니다.",
             }),
             Err(_) => self.set_notice(hwnd, "본문 메모의 위치를 하나로 확인할 수 없습니다."),
+        }
+    }
+
+    fn add_footnote(&self, hwnd: HWND) {
+        let result = self.preview.borrow_mut().add_footnote();
+        match result {
+            Ok(()) => {
+                let _ = unsafe { SetFocus(Some(hwnd)) };
+                self.sync_active_tsf(&mut self.preview.borrow_mut());
+                self.refresh_file_view(hwnd);
+            }
+            Err(_) => self.set_notice(hwnd, "현재 본문 위치에 각주를 넣을 수 없습니다. 본문 캐럿 위치와 각주 문단 스타일을 확인하세요."),
         }
     }
 

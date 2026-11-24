@@ -1,5 +1,8 @@
 use std::ops::Range;
 
+#[path = "note_structure.rs"]
+mod structure;
+
 use ::rhwp::{
     model::{control::Control, document::Section, paragraph::Paragraph, raw_provenance::section_model_digest},
     DocumentCore,
@@ -273,20 +276,92 @@ mod tests {
         let named = info.styles[previous_index].clone();
         info.styles[previous_index].local_name = "다른 문단 스타일".into();
         info.styles[previous_index].english_name = "Relocated note placeholder".into();
+        info.styles[previous_index].raw_data = None;
         let new_index = u8::try_from(info.styles.len()).unwrap();
         assert_ne!(new_index, 11);
-        info.styles.push(named);
+        info.styles.push(named.clone());
         info.raw_stream_dirty = true;
 
-        core.insert_footnote_native(0, 0, 1).unwrap();
         let anchor = BodyParagraph { section: 0, paragraph: 0 };
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
-            let reopened = open_document(&document.encode(format).unwrap()).unwrap();
-            let address = reopened.body_notes(anchor).unwrap()[0];
-            let paragraph = note_paragraph(&reopened.inner.core, address).unwrap();
-            assert_eq!(paragraph.style_id, new_index);
-            let stored = &reopened.inner.core.document().doc_info.styles[new_index as usize];
-            assert!(stored.local_name == "각주" || stored.english_name.eq_ignore_ascii_case("Footnote"));
+            for (local, english) in [("각주", "Note"), ("주석", "fOoTnOtE")] {
+                let style = &mut document.inner.core.document_mut().doc_info.styles[new_index as usize];
+                style.local_name = local.into();
+                style.english_name = english.into();
+                style.raw_data = None;
+                let original = document.encode(format).unwrap();
+                let mut input = open_document(&original).unwrap();
+                let at = TextPosition { paragraph: anchor, byte: "본".len() };
+                let resources = document_resource_state(input.inner.core.document());
+                let address = input.add_body_note(at, BodyNoteKind::Footnote).unwrap();
+                assert!(document_resource_state(input.inner.core.document()) == resources);
+                let reopened = open_document(&input.encode(format).unwrap()).unwrap();
+                let paragraph = note_paragraph(&reopened.inner.core, address).unwrap();
+                assert_eq!(paragraph.style_id, new_index);
+                let info = &reopened.inner.core.document().doc_info;
+                let stored = &info.styles[new_index as usize];
+                assert_eq!((stored.local_name.as_str(), stored.english_name.as_str()), (local, english));
+                assert_eq!(stored.para_shape_id, named.para_shape_id);
+                assert_eq!(stored.char_shape_id, named.char_shape_id);
+                assert_eq!(reopened.body_note_return_position(address).unwrap(), at);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_named_footnote_style_preserves_document_and_checkpoint() {
+        let mut fixture = new_document(NewDocument::default()).unwrap();
+        fixture.inner.core.insert_text_native(0, 0, 0, "본문").unwrap();
+        let at = TextPosition { paragraph: BodyParagraph { section: 0, paragraph: 0 }, byte: "본".len() };
+        for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
+            let source = fixture.encode(format).unwrap();
+            for invalid in ["unnamed", "renamed", "duplicate", "wrong type", "style index", "paragraph reference", "character reference"] {
+                let mut doc = open_document(&source).unwrap();
+                let info = &mut doc.inner.core.document_mut().doc_info;
+                let index = info.styles.iter().position(|style| {
+                    style.local_name == "각주" || style.english_name.eq_ignore_ascii_case("Footnote")
+                }).unwrap();
+                let named = info.styles[index].clone();
+                let style = &mut info.styles[index];
+                style.raw_data = None;
+                match invalid {
+                    "unnamed" => {
+                        style.local_name.clear();
+                        style.english_name.clear();
+                    }
+                    "renamed" => {
+                        style.local_name = "주석".into();
+                        style.english_name = "Notes".into();
+                    }
+                    "duplicate" => info.styles.push(named),
+                    "wrong type" => style.style_type = 1,
+                    "style index" => {
+                        style.local_name = "주석".into();
+                        style.english_name = "Notes".into();
+                        let padding = style.clone();
+                        info.styles.resize(256, padding);
+                        info.styles.push(named);
+                    }
+                    "paragraph reference" => style.para_shape_id = u16::MAX,
+                    "character reference" => style.char_shape_id = u16::MAX,
+                    _ => unreachable!(),
+                }
+                info.raw_stream_dirty = true;
+                let resources = document_resource_state(doc.inner.core.document());
+                let before = doc.encode(format).unwrap();
+                if let Some(directory) = std::env::var_os("JUEONY_G100_FIXTURES") {
+                    let extension = if format == DocumentFormat::Hwp { "hwp" } else { "hwpx" };
+                    let file = format!("{}.{extension}", invalid.replace(' ', "-"));
+                    std::fs::write(std::path::PathBuf::from(directory).join(file), &before).unwrap();
+                }
+                let checkpoint = doc.checkpoint().unwrap();
+                assert_eq!(doc.add_body_note(at, BodyNoteKind::Footnote), Err(BodyNoteError::UpdateFailed), "{format:?} {invalid}");
+                assert_eq!(doc.encode(format).unwrap(), before, "{format:?} {invalid}");
+                assert!(document_resource_state(doc.inner.core.document()) == resources, "{format:?} {invalid}");
+                assert!(doc.body_notes(at.paragraph).unwrap().is_empty());
+                doc.restore_checkpoint(&checkpoint).unwrap();
+                assert_eq!(doc.encode(format).unwrap(), before);
+            }
         }
     }
 

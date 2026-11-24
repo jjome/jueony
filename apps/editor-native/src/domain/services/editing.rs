@@ -1,4 +1,5 @@
 use crate::memo_editing::{BodyMemo, BodyMemoAddress};
+use crate::note_editing::{BodyNoteCreationReceipt, BodyNoteKind};
 use crate::field_editing::{BodyField, BodyFieldAddress};
 use crate::bookmark_editing::{BodyBookmark, BodyBookmarkAddress, BodyBookmarkReceipt};
 use crate::model::{ParagraphTabs};
@@ -553,6 +554,16 @@ impl<E: DocumentEngine> Editing<E> {
         &self, document: &'a EngineDocument<E>, address: crate::note_editing::BodyNoteAddress,
     ) -> Result<&'a str, DocumentError> {
         self.engine.body_note_text(&document.document, address)
+    }
+
+    pub(crate) fn add_body_note(
+        &self, document: &mut EngineDocument<E>, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        if document.version() != version {
+            return Err(DocumentError::StaleVersion);
+        }
+        let (version, address) = self.record_change(document, |engine, document| engine.add_body_note(document, at, kind))?;
+        Ok(BodyNoteCreationReceipt { version, address })
     }
 
     pub(crate) fn adjacent_body_note(

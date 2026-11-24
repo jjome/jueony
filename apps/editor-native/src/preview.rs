@@ -758,6 +758,13 @@ impl Preview {
         Ok(())
     }
 
+    pub(crate) fn add_footnote(&mut self) -> Result<(), DocumentError> {
+        let (version, at) = self.body_insertion()?;
+        let receipt = self.editor.add_body_note(version, at, jueony_editor_native::note_editing::BodyNoteKind::Footnote)?;
+        self.apply_edit(Ok(EditReceipt { version: receipt.version, caret: at }));
+        Ok(())
+    }
+
     pub(crate) fn add_body_bookmark(
         &mut self, target: (DocumentVersion, TextPosition), name: &str,
     ) -> Result<(), DocumentError> {

@@ -21,7 +21,7 @@ use crate::model::{
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
-use crate::note_editing::{BodyNoteAddress, BodyNoteEditReceipt, ReplaceBodyNoteText};
+use crate::note_editing::{BodyNoteAddress, BodyNoteCreationReceipt, BodyNoteEditReceipt, BodyNoteKind, ReplaceBodyNoteText};
 
 type EngineDocument = OpenDocument<<RhwpWrap as DocumentEngine>::Document, <RhwpWrap as DocumentEngine>::Checkpoint>;
 
@@ -373,6 +373,13 @@ impl Host {
 
     pub(crate) fn body_note_text(&self, version: DocumentVersion, address: BodyNoteAddress) -> Result<&str, DocumentError> {
         self.editing.body_note_text(self.current_document(version)?, address)
+    }
+
+    pub(crate) fn add_body_note(
+        &mut self, version: DocumentVersion, at: TextPosition, kind: BodyNoteKind,
+    ) -> Result<BodyNoteCreationReceipt, DocumentError> {
+        let document = self.documents.get_mut(&version.document).ok_or(DocumentError::DocumentNotFound)?;
+        self.editing.add_body_note(document, version, at, kind)
     }
 
     pub(crate) fn adjacent_body_note(

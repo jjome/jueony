@@ -1121,6 +1121,11 @@ impl Document {
         self.inner.body_notes(anchor)
     }
 
+    /// Insert a body-owned note at a UTF-8 byte boundary and return its first paragraph.
+    pub fn add_body_note(&mut self, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, BodyNoteError> {
+        self.inner.add_body_note(at, kind)
+    }
+
     /// Find the next or previous body-owned note of the same kind in document order.
     /// The destination is its first paragraph. Navigation stops at document boundaries.
     pub fn adjacent_body_note(

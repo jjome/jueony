@@ -123,10 +123,14 @@ fn engine_note(address: BodyNoteAddress) -> rhwp_wrap::BodyNoteAddress {
         anchor: body_paragraph(address.anchor),
         control: address.control,
         paragraph: address.paragraph,
-        kind: match address.kind {
-            BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
-            BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
-        },
+        kind: engine_note_kind(address.kind),
+    }
+}
+
+fn engine_note_kind(kind: BodyNoteKind) -> rhwp_wrap::BodyNoteKind {
+    match kind {
+        BodyNoteKind::Footnote => rhwp_wrap::BodyNoteKind::Footnote,
+        BodyNoteKind::Endnote => rhwp_wrap::BodyNoteKind::Endnote,
     }
 }
 
@@ -1052,6 +1056,11 @@ impl DocumentEngine for RhwpWrap {
 
     fn body_note_text<'a>(&self, document: &'a Document, address: BodyNoteAddress) -> Result<&'a str, DocumentError> {
         document.body_note_text(engine_note(address)).map_err(note_error)
+    }
+
+    fn add_body_note(&self, document: &mut Document, at: TextPosition, kind: BodyNoteKind) -> Result<BodyNoteAddress, DocumentError> {
+        let address = document.add_body_note(engine_position(at), engine_note_kind(kind)).map_err(note_error)?;
+        Ok(BodyNoteAddress { anchor: at.paragraph, control: address.control, paragraph: address.paragraph, kind })
     }
 
     fn adjacent_body_note(&self, document: &Document, from: BodyNoteAddress, forward: bool) -> Result<Option<BodyNoteAddress>, DocumentError> {

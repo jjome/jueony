@@ -505,11 +505,19 @@ impl Jueony {
     pub fn convert_tabular_text(
         &mut self, version: DocumentVersion, start: TextPosition, end: TextPosition,
     ) -> Result<EditReceipt, DocumentError> {
-        self.host.convert_tabular_text(version, start, end)
+        self.convert_delimited_text(version, start, end, crate::TableDelimiter::Tab)
     }
 
     pub fn convert_table_to_text(&mut self, version: DocumentVersion, table: TableAddress) -> Result<EditReceipt, DocumentError> {
-        self.host.convert_table_to_text(version, table)
+        self.convert_table_to_delimited_text(version, table, crate::TableDelimiter::Tab)
+    }
+
+    pub fn convert_delimited_text(&mut self, version: DocumentVersion, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
+        self.host.convert_tabular_text(version, start, end, delimiter)
+    }
+
+    pub fn convert_table_to_delimited_text(&mut self, version: DocumentVersion, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<EditReceipt, DocumentError> {
+        self.host.convert_table_to_text(version, table, delimiter)
     }
 
     /// Creates one body table with the requested combined column width and records one edit.

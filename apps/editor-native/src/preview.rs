@@ -1507,37 +1507,47 @@ impl Preview {
         Ok(())
     }
 
-    pub(crate) fn convert_tabular_text(&mut self) {
+    pub(crate) fn convert_tabular_text(&mut self, delimiter: jueony_editor_native::TableDelimiter) {
+        let tab = delimiter == jueony_editor_native::TableDelimiter::Tab;
+        let select = if tab { "본문에서 탭으로 구분된 문단 전체를 선택하세요." }
+            else { "본문에서 선택한 구분자로 나뉜 문단 전체를 선택하세요." };
         if self.cell_focus.is_some() || self.cell_view_active() {
-            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            self.show_notice(select);
             return;
         }
         let Ok(Some(span)) = self.selection.span(self.caret) else {
-            self.show_notice("본문에서 탭으로 구분된 문단 전체를 선택하세요.");
+            self.show_notice(select);
             return;
         };
-        match self.editor.convert_tabular_text(self.version, span.start, span.end) {
+        match self.editor.convert_delimited_text(self.version, span.start, span.end, delimiter) {
             Ok(receipt) => {
                 self.apply_edit(Ok(receipt));
                 self.show_notice("선택한 문자열을 표로 바꿨습니다.");
             }
-            Err(_) => self.show_notice("한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요."),
+            Err(_) => self.show_notice(if tab { "한 쪽 본문의 완전한 문단에서 열 수가 같은 탭 구분 문자열을 선택하세요." }
+                else { "한 쪽 본문에서 큰따옴표 없이 열 수가 같은 구분 문자열을 선택하세요." }),
         }
     }
 
-    pub(crate) fn convert_table_to_text(&mut self) {
+    pub(crate) fn convert_table_to_text(&mut self, delimiter: jueony_editor_native::TableDelimiter) {
         let target = self.cell_focus.map(|cell| cell.caret.paragraph.table)
             .or_else(|| self.active_cell_view().filter(|view| view.path.owners().is_empty()).map(|view| view.path.root()));
         let Some(table) = target else {
             self.show_notice("변환할 본문 표의 셀을 선택하세요.");
             return;
         };
-        match self.editor.convert_table_to_text(self.version, table) {
+        match self.editor.convert_table_to_delimited_text(self.version, table, delimiter) {
             Ok(receipt) => {
                 self.apply_edit(Ok(receipt));
-                self.show_notice("선택한 표를 탭 구분 문자열로 바꿨습니다.");
+                self.show_notice(match delimiter {
+                    jueony_editor_native::TableDelimiter::Tab => "선택한 표를 탭 구분 문자열로 바꿨습니다.",
+                    jueony_editor_native::TableDelimiter::Comma => "선택한 표를 쉼표 구분 문자열로 바꿨습니다.",
+                    jueony_editor_native::TableDelimiter::Semicolon => "선택한 표를 세미콜론 구분 문자열로 바꿨습니다.",
+                });
             }
-            Err(_) => self.show_notice("한 쪽에 있는 단순한 비병합 본문 표만 변환할 수 있습니다."),
+            Err(_) => self.show_notice(if delimiter == jueony_editor_native::TableDelimiter::Tab {
+                "한 쪽에 있는 단순한 비병합 본문 표만 변환할 수 있습니다."
+            } else { "한 쪽의 단순한 비병합 본문 표에서 셀에 선택한 구분자나 큰따옴표가 없어야 합니다." }),
         }
     }
 

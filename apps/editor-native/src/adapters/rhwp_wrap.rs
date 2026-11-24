@@ -1306,13 +1306,13 @@ impl DocumentEngine for RhwpWrap {
         Ok((app_table(created.table), dimensions, PageLength(created.width.0)))
     }
 
-    fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition) -> Result<(), DocumentError> {
-        document.apply(DocumentEdit::ConvertTabularText { start: engine_position(start), end: engine_position(end) })
+    fn convert_tabular_text(&self, document: &mut Document, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::ConvertDelimitedText { start: engine_position(start), end: engine_position(end), delimiter })
             .map(|_| ()).map_err(edit_error)
     }
 
-    fn convert_table_to_text(&self, document: &mut Document, table: TableAddress) -> Result<(), DocumentError> {
-        document.apply(DocumentEdit::ConvertTableToText { table: engine_table(table) }).map(|_| ()).map_err(edit_error)
+    fn convert_table_to_text(&self, document: &mut Document, table: TableAddress, delimiter: crate::TableDelimiter) -> Result<(), DocumentError> {
+        document.apply(DocumentEdit::ConvertTableToDelimitedText { table: engine_table(table), delimiter }).map(|_| ()).map_err(edit_error)
     }
 
     fn tables(&self, document: &Document, anchor: Paragraph) -> Result<Vec<TableAddress>, DocumentError> {

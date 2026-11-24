@@ -1,11 +1,11 @@
 use super::preservation::{copy_section_model, document_resource_state, raw_section_can_rebuild, resource_state};
 use super::table_rows::{complete_grid_on_one_page, simple_table_anchor, supports_simple_table};
 use super::{body_paragraph, body_table, require_body_text, ColumnBreakType, Control, EngineDocument};
-use crate::{AppliedEdit, EditDocumentError, TableAddress, TextPosition};
+use crate::{AppliedEdit, EditDocumentError, TableAddress, TableDelimiter, TextPosition};
 use ::rhwp::model::raw_provenance::{record_digest, section_model_digest};
 
 impl EngineDocument {
-    pub(super) fn convert_table_to_text(&mut self, address: TableAddress) -> Result<AppliedEdit, EditDocumentError> {
+    pub(super) fn convert_table_to_text(&mut self, address: TableAddress, delimiter: TableDelimiter) -> Result<AppliedEdit, EditDocumentError> {
         use EditDocumentError::{EditFailed, InvalidRange, UnsupportedContent};
         let anchor = address.anchor;
         let table = body_table(&self.core, address).ok_or(InvalidRange)?;
@@ -44,12 +44,14 @@ impl EngineDocument {
                     || paragraph.style_id != 0 || paragraph.para_shape_id != 0
                     || paragraph.char_shapes.iter().any(|shape| shape.char_shape_id != 0)
                     || paragraph.text.contains('\u{fffc}')
+                    || paragraph.text.contains(delimiter.as_str())
+                    || (delimiter.rejects_quotes() && paragraph.text.contains('"'))
                 {
                     return Err(UnsupportedContent);
                 }
                 values.push(paragraph.text.as_str());
             }
-            let row = values.join("\t");
+            let row = values.join(delimiter.as_str());
             if row.len() > 4096 {
                 return Err(UnsupportedContent);
             }

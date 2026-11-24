@@ -230,8 +230,10 @@ impl EngineDocument {
             DocumentEdit::SplitParagraph { at } => self.split_paragraph(at),
             DocumentEdit::JoinParagraphs { first } => self.join_paragraphs(first),
             DocumentEdit::InsertTable { at, rows, columns } => self.insert_table(at, rows, columns),
-            DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end),
-            DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table),
+            DocumentEdit::ConvertTabularText { start, end } => self.convert_tabular_text(start, end, crate::TableDelimiter::Tab),
+            DocumentEdit::ConvertTableToText { table } => self.convert_table_to_text(table, crate::TableDelimiter::Tab),
+            DocumentEdit::ConvertDelimitedText { start, end, delimiter } => self.convert_tabular_text(start, end, delimiter),
+            DocumentEdit::ConvertTableToDelimitedText { table, delimiter } => self.convert_table_to_text(table, delimiter),
         }
     }
 
@@ -537,7 +539,7 @@ impl EngineDocument {
         })
     }
 
-    fn convert_tabular_text(&mut self, start: TextPosition, end: TextPosition) -> Result<AppliedEdit, EditDocumentError> {
+    fn convert_tabular_text(&mut self, start: TextPosition, end: TextPosition, delimiter: crate::TableDelimiter) -> Result<AppliedEdit, EditDocumentError> {
         let first = start.paragraph;
         let last = end.paragraph;
         if start.byte != 0 || first.section != last.section || first.paragraph > last.paragraph
@@ -565,7 +567,8 @@ impl EngineDocument {
         for paragraph in first.paragraph..=last.paragraph {
             let source = editable_paragraph(&self.core, BodyParagraph { paragraph, ..first })?;
             if has_unmapped_annotations(source) || source.text.len() > 4096
-                || source.text.chars().any(|ch| (ch.is_control() && ch != '\t') || ch == '\u{fffc}')
+                || source.text.chars().any(|ch| (ch.is_control() && !(ch == '\t' && delimiter == crate::TableDelimiter::Tab))
+                    || ch == '\u{fffc}' || (delimiter.rejects_quotes() && ch == '"'))
                 || source.char_shapes.iter().any(|shape| shape.char_shape_id != 0)
                 || source.para_shape_id != base.para_shape_id || source.style_id != base.style_id
                 || source.numbering_restart.is_some()
@@ -574,7 +577,7 @@ impl EngineDocument {
             {
                 return Err(EditDocumentError::UnsupportedContent);
             }
-            let cells = source.text.split('\t').map(str::to_owned).collect::<Vec<_>>();
+            let cells = source.text.split(delimiter.as_str()).map(str::to_owned).collect::<Vec<_>>();
             if !(2..=32).contains(&cells.len()) || columns.is_some_and(|count| count != cells.len()) {
                 return Err(EditDocumentError::InvalidTableSize);
             }

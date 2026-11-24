@@ -376,7 +376,7 @@ mod tests {
 
     fn empty_page() -> DocumentPage {
         DocumentPage { index: 7, solid_background: None, size: rect(0.0, 0.0, 100.0, 100.0), text: Vec::new(), tables: Vec::new(),
-            table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new() }
+            table_cells: Vec::new(), merged_cells: Vec::new(), pictures: Vec::new(), equations: Vec::new(), text_boxes: Vec::new() }
     }
 
     fn run(bounds: PageRect, baseline_y: f64, font_family: &str) -> PageTextRun {
@@ -479,6 +479,70 @@ pub mod projected_cells {
         Ok(result)
     }
 
+    /// Resolves an audit finding against the exact audited revision and visible page.
+    #[cfg(windows)]
+    pub fn caret_target(
+        editor: &Jueony, checked: &LayoutAuditReport, issue: &Issue,
+    ) -> Result<Option<(crate::view_preferences::CellTablePath, crate::view_preferences::CellViewLocation,
+                        crate::PageCaretRect)>, DocumentError> {
+        use crate::{Paragraph, TableAddress, view_preferences::{
+            CellCoordinate, CellTablePath, CellViewLocation, NestedTableOwner,
+        }};
+
+        if !checked.pages.contains(&issue.page_index) {
+            return Ok(None);
+        }
+        let pages = editor.project_table_cells(checked.version, issue.page_index..issue.page_index + 1)?;
+        let resolver = editor.cell_view_resolver(checked.version)?;
+        let resolve = || {
+            let page = pages.first().filter(|page| page.index == issue.page_index)?;
+            let cell = page.cells.iter().find(|cell| Cell::from(*cell) == issue.cell)?;
+            let owner = &cell.owner;
+            let root = TableAddress {
+                anchor: Paragraph { section: owner.anchor.section, index: owner.anchor.paragraph },
+                control: owner.ancestors.first().map_or(owner.control, |step| step.control),
+            };
+            let coordinates = |cell: &ProjectedTableCell| Some(CellCoordinate {
+                row: cell.rows.start.try_into().ok()?, column: cell.columns.start.try_into().ok()?,
+            });
+            let mut owners = Vec::new();
+            for (index, step) in owner.ancestors.iter().enumerate() {
+                let mut parents = page.cells.iter().filter(|parent| {
+                    parent.owner.anchor == owner.anchor && parent.owner.control == step.control
+                        && parent.owner.ancestors == owner.ancestors[..index] && parent.model_cell == step.cell
+                });
+                let parent = coordinates(parents.next()?)?;
+                if !parents.all(|candidate| coordinates(candidate) == Some(parent)) {
+                    return None;
+                }
+                let next = owner.ancestors.get(index + 1).map_or(owner.control, |next| next.control);
+                owners.push(NestedTableOwner {
+                    cell: parent, paragraph: step.paragraph.try_into().ok()?, control: next.try_into().ok()?,
+                });
+            }
+            let path = CellTablePath::new(root, &owners).ok()?;
+            let coordinate = coordinates(cell)?;
+            let (paragraph, byte, run_bounds) = match &issue.kind {
+                Kind::TextOutside { paragraph, characters, bounds } => {
+                    let run = cell.text.iter().find(|run| run.paragraph == *paragraph
+                        && run.characters == *characters && run.bounds == *bounds)?;
+                    ((*paragraph).try_into().ok()?, run.byte_start.try_into().ok()?, Some(run.bounds))
+                }
+                Kind::Overlap { .. } => (0, 0, None),
+            };
+            let location = CellViewLocation::Caret { cell: coordinate, paragraph, byte };
+            let caret = resolver.caret(&path, location).or_else(|| {
+                let bounds = run_bounds?;
+                let _ = edges(bounds)?;
+                Some(crate::PageCaretRect {
+                    page_index: issue.page_index, x: bounds.x, y: bounds.y, height: bounds.height,
+                })
+            })?;
+            (caret.page_index == issue.page_index).then_some((path, location, caret))
+        };
+        Ok(resolve())
+    }
+
     fn key(cell: &ProjectedTableCell) -> (usize, usize, &[rhwp_wrap::TableOwnerStep], usize) {
         let owner = &cell.owner;
         (owner.anchor.section, owner.anchor.paragraph, &owner.ancestors, owner.control)
@@ -563,6 +627,37 @@ pub mod projected_cells {
             }
         }
 
+        #[cfg(windows)]
+        #[test]
+        fn audit_location_resolves_nested_cell_in_both_native_formats() {
+            use crate::DocumentFormat;
+            let mut editor = crate::open();
+            let input = include_bytes!("../tests/fixtures/nested-cell-state.hwpx");
+            let version = editor.open_document(input).unwrap();
+            let binary = editor.encode_document(version, DocumentFormat::Hwp).unwrap();
+            for source in [input.as_slice(), binary.as_slice()] {
+                let version = editor.open_document(source).unwrap();
+                let checked = super::super::audit_layout(&editor, version, 0..1).unwrap();
+                let projection = editor.project_table_cells(version, 0..1).unwrap();
+                let cell = projection[0].cells.iter().find(|cell| cell.owner.ancestors.len() == 2
+                    && !cell.text.is_empty()).unwrap();
+                let run = &cell.text[0];
+                let issue = Issue {
+                    page_index: 0, cell: cell.into(),
+                    kind: Kind::TextOutside { paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds },
+                };
+                let (path, _, caret) = caret_target(&editor, &checked, &issue).unwrap().unwrap();
+                assert_eq!(path.owners().len(), 2);
+                assert_eq!(caret.page_index, 0);
+                let altered = Issue { page_index: 1, cell: cell.into(), kind: Kind::TextOutside {
+                    paragraph: run.paragraph, characters: run.characters.clone(), bounds: run.bounds,
+                } };
+                assert!(caret_target(&editor, &checked, &altered).unwrap().is_none());
+                editor.close_document(version).unwrap();
+                assert!(caret_target(&editor, &checked, &issue).is_err());
+            }
+        }
+
         #[test]
         fn compares_full_table_ownership_and_reports_verified_text_overflow() {
             let left = [TableOwnerStep { control: 0, cell: 0, paragraph: 1 }];
@@ -570,7 +665,7 @@ pub mod projected_cells {
             let mut merged = cell(&[], 0, rect(0.0, 0.0, 20.0, 10.0));
             merged.columns = 0..2;
             merged.text.push(ProjectedCellText {
-                paragraph: 2, characters: 3..8, bounds: rect(1.0, 8.0, 10.0, 3.0),
+                paragraph: 2, characters: 3..8, byte_start: 3, bounds: rect(1.0, 8.0, 10.0, 3.0),
             });
             let mut fragment = cell(&right, 0, rect(0.0, 0.0, 10.0, 5.0));
             fragment.page_fragment = true;

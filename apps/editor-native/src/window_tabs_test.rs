@@ -95,6 +95,50 @@ fn native_story_range_and_body_return_restore_in_both_formats() {
 }
 
 #[test]
+#[ignore = "requires the two-warning HWP/HWPX pair in JUEONY_AUDIT_FIXTURES"]
+fn audit_menu_selects_second_actual_warning_in_both_formats() {
+    on_test_desktop("AuditMenu", |_| {
+        use windows::Win32::UI::WindowsAndMessaging::{GW_ENABLEDPOPUP, GetDlgItem, GetWindow,
+            IDOK, KillTimer, LB_GETCOUNT, LB_SETCURSEL, SetTimer};
+        unsafe extern "system" fn select(owner: HWND, _: u32, _: usize, _: u32) {
+            let Ok(dialog) = (unsafe { GetWindow(owner, GW_ENABLEDPOPUP) }) else { return };
+            if dialog == owner { return; }
+            let Ok(list) = (unsafe { GetDlgItem(Some(dialog), 440) }) else { return };
+            let count = unsafe { SendMessageW(list, LB_GETCOUNT, None, None) }.0;
+            if count >= 2 {
+                unsafe { SendMessageW(list, LB_SETCURSEL, Some(WPARAM(1)), None); }
+            }
+            unsafe { SendMessageW(dialog, WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), None); }
+        }
+
+        let directory = PathBuf::from(std::env::var_os("JUEONY_AUDIT_FIXTURES").unwrap());
+        let window = Window::create().unwrap();
+        let hwnd = window.hwnd;
+        let state = &window.state;
+        state.enable_document_tabs(hwnd).unwrap();
+        for ext in ["hwp", "hwpx"] {
+            let path = directory.join(format!("merged-overflow-{ext}.{ext}"));
+            let before = std::fs::read(&path).unwrap();
+            state.open_document_path(hwnd, path.clone());
+            let (checked, report) = state.preview.borrow().current_cell_audit().unwrap();
+            assert_eq!(report.issues.len(), 2, "{ext}");
+            assert_ne!(report.issues[0].cell.model_cell, report.issues[1].cell.model_cell);
+            assert!(state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));
+            let expected = state.preview.borrow().cell_view_overlay().0.unwrap();
+            assert!(state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[0]));
+            assert_ne!(state.preview.borrow().cell_view_overlay().0, Some(expected));
+            assert_ne!(unsafe { SetTimer(Some(hwnd), 127, 10, Some(select)) }, 0);
+            command(hwnd, MenuCommand::AuditCells);
+            let _ = unsafe { KillTimer(Some(hwnd), 127) };
+            assert_eq!(state.preview.borrow().cell_view_overlay().0, Some(expected), "{ext}");
+            assert_eq!(std::fs::read(path).unwrap(), before);
+            command(hwnd, MenuCommand::New);
+            assert!(!state.preview.borrow_mut().follow_cell_audit(&checked, &report.issues[1]));
+        }
+    });
+}
+
+#[test]
 fn native_inline_picture_highlight_restores_only_exact_saved_files() {
     on_test_desktop("PictureRestore", |_| {
         use jueony_editor_native::{DocumentFormat, PageLength, Paragraph, TextPosition};

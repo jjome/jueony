@@ -72,6 +72,9 @@ foreach ($entry in @(@{ name = 'roxmltree'; version = '0.21.1' }, @{ name = 'zip
 if (Select-String -LiteralPath "$source/engine/rhwp-wrap/Cargo.toml" -Pattern '^serde_json\s*=') {
     $linkWrapper += @('--extern', "serde_json=$($artifacts.serde_json)")
 }
+if (Select-String -LiteralPath "$source/engine/rhwp-wrap/Cargo.toml" -Pattern '^serde\s*=') {
+    $linkWrapper += @('--extern', "serde=$($artifacts.serde)")
+}
 $externs = foreach ($name in ($artifacts.Keys | Where-Object { $_ -ne 'rhwp' } | Sort-Object)) {
     '--extern'; "$name=$($artifacts[$name])"
 }

@@ -18,6 +18,7 @@ impl WindowState {
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "글꼴을 바꿀 한 문단의 본문 범위를 확인하세요.");
         };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let mut point = POINT::default();
         if unsafe { GetCursorPos(&mut point) }.is_err() {
             return self.set_notice(hwnd, "글꼴 메뉴 위치를 확인할 수 없습니다.");
@@ -27,7 +28,7 @@ impl WindowState {
         let choice = captured.choose(hwnd, point.x, point.y, &recent);
         self.file_prompt.set(false);
         match choice {
-            Ok(Some(BodyFontChoice::Declaration(id))) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(BodyFontChoice::Declaration(id))) => self.run_formatting_edit(hwnd, scope, |preview| {
                 match preview.apply_body_font_menu(captured, id) {
                     Ok(Some(font)) if self.view_profile.borrow().is_some() => {
                         if self.recent_font_store().and_then(|store| Ok(store.record_recent_font(font)?)).is_err() {

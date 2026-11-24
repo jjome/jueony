@@ -54,6 +54,18 @@ mod table_formula_fill;
 const FIRST_PARAGRAPH: Paragraph = Paragraph { section: 0, index: 0 };
 const START: TextPosition = TextPosition { paragraph: FIRST_PARAGRAPH, byte: 0 };
 
+pub(crate) struct BodyFormattingTarget {
+    owner: Arc<()>,
+    version: DocumentVersion,
+    file: Option<PathBuf>,
+    caret: TextPosition,
+    anchor: Option<TextPosition>,
+    cell_view_active: bool,
+    picture: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    equation: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+    text_box: Option<(DocumentVersion, u32, BodyObjectAddress)>,
+}
+
 pub struct Preview {
     formatting_owner: Arc<()>,
     editor: Jueony,
@@ -2217,6 +2229,33 @@ impl Preview {
 
     pub fn file_path(&self) -> Option<&Path> {
         self.file.as_deref()
+    }
+
+    pub(crate) fn body_formatting_target(&self) -> BodyFormattingTarget {
+        BodyFormattingTarget {
+            owner: self.formatting_owner.clone(),
+            version: self.version,
+            file: self.file.clone(),
+            caret: self.caret,
+            anchor: self.selection.anchor(),
+            cell_view_active: self.cell_view_active(),
+            picture: self.picture_focus,
+            equation: self.equation_focus,
+            text_box: self.text_box_focus,
+        }
+    }
+
+    pub(crate) fn matches_body_formatting_target(&self, target: &BodyFormattingTarget) -> bool {
+        Arc::ptr_eq(&self.formatting_owner, &target.owner)
+            && self.version == target.version
+            && self.file == target.file
+            && self.caret == target.caret
+            && self.selection.anchor() == target.anchor
+            && self.cell_focus.is_none()
+            && self.cell_view_active() == target.cell_view_active
+            && self.picture_focus == target.picture
+            && self.equation_focus == target.equation
+            && self.text_box_focus == target.text_box
     }
 
     pub(crate) fn view_source(&self) -> Result<(PathBuf, jueony_editor_native::view_preferences::DocumentContentFingerprint), FileError> {

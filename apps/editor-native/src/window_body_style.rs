@@ -82,13 +82,14 @@ impl WindowState {
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "스타일을 가져올 한 문단의 본문 범위를 선택하세요.");
         };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         self.file_prompt.set(true);
         let name = crate::story_dialog::edit_single_line(
             hwnd, "새 문단 스타일", "현재 문단에 연결된 스타일을 복제할 이름", "",
         );
         self.file_prompt.set(false);
         match name {
-            Ok(Some(name)) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(name)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 match preview.create_body_style_from_selection(captured, &name) {
                     Ok(()) => preview.show_notice("새 문단 스타일을 만들었습니다."),
                     Err(jueony_editor_native::DocumentError::InvalidRange) => {
@@ -110,6 +111,7 @@ impl WindowState {
         let Ok(captured) = captured else {
             return self.set_notice(hwnd, "스타일을 바꿀 한 문단의 본문 범위를 확인하세요.");
         };
+        let Some(scope) = self.capture_formatting_target(hwnd) else { return };
         let point = match style_menu_position() {
             Ok(point) => point,
             Err(message) => return self.set_notice(hwnd, message),
@@ -118,7 +120,7 @@ impl WindowState {
         let choice = captured.choose(hwnd, point.x, point.y);
         self.file_prompt.set(false);
         match choice {
-            Ok(Some(id)) => self.run_edit_key(hwnd, |preview| {
+            Ok(Some(id)) => self.run_formatting_edit(hwnd, scope, |preview| {
                 if preview.apply_body_style_selection(captured, id).is_err() {
                     preview.show_notice("현재 선택 문단에 스타일을 적용할 수 없습니다.");
                 }
@@ -778,7 +780,7 @@ mod tests {
             choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, Some(move_selection));
             assert_eq!(revision(), after);
             assert_ne!(selection(), target_selection);
-            assert!(state.preview.borrow().notice().unwrap().contains("스타일을 적용할 수 없습니다"));
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
             select_second();
             choose_last_popup_entry(hwnd, MenuCommand::ParagraphStyle, None);
             assert_eq!(revision().revision, after.revision + 1);
@@ -880,7 +882,7 @@ mod tests {
             operate_popup_with(hwnd, MenuCommand::ParagraphStyle, key, Some(move_selection));
             assert_eq!(revision(), before);
             assert_ne!(selection(), selected);
-            assert!(state.preview.borrow().notice().unwrap().contains("스타일을 적용할 수 없습니다"));
+            assert_eq!(state.preview.borrow().notice(), Some("서식을 열었을 때의 대상이 변경되었습니다."));
             shortcut(state, hwnd, VK_LEFT.0, false, true);
             assert_eq!(selection(), selected);
             operate_popup(hwnd, MenuCommand::ParagraphStyle, key);

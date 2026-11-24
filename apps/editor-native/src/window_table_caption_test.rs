@@ -1725,17 +1725,21 @@ const DRAFT_BOX_TWIN: &str = "JUEONY_G091_TWIN";
 
 #[test]
 fn draft_text_box_roundtrips_only_the_verified_dirty_selection() {
-    exercise_draft_text_box_process(false);
+    exercise_draft_text_box_process("0");
 }
 
 #[test]
 fn draft_twin_text_boxes_restore_only_the_verifiable_selected_owner() {
-    exercise_draft_text_box_process(true);
+    exercise_draft_text_box_process("1");
 }
 
-fn exercise_draft_text_box_process(twin: bool) {
+#[test]
+fn draft_second_page_text_box_survives_forced_restart() {
+    exercise_draft_text_box_process("2");
+}
+
+fn exercise_draft_text_box_process(mode: &str) {
     let root = tempfile::tempdir().unwrap();
-    let mode = if twin { "1" } else { "0" };
     for (_, ext, _) in text_box_fixtures() {
         let mut writer = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", DRAFT_BOX_WRITER, "--nocapture"])
@@ -1783,10 +1787,13 @@ fn draft_text_box_crash_writer() {
         let requested = std::env::var("JUEONY_G091_FORMAT").unwrap();
         let (format, ext, original) = text_box_fixtures().into_iter()
             .find(|(_, ext, _)| *ext == requested).unwrap();
-        let twin = std::env::var(DRAFT_BOX_TWIN).as_deref() == Ok("1");
-        let bytes = if twin {
+        let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
+        let twin = mode == "1";
+        let later = mode == "2";
+        let bytes = if twin || later {
             let mut editor = jueony_editor_native::open();
-            let version = editor.open_document(&twin_text_box_fixture()).unwrap();
+            let fixture = if later { second_page_text_box_fixture() } else { twin_text_box_fixture() };
+            let version = editor.open_document(&fixture).unwrap();
             editor.encode_document(version, format).unwrap()
         } else {
             original.to_vec()
@@ -1813,7 +1820,11 @@ fn draft_text_box_crash_writer() {
         let edit = |range| crate::window::window_footnote_test::drive_edited_story_selection(&window, DRAFT_BOX_TEXT, range, || {
             assert!(window.state.route_object_properties_key(hwnd, &properties_key(hwnd, 1)));
         });
-        let owner = if twin {
+        let owner = if later {
+            command(hwnd, MenuCommand::NextPage);
+            assert_eq!(window.state.preview.borrow().page().unwrap().index, 1);
+            select_text_box_for_view(&window)
+        } else if twin {
             let [first, second] = {
                 let preview = window.state.preview.borrow();
                 let [first, second] = preview.page().unwrap().text_boxes.as_slice() else { panic!("two draft text boxes") };
@@ -1873,7 +1884,7 @@ fn draft_text_box_crash_writer() {
         assert_eq!(metadata.display_name, format!("source.{ext}"));
         assert!(metadata.dirty && metadata.captured_at_ms > 0);
         assert_eq!(std::fs::read(source).unwrap(), bytes);
-        if twin {
+        if twin || later {
             std::fs::write(profile_root.join("source.sha256"), Sha256::digest(&bytes)).unwrap();
         }
         let entry = std::fs::read_dir(location_path).unwrap().map(|entry| entry.unwrap().path())
@@ -1900,7 +1911,9 @@ fn draft_text_box_restart_probe() {
             }
         }
         let root = PathBuf::from(std::env::var_os(DRAFT_BOX_ROOT).unwrap());
-        let twin = std::env::var(DRAFT_BOX_TWIN).as_deref() == Ok("1");
+        let mode = std::env::var(DRAFT_BOX_TWIN).unwrap();
+        let twin = mode == "1";
+        let later = mode == "2";
         for (format, ext, bytes) in text_box_fixtures() {
             let profile_root = root.join(ext);
             let profile = ProfileDirectory::from_local_app_data(&profile_root, ProfileArea::Recovery).unwrap();
@@ -1927,6 +1940,13 @@ fn draft_text_box_restart_probe() {
             let selection = state.preview.borrow().selected_text_box_for_edit().unwrap();
             assert_eq!(selection.owner(), owner);
             assert_eq!(selection.original, DRAFT_BOX_TEXT);
+            if later {
+                let preview = state.preview.borrow();
+                assert_eq!(preview.page().unwrap().index, 1);
+                let caret = preview.paragraph_snapshot().unwrap();
+                assert_eq!((caret.paragraph, caret.caret, caret.text),
+                    (Paragraph { index: owner.anchor.index + 1, ..owner.anchor }, 0, "다음 쪽 본문"));
+            }
             let range = if ext == "hwp" { (3, 0) } else { (0, 3) };
             unsafe { let _ = SetFocus(Some(hwnd)); }
             assert_eq!(textbox_p_range(&window, None, false), range);
@@ -1936,6 +1956,21 @@ fn draft_text_box_restart_probe() {
             assert_eq!(textbox_p_range(&window, None, false), range);
 
             let source = profile_root.join(format!("source.{ext}"));
+            if later {
+                assert_eq!(Sha256::digest(std::fs::read(&source).unwrap()).as_slice(),
+                    std::fs::read(profile_root.join("source.sha256")).unwrap());
+                let mut editor = jueony_editor_native::open();
+                let version = snapshot.restore(&mut editor).unwrap();
+                assert_eq!(editor.find_body_text(version, DRAFT_BOX_BODY.trim()).unwrap().ranges.len(), 1);
+                state.open_document_path(hwnd, source);
+                command(hwnd, MenuCommand::NextPage);
+                assert_eq!(select_text_box_for_view(&window), owner);
+                assert_eq!(textbox_p_range(&window, None, false), (0, 0));
+                eprintln!("{ext}: v3 recovered exact second-page owner, anchor caret, and modal range; original SHA-256 unchanged");
+                drop(window);
+                clear_quit();
+                continue;
+            }
             state.open_document_path(hwnd, source.clone());
             if twin {
                 let [first, second] = {
@@ -2059,8 +2094,8 @@ fn rotate_second_draft_text_box() -> Vec<u8> {
 }
 
 #[test]
-fn draft_text_box_rejects_verified_owner_outside_first_page() {
-    on_caption_desktop("draft_text_box_rejects_verified_owner_outside_first_page", || {
+fn draft_text_box_rejects_ambiguous_second_page_and_non_direct_owners() {
+    on_caption_desktop("draft_text_box_rejects_ambiguous_second_page_and_non_direct_owners", || {
         for format in [DocumentFormat::Hwp, DocumentFormat::Hwpx] {
             exercise_draft_text_box_page_boundary(format);
             clear_quit();
@@ -2068,17 +2103,31 @@ fn draft_text_box_rejects_verified_owner_outside_first_page() {
     });
 }
 
-fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
-    use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection, ReplaceBodyObjectText};
-    let next_page = rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
+fn second_page_text_box_fixture() -> Vec<u8> {
+    rewrite_object_stories_section_from(&twin_text_box_fixture(), |mut xml| {
         let tree = roxmltree::Document::parse(&xml).unwrap();
         let second = tree.descendants().find(|node| node.tag_name().name() == "rect"
             && node.attribute("id") == Some("2112105173")).unwrap();
         let paragraph = second.ancestors().find(|node| node.tag_name().name() == "p").unwrap();
-        let start = paragraph.range().start;
-        let end = start + xml[start..].find('>').unwrap();
-        let moved = xml[start..end].replace("pageBreak=\"0\"", "pageBreak=\"1\"");
-        xml.replace_range(start..end, &moved);
+        let span = paragraph.range();
+        let paragraph_xml = &xml[span.clone()];
+        let mut moved = paragraph_xml.replace("pageBreak=\"0\"", "pageBreak=\"1\"");
+        moved.push_str(r#"<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0"><hp:run charPrIDRef="0"><hp:t>다음 쪽 본문</hp:t></hp:run></hp:p>"#);
+        xml.replace_range(span, &moved);
+        xml
+    })
+}
+
+fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
+    use jueony_editor_native::{DraftRecovery, DraftSnapshot, DraftTextBoxSelection, ReplaceBodyObjectText};
+    let next_page = rewrite_object_stories_section_from(&second_page_text_box_fixture(), |mut xml| {
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        let second = tree.descendants().find(|node| node.tag_name().name() == "rect"
+            && node.attribute("id") == Some("2112105173")).unwrap();
+        let paragraph = second.ancestors().find(|node| node.tag_name().name() == "p").unwrap().range();
+        let third = xml[paragraph.clone()].replace("2112105173", "2112105174")
+            .replace("1038363350", "1038363351").replace("pageBreak=\"1\"", "pageBreak=\"0\"");
+        xml.insert_str(paragraph.end, &third);
         xml
     });
     let mut editor = jueony_editor_native::open();
@@ -2087,7 +2136,7 @@ fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
     let baseline = editor.open_document(&bytes).unwrap();
     let layout = editor.page_layout(baseline, 0..2).unwrap();
     let [first] = layout.pages[0].text_boxes.as_slice() else { panic!("{format:?}: one first-page rectangle") };
-    let [second] = layout.pages[1].text_boxes.as_slice() else { panic!("{format:?}: one second-page rectangle") };
+    let [second, _] = layout.pages[1].text_boxes.as_slice() else { panic!("{format:?}: two second-page rectangles") };
     let (first, second) = (*first, *second);
     assert!(first.restorable_selection && second.restorable_selection);
     assert_ne!(first.owner, second.owner);
@@ -2175,7 +2224,7 @@ fn exercise_draft_text_box_page_boundary(format: DocumentFormat) {
     let preview = state.preview.borrow();
     assert!(preview.page().unwrap().text.iter().any(|run| run.text.contains("그룹 표시")));
     assert!(preview.page().unwrap().text_boxes.is_empty());
-    eprintln!("{format:?}: latest v3 second-page owner did not attach on either page; rotated and grouped owners remained unselected");
+    eprintln!("{format:?}: latest v3 rejected a second page with two rectangles; rotated and grouped owners remained unselected");
 }
 
 fn rotated_text_box_fixture() -> Vec<u8> {

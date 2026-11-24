@@ -56,7 +56,7 @@ pub struct DraftRecoveryMetadata {
     pub captured_at_ms: u64,
 }
 
-/// The range in a verified first-page body Rectangle text box.
+/// The range in a verified direct body Rectangle text box.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DraftTextBoxSelection {
     owner: BodyObjectAddress,

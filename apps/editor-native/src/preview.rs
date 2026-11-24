@@ -870,7 +870,37 @@ impl Preview {
     }
 
     fn supports_draft_text_box(&self, owner: BodyObjectAddress) -> bool {
-        self.page().is_some_and(|page| page.index == 0) && self.page_has_unique_restorable_text_box(owner)
+        self.page().is_some_and(|page| match page.index {
+            0 => self.page_has_unique_restorable_text_box(owner),
+            1 => matches!(page.text_boxes.as_slice(), [item]
+                if item.owner == owner && item.restorable_selection)
+                && self.draft_text_box_second_page(owner).is_some(),
+            _ => false,
+        })
+    }
+
+    fn draft_text_box_second_page(&self, owner: BodyObjectAddress) -> Option<(DocumentPage, TextPosition)> {
+        let version = self.version;
+        let mut layout = self.editor.page_layout(version, 0..2).ok()?;
+        if layout.total_pages != 2 || layout.pages.len() != 2 {
+            return None;
+        }
+        let first = layout.pages.remove(0);
+        if first.index != 0 || first.text_boxes.iter().any(|item| item.owner == owner) {
+            return None;
+        }
+        let second = validate_page(layout, 1).ok()?;
+        if !matches!(second.text_boxes.as_slice(), [item]
+            if item.owner == owner && item.restorable_selection)
+        {
+            return None;
+        }
+        // A paragraph containing an inline Rectangle may have no editable body caret geometry.
+        let following = Paragraph { index: owner.anchor.index.checked_add(1)?, ..owner.anchor };
+        let caret = [owner.anchor, following].into_iter()
+            .map(|paragraph| TextPosition { paragraph, byte: 0 })
+            .find(|&at| self.editor.caret_rect(version, at).is_ok_and(|rect| rect.page_index == second.index))?;
+        Some((second, caret))
     }
 
     pub(crate) fn remember_draft_text_box(
@@ -3540,7 +3570,7 @@ impl Preview {
     pub fn recovery_snapshot(&self, version: DocumentVersion) -> Result<DraftSnapshot, DocumentError> {
         let selection = self.draft_text_box.filter(|(captured, selection)| {
             *captured == version
-                && self.text_box_focus == Some((version, 0, selection.owner()))
+                && self.page().is_some_and(|page| self.text_box_focus == Some((version, page.index, selection.owner())))
                 && self.supports_draft_text_box(selection.owner())
         }).map(|(_, selection)| selection);
         let display_name = self.file_path().and_then(Path::file_name)
@@ -3672,6 +3702,17 @@ impl Preview {
             {
                 self.text_box_focus = Some((self.version, 0, owner));
                 self.draft_text_box = Some((self.version, selection));
+            } else if snapshot.has_verified_integrity_envelope()
+                && let Some((page, caret)) = self.draft_text_box_second_page(owner)
+                && self.version == version
+                && self.editor.body_object_text(version, owner, BodyObjectStory::TextBox, 0)
+                    .is_ok_and(|text| selection.restore(owner, text).is_some())
+                && self.set_pointer_selection(caret, caret).is_some()
+            {
+                let index = page.index;
+                self.page = Some(page);
+                self.text_box_focus = Some((version, index, owner));
+                self.draft_text_box = Some((version, selection));
             }
         }
         self.show_notice("자동 복구 초안을 열었습니다. 저장할 때 새 이름을 선택하세요.");

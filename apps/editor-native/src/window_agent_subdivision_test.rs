@@ -4,6 +4,10 @@ use crate::agent_review::SubdivisionCall;
 #[path = "../tests/support/cell_subdivision_fixture.rs"]
 mod fixture;
 
+#[cfg(feature = "model-loopback-tests")]
+#[path = "window_agent_subdivision_wire_test.rs"]
+mod wire;
+
 #[test]
 fn native_agent_a051_subdivision_approval() {
     window_tabs_test::on_worker_desktop("native_agent_a051_subdivision_approval", || {

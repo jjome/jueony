@@ -9,6 +9,7 @@ param(
     [switch]$LayoutObjects,
     [switch]$FourProviders,
     [switch]$KeyboardEvidence,
+    [switch]$CalculationLayout,
     [switch]$MacroStyle,
     [string]$PdfToText,
     [string]$PdfFixture
@@ -16,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence) | Where-Object { $_ }).Count -gt 1) {
+if (@(@($OpenAiPdf, $ClaudeWord, $EditingCheckpoint, $GeminiExcel, $LayoutObjects, $FourProviders, $MacroStyle, $KeyboardEvidence, $CalculationLayout) | Where-Object { $_ }).Count -gt 1) {
     throw 'Choose one verification suite.'
 }
 $executable = (Resolve-Path -LiteralPath $TestExecutable).ProviderPath
@@ -49,11 +50,15 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     if (!$Unignored) { $start.ArgumentList.Add('--ignored') }
     $start.Environment['TEMP'] = $scratch
     $start.Environment['TMP'] = $scratch
-    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence) {
+    if ($EditingCheckpoint -or $GeminiExcel -or $LayoutObjects -or $FourProviders -or $MacroStyle -or $KeyboardEvidence -or $CalculationLayout) {
         $start.Environment['LOCALAPPDATA'] = $scratch
         $start.Environment['APPDATA'] = $scratch
     }
     if ($LayoutObjects) { $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1' }
+    if ($CalculationLayout) {
+        $start.Environment['JUEONY_CALCULATION_MODAL_TEST_WORKER'] = '1'
+        $start.Environment['JUEONY_TABLE_CAPTION_DESKTOP_TEST_CHILD'] = '1'
+    }
     $start.Environment['JUEONY_VERIFY_FORMAT'] = $Format
     $start.Environment['JUEONY_VERIFY_SCENARIO'] = $Scenario
     if ($OpenAiPdf) {
@@ -65,7 +70,7 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
     try {
         $stdout = $child.StandardOutput.ReadToEndAsync()
         $stderr = $child.StandardError.ReadToEndAsync()
-        $timeout = if ($FourProviders -or $KeyboardEvidence) { 75000 } else { 30000 }
+        $timeout = if ($FourProviders -or $KeyboardEvidence -or $CalculationLayout) { 75000 } else { 30000 }
         $finished = $child.WaitForExit($timeout)
         if (!$finished) {
             $child.Kill($true)
@@ -89,10 +94,16 @@ function Invoke-Scenario([string]$Id, [string]$Test, [string]$Format = '', [stri
 }
 
 $results = @()
-if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence) {
+if (!$LayoutObjects -and !$MacroStyle -and !$KeyboardEvidence -and !$CalculationLayout) {
     $results += Invoke-Scenario 'chat-model-menu' 'window::window_model_agent_test::native_model_agent_menu_integration'
 }
-if ($KeyboardEvidence) {
+if ($CalculationLayout) {
+    $results += Invoke-Scenario 'calculation-matrix' 'window::window_table_calculation::tests::native_table_calculation_modal_round_trip'
+    $results += Invoke-Scenario 'uniform-columns' 'window::window_section_columns_test::section_columns_dialog_discovers_current_values_and_validates_or_cancels' -Unignored
+    $results += Invoke-Scenario 'master-page' 'window::window_master_page_test::master_page_menu_edits_and_removes_one_line_in_both_formats' -Unignored
+    $results += Invoke-Scenario 'picture-selection' 'window::window_tabs_test::native_inline_picture_highlight_restores_only_exact_saved_files' -Unignored
+    $results += Invoke-Scenario 'picture-undo' 'window::window_tabs_test::window_table_caption_test::native_selected_png_resize_modal_recovers_both_formats' -Unignored
+} elseif ($KeyboardEvidence) {
     $results += Invoke-Scenario 'keyboard-span' 'window::body_span_paste_test::native_reverse_body_span_paste_and_focus_loss_roundtrip_both_formats' -Unignored -Marker 'focus.hwpx: Shift+arrow selection spans paragraphs'
     $results += Invoke-Scenario 'provider-media' 'window::window_model_agent_test::window_agent_error_test::native_structured_errors_preserve_document_and_approved_chat'
     $results += Invoke-Scenario 'version-evidence' 'window::window_model_agent_test::reference_evidence_test::native_version_conflict_and_insufficient_evidence'

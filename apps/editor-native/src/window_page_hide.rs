@@ -66,13 +66,82 @@ mod tests {
             windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
             let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
             assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
-            let result = std::panic::catch_unwind(exercise);
+            let result = std::panic::catch_unwind(|| exercise(false));
             assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         });
     }
 
-    fn exercise() {
+    #[test]
+    fn synthetic_agent_page_hide_requires_current_local_approval() {
+        on_test_desktop("AgentPageHide", |desktop| {
+            windows::core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
+            windows::core::link!("user32.dll" "system" fn GetThreadDesktop(thread: u32) -> HANDLE);
+            windows::core::link!("user32.dll" "system" fn SetThreadDesktop(desktop: HANDLE) -> windows::core::BOOL);
+            let previous = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+            assert!(unsafe { SetThreadDesktop(HANDLE(desktop as *mut _)) }.as_bool());
+            let result = std::panic::catch_unwind(|| exercise(true));
+            assert!(unsafe { SetThreadDesktop(previous) }.as_bool());
+            result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        });
+    }
+
+    struct CapturedPage {
+        window: *const WindowState,
+        tab: Option<crate::document_tabs::DocumentTabId>,
+        version: jueony_editor_native::DocumentVersion,
+        plan: jueony_editor_native::PageHidePreview,
+    }
+
+    impl CapturedPage {
+        fn capture(state: &WindowState) -> Self {
+            let (version, plan) = state.preview.borrow().capture_page_hide().unwrap();
+            Self { window: std::ptr::from_ref(state), tab: state.active_document_tab(), version, plan }
+        }
+
+        fn review(self, state: &WindowState, response: Option<PageHideFlags>)
+            -> Option<(crate::agent_review::AgentReviewText, PendingPageHide)>
+        {
+            let flags = response?;
+            let (version, current) = state.preview.borrow().capture_page_hide().ok()?;
+            if version != self.version || current.page() != self.plan.page()
+                || !std::ptr::eq(self.window, state) || state.active_document_tab() != self.tab
+            {
+                return None;
+            }
+            let describe = |flags: PageHideFlags| format!(
+                "{}쪽 · 머리말 {}, 꼬리말 {}, 바탕쪽 {}, 테두리 {}, 채우기 {}, 쪽 번호 {}",
+                current.page() + 1, flags.header, flags.footer, flags.master_page,
+                flags.border, flags.fill, flags.page_number,
+            );
+            let review = crate::agent_review::AgentReviewText {
+                before: describe(self.plan.flags()), after: describe(flags), changed: 1,
+            };
+            Some((review, PendingPageHide(self, flags)))
+        }
+    }
+
+    struct PendingPageHide(CapturedPage, PageHideFlags);
+    struct ApprovedPageHide(PendingPageHide);
+
+    impl PendingPageHide {
+        fn approve(self, confirmed: bool) -> Option<ApprovedPageHide> {
+            confirmed.then_some(ApprovedPageHide(self))
+        }
+    }
+
+    impl ApprovedPageHide {
+        fn apply(self, state: &WindowState) -> std::result::Result<bool, jueony_editor_native::DocumentError> {
+            let PendingPageHide(captured, flags) = self.0;
+            if !std::ptr::eq(captured.window, state) || state.active_document_tab() != captured.tab {
+                return Err(jueony_editor_native::DocumentError::StaleVersion);
+            }
+            state.preview.borrow_mut().apply_page_hide(captured.version, captured.plan, flags)
+        }
+    }
+
+    fn exercise(agent: bool) {
+
         let window = Window::create().unwrap();
         let state = &window.state;
         let hwnd = window.hwnd;
@@ -98,21 +167,67 @@ mod tests {
             state.sync_active_tsf(&mut preview);
             preview.capture_page_hide().unwrap().0
         };
-        let version = select();
-        for reply in [Reply::Cancel, Reply::BadInput, Reply::ChangePage] {
-            answer(hwnd, reply);
-            assert!(state.preview.borrow().is_current_version(version));
-        }
-        let version = select();
-        answer(hwnd, Reply::Edit);
-        assert!(!state.preview.borrow().is_current_version(version));
-        assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
+        let expected = PageHideFlags { header: true, master_page: true, fill: true, ..Default::default() };
+        let version = if agent {
+            state.enable_document_tabs(hwnd).unwrap();
+            assert!(state.create_document_tab(hwnd, Some(path.clone())));
+            let base = select();
+            assert!(CapturedPage::capture(state).review(state, None).is_none());
+            let review = |state: &WindowState| CapturedPage::capture(state).review(state, Some(expected)).unwrap();
+            let (text, pending) = review(state);
+            assert_eq!(text.changed, 1);
+            assert_eq!(text.before, "2쪽 · 머리말 false, 꼬리말 false, 바탕쪽 false, 테두리 false, 채우기 false, 쪽 번호 false");
+            assert_eq!(text.after, "2쪽 · 머리말 true, 꼬리말 false, 바탕쪽 true, 테두리 false, 채우기 true, 쪽 번호 false");
+            assert!(pending.approve(false).is_none());
+            assert!(state.preview.borrow().is_current_version(base));
 
-        let version = select();
-        answer(hwnd, Reply::Approve);
+            let mut foreign = jueony_editor_native::open();
+            let foreign_version = foreign.open_file(path.clone()).unwrap();
+            let CapturedPage { plan, .. } = CapturedPage::capture(state);
+            assert_eq!(foreign.set_page_hide_flags(foreign_version, 1, plan, expected),
+                Err(jueony_editor_native::DocumentError::StaleVersion));
+            let approved = review(state).1.approve(true).unwrap();
+            assert!(state.create_document_tab(hwnd, None));
+            assert_eq!(approved.apply(state), Err(jueony_editor_native::DocumentError::StaleVersion));
+            state.cycle_document_tab(hwnd, false);
+            select();
+
+            let response_pending = CapturedPage::capture(state);
+            let approved = review(state).1.approve(true).unwrap();
+            state.preview.borrow_mut().browse_page(PageDirection::Next).unwrap();
+            assert!(response_pending.review(state, Some(expected)).is_none());
+            assert!(approved.apply(state).is_err());
+            select();
+
+            let response_pending = CapturedPage::capture(state);
+            let approved = review(state).1.approve(true).unwrap();
+            state.preview.borrow_mut().committed_unit('x' as u16);
+            assert!(response_pending.review(state, Some(expected)).is_none());
+            assert_eq!(approved.apply(state), Err(jueony_editor_native::DocumentError::StaleVersion));
+            assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
+
+            let approved = review(state).1.approve(true).unwrap();
+            let version = select();
+            assert_eq!(approved.apply(state), Err(jueony_editor_native::DocumentError::StaleVersion));
+            assert_eq!(review(state).1.approve(true).unwrap().apply(state), Ok(true));
+            version
+        } else {
+            let version = select();
+            for reply in [Reply::Cancel, Reply::BadInput, Reply::ChangePage] {
+                answer(hwnd, reply);
+                assert!(state.preview.borrow().is_current_version(version));
+            }
+            let version = select();
+            answer(hwnd, Reply::Edit);
+            assert!(!state.preview.borrow().is_current_version(version));
+            assert_eq!(state.preview.borrow().capture_page_hide().unwrap().1.flags(), PageHideFlags::default());
+
+            let version = select();
+            answer(hwnd, Reply::Approve);
+            version
+        };
         let edited = state.preview.borrow().text_snapshot().unwrap().version;
         assert_eq!(edited.revision, version.revision + 1);
-        let expected = PageHideFlags { header: true, master_page: true, fill: true, ..Default::default() };
         let live = state.preview.borrow().capture_page_hide().unwrap().1;
         assert_eq!(live.flags(), expected);
         let copy = scratch.path().join("copy.hwpx");
